@@ -1657,13 +1657,14 @@ mod tests {
         .unwrap();
         // An installed bundle, registered by the node, whose manifest is no
         // longer signed.
-        let bundle = node.path().join(".ryeos/bundles/dep");
-        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        let built = node.path().join(".ryeos/bundle-built/dep");
+        std::fs::create_dir_all(built.join(".ryeos")).unwrap();
         std::fs::write(
-            bundle.join(".ryeos/manifest.yaml"),
+            built.join(".ryeos/manifest.yaml"),
             "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
         )
         .unwrap();
+        let bundle = ryeos_node_runtime::bundle_store::adopt_tree(node.path(), &built).unwrap();
         let registrations = node.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         let body =
@@ -1722,8 +1723,8 @@ mod tests {
         )
         .unwrap();
 
-        let base = node.path().join(".ryeos/bundles/base");
-        let pulled = node.path().join(".ryeos/bundles/pulled");
+        let base = node.path().join(".ryeos/bundle-built/base");
+        let pulled = node.path().join(".ryeos/bundle-built/pulled");
         let lane = ryeos_engine::trust::BundleLane::publication(
             "a".repeat(64),
             "b".repeat(64),
@@ -1755,7 +1756,9 @@ mod tests {
             )
             .unwrap();
 
-            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            let folder =
+                ryeos_node_runtime::bundle_store::adopt_tree(node.path(), &bundle).unwrap();
+            let mut registration = serde_json::json!({ "kind": "node", "path": &folder });
             if let Some(lane) = lane {
                 registration["lane"] = serde_json::to_value(lane).unwrap();
             }
@@ -1884,9 +1887,11 @@ mod tests {
             let bundle = self
                 .system
                 .join(ryeos_engine::AI_DIR)
-                .join("bundles")
+                .join("bundle-built")
                 .join(name);
             std::fs::create_dir_all(bundle.join(ryeos_engine::AI_DIR)).unwrap();
+            let bundle =
+                ryeos_node_runtime::bundle_store::adopt_tree(&self.system, &bundle).unwrap();
             let registration = self
                 .system
                 .join(ryeos_engine::AI_DIR)

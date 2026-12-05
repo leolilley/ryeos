@@ -2027,7 +2027,9 @@ fn preexisting_codex_producer_inputs(
 ) -> anyhow::Result<codex_runtime_producer::ProductionInputs> {
     use anyhow::{Context as _, ensure};
 
-    let bundle = ryeos_node_runtime::bundle_store::installed_bundle_root(&state, "codex").unwrap().join(".ryeos");
+    let bundle = ryeos_node_runtime::bundle_store::installed_bundle_root(&state, "codex")
+        .unwrap()
+        .join(".ryeos");
     // The disposable production fixture installs the Graph, Tool and product
     // relationship; activation remains signed source in the exact checkout.
     let activation = std::fs::read_to_string(

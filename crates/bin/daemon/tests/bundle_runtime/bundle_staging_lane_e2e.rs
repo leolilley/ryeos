@@ -543,12 +543,9 @@ async fn start_publisher_with_lane_refusals() -> (DaemonHarness, FastFixture) {
                     Ok(())
                 })?;
                 let requires: String = kinds.iter().map(|kind| format!("  - {kind}\n")).collect();
-                let manifest = state_path
-                    .join(".ryeos/bundles")
-                    .join(bundle)
-                    .join(".ryeos/manifest.yaml");
-                std::fs::write(
-                    &manifest,
+                common::fast_fixture::edit_registered_bundle(state_path, bundle, fixture, |root| {
+    std::fs::write(
+        root.join(".ryeos/manifest.yaml"),
                     lillux::signature::sign_content_at(
                         &format!(
                             "name: {bundle}\nversion: 1.0.0\ndescription: lane refusal\nprovides_kinds: []\nrequires_kinds:\n{requires}uses_kinds: []\n"
@@ -559,6 +556,8 @@ async fn start_publisher_with_lane_refusals() -> (DaemonHarness, FastFixture) {
                         FAST_FIXTURE_TIME,
                     ),
                 )?;
+    Ok(())
+})?;
             }
             Ok(())
         },
@@ -592,12 +591,9 @@ async fn start_publisher_with_named_and_twin() -> (DaemonHarness, FastFixture) {
                     )?;
                     Ok(())
                 })?;
-                let manifest = state_path
-                    .join(".ryeos/bundles")
-                    .join(bundle)
-                    .join(".ryeos/manifest.yaml");
-                std::fs::write(
-                    &manifest,
+                common::fast_fixture::edit_registered_bundle(state_path, bundle, fixture, |root| {
+    std::fs::write(
+        root.join(".ryeos/manifest.yaml"),
                     lillux::signature::sign_content_at(
                         &format!(
                             "name: {bundle}\nversion: 1.0.0\ndescription: lane lift\nprovides_kinds: []\nrequires_kinds:\n  - config\nuses_kinds: []\nowns_namespaces:\n  - lane-demo-{bundle}\n"
@@ -608,6 +604,8 @@ async fn start_publisher_with_named_and_twin() -> (DaemonHarness, FastFixture) {
                         FAST_FIXTURE_TIME,
                     ),
                 )?;
+    Ok(())
+})?;
             }
             Ok(())
         },
@@ -695,7 +693,10 @@ async fn a_bundle_that_carries_more_than_invoked_items_stages_nothing_and_writes
         );
         let listed = listing(&b).await;
         assert!(staged_entry(&listed, bundle).is_none(), "{listed:#}");
-        assert!(!ryeos_node_runtime::bundle_store::is_registered(&b.state_path, bundle));
+        assert!(!ryeos_node_runtime::bundle_store::is_registered(
+            &b.state_path,
+            bundle
+        ));
     }
     // A refused stage appends nothing to the node-signed offline ledger.
     assert_eq!(receipt_count(&b), receipts_before);
@@ -733,9 +734,8 @@ async fn a_named_bundle_is_lifted_by_the_policy_and_its_unnamed_twin_stages_noth
         json!(["owns_namespaces"])
     );
     assert!(
-        b.state_path
-            .join(".ryeos/bundles")
-            .join(NAMED_BUNDLE)
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&b.state_path, NAMED_BUNDLE)
+            .unwrap()
             .join(format!(".ryeos/config/lane-demo-{NAMED_BUNDLE}/demo.yaml"))
             .is_file()
     );
@@ -770,9 +770,10 @@ async fn a_lift_the_policy_no_longer_names_is_refused_at_apply_and_shown_to_the_
         "{result:#}"
     );
     assert_eq!(receipt_count(&b), receipts_before + 1);
-    assert!(
-        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, NAMED_BUNDLE)
-    );
+    assert!(!ryeos_node_runtime::bundle_store::is_registered(
+        &b.state_path,
+        NAMED_BUNDLE
+    ));
 
     // The operator sees the stage as apply_refused with the closed code.
     let listed = listing(&b).await;
@@ -831,9 +832,10 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
     let result = apply(&mut b, &args).await;
     assert_eq!(result["outcome"], "refused", "{result:#}");
     assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
-    assert!(
-        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, ITEMS_BUNDLE)
-    );
+    assert!(!ryeos_node_runtime::bundle_store::is_registered(
+        &b.state_path,
+        ITEMS_BUNDLE
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -848,7 +850,9 @@ async fn a_laned_bundle_whose_tree_changed_after_apply_is_skipped_and_the_node_s
     let registration_before = registration_text(&b, ITEMS_BUNDLE);
 
     // Something writes a native executable directory into the installed tree.
-    let installed_tree = b.state_path.join(".ryeos/bundles").join(ITEMS_BUNDLE);
+    let installed_tree =
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&b.state_path, ITEMS_BUNDLE)
+            .unwrap();
     std::fs::create_dir_all(installed_tree.join("bin")).expect("create bin");
     std::fs::write(installed_tree.join("bin/tool"), b"x").expect("write bin/tool");
 
@@ -897,7 +901,9 @@ async fn a_skipped_laned_bundle_is_removed_through_bundle_remove_and_the_node_bo
 
     // The installed tree gains a native executable directory, and the node
     // restarts: the bundle is registered, laned, and not loaded.
-    let installed_tree = b.state_path.join(".ryeos/bundles").join(ITEMS_BUNDLE);
+    let installed_tree =
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&b.state_path, ITEMS_BUNDLE)
+            .unwrap();
     std::fs::create_dir_all(installed_tree.join("bin")).expect("create bin");
     std::fs::write(installed_tree.join("bin/tool"), b"x").expect("write bin/tool");
     b.restart().await.expect("the node boots with it skipped");
@@ -918,7 +924,10 @@ async fn a_skipped_laned_bundle_is_removed_through_bundle_remove_and_the_node_bo
         String::from_utf8_lossy(&removed.stdout),
         String::from_utf8_lossy(&removed.stderr)
     );
-    assert!(!installed_tree.exists(), "the tree should be gone");
+    assert!(
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, ITEMS_BUNDLE),
+        "the bundle should no longer be registered"
+    );
     assert!(
         !registration_path(&b, ITEMS_BUNDLE).exists(),
         "the registration should be gone"

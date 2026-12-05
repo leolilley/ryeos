@@ -841,7 +841,8 @@ async fn scheduler_dispatches_core_doctor_and_records_terminal_fire() {
     );
     let project_root_text = project_root.display().to_string();
     // This is the exact registered Core path under the daemon's selected app root.
-    let core_registry_root = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "core").unwrap();
+    let core_registry_root =
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "core").unwrap();
     let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
         lillux::time::timestamp_millis() + 8_000,
     )

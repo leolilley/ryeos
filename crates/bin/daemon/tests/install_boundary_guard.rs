@@ -87,7 +87,10 @@ fn nothing_builds_the_retired_installed_bundle_folder() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if rel == "crates/bin/daemon/tests/install_boundary_guard.rs" {
+        if rel == "crates/bin/daemon/tests/install_boundary_guard.rs"
+            // Its refusal test names the retired folder on purpose.
+            || rel == "crates/engine/ryeos-node-runtime/src/bundle_store/tests.rs"
+        {
             return;
         }
         let Ok(content) = fs::read_to_string(path) else {
@@ -95,7 +98,8 @@ fn nothing_builds_the_retired_installed_bundle_folder() {
         };
         let lines: Vec<&str> = content.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
-            let literal = line.contains(".ryeos/bundles/") || line.ends_with(".ryeos/bundles\")")
+            let literal = line.contains(".ryeos/bundles/")
+                || line.ends_with(".ryeos/bundles\")")
                 || line.contains("\".ryeos/bundles\"");
             let joined = line.contains(".join(\"bundles\")");
             if !literal && !joined {
@@ -103,7 +107,13 @@ fn nothing_builds_the_retired_installed_bundle_folder() {
             }
             let start = idx.saturating_sub(4);
             let window = lines[start..=idx].join("\n");
+            // A made-up absolute path in a string is a name, not a folder built.
+            if (line.contains("\"/") || line.contains("/.ryeos/bundles")) && !line.contains("join(")
+            {
+                continue;
+            }
             let describes_source = window.contains("workspace_root")
+                || window.contains("repo()")
                 || window.contains("repo_root")
                 || window.contains("source_dir")
                 || window.contains("CARGO_MANIFEST_DIR")

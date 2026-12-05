@@ -553,10 +553,7 @@ fn plant_bundle_with_payload(
     manifest_body: &str,
 ) -> anyhow::Result<()> {
     let root = build_bundle(state_path, fixture, name, manifest_body)?;
-    let item = root
-        .join(".ryeos/knowledge")
-        .join(name)
-        .join("payload.md");
+    let item = root.join(".ryeos/knowledge").join(name).join("payload.md");
     std::fs::create_dir_all(item.parent().expect("the item has a directory"))?;
     let body = format!("# Payload\n\n{}\n", "x".repeat(PAYLOAD_BYTES));
     std::fs::write(

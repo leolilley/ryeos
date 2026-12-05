@@ -666,9 +666,12 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         .await
         .expect("start daemon with rotated-recovery runtime");
 
-    let admitted_item = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "runtime-e2e-rotated-recovery")
-        .unwrap()
-        .join(".ryeos/e2e_recovery_kind_items/rotated-recovery.yaml");
+    let admitted_item = ryeos_node_runtime::bundle_store::installed_bundle_root(
+        &h.state_path,
+        "runtime-e2e-rotated-recovery",
+    )
+    .unwrap()
+    .join(".ryeos/e2e_recovery_kind_items/rotated-recovery.yaml");
     let execute = h.post_execute(
         "e2e_recovery_kind:rotated-recovery",
         ".",

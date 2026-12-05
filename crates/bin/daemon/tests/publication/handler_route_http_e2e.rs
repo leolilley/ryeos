@@ -440,9 +440,10 @@ fn assert_probe_write_reach(
                 "under enforced isolation the handler's process must not write into any \
                  request workspace; body: {body}"
             );
-            let bundle_escape = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
-                .unwrap()
-                .join(".ryeos/handler-escape.txt");
+            let bundle_escape =
+                ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
+                    .unwrap()
+                    .join(".ryeos/handler-escape.txt");
             assert!(
                 !bundle_escape.exists(),
                 "under enforced isolation the handler wrote into its bundle root"
@@ -615,11 +616,12 @@ async fn handler_writes_stay_in_a_scratch_removed_after_the_request() {
     assert_eq!(status, reqwest::StatusCode::OK, "probe failed: {body}");
 
     let scratch = assert_handler_scratch(&report, &body, &h.state_path);
-    let installed_bundle_ai = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
-        .unwrap()
-        .join(".ryeos")
-        .canonicalize()
-        .expect("canonical installed bundle .ryeos");
+    let installed_bundle_ai =
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
+            .unwrap()
+            .join(".ryeos")
+            .canonicalize()
+            .expect("canonical installed bundle .ryeos");
     assert_eq!(
         report.get("bundle_ai").and_then(serde_json::Value::as_str),
         Some(installed_bundle_ai.to_str().expect("UTF-8 bundle path")),

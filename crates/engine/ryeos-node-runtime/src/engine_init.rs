@@ -1313,8 +1313,13 @@ mod isolation_generation_tests {
     #[test]
     fn retained_generation_operation_allows_nested_generation_read_lock() {
         let app_root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(app_root.path().join(ryeos_engine::AI_DIR).join("bundles"))
-            .unwrap();
+        std::fs::create_dir_all(
+            app_root
+                .path()
+                .join(ryeos_engine::AI_DIR)
+                .join("bundle-store"),
+        )
+        .unwrap();
         // Initialize the lock anchor the same way node setup does.
         drop(crate::registry::BundleRegistryMutationLock::acquire(app_root.path()).unwrap());
 

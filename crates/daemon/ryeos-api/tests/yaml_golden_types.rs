@@ -12,7 +12,6 @@
 //!
 //! Every case is checked and every mismatch reported in one run.
 
-
 use ryeos_api::remote::config::PinSource;
 use ryeos_api::remote::descriptor::{AdmissionDescriptor, RemoteDescriptor, RemoteDescriptorNode};
 use ryeos_node_runtime::node_policy::sections::host_access::{

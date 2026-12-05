@@ -376,7 +376,7 @@ fn copy_core_to_temp_from_prepared() -> (TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir for isolated app root");
     let app_root = tmp.path().join("app-root");
     let src = workspace_core_dir();
-    let dst = app_root.join(".ryeos/bundles/core");
+    let dst = app_root.join(".ryeos/bundle-built/core");
     copy_dir_recursive(&src, &dst).expect("copy core bundle to temp");
     (tmp, app_root)
 }

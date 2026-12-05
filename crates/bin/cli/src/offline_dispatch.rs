@@ -1418,12 +1418,12 @@ mod tests {
             );
             let bundle = system
                 .join(ryeos_engine::AI_DIR)
-                .join("bundles")
+                .join("bundle-built")
                 .join("test");
             std::fs::create_dir_all(bundle.join(ryeos_engine::AI_DIR)).unwrap();
             let core_bundle = system
                 .join(ryeos_engine::AI_DIR)
-                .join("bundles")
+                .join("bundle-built")
                 .join("core");
             copy_dir_all(&workspace_root().join("bundles").join("core"), &core_bundle).unwrap();
 
@@ -1836,7 +1836,7 @@ else:
     /// that names a built tree is rewritten to the tree's store folder.
     fn seal_registrations(app_root: &std::path::Path) {
         let registrations = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
-        let built_root = app_root.join(ryeos_engine::AI_DIR).join("bundles");
+        let built_root = app_root.join(ryeos_engine::AI_DIR).join("bundle-built");
         let node_key = lillux::crypto::load_signing_key(
             &app_root
                 .join(ryeos_engine::AI_DIR)
@@ -2154,7 +2154,7 @@ else:
         let second_bundle = fixture
             .system
             .join(ryeos_engine::AI_DIR)
-            .join("bundles")
+            .join("bundle-built")
             .join("second");
         std::fs::create_dir_all(second_bundle.join(ryeos_engine::AI_DIR)).unwrap();
         fixture.write_signed(

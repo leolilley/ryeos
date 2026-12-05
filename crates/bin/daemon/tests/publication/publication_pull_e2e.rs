@@ -300,9 +300,9 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
                 fixture,
                 |root| {
                     let manifest = root.join(".ryeos/manifest.yaml");
-                    let body = lillux::signature::strip_signature_lines(
-                        &std::fs::read_to_string(&manifest)?,
-                    );
+                    let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(
+                        &manifest,
+                    )?);
                     std::fs::write(
                         &manifest,
                         lillux::signature::sign_content_at(

@@ -261,7 +261,8 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         String::from_utf8_lossy(&installed.stdout),
         String::from_utf8_lossy(&installed.stderr)
     );
-    let bundle_root = ryeos_node_runtime::bundle_store::installed_bundle_root(&app_root, HELD_BUNDLE).unwrap();
+    let bundle_root =
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&app_root, HELD_BUNDLE).unwrap();
     let held_item = bundle_root.join(HELD_PATH);
     assert!(
         held_item.is_file(),

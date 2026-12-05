@@ -66,7 +66,7 @@ fn install_pin_runtime(
         ryeos_engine::trust::SignerScope::everywhere(),
     );
 
-    let bundle_root = state_path.join(".ryeos/bundles/pin-fixture");
+    let bundle_root = state_path.join(".ryeos/bundle-built/pin-fixture");
     std::fs::create_dir_all(&bundle_root)?;
 
     // ε.2: synth runtimes serve a kind that must be registered. Install

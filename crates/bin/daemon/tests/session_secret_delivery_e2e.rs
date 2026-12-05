@@ -808,7 +808,10 @@ fn assert_values_absent(daemon: &DaemonHarness, values: &[&str]) -> Result<()> {
                 .into_bytes(),
         );
     }
-    let skip = daemon.state_path.join(ryeos_engine::AI_DIR).join("bundles");
+    let skip = daemon
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("bundle-store");
     let mut found = find_needles(&daemon.state_path, &skip, &needles)?;
     found.extend(find_needles(daemon.user_space.path(), &skip, &needles)?);
     anyhow::ensure!(

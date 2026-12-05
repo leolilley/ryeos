@@ -972,15 +972,13 @@ fn converge_on_installed_stage(
     use ryeos_node::bundle_staging::StagingRefusal;
 
     let app_root = authority.app_root;
-    let target = app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("bundles")
-        .join(name);
-    let registration = app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("node/bundles")
-        .join(format!("{name}.yaml"));
-    if !target.is_dir() || !registration.is_file() {
+    if !ryeos_node_runtime::bundle_store::is_registered(app_root, name) {
+        return Ok(None);
+    }
+    let Ok(target) = ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, name) else {
+        return Ok(None);
+    };
+    if !target.is_dir() {
         return Ok(None);
     }
     let _registry_lock =
@@ -1061,12 +1059,11 @@ pub fn replace_from_archive(
     authority: &InstallAuthority<'_>,
 ) -> Result<Value> {
     validate_name(name)?;
-    let bundles_root = authority
-        .app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("bundles");
+    // The extraction sits beside the store folders under a dot name, which
+    // nothing reads as a store folder.
+    let bundles_root = ryeos_node_runtime::bundle_store::store_root(authority.app_root);
     fs::create_dir_all(&bundles_root)
-        .with_context(|| format!("failed to create bundles root {}", bundles_root.display()))?;
+        .with_context(|| format!("failed to create bundle store {}", bundles_root.display()))?;
     let extraction = bundles_root.join(format!(".{name}.archive-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&extraction)
         .with_context(|| format!("create archive extraction {}", extraction.display()))?;
@@ -1691,8 +1688,9 @@ mod tests {
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
         );
-        let bundle = root.path().join(".ryeos/bundles/core");
-        std::fs::create_dir_all(&bundle).unwrap();
+        let built = root.path().join(".ryeos/bundle-built/core");
+        std::fs::create_dir_all(&built).unwrap();
+        let bundle = ryeos_node_runtime::bundle_store::adopt_tree(root.path(), &built).unwrap();
         let registrations = root.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         let yaml =

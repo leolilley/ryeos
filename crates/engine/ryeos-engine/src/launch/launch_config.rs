@@ -1811,7 +1811,7 @@ composer: handler:ryeos/core/identity
     ) -> (crate::engine::Engine, tempfile::TempDir, PathBuf) {
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
         let app = tempfile::tempdir().unwrap();
-        let bundle = app.path().join(".ryeos/bundles/sample");
+        let bundle = app.path().join(".ryeos/bundle-built/sample");
         let node_key = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]).verifying_key();
         let mut record = SignerRecord::new(
             &config.author.verifying_key(),

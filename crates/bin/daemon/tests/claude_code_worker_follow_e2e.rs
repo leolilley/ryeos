@@ -602,7 +602,9 @@ fn plant_short_turn(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
     item["category"] = serde_yaml::Value::from(SHORT_TURN_BUNDLE);
     item["limits"]["duration_seconds"] = serde_yaml::Value::from(SHORT_TURN_SECONDS);
-    let bundle_root = state_path.join(".ryeos/bundles").join(SHORT_TURN_BUNDLE);
+    let bundle_root = state_path
+        .join(".ryeos/bundle-built")
+        .join(SHORT_TURN_BUNDLE);
     let path = bundle_root.join(format!(
         ".ryeos/worker-executions/{SHORT_TURN_BUNDLE}/bounded-turn.yaml"
     ));
@@ -640,7 +642,9 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
     let executable: serde_yaml::Value =
         serde_yaml::from_str("{kind: literal, value: /stub/claude-code/bin/claude}")?;
     item["configuration"]["process_environment"]["CLAUDE_CODE_EXECUTABLE"] = executable;
-    let bundle_root = state_path.join(".ryeos/bundles").join(ENVIRONMENT_BUNDLE);
+    let bundle_root = state_path
+        .join(".ryeos/bundle-built")
+        .join(ENVIRONMENT_BUNDLE);
     let path = bundle_root.join(format!(
         ".ryeos/config/{ENVIRONMENT_BUNDLE}/environments/trusted-lane.yaml"
     ));

@@ -1354,7 +1354,7 @@ mod tests {
         let root = StagingArea::root_for(app);
         let state = ryeos_engine::roots::RuntimeRoot::new(app.to_path_buf()).state();
         assert_eq!(root, state.join("bundle-staging"));
-        assert!(!root.starts_with(app.join(ryeos_engine::AI_DIR).join("bundles")));
+        assert!(!root.starts_with(app.join(ryeos_engine::AI_DIR).join("bundle-store")));
         assert!(!root.starts_with(app.join(ryeos_engine::AI_DIR).join("node")));
     }
 

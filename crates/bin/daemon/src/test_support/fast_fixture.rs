@@ -664,7 +664,7 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
 pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     let abs = state_path
         .join(AI_DIR)
-        .join("bundles")
+        .join("bundle-built")
         .join("core")
         .canonicalize()
         .with_context(|| format!("canonicalize installed Core under {}", state_path.display()))?;
@@ -920,7 +920,10 @@ pub fn register_config_fixture_bundle(
         "synthetic config bundle name must be one safe path segment"
     );
 
-    let bundle_root = state_path.join(AI_DIR).join("bundles").join(bundle_name);
+    let bundle_root = state_path
+        .join(AI_DIR)
+        .join("bundle-built")
+        .join(bundle_name);
     fs::create_dir_all(bundle_root.join(AI_DIR))?;
     populate(&bundle_root)?;
 
