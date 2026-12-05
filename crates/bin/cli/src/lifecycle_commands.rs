@@ -1471,13 +1471,11 @@ fn run_node_accounting_ledger_reset_command(
     let applied = host.apply(
         &app_root,
         "node.reset.accounting-ledger",
-        serde_json::to_value(
-            ryeos_node::offline_operation::handlers::AccountingLedgerResetArguments {
-                confirm: true,
-                stored_schema: consent.stored_schema,
-                ledger_sha256: consent.ledger_sha256,
-            },
-        )?,
+        serde_json::to_value(ryeos_node::accounting_reset::ResetArguments {
+            confirm: true,
+            stored_schema: consent.stored_schema,
+            ledger_sha256: consent.ledger_sha256,
+        })?,
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
     )?;
