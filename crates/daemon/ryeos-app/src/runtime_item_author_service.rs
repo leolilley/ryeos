@@ -133,6 +133,10 @@ pub enum AuthorItemRefusal {
          instead of an `@alias`"
     )]
     AliasedExtendsParent { parent: String },
+    /// The body is a framed message of a registered signing domain; signing
+    /// it as an item would mint a valid signature for that domain.
+    #[error("author_item refused: {0}")]
+    ItemContentFramed(#[source] lillux::signature::ItemContentFramed),
 }
 
 impl AuthorItemRefusal {
@@ -149,6 +153,7 @@ impl AuthorItemRefusal {
             Self::AuthoredCapabilityNotCovered { .. } => "authored_capability_not_covered",
             Self::AuthoringKeyUnavailable { .. } => "author_item_authoring_key_unavailable",
             Self::AliasedExtendsParent { .. } => "author_item_aliased_extends_parent",
+            Self::ItemContentFramed(refusal) => refusal.code(),
         }
     }
 }
@@ -237,6 +242,10 @@ impl RuntimeItemAuthorService {
         if content.contains(PROVENANCE_MARKER) {
             bail!("runtime-authored item content must not contain `{PROVENANCE_MARKER}`");
         }
+        // Refused before parsing, so the caller gets the typed refusal rather
+        // than a parse error, and before any signature or write.
+        lillux::signature::refuse_framed_item_content(content)
+            .map_err(AuthorItemRefusal::ItemContentFramed)?;
 
         let canonical = CanonicalRef::parse(&params.item_ref)
             .with_context(|| format!("invalid item_ref `{}`", params.item_ref))?;
@@ -406,12 +415,14 @@ impl RuntimeItemAuthorService {
             source_format.signature.suffix.as_deref(),
             &serde_json::to_string(&provenance)?,
         );
-        let signed = lillux::signature::sign_content(
+        let signed = lillux::signature::try_sign_content_with_options(
             &body,
             authoring.signing_key(),
             &source_format.signature.prefix,
             source_format.signature.suffix.as_deref(),
-        );
+            false,
+        )
+        .map_err(AuthorItemRefusal::ItemContentFramed)?;
         if signed.len() > item_revision::MAX_INLINE_CONTENT_BYTES {
             return Err(AuthorItemRefusal::ItemTooLargeForRevision {
                 item_ref: canonical.to_string(),

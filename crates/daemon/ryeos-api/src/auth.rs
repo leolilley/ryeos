@@ -303,6 +303,9 @@ pub(crate) fn signed_request_digest(
     ))
 }
 
+/// Signing domain a source node's forwarding co-signature is framed with.
+const FORWARDED_REQUEST_DOMAIN: &str = "ryeos-forwarded-request-v1";
+
 /// Hash the exact request facts authenticated by a source-node forwarding
 /// co-signature. The primary signature is included so the source node attests
 /// to this operator authorization, not merely to a coincident request body.
@@ -319,7 +322,8 @@ pub(crate) fn forwarding_request_content_hash(
     forwarding_site_id: &str,
 ) -> String {
     let string_to_sign = format!(
-        "ryeos-forwarded-request-v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        FORWARDED_REQUEST_DOMAIN,
         method.to_uppercase(),
         canonical_path,
         body_hash,
