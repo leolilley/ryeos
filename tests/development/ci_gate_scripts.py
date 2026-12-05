@@ -781,7 +781,12 @@ class DeltaSince(unittest.TestCase):
     BASE_FILES = {
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
         "Cargo.lock": "# lock\n",
-        ".github/workflows/ci.yml": "name: ci\n",
+        ".github/workflows/ci.yml": (
+            "name: ci\njobs:\n  static:\n    runs-on: ubuntu\n    steps:\n"
+            "      - run: python3 bundles/codex/test_contract.py\n"
+        ),
+        "bundles/codex/test_contract.py": "# contract\n",
+        "bundles/other/x.yaml": "x: 1\n",
         "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
         "crates/a/src/lib.rs": "pub fn f() {}\n",
         "crates/b/Cargo.toml": '[package]\nname = "pkg-b"\nversion = "0"\n',
@@ -1036,11 +1041,57 @@ class DeltaSince(unittest.TestCase):
             ("if expression", "- if: hashFiles('newroot/sub/x.sh') != ''\n  run: true\n", ["newroot/sub/x.sh"]),
             ("job output", "outputs:\n  script: newroot/x\n", ["newroot/x"]),
             ("step name", "- name: newroot things\n  run: true\n", []),
+            # Variable prefixes are dropped before the token is tested.
+            ("workspace expression", "- run: bash ${{ github.workspace }}/newroot/sub/x.sh\n", ["newroot/sub/x.sh"]),
+            ("workspace variable", "- run: bash $GITHUB_WORKSPACE/newroot/x\n", ["newroot/x"]),
+            ("braced quoted variable", "- run: bash \"${GITHUB_WORKSPACE}/newroot/x\"\n", ["newroot/x"]),
+            ("pwd prefix", "- run: bash $PWD/newroot/tool.py\n", ["newroot/tool.py"]),
+            ("stacked prefix", "- run: bash $A/${B}/newroot/x\n", ["newroot/x"]),
+            # A token naming nothing tracked resolves to its nearest tracked directory.
+            ("cut glob stem", "- run: for t in a; do bash newroot/prefix-$t.sh; done\n", ["newroot/"]),
+            ("glob in a name", "- run: python3 newroot/to*.py\n", ["newroot/"]),
+            ("generated file", "- run: bash newroot/build/out.sh\n", ["newroot/"]),
+            ("deep generated file", "- run: bash newroot/sub/gen/out.sh\n", ["newroot/sub/"]),
+            ("python module", "- run: python3 -m newroot.tool\n", ["newroot/tool.py"]),
+            ("python module package", "- run: python3 -m newroot.sub.missing\n", ["newroot/sub/"]),
+            ("backslash continuation", "- run: python3 newroot/tool.py\\\n    --flag\n", ["newroot/tool.py"]),
+            # `name:` is a label only on a job or a step.
+            ("matrix include name", "matrix:\n  include:\n    - name: newroot/tool.py\n      os: x\n", ["newroot/tool.py"]),
+            ("with name", "- uses: ./.github/actions/y\n  with:\n    name: newroot/x\n", ["newroot/x"]),
+            ("env name", "env:\n  name: newroot/x\n", ["newroot/x"]),
+            ("job name", "build:\n  name: newroot things\n  runs-on: x\n", []),
+            # The same forms under a wiring prefix or an exempt root are not reported.
+            ("wiring workspace expression", "- run: bash ${{ github.workspace }}/scripts/ci/a.sh\n", []),
+            ("wiring generated file", "- run: bash scripts/ci/gen/out.sh\n", []),
+            ("wiring module", "- run: python3 -m scripts.ci.a\n", []),
+            ("wiring continuation", "- run: bash scripts/ci/a.sh\\\n    x\n", []),
+            ("exempt cut glob", "- run: bash crates/a/gen-$t.sh\n", []),
+            ("bare word names nothing", "- run: echo hello\n", []),
+            ("matrix include name wiring", "matrix:\n  include:\n    - name: scripts/ci/a.sh\n", []),
             ("wiring prefix", "- run: bash scripts/ci/a.sh\n", []),
             ("selected elsewhere", "- run: cargo test --manifest-path crates/a/src/lib.rs\n", []),
         ):
             with self.subTest(label):
                 self.assertEqual(classify_mod.unlisted_ci_paths(text, tracked), expected)
+
+    def test_next_change_to_a_bundle_test_the_gate_runs_regates(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"bundles/codex/test_contract.py": "# changed\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("next changed a path the gate runs or reads: bundles/codex/test_contract.py" in line for line in found), found)
+
+    def test_branch_change_to_a_bundle_test_the_gate_runs_regates(self):
+        old = self.scenario({"bundles/codex/test_contract.py": "# changed\n"}, {"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("the branch changes a path the gate runs or reads: bundles/codex/test_contract.py" in line for line in found), found)
+
+    def test_next_change_to_an_unnamed_bundle_file_follows_the_normal_rules(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"bundles/other/x.yaml": "x: 2\n"})
+        regate, found = self.regate(old)
+        self.assertFalse(any("runs or reads" in line for line in found), found)
+        # No package or e2e selection is shared, so the normal rules let it through.
+        self.assertFalse(regate, found)
 
     def test_integrations_change_regates_with_a_crate_change(self):
         old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"integrations/mcp/ryeosd/x.py": "x\n", "crates/b/src/lib.rs": "pub fn f() { }\n"})

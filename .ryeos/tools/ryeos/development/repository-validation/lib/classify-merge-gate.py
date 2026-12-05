@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:01:48Z:a0659260ca02825293c8686bcf34c0735cbb3a2473343aed223ddd2273029b4a:DXqj76BR3GJ+eVyg49bt4u1Op1caajstIstLns0SkayB9EgG4eiW9Vx5bYmsEnoe9tZZmsrJ/3YRXssNUg1XCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:30:21Z:8b1ae2385dc1d9ea2a770f6513a645b50049d208c92b28810ba378d8f0b93e6b:GiyXEKwBMkF5XgB3e6vkpcunm/y+V1hHuSGZ14zjaQM3FSyPbWCLOPggNUhyubRw13YokquYC5m6JYUstZqsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1301,14 +1301,23 @@ CI_TOKEN_SPLIT = re.compile(r"""[\s"'`=:,;()<>|&\[\]]+|\$\{\{|\}\}""")
 
 
 
+# A mapping that holds one of these keys is a job or a step, so its `name:` is
+# a label; anywhere else (matrix entries, `with`, `env`) a `name:` is a value.
+CI_LABEL_SIBLINGS = ("steps", "runs-on", "run", "uses")
+# A variable that starts a path: `$VAR/`, `${VAR}/` or `${{ expression }}/`.
+CI_VARIABLE_PREFIX = re.compile(r"(?<![\w/.\-])(?:\$\{\{[^}]*\}\}|\$\{\w+\}|\$\w+)/+")
+CI_PYTHON_MODULE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][\w.]*)")
+
+
 def ci_path_strings(node) -> list[str]:
-    """Every string value in the workflow except `name:` values (job and step
-    labels, where prose lives); a path reached through a matrix, an `if:` or an
+    """Every string value in the workflow except job and step `name:` labels
+    (where prose lives); a path reached through a matrix, an `if:` or an
     output is read like one in a `run:`."""
     out: list[str] = []
     if isinstance(node, dict):
+        label = any(key in node for key in CI_LABEL_SIBLINGS)
         for key, value in node.items():
-            if key == "name":
+            if key == "name" and label:
                 continue
             out += ci_path_strings(value)
     elif isinstance(node, list):
@@ -1324,7 +1333,11 @@ def ci_named_paths(text: str, tracked: list[str]) -> list[str]:
     tracked repository path.
 
     A token counts when it equals a tracked file or is a directory that
-    contains tracked files; globs are cut at their first wildcard.
+    contains tracked files; globs and variables cut it at their first
+    wildcard. A leading variable prefix is dropped first. A token with a `/`
+    that names nothing tracked (a generated file, a cut glob) resolves to its
+    nearest tracked ancestor directory, never the repository root. A
+    `python -m a.b` module is read as the path `a/b`.
     """
     import yaml
 
@@ -1334,19 +1347,47 @@ def ci_named_paths(text: str, tracked: list[str]) -> list[str]:
         parts = directory.rstrip("/").split("/")
         directories.update("/".join(parts[:i]) + "/" for i in range(1, len(parts)))
     found = set()
+
+    def resolve(bare: str, module: bool = False) -> None:
+        if bare in files:
+            found.add(bare)
+            return
+        if bare and bare + "/" in directories:
+            found.add(bare + "/")
+            return
+        if "/" not in bare:
+            return
+        parts = bare.split("/")
+        for i in range(len(parts), 0, -1):
+            prefix = "/".join(parts[:i])
+            if module and i == len(parts) and prefix + ".py" in files:
+                found.add(prefix + ".py")
+                return
+            if prefix in files:
+                found.add(prefix)
+                return
+            if prefix + "/" in directories:
+                found.add(prefix + "/")
+                return
+
     for value in ci_path_strings(yaml.safe_load(text)):
-        for raw in CI_TOKEN_SPLIT.split(value):
+        for module in CI_PYTHON_MODULE.findall(value):
+            resolve(module.replace(".", "/"), module=True)
+        stripped = value
+        while True:
+            again = CI_VARIABLE_PREFIX.sub("", stripped)
+            if again == stripped:
+                break
+            stripped = again
+        for raw in CI_TOKEN_SPLIT.split(stripped):
             token = re.split(r"[*{$]", raw)[0]
+            token = token.rstrip("\\")
             while token.startswith("./"):
                 token = token[2:]
             token = token.rstrip(".,;)")
             if not token or token.startswith("/"):
                 continue
-            bare = token.rstrip("/")
-            if bare in files:
-                found.add(bare)
-            elif bare and bare + "/" in directories:
-                found.add(bare + "/")
+            resolve(token.rstrip("/"))
     return sorted(found)
 
 
@@ -1356,6 +1397,18 @@ def unlisted_ci_paths(text: str, tracked: list[str]) -> list[str]:
         path for path in ci_named_paths(text, tracked)
         if not is_gate_wiring(path) and not path.startswith(tuple(CI_PATH_EXEMPTIONS))
     ]
+
+
+def named_by_ci(path: str, named: list[str]) -> bool:
+    """Whether a path is, or is under, a file or directory the workflow names.
+    The bare `crates/` and `bundles/` roots are selected by the package and
+    bundle rules, so only entries deeper than them count."""
+    for entry in named:
+        if entry in CI_PATH_EXEMPTIONS:
+            continue
+        if path == entry or (entry.endswith("/") and path.startswith(entry)):
+            return True
+    return False
 
 
 def guard_files(root: str, paths: list[str]) -> list[str]:
@@ -1428,10 +1481,22 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
     for path in delta:
         if is_gate_wiring(path):
             return again(f"next changed the gate's own wiring or the dependency set: {path}")
+    try:
+        workflow = git(root, "show", "HEAD:.github/workflows/ci.yml").decode()
+        tracked = [n for n in git(root, "ls-files", "-z").decode().split("\0") if n]
+        named = ci_named_paths(workflow, tracked)
+    except BaseException as error:
+        return again(f"the workflow's named paths could not be read: {error}")
+    for path in delta:
+        if named_by_ci(path, named):
+            return again(f"next changed a path the gate runs or reads: {path} (named by ci.yml)")
     if all(
         p.endswith(DOC_SUFFIXES) and not p.startswith(("crates/", "bundles/", ".ryeos/")) for p in delta
     ):
         return False, found, f"no re-gate: next's commits since {short} change documentation only"
+    for path in paths:
+        if is_gate_wiring(path) or named_by_ci(path, named):
+            return again(f"the branch changes a path the gate runs or reads: {path}")
     branch_base = git(root, "merge-base", "HEAD", base_ref).decode().strip()
     branch = selection(root, base_ref, paths, mode, "wide", reason, base=branch_base)
     since = selection(root, base_ref, delta, "full", "wide", "", base=old)
