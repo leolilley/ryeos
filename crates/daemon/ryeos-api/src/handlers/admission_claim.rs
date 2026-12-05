@@ -693,6 +693,9 @@ fn verify_claim_signature(
     Ok(content_hash)
 }
 
+/// Signing domain an admission claim is framed with.
+const ADMISSION_CLAIM_DOMAIN: &str = "ryeos-admission-claim-v3";
+
 /// The exact string a claimant signs.
 pub fn claim_string(
     audience: &str,
@@ -705,7 +708,8 @@ pub fn claim_string(
     nonce: &str,
 ) -> String {
     format!(
-        "ryeos-admission-claim-v3\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        ADMISSION_CLAIM_DOMAIN,
         audience,
         token_hash,
         principal_class.as_str(),

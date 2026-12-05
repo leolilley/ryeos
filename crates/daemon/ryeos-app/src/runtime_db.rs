@@ -3014,8 +3014,13 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // predecessor and is reset without decoding:
 // `--schema-cut-from 153 --schema-cut-to 154`.
 //
-// Epoch 156 (provisional: 155 is held by another branch and the next free
-// number is taken at merge): the admitted launch capsule is schema 44. The
+// Epoch 155: the thread snapshot is schema 16. A terminal snapshot records the
+// run's `turn_metrics`, the daemon's own elapsed time, paused time, step count
+// and compaction count. An epoch-154 store holds snapshots without it, which
+// the strict snapshot decode refuses, so it is a predecessor and is reset
+// without decoding: `--schema-cut-from 154 --schema-cut-to 155`.
+//
+// Epoch 156: the admitted launch capsule is schema 44. The
 // sealed financial authority inside it names the unit of its spend bound
 // (`unit` on the certificate and on the embedded tariff, in place of
 // `currency`), so a stored capsule of schema 43 no longer decodes. Any

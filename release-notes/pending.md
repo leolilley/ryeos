@@ -18,6 +18,40 @@ version as a clean cut (every node reinstalls fresh) may instead carry one
 entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
 as known issues, are free text.
 
+## Operator authority
+
+Keys linked to your operator identity (`ryeos key link`), or listed in a
+principal record pinned for it, no longer act as the operator, locally or
+when another node forwards them as a remote principal. The node's operator
+is its configured operator key or an Active Operator-role signer; a linked
+device acts on its own grant. Nothing in remote pinning or delegation made a
+key the operator by itself, so only keys you linked or listed this way are
+affected. To give a key on another of
+your nodes operator authority here, re-pin or re-issue the work under your
+operator key (preferred), or register the key with
+`ryeos trust pin --role operator <key>`, which gives that key full operator
+authority on this node. `ryeos node doctor` lists Active Operator signers
+(`operator_signers`) and the retained sessions, requests, allocations and
+bindings whose key no longer qualifies (`retained_operator_owners`), each
+with its cure; other retained owners fail closed when used. Known limit
+until revocation ends a running thread's callbacks: a thread a linked key
+launched as operator before the upgrade keeps its callback capabilities
+until it ends. The bundle id `ryeos-node` is reserved and is refused at
+install, stage and pull (`bundle_id_reserved`).
+
+An Active Operator-role signer is a full operator everywhere, including a
+signer registered only so it can endorse; there is no narrower endorsing key.
+Endorsing needs the configured operator key or an Active Operator signer, and
+the cure for a refused endorser is to register its key as an Operator signer
+(`ryeos trust pin --role operator <key>`).
+
+Only a signed act of the configured operator key, run on this node, makes a
+key an Operator-role signer: `ryeos init`, `ryeos node operator rotate`, or
+`ryeos trust pin --role operator <key>` (local-signer only). An Operator
+signer never adds another one. A second known limit, beside the callback
+one: a guest scratch area keeps the authority judged when it was issued and
+is not re-judged at use.
+
 ## Upgrading an installed node from rc.1
 
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
@@ -34,6 +68,14 @@ Nothing in a newer release reaches an existing node by itself: at start the node
 7. `ryeos start`, then `ryeos node doctor`.
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the four refusals (old bundles, substrate identity, host binding, runtime epoch) appear one at a time.
+
+## Host requirements
+
+The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shipped binary needs, which the release build now checks both ways. The kernel floor is unchanged at Linux 6.9 and is usually the one that binds. Tested and promised: Debian 13+, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void; any other host that meets both floors runs without that promise. Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc and still need a newer kernel. Existing nodes need no step.
+
+## Signing refusal
+
+Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
 
 ## Cuts
 
@@ -79,6 +121,16 @@ The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a vers
 Operator steps:
 1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
 
+### version crates/engine/ryeos-engine/src/authority/isolation/policy.rs::ISOLATION_POLICY_VERSION
+
+The isolation policy is version 12. Its `enclosure_inits` list names each trusted init by name and by the sha256 of its executable (`{name, sha256}`), and the node trusts a hosted node's container init only when the bytes read through `/proc/1/exe` match an entry by name and digest. The release image pins `tini` 0.19.0-3+b8 and checks its digest at build; every shipped init profile lists that one entry. A version-11 isolation body (the three bare names `catatonit`, `dumb-init`, `tini`) is refused by its schema number, not read.
+
+Operator steps:
+- A node initialised or reset on this release's profiles already carries version 12: nothing more. For an installed node, the isolation section changes with the rc.1 upgrade's policy-generation replacement ("Upgrading an installed node from rc.1"); if `ryeos node doctor` names the isolation section at the wrong schema, with the node stopped run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --reset-section isolation --reset-section host_access --confirm` (the refusal prints the command with the node's own app root).
+- If you applied your own isolation policy, re-apply it in the version-12 shape afterwards with `ryeos node policy-apply isolation <file>`: an `enclosure_inits` entry is now `{name: <init>, sha256: "<64 hex digits>"}`, not a bare name.
+- A hosted node run under `docker --init`, catatonit or dumb-init, or any init other than the release image's `tini`, is no longer trusted by name alone: the doctor refusal prints the init's name and digest, and you add a signed `{name, sha256}` entry for it to your isolation policy (`ryeos node policy-apply isolation <file>`). Nothing is trusted silently.
+- Nothing is stored on the node beyond the policy section itself, so there is no history reset.
+
 ### version crates/engine/ryeos-isolation-protocol/src/lib.rs::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA
 
 The isolation adapter may now send an optional third status document, `ryeos.isolation-adapter.target-not-executed/v1`, after the applied-launch receipt, when the target was never executed. The daemon reads it to report a launch that did not start; its absence changes nothing.
@@ -112,17 +164,26 @@ The admitted launch capsule is schema 44: a direct item's closure keeps the reco
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
+### version crates/daemon/ryeos-app/src/accounting_db.rs::ACCOUNTING_SCHEMA_VERSION
+The accounting ledger is schema 9. No table changes: the sealed spend authority a ledger row stores as `authority_json` now names the unit of its spend bound (`unit`, in place of `currency`), so a row written under version 8 no longer decodes. A version-8 ledger is refused at open with the typed `ledger_version_unsupported` (stored, expected, cure), and a newer ledger is refused the same way with no reset cure.
+Detector: none: the node refuses typed at open and `ryeos node doctor` shows an `accounting_ledger` row (an older ledger fails, naming the cure); `ryeos node upgrade` does not plan this reset yet, so name this step in the upgrade runbook.
+
+Operator steps:
+- With the node stopped, run `ryeos node reset accounting-ledger --confirm`. It accepts any earlier schema in one step (rc.1's version 8 straight to 9, never chained), refuses a ledger already at this version or newer, and removes the ledger and its financial anchor together. Unsettled reservations and spend in the old ledger are LOST (held funds are recorded as "not read"): copy `accounting.sqlite3` first if you want to keep it. It writes an operator-signed, append-only `accounting.resets` record in the runtime state before it removes anything.
+- If a node that crashed leaves a non-empty write-ahead log (`accounting.sqlite3-wal`), the reset refuses `ledger_wal_not_checkpointed` and names the cure: with the node stopped, run `sqlite3 <runtime state dir>/accounting.sqlite3 'PRAGMA wal_checkpoint(TRUNCATE);'` and run the reset again. That cure needs the `sqlite3` command-line tool on the host.
+- The execution-history reset in the epoch entry below is separate and also needed.
+
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
-The thread snapshot is schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots without it are refused, not read.
+The thread snapshot is schema 16: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled (schema 15), and the run's turn metrics: the daemon's own elapsed time, paused time, step count and compaction count, shown by `threads/get` as `thread.turn_metrics`. Snapshots without them are refused, not read.
 
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
-Runtime operator epoch 156 covers launch capsule schema 44 and thread snapshot schema 15 above.
+Runtime operator epoch 156 covers launch capsule schema 44 and thread snapshot schema 16 above.
 
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` once on the next upgrade (a node at epoch 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 156 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` once on the next upgrade (a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 156 first, the numbers in this entry move to the next free epoch.
 
 ### version crates/engine/ryeos-accounting/src/authority.rs::SPEND_TARIFF_SCHEMA_VERSION
 The signed spend tariff is schema 2: it states `unit` (an opaque label, 1 to 16 bytes of lower-case letters and digits with single hyphens, starting with a letter) where schema 1 stated `currency`, and the sealed spend certificate carries the same `unit`. A schema 1 tariff is refused, not read. A route whose tariff unit differs from its certificate or from the provider's `reported_cost_unit` is refused `amount_unit_mismatch` at config load or verification.
@@ -167,8 +228,14 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed bundle-release (its recipe templates now under `config/release-execution/`); a release-authority node also follows the `node-policy profile release-authority.yaml` entry.
 
 ### bundle-resign ryeos-docs
+
+The documentation bundle is re-signed for this release's documentation changes. Among them, the trust commands page describes the new `ryeos bundle resign` command. It re-signs every item of a bundle source tree under a replacement publisher key and rebuilds the bundle's manifest, for a publisher that is rotating its key.
+- The key is taken only from an explicit absolute `--signing-key` path, and `--fingerprint` must name that key; a mismatch is refused before anything is written.
+- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs that root's parser binaries as you, as child processes that can read what you can, the new signing key included, so name only roots you trust.
+- A source that is, holds or sits inside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
+
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": documentation only.
+- None beyond "Upgrading an installed node from rc.1": documentation only. Publishers rotating a key use `ryeos bundle resign`; nothing changes for nodes.
 
 ### bundle-resign scheduling
 Operator steps:

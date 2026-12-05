@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T18:22:50Z:f67b43232727539cd6cfcf4b2d2feab6be3bb77311974e7e6c13a5bf20b0de38:Y6mgH1U1xsp5lMK25WQnw0gapxBCgERzXzMT/TO7aj53uDJyalU9EtNSg0PU7rSCD0MWoQX9fl5D40Z12saeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T16:05:39Z:f45923c10dd9122c4491d2ab3c6a9325040d7d86a52c7cc26e00d10cf52a7409:NbD9v/9tFt+BLP+wvlLKWhBQGLRnSPVRhVTE8X7t5dqTnbAqE/Gy6X1IQx7Dzgb+zMsu329ChEwuLjr8UosoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -81,6 +81,67 @@ Threads can have parent-child relationships:
 | `ryeos thread chain <id>` | Get full parent chain                |
 | `ryeos events replay <id>` | Replay persisted events             |
 | `ryeos events chain-replay <id>` | Replay chain events        |
+
+### Turn metrics
+
+A settled thread's `threads/get` answer carries `thread.turn_metrics`, the
+daemon's own measure of the run, written once when the thread settles through
+finalize. It is present on a thread that settles as completed, failed,
+cancelled, killed or timed out, whatever its kind and whether or not it reported a cost. It is
+absent while the thread is still running, and a thread that ends as `continued`
+carries none: its successor's record measures the run from there. The same
+owner-scoped read that returns the rest of the thread record returns it.
+
+| Field | Meaning |
+|---|---|
+| `elapsed_ms` | `finished_at` minus `started_at` (`created_at` when the thread never recorded a start). The daemon's timestamps have one-second resolution, so this is whole seconds times 1000, exact to the second and never finer. |
+| `paused_ms` | Time spent waiting on a person's approval, inside `elapsed_ms`, also whole seconds times 1000. A hosted approval opens a pause at `hosted_session.approval_requested` and closes it at the person's recorded decision (`hosted_approval.decision_reserved`) or the approval's expiry (`hosted_session.approval_expired`), whichever came first. Delivering the decision to the worker comes after the pause and never extends it, so `hosted_approval.delivery_unknown` does not end one. Overlapping approvals count once. Threads with no approval mechanism (directive, graph, tool) record 0. |
+| `pause_open_at_settle` | True when an approval was still open at settle; `paused_ms` then counts its wait up to `finished_at`. |
+| `steps` | The count of stored `tool_call_start` and `graph_step_started` events. Model turns are not steps; they stay in `completed_turns`. |
+| `compactions` | The count of stored `cognition_compaction` events, counted by the daemon. |
+| `checks` | Null, with `checks_reason: "check_not_recorded"`: no producer records checks yet. |
+| `context_left_out` | Null, with `context_left_out_reason: "context_budget_not_reported"`: no runtime reports a context budget yet. |
+
+These counts read the thread's stored events when it settles; the terminal
+event itself and anything appended after settle are not in them. They are not
+the `elapsed_ms` of a cost report: the usage record's `elapsed_ms` is left as
+it was and does not measure the thread's duration.
+
+### Windowed usage
+
+`threads.usage.window` reads tokens, completed turns, tokens per second and
+spend for one named window. It takes `window` (`last_hour`, `today` or
+`last_7d`) and `scope` (`own`, the default, or `node`). The window is half-open,
+`[window_start, window_end)`, and ends at the node's clock; `today` starts at
+00:00 UTC. Both bounds come back as RFC 3339 UTC. `scope` echoes the scope the
+read used. `own` is the caller's own usage subjects, the same confinement as
+`threads.usage.summary`; `node` is every subject on the node and is the
+operator's alone. A caller who is not the operator and asks for `node` is
+refused with `node_scope_requires_operator`; it is not silently narrowed.
+
+A thread counts by the instant its latest usage settled (`settled_at`):
+`attribution: "thread_settled_in_window"`. A thread settled exactly at
+`window_start` is in; one settled exactly at `window_end` is out. A thread's
+whole usage lands in the window it settled in; a run that spans a boundary is
+not split. Continuation lineage is resolved by the same query base as
+`threads.usage.summary` (one effective-usage definition), so a continued
+thread is not counted twice.
+
+Access: `scope: own` is reachable by any key whose grant holds
+`ryeos.execute.service.threads/usage/window`; an operator can add that
+capability to a membership class's scopes. The shipped profiles grant it to no
+member class (nor do they grant `threads/usage/summary`), and `scope: node`
+stays operator-only.
+
+| Field | Meaning |
+|---|---|
+| `totals` | `threads`, `completed_turns`, `input_tokens`, `output_tokens` over every thread in the window, with no cap. |
+| `rows` | The same counts per provider, model and profile, each with a `spend` and its reason when there is none. |
+| `spend`, `spend_total` | A row's spend is `{"unit": "usd", "value": "0.1234"}`, a canonical decimal string, never a float. `spend_total` maps each unit, in byte order, to its total (`{"usd": "4"}`); amounts of different units are never added. The unit comes only from node-admitted data, never from the provider's name. A row whose unit is not known has `spend: null` and `spend_unavailable: "unit_unknown"`, adds nothing to `spend_total` and is never given a default unit. No stored usage record carries a unit yet, so every row reads `unit_unknown` and `spend_total` is empty until one does. |
+| `tokens_per_second` | Output tokens divided by summed active seconds, over one set of threads: those among the newest 500 in the window whose snapshot carries `turn_metrics`. Null, with `reason: "no_thread_duration_in_window"`, when that set has no positive active time. |
+| `duration`, `active_seconds` | `duration` is `"active"`: each thread's `elapsed_ms` minus `paused_ms` from its `turn_metrics`, so time waiting on a person's approval is not counted. `active_seconds` is the sum over the rate's thread set. |
+| `threads_counted`, `threads_without_metrics` | Threads in the rate's set, and threads among the newest 500 with no `turn_metrics` (a continued or unsettled thread). A thread without metrics is left out of both the numerator and the denominator of `tokens_per_second`; it is still in `totals` and `rows`, which cover the whole window. |
+| `truncated` | True when the window holds more than 500 threads. Only the rate is limited to the newest 500 by `settled_at`; `totals`, `rows` and `spend_total` still cover all of them. |
 
 ### Retained project results
 

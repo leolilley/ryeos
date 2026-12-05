@@ -355,6 +355,10 @@ gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_qualif
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::scrub"]
 
+[services."external-content/stranded"]
+handler_fns = ["handle", "report"]
+gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/stranded.rs::active_project_bindings"]
+
 [services."external-content/terminate-bootstrap-runtime-source"]
 handler_fns = ["terminate_bootstrap_runtime_source"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::terminate_bootstrap_source", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_bootstrap_source"]
@@ -849,6 +853,10 @@ filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects(", "authorize_
 [services."threads/usage/summary"]
 handler_fns = ["handle"]
 filter = ["asserted_by = Some(ctx.fingerprint"]
+
+[services."threads/usage/window"]
+handler_fns = ["handle", "handle_at"]
+filter = ["asserted_by = match req.scope", "Scope::Own => Some(ctx.fingerprint"]
 
 [services."tool/env-check"]
 handler_fns = ["handle"]

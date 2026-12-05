@@ -74,7 +74,7 @@ async fn call(
 fn is_not_operator_refusal(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}");
     text.contains("local_operator_required")
-        || text.contains("operator_owner_not_spoken_for")
+        || text.contains("operator_key_required")
         || text.contains("operator_class_required")
 }
 

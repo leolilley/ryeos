@@ -530,10 +530,6 @@ fn tool_interrupted_envelope() -> String {
 /// Code of a tool dispatch refused because the run's hard stop was reached.
 const TOOL_DEADLINE_ELAPSED: &str = "tool_deadline_elapsed";
 
-/// What the model sees for a tool call that arrived at or after the run's hard
-/// stop: the tool did not start, and the call is not retried. A tool started
-/// inside the reserve window would run toward the tree end and leave the
-/// runtime no time to settle itself.
 /// Code of the result a call gets when its arguments do not fit its tool's
 /// `config_schema`. The call is not dispatched and not charged.
 const TOOL_ARGUMENTS_INVALID: &str = "tool_arguments_invalid";
@@ -574,6 +570,10 @@ fn tool_arguments_invalid_error(
     .expect("tool-arguments refusal envelope serializes")
 }
 
+/// What the model sees for a tool call that arrived at or after the run's hard
+/// stop: the tool did not start, and the call is not retried. A tool started
+/// inside the reserve window would run toward the tree end and leave the
+/// runtime no time to settle itself.
 fn tool_deadline_elapsed_error() -> String {
     serde_json::to_string(&json!({
         "error": {
@@ -3255,7 +3255,6 @@ impl Runner {
         )
     }
 
-    /// Whether a call to `tool_name` arriving now is refused at the hard stop.
     /// The `tool_arguments_invalid` result for a call whose arguments miss
     /// its tool's checked schema, or `None` to go on. A call whose arguments
     /// did not parse is left to the malformed-call path.
@@ -3267,6 +3266,7 @@ impl Runner {
         (!faults.is_empty()).then(|| tool_arguments_invalid_error(&faults))
     }
 
+    /// Whether a call to `tool_name` arriving now is refused at the hard stop.
     fn tool_refused_at_hard_stop(&self, tool_name: &str) -> bool {
         refuse_tool_at_hard_stop(
             self.harness.run_clock().as_ref(),

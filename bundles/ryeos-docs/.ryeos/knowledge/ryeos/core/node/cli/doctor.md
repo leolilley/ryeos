@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T07:30:14Z:0c71fb313d1b7d368062bdd0a53d64a02daa2862cab9639ed61132e3cc92126b:0lAKrr0RHLucpkNDWzbuIQ4NSrUurMctJ2jm4BIqdWUhIlQNQ0BQ6N4ZdH+VxK8S5byylGq+YZyheVSq//TEBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T21:22:53Z:2f40dc12ac38bc4ca20c0c8021100ddc5669223b6424195645366c1099bfbd24:95wl+tT7RDQc9XEuzPxu7hzhpzuc1dxRlnAKmh4oK+0YYDptmVZpxQX8KVQoRHodvX2v65zpuY7pu5amawE4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -32,6 +32,16 @@ transaction directory, which may hold originals that were never restored (see
 `stale_publication` row lists `publish_ready` hosted candidates whose base HEAD
 has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
+
+The `accounting_ledger` row reads the ledger file's header (it does not open
+the database): `current`, `absent`, an open write-ahead log (a warning, never a failure: a
+running node keeps it open, so the stored version is not read while it is
+non-empty; the checkpoint step for a stopped node is shown), or `older`/`newer` than this build, which
+fails with the typed `ledger_version_unsupported` code and, for an older
+ledger, the cure `ryeos node reset accounting-ledger` (see
+[Maintenance](maintenance.md)). It also names the latest reset recorded in
+`accounting.resets`: when, the old schema, the operator's fingerprint, the
+anchor's last record and how many resets are recorded.
 
 The `service_window` row reports the running node's service window (see
 `ryeos node status`) as read for this doctor run: `ok` with
@@ -139,7 +149,11 @@ Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
 
-Operator note for the spend unit cut, epoch 156 (provisional number: 155 is held by another change, and the next free epoch is taken when this merges).
+Operator note for the turn metrics cut, epoch 155.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` on its next upgrade (a node at epoch 154 uses `--schema-cut-from 154`). The thread snapshot is now schema 16: a terminal snapshot records the run's turn metrics, the daemon's own elapsed time, paused time, step count and compaction count. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
+
+Operator note for the spend unit cut, epoch 156.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` on its next upgrade; the reset accepts any earlier epoch in one step. The admitted launch capsule is now schema 44: the sealed financial authority names the unit of its spend bound, where schema 43 named a currency. Capsules sealed earlier are refused rather than read, so the reset clears them.
 
