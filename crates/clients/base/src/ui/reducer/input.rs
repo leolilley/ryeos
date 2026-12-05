@@ -1,17 +1,17 @@
-use super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::event::RyeOsFilterField;
-use super::model::RyeOsCore;
+use super::effect::{RyeosEffect, RyeosEffectKind};
+use super::event::RyeosFilterField;
+use super::model::RyeosCore;
 use super::parse_tile_id;
-use super::view_model::RyeOsTone;
+use super::view_model::RyeosTone;
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(crate) fn dispatch_addressed_input(
         &mut self,
-        address: super::model::RyeOsInputAddress,
-        action: super::event::RyeOsInputAction,
-    ) -> Vec<RyeOsEffect> {
-        use super::event::{RyeOsInputAction, RyeOsUiEvent};
-        use super::model::RyeOsFocusTarget;
+        address: super::model::RyeosInputAddress,
+        action: super::event::RyeosInputAction,
+    ) -> Vec<RyeosEffect> {
+        use super::event::{RyeosInputAction, RyeosUiEvent};
+        use super::model::RyeosFocusTarget;
         if !self.input_address_is_live(&address)
             || self.move_freeze_restricts_instance(&address.buffer.view_instance_key)
         {
@@ -33,12 +33,12 @@ impl RyeOsCore {
         }
         if matches!(
             &action,
-            RyeOsInputAction::NavigateSelection { .. } | RyeOsInputAction::ActivateSelection
+            RyeosInputAction::NavigateSelection { .. } | RyeosInputAction::ActivateSelection
         ) && !input.is_live_filter()
         {
             return Vec::new();
         }
-        if matches!(&action, RyeOsInputAction::NavigateSelection { delta } if !matches!(*delta, -1 | 1))
+        if matches!(&action, RyeosInputAction::NavigateSelection { delta } if !matches!(*delta, -1 | 1))
         {
             return Vec::new();
         }
@@ -55,7 +55,7 @@ impl RyeOsCore {
                 return Vec::new();
             };
             set.focus_tile(tile_id);
-            set.focus_target = Some(RyeOsFocusTarget::ViewSetTile {
+            set.focus_target = Some(RyeosFocusTarget::ViewSetTile {
                 tile_id: tile_id.0.to_string(),
             });
         }
@@ -63,20 +63,20 @@ impl RyeOsCore {
         // and never rewrites another View's execution route.
         self.focused_input = Some(instance);
         let event = match action {
-            RyeOsInputAction::Focus => {
+            RyeosInputAction::Focus => {
                 self.bump_generation();
                 return Vec::new();
             }
-            RyeOsInputAction::SetText { text, cursor } => {
-                RyeOsUiEvent::SetInputText { text, cursor }
+            RyeosInputAction::SetText { text, cursor } => {
+                RyeosUiEvent::SetInputText { text, cursor }
             }
-            RyeOsInputAction::Complete => RyeOsUiEvent::CompleteInput,
-            RyeOsInputAction::Submit { interrupt: false } => RyeOsUiEvent::SubmitInput,
-            RyeOsInputAction::Submit { interrupt: true } => RyeOsUiEvent::SubmitInputInterrupt,
-            RyeOsInputAction::NavigateSelection { delta } => {
+            RyeosInputAction::Complete => RyeosUiEvent::CompleteInput,
+            RyeosInputAction::Submit { interrupt: false } => RyeosUiEvent::SubmitInput,
+            RyeosInputAction::Submit { interrupt: true } => RyeosUiEvent::SubmitInputInterrupt,
+            RyeosInputAction::NavigateSelection { delta } => {
                 return self.move_focused_row(delta).1;
             }
-            RyeOsInputAction::ActivateSelection => RyeOsUiEvent::ActivateFocused,
+            RyeosInputAction::ActivateSelection => RyeosUiEvent::ActivateFocused,
         };
         self.dispatch_ui(event)
     }
@@ -102,7 +102,7 @@ impl RyeOsCore {
     pub(crate) fn feeds_effects_unless_live_filter(
         &mut self,
         live_filter: bool,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if live_filter {
             Vec::new()
         } else {
@@ -113,7 +113,7 @@ impl RyeOsCore {
     /// Public entry for the debounced feed refetch: re-derives the focused
     /// input's source fetch from the current buffer (and resets the table
     /// cursor). The client loop calls this once typing settles.
-    pub fn refresh_focused_feeds(&mut self) -> Vec<RyeOsEffect> {
+    pub fn refresh_focused_feeds(&mut self) -> Vec<RyeosEffect> {
         self.effects_for_focused_feeds()
     }
 
@@ -127,7 +127,7 @@ impl RyeOsCore {
     /// `false` steers (folds at the next turn boundary). It is carried as the
     /// `intent` param and ignored by the daemon on non-running targets (fresh
     /// launch / settled continuation land at boundaries by construction).
-    pub(crate) fn submit_focused_input(&mut self, interrupt: bool) -> Vec<RyeOsEffect> {
+    pub(crate) fn submit_focused_input(&mut self, interrupt: bool) -> Vec<RyeosEffect> {
         let Some((key, view_ref)) = self.focused_input_instance() else {
             return Vec::new();
         };
@@ -137,7 +137,7 @@ impl RyeOsCore {
         if self.instance_has_unresolved_required_subject(&key.view_instance_key) {
             self.notice(
                 "This view requires a subject before input can be submitted.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -157,7 +157,7 @@ impl RyeOsCore {
             .map(|buffer| buffer.text.trim().to_string())
             .unwrap_or_default();
         if text.is_empty() {
-            self.notice("Input is empty.", RyeOsTone::Warn);
+            self.notice("Input is empty.", RyeosTone::Warn);
             return Vec::new();
         }
 
@@ -297,7 +297,7 @@ impl RyeOsCore {
     /// kind → source). Clears the buffer — the previous field's text doesn't
     /// apply to the new one — and refetches on the new field. No-op unless the
     /// focused input declares more than one filter field.
-    pub(crate) fn cycle_filter_field(&mut self, forward: bool) -> Vec<RyeOsEffect> {
+    pub(crate) fn cycle_filter_field(&mut self, forward: bool) -> Vec<RyeosEffect> {
         let Some((key, view_ref)) = self.focused_input_instance() else {
             return Vec::new();
         };
@@ -330,7 +330,7 @@ impl RyeOsCore {
     /// New = no `thread`/`chain_root` (spawns a fresh chain); a chain slot
     /// retargets the head so the next submit braids onto it. Gated on the
     /// focused input declaring `target.cycle: route_chains`.
-    pub(crate) fn cycle_input_target(&mut self, forward: bool) -> Vec<RyeOsEffect> {
+    pub(crate) fn cycle_input_target(&mut self, forward: bool) -> Vec<RyeosEffect> {
         // Capability gate (decision: content-declared). The keymap shouldn't
         // emit this without a declaration; if a direct/stale event arrives
         // anyway, no-op silently (no mutation, no user notice) rather than
@@ -354,7 +354,7 @@ impl RyeOsCore {
         if route.invoke.is_none() {
             self.notice_deduped(
                 "This input has no route to target a conversation on.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -428,7 +428,7 @@ impl RyeOsCore {
     /// route-fold. Behaviour (slash/plain, route_seq, read-only/empty) is
     /// unchanged; it is now reached through the `input` grammar instead of
     /// a special-case input kind.
-    pub(crate) fn submit_route(&mut self, text: &str, interrupt: bool) -> Vec<RyeOsEffect> {
+    pub(crate) fn submit_route(&mut self, text: &str, interrupt: bool) -> Vec<RyeosEffect> {
         let Some((origin_key, _)) = self.focused_input_instance() else {
             return Vec::new();
         };
@@ -438,7 +438,7 @@ impl RyeOsCore {
         if self.instance_has_unresolved_required_subject(&origin_key.view_instance_key) {
             self.notice(
                 "This view requires a subject before input can be submitted.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -451,7 +451,7 @@ impl RyeOsCore {
         let line = match super::tokenize::classify_line(text) {
             Ok(line) => line,
             Err(error) => {
-                self.notice(format!("Input parse error: {error}"), RyeOsTone::Warn);
+                self.notice(format!("Input parse error: {error}"), RyeosTone::Warn);
                 return Vec::new();
             }
         };
@@ -459,7 +459,7 @@ impl RyeOsCore {
             super::tokenize::InputLine::SlashEmpty => {
                 self.notice(
                     "Type command tokens after / (e.g. /thread list).",
-                    RyeOsTone::Neutral,
+                    RyeosTone::Neutral,
                 );
                 Vec::new()
             }
@@ -471,7 +471,7 @@ impl RyeOsCore {
                 let Some(coordinate) = self.focused_command_submit_coordinate() else {
                     self.notice(
                         "The focused input declares no command affordance.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 };
@@ -485,7 +485,7 @@ impl RyeOsCore {
                 ) else {
                     return Vec::new();
                 };
-                vec![self.emit(RyeOsEffectKind::InvokeBinding {
+                vec![self.emit(RyeosEffectKind::InvokeBinding {
                     request,
                     request_bounds,
                     intent: super::effect::InvokeIntent::Launch,
@@ -508,7 +508,7 @@ impl RyeOsCore {
                 let Some(invoke) = route.invoke.clone() else {
                     self.notice(
                         "Input has no target — the surface declares no route.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 };
@@ -533,7 +533,7 @@ impl RyeOsCore {
                         ) else {
                             return Vec::new();
                         };
-                        vec![self.emit(RyeOsEffectKind::InvokeBinding {
+                        vec![self.emit(RyeosEffectKind::InvokeBinding {
                             request,
                             request_bounds,
                             intent: super::effect::InvokeIntent::Launch,
@@ -560,18 +560,18 @@ impl RyeOsCore {
     /// text as the `{value}` payload (the input producer namespace).
     pub(crate) fn invoke_input_affordance(
         &mut self,
-        invocation_origin: &crate::ids::RyeOsViewInstanceKey,
+        invocation_origin: &crate::ids::RyeosViewInstanceKey,
         view_ref: &str,
         affordance_id: &str,
         value: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self.move_freeze_restricts_instance(invocation_origin) {
             return Vec::new();
         }
         if self.instance_has_unresolved_required_subject(invocation_origin) {
             self.notice(
                 "This view requires a subject before input can be submitted.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -599,7 +599,7 @@ impl RyeOsCore {
             | Some(super::content::AffordanceInvoke::SaveParticularSurface { .. }) => {
                 self.notice(
                     "View-set library actions require a selected library record.",
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
                 Vec::new()
             }
@@ -632,7 +632,7 @@ impl RyeOsCore {
                 ) else {
                     return Vec::new();
                 };
-                vec![self.emit(RyeOsEffectKind::InvokeBinding {
+                vec![self.emit(RyeosEffectKind::InvokeBinding {
                     request,
                     request_bounds,
                     intent: super::effect::InvokeIntent::Service,
@@ -646,7 +646,7 @@ impl RyeOsCore {
             None => {
                 self.notice(
                     "Input affordance cannot be supplied by {value}.",
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
                 Vec::new()
             }
@@ -661,7 +661,7 @@ impl RyeOsCore {
 
     pub(crate) fn clear_addressed_input(
         &mut self,
-        address: &super::model::RyeOsInputAddress,
+        address: &super::model::RyeosInputAddress,
     ) -> bool {
         if !self.input_address_is_live(address)
             || self.move_freeze_restricts_instance(&address.buffer.view_instance_key)
@@ -678,9 +678,9 @@ impl RyeOsCore {
     pub(crate) fn set_tile_filter(
         &mut self,
         tile_id: String,
-        field: RyeOsFilterField,
+        field: RyeosFilterField,
         value: String,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(tile_id) = parse_tile_id(&tile_id) else {
             return Vec::new();
         };
@@ -693,7 +693,7 @@ impl RyeOsCore {
         // Item/file tiles are content-bound now; only the services
         // filter remains engine-local.
         let _ = tile;
-        if matches!(field, RyeOsFilterField::ServicesQuery) {
+        if matches!(field, RyeosFilterField::ServicesQuery) {
             self.ui.filters.services_query = value;
             self.bump_generation();
         }
@@ -726,7 +726,7 @@ mod tests {
     use crate::ui::reducer::test_support::core as test_support_core;
     use crate::ui::reducer::test_support::*;
 
-    fn seed_input_view(core: &mut RyeOsCore) {
+    fn seed_input_view(core: &mut RyeosCore) {
         crate::ui::reducer::test_support::seed_input_view(core);
         if core.focused_input_instance().is_none() {
             core.focused_input = crate::ui::reducer::test_support::fixture_input(core);
@@ -734,12 +734,12 @@ mod tests {
         assert!(core.focused_input_instance().is_some());
     }
 
-    fn seed_service_route(core: &mut RyeOsCore) {
+    fn seed_service_route(core: &mut RyeosCore) {
         seed_input_view(core);
         crate::ui::reducer::test_support::seed_service_route(core);
     }
 
-    fn mount_fixture_view(core: &mut RyeOsCore, view_ref: &str) -> crate::ids::TileId {
+    fn mount_fixture_view(core: &mut RyeosCore, view_ref: &str) -> crate::ids::TileId {
         let producer = core
             .presentation_operations
             .producer
@@ -760,7 +760,7 @@ mod tests {
         tile
     }
 
-    fn filter_core() -> RyeOsCore {
+    fn filter_core() -> RyeosCore {
         let session = session_with_surface(serde_json::json!({
             "name":"Filter fixture","tiles":["view:test/filter"],
             "views":{"view:test/filter":{
@@ -774,7 +774,7 @@ mod tests {
         core
     }
 
-    fn surface_route_core() -> RyeOsCore {
+    fn surface_route_core() -> RyeosCore {
         let mut core = test_support_core(session_with_surface(serde_json::json!({
             "name":"Surface route fixture","tiles":["view:ryeos/input"],
             "input":{"invoke":{"type":"service","ref":"service:threads/input"}},
@@ -797,22 +797,22 @@ mod tests {
         let address = crate::ui::reducer::test_support::fixture_input_address(&mut core);
         core.dispatch_addressed_input(
             address.clone(),
-            crate::ui::event::RyeOsInputAction::SetText {
+            crate::ui::event::RyeosInputAction::SetText {
                 text: "é".into(),
                 cursor: 2,
             },
         );
-        core.dispatch_ui(RyeOsUiEvent::InsertInputChar { ch: 'λ' });
+        core.dispatch_ui(RyeosUiEvent::InsertInputChar { ch: 'λ' });
         let before = core.focused_input_buffer().unwrap().clone();
         assert_eq!(before.text, "éλ");
         assert_eq!(before.cursor, 4);
-        core.dispatch_ui(RyeOsUiEvent::InsertInputChar { ch: 'x' });
+        core.dispatch_ui(RyeosUiEvent::InsertInputChar { ch: 'x' });
         assert_eq!(core.focused_input_buffer(), Some(&before));
         core.insert_focused_input_text("\nλ");
         assert_eq!(core.focused_input_buffer(), Some(&before));
         core.dispatch_addressed_input(
             address.clone(),
-            crate::ui::event::RyeOsInputAction::SetText {
+            crate::ui::event::RyeosInputAction::SetText {
                 text: "abcé".into(),
                 cursor: 5,
             },
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(core.focused_input_buffer(), Some(&before));
         core.dispatch_addressed_input(
             address,
-            crate::ui::event::RyeOsInputAction::SetText {
+            crate::ui::event::RyeosInputAction::SetText {
                 text: "aé".into(),
                 cursor: 2,
             },
@@ -854,7 +854,7 @@ mod tests {
             .descriptor
             .binding_request_bounds
             .max_input_bytes = 0;
-        core.dispatch_ui(RyeOsUiEvent::SetInputText {
+        core.dispatch_ui(RyeosUiEvent::SetInputText {
             text: "x".into(),
             cursor: 1,
         });
@@ -868,14 +868,14 @@ mod tests {
         let storage = address.buffer.storage_key();
         core.dispatch_addressed_input(
             address,
-            crate::ui::event::RyeOsInputAction::SetText {
+            crate::ui::event::RyeosInputAction::SetText {
                 text: "aéz".into(),
                 cursor: 3,
             },
         );
         core.input_buffers.insert(
             "unrelated".into(),
-            crate::ui::model::RyeOsInputState::default(),
+            crate::ui::model::RyeosInputState::default(),
         );
         core.insert_focused_input_text("\nλ");
         let buffer = &core.input_buffers[&storage];
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(core.generation, generation);
         let mut core = test_support_core(shared_session());
         let address = crate::ui::reducer::test_support::fixture_input_address(&mut core);
-        core.dispatch_addressed_input(address, crate::ui::event::RyeOsInputAction::Focus);
+        core.dispatch_addressed_input(address, crate::ui::event::RyeosInputAction::Focus);
         let buffer = core.focused_input_buffer_mut().unwrap();
         buffer.text = "é".into();
         buffer.cursor = 1;
@@ -921,11 +921,11 @@ mod tests {
         let address = crate::ui::reducer::test_support::fixture_input_address(&mut core);
         assert!(matches!(
             &address.owner,
-            crate::ui::model::RyeOsInputOwner::Shared { .. }
+            crate::ui::model::RyeosInputOwner::Shared { .. }
         ));
         core.dispatch_addressed_input(
             address,
-            crate::ui::event::RyeOsInputAction::SetText {
+            crate::ui::event::RyeosInputAction::SetText {
                 text: "shared draft".into(),
                 cursor: 12,
             },
@@ -936,7 +936,7 @@ mod tests {
 
     #[test]
     fn addressed_live_filter_navigates_its_mount_and_rejects_stale_addresses() {
-        use crate::ui::event::RyeOsInputAction;
+        use crate::ui::event::RyeosInputAction;
         let session = session_with_surface(serde_json::json!({
             "name":"Filter fixture", "tiles": ["view:test/filter"], "views": {
                 "view:test/filter": {
@@ -950,7 +950,7 @@ mod tests {
         let mut core = test_support_core(session);
         let address = {
             let vm = build_view_model(&core);
-            let Some(crate::ui::view_model::RyeOsLayoutNodeVm::Tile { input, .. }) =
+            let Some(crate::ui::view_model::RyeosLayoutNodeVm::Tile { input, .. }) =
                 vm.view_set.as_ref().and_then(|set| set.root.as_ref())
             else {
                 panic!("one filter tile")
@@ -959,13 +959,13 @@ mod tests {
         };
         let key = address.buffer.view_instance_key.clone();
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(key.clone(), "default").encode(),
+            crate::ui::source_key::RyeosSourceInstanceKey::named(key.clone(), "default").encode(),
             serde_json::json!({"rows":[{"title":"One"},{"title":"Two"}]}),
         );
         assert!(
             core.dispatch_addressed_input(
                 address.clone(),
-                RyeOsInputAction::NavigateSelection { delta: 1 }
+                RyeosInputAction::NavigateSelection { delta: 1 }
             )
             .is_empty()
         );
@@ -975,10 +975,10 @@ mod tests {
         ));
         let mut stale = address.clone();
         stale.binding_generation += 1;
-        core.dispatch_addressed_input(stale, RyeOsInputAction::NavigateSelection { delta: -1 });
+        core.dispatch_addressed_input(stale, RyeosInputAction::NavigateSelection { delta: -1 });
         core.dispatch_addressed_input(
             address,
-            RyeOsInputAction::NavigateSelection { delta: i32::MIN },
+            RyeosInputAction::NavigateSelection { delta: i32::MIN },
         );
         assert!(matches!(
             core.mounted_local_state(&key),
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn live_filter_dialog_activation_never_uses_the_underlying_surface_row() {
-        use crate::ui::event::{RyeOsInputAction, RyeOsUiIntent};
+        use crate::ui::event::{RyeosInputAction, RyeosUiIntent};
         for widget in ["rows", "table"] {
             let view = serde_json::json!({
                 "title":"Exact list", "widget":widget,
@@ -1013,7 +1013,7 @@ mod tests {
             let set = core.active_view_set().unwrap();
             let underlying = set.tiles[&set.focused_tile].instance_key.clone();
             let key = |instance| {
-                crate::ui::source_key::RyeOsSourceInstanceKey::named(instance, "default").encode()
+                crate::ui::source_key::RyeosSourceInstanceKey::named(instance, "default").encode()
             };
             core.data.sources.insert(
                 key(underlying.clone()),
@@ -1022,7 +1022,7 @@ mod tests {
             core.focused_input = None;
             assert!(matches!(
                 crate::ui::view_model::intent_for_focused_row(&core),
-                Some(RyeOsUiIntent::InvokeAffordance { instance_key, .. }) if instance_key == underlying
+                Some(RyeosUiIntent::InvokeAffordance { instance_key, .. }) if instance_key == underlying
             ));
             core.open_dialog("launcher");
             let address = build_view_model(&core).dialogs[0]
@@ -1038,10 +1038,10 @@ mod tests {
             );
             assert!(matches!(
                 crate::ui::view_model::intent_for_focused_row(&core),
-                Some(RyeOsUiIntent::InvokeAffordance { instance_key, record, .. })
+                Some(RyeosUiIntent::InvokeAffordance { instance_key, record, .. })
                     if instance_key == dialog && record["title"] == "Exact dialog row"
             ));
-            core.dispatch_addressed_input(address.clone(), RyeOsInputAction::ActivateSelection);
+            core.dispatch_addressed_input(address.clone(), RyeosInputAction::ActivateSelection);
             assert_eq!(
                 core.seat.fold().get("fixture.choice"),
                 Some(&serde_json::json!("Exact dialog row"))
@@ -1052,7 +1052,7 @@ mod tests {
                 .insert(key(dialog.clone()), serde_json::json!({"rows":[]}));
             assert!(crate::ui::view_model::intent_for_focused_row(&core).is_none());
             core.close_dialog(&dialog);
-            core.dispatch_addressed_input(address, RyeOsInputAction::ActivateSelection);
+            core.dispatch_addressed_input(address, RyeosInputAction::ActivateSelection);
             assert_ne!(core.focused_input.as_ref(), Some(&dialog));
             assert_eq!(
                 core.seat.fold().get("fixture.choice"),
@@ -1063,18 +1063,18 @@ mod tests {
 
     #[test]
     fn list_actions_do_not_reinterpret_an_ordinary_composer_or_change_focus() {
-        use crate::ui::event::RyeOsInputAction;
+        use crate::ui::event::RyeosInputAction;
         let mut core = test_support_core(session());
         let address = crate::ui::reducer::test_support::fixture_input_address(&mut core);
         core.focused_input = None;
         assert!(
-            core.dispatch_addressed_input(address.clone(), RyeOsInputAction::ActivateSelection)
+            core.dispatch_addressed_input(address.clone(), RyeosInputAction::ActivateSelection)
                 .is_empty()
         );
         assert!(
             core.dispatch_addressed_input(
                 address,
-                RyeOsInputAction::NavigateSelection { delta: 1 }
+                RyeosInputAction::NavigateSelection { delta: 1 }
             )
             .is_empty()
         );
@@ -1083,13 +1083,13 @@ mod tests {
 
     #[test]
     fn addressed_input_rejects_stale_scope_and_edits_the_named_instance() {
-        use crate::ui::event::RyeOsInputAction;
+        use crate::ui::event::RyeosInputAction;
         let mut core = test_support_core(session());
         let address = crate::ui::reducer::test_support::fixture_input_address(&mut core);
         // Browser focus may still be on a different region; address, not that
         // focus, decides which admitted input receives the edit.
         core.active_view_set_mut().unwrap().focus_target = None;
-        let edit = RyeOsInputAction::SetText {
+        let edit = RyeosInputAction::SetText {
             text: "exact draft".into(),
             cursor: 11,
         };
@@ -1107,7 +1107,7 @@ mod tests {
                 _ => stale.buffer.view_ref.push('x'),
             }
             assert!(
-                core.dispatch_addressed_input(stale, RyeOsInputAction::Submit { interrupt: false })
+                core.dispatch_addressed_input(stale, RyeosInputAction::Submit { interrupt: false })
                     .is_empty()
             );
         }
@@ -1115,7 +1115,7 @@ mod tests {
         stale.buffer.target_scope = Some("different-route".into());
         core.dispatch_addressed_input(
             stale,
-            RyeOsInputAction::SetText {
+            RyeosInputAction::SetText {
                 text: "wrong".into(),
                 cursor: 5,
             },
@@ -1130,8 +1130,8 @@ mod tests {
         );
     }
 
-    fn source_request(effect: &RyeOsEffect) -> Option<(&str, &str, &str, &serde_json::Value)> {
-        let RyeOsEffectKind::FetchSource {
+    fn source_request(effect: &RyeosEffect) -> Option<(&str, &str, &str, &serde_json::Value)> {
+        let RyeosEffectKind::FetchSource {
             tile_id, request, ..
         } = &effect.kind
         else {
@@ -1172,8 +1172,8 @@ mod tests {
         let tile = core.active_view_set().unwrap().focused_tile;
         focus_tile(&mut core, tile);
         // Type into the first field (status).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::InsertInputChar { ch: 'r' },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::InsertInputChar { ch: 'r' },
         });
         assert_eq!(
             core.focused_input_buffer().map(|b| b.text.clone()),
@@ -1182,8 +1182,8 @@ mod tests {
 
         // Tab cycles to the next field (source): the buffer clears and the
         // refetch now feeds requested_by, not status.
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleFilterField { forward: true },
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleFilterField { forward: true },
         });
         assert_eq!(
             core.focused_input_buffer().map(|b| b.text.clone()),
@@ -1225,7 +1225,7 @@ mod tests {
         let tile = core.active_view_set().unwrap().focused_tile;
         focus_tile(&mut core, tile);
         let tile_key = tile.0.to_string();
-        let source_key = crate::ui::source_key::RyeOsSourceInstanceKey::named(
+        let source_key = crate::ui::source_key::RyeosSourceInstanceKey::named(
             core.active_view_set().unwrap().tiles[&tile]
                 .instance_key
                 .clone(),
@@ -1242,13 +1242,13 @@ mod tests {
                     .collect::<Vec<_>>()
             }),
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetTileCursor {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetTileCursor {
                 tile_id: tile_key,
                 index: 50,
             },
         });
-        let cursor = |core: &RyeOsCore| match &core
+        let cursor = |core: &RyeosCore| match &core
             .active_view_set()
             .unwrap()
             .tiles
@@ -1265,8 +1265,8 @@ mod tests {
         // the top so Enter (activate) hits the first narrowed row, not a no-op
         // pointing past the end. The refetch (and reset) is debounced — the
         // client loop calls refresh_focused_feeds once typing settles.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::InsertInputChar { ch: 'r' },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::InsertInputChar { ch: 'r' },
         });
         let _ = core.refresh_focused_feeds();
         assert_eq!(cursor(&core), 0);
@@ -1277,7 +1277,7 @@ mod tests {
             serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-only" } ] }),
         );
         match intent_for_focused_row(&core).expect("first narrowed row activates") {
-            RyeOsUiIntent::InvokeAffordance { record, .. } => {
+            RyeosUiIntent::InvokeAffordance { record, .. } => {
                 assert_eq!(record["thread_id"], "T-only")
             }
             other => panic!("expected affordance invoke, got {other:?}"),
@@ -1290,7 +1290,7 @@ mod tests {
         seed_service_route(&mut core);
         // Two conversations in list order (most-recent first): chain B is a
         // single thread; chain A has a follow-up (head T-a2 braids on T-a1).
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![
                 serde_json::json!({ "thread_id": "T-b1", "chain_root_id": "T-b1" }),
                 serde_json::json!({
@@ -1307,32 +1307,32 @@ mod tests {
         assert_eq!(route.chain_root, None);
 
         // Tab → first chain (B, a single thread: head == root).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let route = core.focused_input_route();
         assert_eq!(route.chain_root.as_deref(), Some("T-b1"));
         assert_eq!(route.thread.as_deref(), Some("T-b1"));
 
         // Tab → chain A, targeting its HEAD (T-a2, the turn nothing continues).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let route = core.focused_input_route();
         assert_eq!(route.chain_root.as_deref(), Some("T-a1"));
         assert_eq!(route.thread.as_deref(), Some("T-a2"));
 
         // Tab → wraps back to "new conversation".
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let route = core.focused_input_route();
         assert_eq!(route.thread, None);
         assert_eq!(route.chain_root, None);
 
         // Shift+Tab from "new" wraps backward to the last chain (A).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: false },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: false },
         });
         let route = core.focused_input_route();
         assert_eq!(route.chain_root.as_deref(), Some("T-a1"));
@@ -1342,7 +1342,7 @@ mod tests {
     #[test]
     fn thread_execution_facts_accessors() {
         let mut core = test_support_core(writable_session());
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![
                 // directive: continuation + operator follow-up.
                 serde_json::json!({ "thread_id": "T-a",
@@ -1371,7 +1371,7 @@ mod tests {
         // and NOT operator-followup-eligible while suspended — the instance
         // follow fact vetoes the kind facts.
         let mut core = test_support_core(writable_session());
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![serde_json::json!({
                 "thread_id": "T-parent",
                 "status": "continued",
@@ -1395,7 +1395,7 @@ mod tests {
         // Two single-thread chains: one is a normal operator-followup directive,
         // the other is a suspended follow-parent (its successor is not yet in the
         // list, so the parent is the chain head).
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![
                 serde_json::json!({ "thread_id": "T-ok", "chain_root_id": "T-ok",
                     "execution": { "supports_continuation": true, "supports_operator_followup": true } }),
@@ -1415,15 +1415,15 @@ mod tests {
             "the suspended follow-parent is never offered as an input target: {targets:?}"
         );
         // Cycling the input target skips straight past the suspended parent.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(
             core.focused_input_route().chain_root.as_deref(),
             Some("T-ok")
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(
             core.focused_input_route().chain_root,
@@ -1439,7 +1439,7 @@ mod tests {
         // Two single-thread chains: one accepts operator follow-up, one is
         // machine-only (a graph — continuation-capable but no operator input).
         // Only the operator-followup chain is a valid input target.
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![
                 serde_json::json!({ "thread_id": "T-yes", "chain_root_id": "T-yes",
                     "execution": { "supports_continuation": true, "supports_operator_followup": true } }),
@@ -1448,16 +1448,16 @@ mod tests {
             ],
         });
         // New → the continuation-capable chain (T-no is never offered).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(
             core.focused_input_route().chain_root.as_deref(),
             Some("T-yes")
         );
         // Forward again → wraps straight back to "new conversation".
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(core.focused_input_route().chain_root, None);
     }
@@ -1467,8 +1467,8 @@ mod tests {
         let mut core = test_support_core(writable_session());
         seed_service_route(&mut core);
         // No threads fetched yet → only "new conversation" exists.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let route = core.focused_input_route();
         assert_eq!(route.thread, None);
@@ -1488,11 +1488,11 @@ mod tests {
                 "input": { "id": "line", "submit": "route" }
             }),
         );
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![serde_json::json!({ "thread_id": "T-x", "chain_root_id": "T-x" })],
         });
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let route = core.focused_input_route();
         assert_eq!(route.thread, None, "no declaration → no mutation");
@@ -1509,17 +1509,17 @@ mod tests {
         seed_input_view(&mut core);
         // Route facet with no invoke template at all.
         set_focused_route_value(&mut core, serde_json::json!({ "thread": "T-x" }));
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![serde_json::json!({ "thread_id": "T-x", "chain_root_id": "T-x" })],
         });
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let n = core.ui.notices.len();
         assert!(n > 0, "no invoke → notice, not silent");
         // Deduped: a repeat press doesn't spam an identical notice.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(core.ui.notices.len(), n, "notice deduped on repeat press");
     }
@@ -1537,20 +1537,20 @@ mod tests {
             }),
         );
         // Fetched data shows chain A advanced to head T-a2.
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![
                 serde_json::json!({ "thread_id": "T-a2", "chain_root_id": "T-a1", "upstream_thread_id": "T-a1" }),
                 serde_json::json!({ "thread_id": "T-a1", "chain_root_id": "T-a1" }),
             ],
         });
         // Slots = [New, Chain(A)] — A appears once. Current is A → forward → New.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(core.focused_input_route().chain_root, None);
         // Forward again → chain A using the FETCHED head, not the stale T-a1.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         let route = core.focused_input_route();
         assert_eq!(route.chain_root.as_deref(), Some("T-a1"));
@@ -1573,7 +1573,7 @@ mod tests {
                 "thread": "T-new", "chain_root": "T-new"
             }),
         );
-        core.data.threads = Some(RyeOsThreadsDto { threads: vec![] }); // refresh not landed
+        core.data.threads = Some(RyeosThreadsDto { threads: vec![] }); // refresh not landed
         // Slots = [New, SyntheticChain(T-new)]. The guarantee: you can move
         // AWAY from the unfetched current chain before the refresh lands —
         // forward from the synthetic current reaches "new conversation".
@@ -1583,8 +1583,8 @@ mod tests {
             Some("T-new"),
             "starts on the unfetched current chain"
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CycleInputTarget { forward: true },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CycleInputTarget { forward: true },
         });
         assert_eq!(
             core.focused_input_route().chain_root,
@@ -1601,8 +1601,8 @@ mod tests {
         set_focused_input(&mut core, "private shared draft");
         let buffers = core.input_buffers.clone();
         assert!(
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput
             })
             .is_empty()
         );
@@ -1615,14 +1615,14 @@ mod tests {
         seed_service_route(&mut core);
         set_focused_input(&mut core, "  run this  ");
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInput,
         });
 
         assert_eq!(effects.len(), 1);
         assert!(matches!(
             effects.first().map(|effect| &effect.kind),
-            Some(RyeOsEffectKind::InvokeBinding {
+            Some(RyeosEffectKind::InvokeBinding {
                 request: crate::ui::binding::UiBindingRequest {
                     coordinate: crate::ui::binding::UiBindingCoordinate::SurfaceRoute,
                     payload: crate::ui::binding::UiBindingPayload::Input { value, route },
@@ -1643,10 +1643,10 @@ mod tests {
         seed_service_route(&mut core);
         set_focused_input(&mut core, "steer me");
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInput,
         });
-        let Some(RyeOsEffectKind::InvokeBinding { request, .. }) = effects.first().map(|e| &e.kind)
+        let Some(RyeosEffectKind::InvokeBinding { request, .. }) = effects.first().map(|e| &e.kind)
         else {
             panic!("expected a bound invocation effect");
         };
@@ -1665,10 +1665,10 @@ mod tests {
         seed_service_route(&mut core);
         set_focused_input(&mut core, "stop, do X");
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInputInterrupt,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInputInterrupt,
         });
-        let Some(RyeOsEffectKind::InvokeBinding { request, .. }) = effects.first().map(|e| &e.kind)
+        let Some(RyeosEffectKind::InvokeBinding { request, .. }) = effects.first().map(|e| &e.kind)
         else {
             panic!("expected a bound invocation effect");
         };
@@ -1684,8 +1684,8 @@ mod tests {
         let mut core = test_support_core(writable_session());
         seed_input_view(&mut core);
         set_focused_input(&mut core, "hello");
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInput,
         });
         assert!(effects.is_empty());
         assert!(
@@ -1713,16 +1713,16 @@ mod tests {
         );
         set_focused_input(&mut core, "go");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({ "thread_id": "T-9", "delivery": "launched" })),
                 error: None,
             },
@@ -1742,8 +1742,8 @@ mod tests {
         seed_service_route(&mut core); // targeting input focused
         set_focused_input(&mut core, "hi");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
@@ -1762,11 +1762,11 @@ mod tests {
             "focus now resolves a non-targeting input"
         );
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({ "thread_id": "T-9", "delivery": "launched" })),
                 error: None,
             },
@@ -1786,13 +1786,13 @@ mod tests {
         seed_service_route(&mut core);
         set_focused_input(&mut core, "first draft");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("first view-set submit");
         let origin = match &effect.kind {
-            RyeOsEffectKind::InvokeBinding {
+            RyeosEffectKind::InvokeBinding {
                 input_origin: Some(origin),
                 ..
             } => origin.clone(),
@@ -1820,11 +1820,11 @@ mod tests {
         let second_instance = core.focused_view_instance_key().unwrap();
         assert_ne!(origin.buffer.view_instance_key, second_instance);
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({
                     "thread_id": "T-first-result",
                     "delivery": "launched"
@@ -1860,8 +1860,8 @@ mod tests {
         // The focused tile declares `input.feeds`, so it owns input.
         assert!(core.has_focused_input());
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetInputText {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetInputText {
                 text: "wid".to_string(),
                 cursor: 3,
             },
@@ -1873,8 +1873,8 @@ mod tests {
         let (fetched, view_ref, channel, params) = fetch.expect("feeds edit refetches source");
         assert_eq!(
             fetched,
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(
-                crate::ids::RyeOsViewInstanceKey::surface_tile(
+            crate::ui::source_key::RyeosSourceInstanceKey::named(
+                crate::ids::RyeosViewInstanceKey::surface_tile(
                     core.presentation.as_ref().unwrap().id(),
                     core.active_surface().unwrap().id(),
                     crate::ids::TileId::new(tile_id.parse().unwrap())
@@ -1900,8 +1900,8 @@ mod tests {
         for binding in core.binding_attachments.values_mut() {
             binding.descriptor.posture = crate::ui::binding::UiEffectivePosture::ObservationOnly;
         }
-        let edit = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::InsertInputChar { ch: 'x' },
+        let edit = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::InsertInputChar { ch: 'x' },
         });
         // A live-filter keystroke is debounced: no synchronous refetch.
         assert!(edit.is_empty());
@@ -1909,11 +1909,11 @@ mod tests {
         assert!(
             core.refresh_focused_feeds()
                 .iter()
-                .any(|e| matches!(e.kind, RyeOsEffectKind::FetchSource { .. })),
+                .any(|e| matches!(e.kind, RyeosEffectKind::FetchSource { .. })),
             "feeds refetch is allowed read-only"
         );
-        let submit = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInput,
+        let submit = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInput,
         });
         assert!(submit.is_empty());
         // No read-only notice: a feeds input has no submit to block.
@@ -1936,13 +1936,13 @@ mod tests {
         focus_tile(&mut core, tile_id);
         set_focused_input(&mut core, "do the thing");
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInput,
         });
 
         assert!(matches!(
             effects.first().map(|effect| &effect.kind),
-            Some(RyeOsEffectKind::InvokeBinding {
+            Some(RyeosEffectKind::InvokeBinding {
                 request: crate::ui::binding::UiBindingRequest {
                     coordinate: crate::ui::binding::UiBindingCoordinate::Affordance { affordance_id, .. },
                     payload: crate::ui::binding::UiBindingPayload::Input { value, route: None },
@@ -1977,8 +1977,8 @@ mod tests {
             .descriptor
             .binding_digest
             .clear();
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SubmitInput,
         });
         assert!(effects.is_empty());
         assert!(

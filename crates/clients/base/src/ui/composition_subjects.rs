@@ -2,7 +2,7 @@
 //! or a seat write. Later durable explicit selection (including null) wins.
 use super::attachment::{SelectionAttachment, selection_dependencies};
 use super::content::ViewBinding;
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 use crate::surface::view_sets::{
     ResolvedParticularWork, SavedViewMountRef, SavedViewSelectionSource, SavedViewSetTemplate,
     validate_saved_view_set_templates,
@@ -18,7 +18,7 @@ pub struct ParticularSubjectMount {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticularSubjectPlan {
-    pub mounts: BTreeMap<RyeOsViewInstanceKey, ParticularSubjectMount>,
+    pub mounts: BTreeMap<RyeosViewInstanceKey, ParticularSubjectMount>,
     pub work_selection: Option<Value>,
 }
 
@@ -93,7 +93,7 @@ pub fn project_particular_subjects(
     template: &SavedViewSetTemplate,
     work: Option<&ResolvedParticularWork>,
     view_set_id: ViewSetId,
-    ordered_mounts: &[(RyeOsViewInstanceKey, String)],
+    ordered_mounts: &[(RyeosViewInstanceKey, String)],
     views: &BTreeMap<String, ViewBinding>,
     max_request_bytes: u64,
 ) -> Result<ParticularSubjectPlan, String> {
@@ -121,7 +121,7 @@ pub fn project_saved_subjects(
     allow_unresolved: bool,
     collection: &BTreeMap<String, ViewSetId>,
     view_set_id: ViewSetId,
-    ordered_mounts: &[(RyeOsViewInstanceKey, String)],
+    ordered_mounts: &[(RyeosViewInstanceKey, String)],
     views: &BTreeMap<String, ViewBinding>,
     max_request_bytes: u64,
 ) -> Result<ParticularSubjectPlan, String> {
@@ -244,7 +244,7 @@ mod tests {
             "relationships":[{"mount":{"kind":"tile","index":0},
                 "source":{"mode":"required_subject","input":"work_subject","facets":["selection.work"]}}]
         })).unwrap();
-        let instance = RyeOsViewInstanceKey::surface_tile(
+        let instance = RyeosViewInstanceKey::surface_tile(
             &crate::ids::PresentationId::try_new("00000000-0000-4000-8000-000000000001").unwrap(),
             &crate::ids::SurfaceInstanceId::try_new("00000000-0000-4000-8000-000000000002")
                 .unwrap(),

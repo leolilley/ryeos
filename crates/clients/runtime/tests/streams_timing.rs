@@ -5,7 +5,7 @@ mod common;
 use std::rc::Rc;
 
 use common::sim::{Chunk, FakePlatform, chunk_queue};
-use ryeos_client_base::ui::{RyeOsTransportChannel, RyeOsTransportFreshness};
+use ryeos_client_base::ui::{RyeosTransportChannel, RyeosTransportFreshness};
 use ryeos_client_runtime::inbox::{Inbox, InboxPayload, Stream, StreamTag};
 use ryeos_client_runtime::streams::{spawn_hints, spawn_tail};
 
@@ -35,16 +35,16 @@ fn label(payload: &InboxPayload) -> String {
         } => format!(
             "state:{}:{}",
             match channel {
-                RyeOsTransportChannel::Hints => "hints",
-                RyeOsTransportChannel::FocusedTail => "focused_tail",
-                RyeOsTransportChannel::Session => "session",
+                RyeosTransportChannel::Hints => "hints",
+                RyeosTransportChannel::FocusedTail => "focused_tail",
+                RyeosTransportChannel::Session => "session",
             },
             match freshness {
-                RyeOsTransportFreshness::Current => "current",
-                RyeOsTransportFreshness::Reconnecting => "reconnecting",
-                RyeOsTransportFreshness::GapResnapshotRequired => "gap",
-                RyeOsTransportFreshness::Connecting => "connecting",
-                RyeOsTransportFreshness::ExpiredOrRevoked => "expired",
+                RyeosTransportFreshness::Current => "current",
+                RyeosTransportFreshness::Reconnecting => "reconnecting",
+                RyeosTransportFreshness::GapResnapshotRequired => "gap",
+                RyeosTransportFreshness::Connecting => "connecting",
+                RyeosTransportFreshness::ExpiredOrRevoked => "expired",
             }
         ),
         other => format!("{other:?}"),

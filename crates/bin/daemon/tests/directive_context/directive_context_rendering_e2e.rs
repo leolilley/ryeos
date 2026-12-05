@@ -306,7 +306,7 @@ enum ReferenceSigner {
 /// The trust note the knowledge runtime puts in the header of an
 /// operator-admitted `untrusted_project` item.
 const UNTRUSTED_PROJECT_NOTE: &str =
-    "(untrusted_project: signed by an unpinned key, admitted by node policy)";
+    "(untrusted_project: no pinned key vouches for it, admitted by node policy)";
 
 /// Replace the node-signed `launch_trust` policy section before the daemon
 /// starts, as `ryeos node policy-apply launch_trust` would.

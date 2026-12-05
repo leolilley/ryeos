@@ -1,8 +1,8 @@
 //! Live import publication follows the same retained two-ACK owner as opening.
 use super::test_support::*;
 use crate::ui::binding::*;
-use crate::ui::effect::{RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind};
-use crate::ui::model::{InputBufferKey, RyeOsInputState};
+use crate::ui::effect::{RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind};
+use crate::ui::model::{InputBufferKey, RyeosInputState};
 use crate::ui::seat::SeatEventKind;
 use serde_json::json;
 
@@ -40,7 +40,7 @@ fn imported_tabs_wait_for_both_acks_and_keep_existing_and_shared_drafts() {
     .storage_key();
     core.input_buffers.insert(
         old_key.clone(),
-        RyeOsInputState {
+        RyeosInputState {
             text: "existing unsent draft".into(),
             ..Default::default()
         },
@@ -59,7 +59,7 @@ fn imported_tabs_wait_for_both_acks_and_keep_existing_and_shared_drafts() {
     .storage_key();
     core.input_buffers.insert(
         shared_key.clone(),
-        RyeOsInputState {
+        RyeosInputState {
             text: "shared unsent draft".into(),
             ..Default::default()
         },
@@ -90,9 +90,9 @@ fn imported_tabs_wait_for_both_acks_and_keep_existing_and_shared_drafts() {
     let effects = core.invoke_affordance(&shared, "view:ryeos/launcher", "import-tabs", &json!({}));
     assert!(effects.iter().all(|effect| !matches!(
         effect.kind,
-        RyeOsEffectKind::InvokeBinding { .. }
-            | RyeOsEffectKind::InvokePresentationOperation { .. }
-            | RyeOsEffectKind::FetchSource { .. }
+        RyeosEffectKind::InvokeBinding { .. }
+            | RyeosEffectKind::InvokePresentationOperation { .. }
+            | RyeosEffectKind::FetchSource { .. }
     )));
     let prepared = pending_prefix(&core)
         .iter()
@@ -107,12 +107,12 @@ fn imported_tabs_wait_for_both_acks_and_keep_existing_and_shared_drafts() {
     let invocation = effects
         .iter()
         .find(|effect| matches!(&effect.kind,
-            RyeOsEffectKind::InvokePresentationOperation { operation } if operation == &prepared))
+            RyeosEffectKind::InvokePresentationOperation { operation } if operation == &prepared))
         .unwrap_or_else(|| panic!("import did not dispatch after prepared ACK: effects={effects:?}; notices={:?}; live={}", core.ui.notices, core.presentation_operation_is_live(&prepared)));
     assert!(
         effects
             .iter()
-            .all(|effect| !matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+            .all(|effect| !matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
     );
     let mut origin = core
         .binding_attachment(&old_binding.binding_attachment_id)
@@ -177,10 +177,10 @@ fn imported_tabs_wait_for_both_acks_and_keep_existing_and_shared_drafts() {
         manifest,
     };
     receipt.validate().unwrap();
-    let effects = core.apply_effect_result(RyeOsEffectResult {
+    let effects = core.apply_effect_result(RyeosEffectResult {
         id: invocation.id,
         ok: true,
-        kind: RyeOsEffectResultKind::BindingInvoked,
+        kind: RyeosEffectResultKind::BindingInvoked,
         data: Some(json!({"ui_transition":receipt})),
         error: None,
     });
@@ -207,8 +207,8 @@ fn imported_tabs_wait_for_both_acks_and_keep_existing_and_shared_drafts() {
         .next()
         .unwrap()
         .instance_key;
-    assert!(effects.iter().any(|effect|matches!(&effect.kind,RyeOsEffectKind::FetchSource{tile_id,request,..}
-        if request.binding_attachment_id=="imported-origin" && crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id).is_some_and(|key|&key.view_instance==imported))),"imported source begins only after exact completion ACK");
+    assert!(effects.iter().any(|effect|matches!(&effect.kind,RyeosEffectKind::FetchSource{tile_id,request,..}
+        if request.binding_attachment_id=="imported-origin" && crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id).is_some_and(|key|&key.view_instance==imported))),"imported source begins only after exact completion ACK");
     assert_eq!(core.input_buffers[&old_key].text, "existing unsent draft");
     assert_eq!(core.input_buffers[&shared_key].text, "shared unsent draft");
     assert_eq!(
