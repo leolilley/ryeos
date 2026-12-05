@@ -74,7 +74,7 @@ pub const SIGNING_KEY_TEMP_PURPOSE: crate::TempPurpose = crate::TempPurpose::new
 
 /// Generate and create one private signing-key file without following links
 /// or replacing an incumbent pathname.
-pub fn create_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> {
+pub fn create_signing_key(path: &std::path::Path) -> anyhow::Result<Ed25519SigningKey> {
     let parent_path = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("signing key path has no parent: {}", path.display()))?;
@@ -83,9 +83,9 @@ pub fn create_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> 
         .ok_or_else(|| anyhow::anyhow!("signing key path has no filename: {}", path.display()))?;
     let parent = crate::PinnedDirectory::open_or_create(parent_path)
         .with_context(|| format!("pin signing key parent {}", parent_path.display()))?;
-    let signing_key = generate_signing_key();
+    let signing_key = Ed25519SigningKey::generate();
     let pem = signing_key
-        .to_pkcs8_pem(Default::default())
+        .to_pkcs8_pem()
         .context("failed to serialize signing key")?;
     parent
         .atomic_write_if_same(name, None, pem.as_bytes(), 0o600, SIGNING_KEY_TEMP_PURPOSE)
@@ -94,19 +94,19 @@ pub fn create_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> 
 }
 
 /// Load a signing key from a PEM file.
-pub fn load_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> {
+pub fn load_signing_key(path: &std::path::Path) -> anyhow::Result<Ed25519SigningKey> {
     let bytes = crate::read_regular_file_bounded_no_follow(path, 64 * 1024)
         .with_context(|| format!("failed to read signing key: {}", path.display()))?;
     let pem = std::str::from_utf8(&bytes)
         .with_context(|| format!("signing key is not UTF-8: {}", path.display()))?;
-    SigningKey::from_pkcs8_pem(pem)
+    Ed25519SigningKey::from_pkcs8_pem(pem)
         .with_context(|| format!("failed to decode signing key: {}", path.display()))
 }
 
 /// Load a signing key from one exact pinned regular-file authority.
 pub fn load_signing_key_from_pinned_file(
     file: &crate::PinnedRegularFile,
-) -> anyhow::Result<SigningKey> {
+) -> anyhow::Result<Ed25519SigningKey> {
     let observation = file
         .observation()
         .context("observe signing-key descriptor")?;
@@ -114,7 +114,7 @@ pub fn load_signing_key_from_pinned_file(
         .read_stable_bounded(&observation, 64 * 1024)
         .context("read stable signing-key descriptor")?;
     let pem = std::str::from_utf8(&bytes).context("signing key is not UTF-8")?;
-    SigningKey::from_pkcs8_pem(pem).context("failed to decode signing key")
+    Ed25519SigningKey::from_pkcs8_pem(pem).context("failed to decode signing key")
 }
 
 /// Compute the fingerprint (SHA256 hex) of a verifying key.
