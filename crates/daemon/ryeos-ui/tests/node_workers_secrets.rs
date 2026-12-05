@@ -1,7 +1,8 @@
 //! The Node Surface's Workers and Secrets tabs, dispatched as a client does.
 //!
 //! The operator opens the Surface and every source its tabs bind is answered.
-//! A member seat whose class admits the Surface reaches the same coordinates,
+//! A member seat whose class admits the Surface and holds its capabilities
+//! reaches the same coordinates,
 //! and each service's own class refuses what the member may not read or do:
 //! the credential profiles and the decline are operator-only. An Approve
 //! from another Surface's approvals view is not part of the Node Surface's
@@ -94,15 +95,37 @@ async fn the_operator_reads_every_workers_and_secrets_source() {
 
 #[tokio::test]
 async fn a_member_reaches_the_tabs_and_is_refused_what_only_the_operator_may_read_or_do() {
-    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
-    let member = test_state::test_member_principal();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
+    // A class that admits the Node Surface and holds the tabs' capabilities,
+    // so each service's own class is what judges the member.
+    ryeos_api::test_support::set_membership_classes_with_surfaces(
+        &mut state,
+        &[(
+            "node-reader",
+            &[
+                "ryeos.fetch.item.*",
+                "ryeos.execute.service.threads/list",
+                "ryeos.execute.service.vault/list",
+                "ryeos.execute.service.credential-profiles/list",
+                "ryeos.execute.service.worker-executions/approvals",
+                "ryeos.execute.service.worker-executions/resolve-approval",
+            ],
+            &[NODE],
+        )],
+    );
+    let member = ryeos_api::test_support::admit_key_into_class(
+        &state,
+        &lillux::crypto::SigningKey::from_bytes(&[0x5a; 32]),
+        "node-reader",
+        &[],
+    );
     let (_id, ctx, producer, coordinate) = test_state::live_surface_presentation_as(
         &state,
         HandlerContext::new(member, vec!["*".into()], true),
         NODE,
     )
     .await
-    .expect("the test seat class admits the Node Surface");
+    .expect("the member's class admits the Node Surface");
     let state = Arc::new(state);
 
     // Its own vault names: the test vault holds none, and the call is answered.
