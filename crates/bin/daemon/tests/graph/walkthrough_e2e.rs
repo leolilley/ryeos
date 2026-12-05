@@ -152,10 +152,18 @@ async fn an_installed_worker_and_an_earlier_run_are_shown_as_present() {
 }
 
 /// An unsigned copy at the same ref in the project, with other steps, is never
-/// run: the launch is refused or the signed graph's steps are what run.
+/// run: the launch is refused, or what runs is the bundle's signed graph, by
+/// ref and definition digest.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unsigned_copy_with_other_steps_never_runs() {
     let (h, _fixture) = start(false).await;
+    let clean = tempfile::tempdir().expect("clean project tempdir");
+    let (status, signed) = execute(&h, GRAPH, clean.path()).await;
+    assert_eq!(status, 200, "body={signed:#}");
+    let digest = signed["result"]["effective_definition_digest"]
+        .as_str()
+        .expect("the signed graph's definition digest");
+
     let project = tempfile::tempdir().expect("project tempdir");
     let dir = project.path().join(".ryeos/graphs/ryeos/onboarding");
     std::fs::create_dir_all(&dir).expect("graphs dir");
@@ -169,6 +177,30 @@ async fn an_unsigned_copy_with_other_steps_never_runs() {
         !body.to_string().contains("PLANTED-STEPS"),
         "{status} {body:#}"
     );
+    if status != 200 {
+        return;
+    }
+    assert_eq!(body["result"]["definition_ref"], GRAPH, "body={body:#}");
+    assert_eq!(
+        body["result"]["effective_definition_digest"], digest,
+        "body={body:#}"
+    );
+    let thread_id = body["thread"]["thread_id"]
+        .as_str()
+        .expect("the run's thread id");
+    let (status, detail) = tokio::time::timeout(
+        Duration::from_secs(30),
+        h.post_execute(
+            "service:threads/get",
+            ".",
+            json!({ "thread_id": thread_id }),
+        ),
+    )
+    .await
+    .expect("threads/get timed out")
+    .expect("post threads/get");
+    assert!(status.is_success(), "{detail:#}");
+    assert_eq!(detail["result"]["thread"]["item_ref"], GRAPH, "{detail:#}");
 }
 
 fn shipped_graph() -> String {

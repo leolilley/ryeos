@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:03:06Z:21034711c532137769c2c90ee61f532dc5111e8d5c7143b4ca78f5b099cd7fff:2Az8ezKt6nbfHuW2323Fku1LCqFUnNxiaLNWXHEHQ7nhvQcus7EtmTD3nCyHaQNz1NZj4geko93cUnMo08ZfDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T17:06:17Z:21e78dccc4c6cacf575a07ac3a343a88aa4fe9681ee97555f4d955f6fb672ea7:rE7mYyuXNfb9MMHWwUvnamDKDc4mcObDnFgi0O/HUachibOiaSMgwB9E0joja87FYWuDDdiNDIzGcyJHEIyBDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/onboarding
 description: "The first steps of a new node, with no model: fixed text and one next step each, in this file's order, with the node's own state read through its signed reads. It calls no provider and reads no secret."
@@ -77,8 +77,8 @@ config:
             next: "ryeos node status shows the daemon at any time."
           - id: key
             title: "Your key"
-            text: "Keys say who signed what. Setting up this node made a user key, which signs your requests, and a separate key for the node. Authority comes from keys and the grants made to them. The user key is the file .ryeos/node/operator/signing/private_key.pem: keep it private and keep a copy."
-            next: "ryeos identity public-key prints the node's public key, which is not your user key."
+            text: "Keys say who signed what. Setting up this node made your operator key, which signs your requests, and a separate key for the node. Authority comes from keys and the grants made to them. The operator key is the file .ryeos/node/operator/signing/private_key.pem under the app root (by default ~/.local/share/ryeos/.ryeos/node/operator/signing/private_key.pem): keep it private and keep a private backup copy."
+            next: "ryeos identity public-key prints the node's public key, which is not your operator key."
           - id: provider
             title: "A model provider"
             text: "A model is needed only for model-driven work. This walkthrough runs without one. Setup shows what it will write, writes only when you confirm, and keeps the provider's secret in the node vault."
