@@ -706,6 +706,10 @@ covers = []
 paths = ["bundles/core/.ryeos/services/threads/tree.yaml", "crates/daemon/ryeos-api/src/handlers/threads_tree.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_tree_read.rs"]
 authority = true
 
+[tests.tool_arguments_schema_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-engine", "ryeos-runtime"]
+paths = ["crates/engine/ryeos-engine/src/runtime/config_schema.rs", "crates/engine/ryeos-engine/src/registry/inventory.rs"]
+
 [tests.tool_spill_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
