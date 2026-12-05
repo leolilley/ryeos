@@ -85,6 +85,33 @@ fn signing_domain_constants(text: &str) -> Vec<String> {
     found
 }
 
+/// Values `ryeos-<words>-v<N>` of every inline string literal that begins
+/// `"ryeos-<words>-v<N>\n`, outside comments: a message framed with a domain
+/// written inline instead of through a constant. Byte-string literals
+/// (`b"..."`) are file contents, not signed text, and are skipped.
+fn inline_framed_literals(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        for (at, _) in line.match_indices("\"ryeos-") {
+            if line[..at].ends_with('b') {
+                continue;
+            }
+            let literal = &line[at + 1..];
+            let Some(end) = literal.find("\\n") else {
+                continue;
+            };
+            let value = &literal[..end];
+            if has_signing_domain_shape(value) && !value.contains('"') {
+                found.push(value.to_string());
+            }
+        }
+    }
+    found
+}
+
 /// Constants in `found` that are not in `listed`, and constants repeated.
 fn problems(found: &[String], listed: &[&str]) -> Vec<String> {
     let listed: BTreeSet<&str> = listed.iter().copied().collect();
@@ -124,6 +151,13 @@ fn every_signing_domain_constant_is_registered_and_distinct() {
         }
         let production = rust_source_text::production_text(&relative, &source);
         found.extend(signing_domain_constants(&production));
+        for value in inline_framed_literals(&production) {
+            assert!(
+                SIGNING_DOMAINS.contains(&value.as_str()),
+                "{relative}: inline literal frames a message with `{value}`, which is not in \
+                 SIGNING_DOMAINS; declare it as a constant and list it"
+            );
+        }
     }
     let problems = problems(&found, SIGNING_DOMAINS);
     assert!(
@@ -154,6 +188,22 @@ fn a_planted_unregistered_domain_constant_is_caught() {
             .iter()
             .any(|p| p.contains("more than one constant"))
     );
+}
+
+#[test]
+fn a_planted_inline_framed_literal_is_caught() {
+    let planted = "let m = format!(\"ryeos-planted-inline-v2\\n{}\", body);\n\
+                   // \"ryeos-commented-v1\\n\" is skipped\n\
+                   const MARK: &[u8] = b\"ryeos-bytes-v1\\n\";\n\
+                   let plain = \"ryeos-request-v1\\n{}\";\n";
+    assert_eq!(
+        inline_framed_literals(planted),
+        vec![
+            "ryeos-planted-inline-v2".to_string(),
+            "ryeos-request-v1".to_string()
+        ]
+    );
+    assert!(!SIGNING_DOMAINS.contains(&"ryeos-planted-inline-v2"));
 }
 
 fn problems_for_twice(found: &[String]) -> Vec<String> {

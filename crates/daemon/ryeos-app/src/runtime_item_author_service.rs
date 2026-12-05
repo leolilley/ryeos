@@ -406,12 +406,13 @@ impl RuntimeItemAuthorService {
             source_format.signature.suffix.as_deref(),
             &serde_json::to_string(&provenance)?,
         );
-        let signed = lillux::signature::sign_content(
+        let signed = lillux::signature::try_sign_content_with_options(
             &body,
             authoring.signing_key(),
             &source_format.signature.prefix,
             source_format.signature.suffix.as_deref(),
-        );
+            false,
+        )?;
         if signed.len() > item_revision::MAX_INLINE_CONTENT_BYTES {
             return Err(AuthorItemRefusal::ItemTooLargeForRevision {
                 item_ref: canonical.to_string(),

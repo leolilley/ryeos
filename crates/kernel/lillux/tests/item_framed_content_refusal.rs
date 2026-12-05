@@ -79,3 +79,15 @@ fn the_domain_list_has_no_duplicates() {
         assert!(seen.insert(domain), "duplicate signing domain {domain}");
     }
 }
+
+#[test]
+#[should_panic(expected = "item_content_is_framed_message")]
+fn the_infallible_signer_panics_rather_than_sign_a_framed_message() {
+    let _ = sign_content("ryeos-request-v1\nPOST\n", &key(), "#", None);
+}
+
+#[test]
+#[should_panic(expected = "item_content_is_framed_message")]
+fn the_infallible_dated_signer_panics_rather_than_sign_a_framed_message() {
+    let _ = sign_content_at("ryeos-endorsement-v2\nbody", &key(), "#", None, AT);
+}
