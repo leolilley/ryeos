@@ -61,10 +61,6 @@ The isolation adapter may now send an optional third status document, `ryeos.iso
 
 Operator steps: None: the adapter and the daemon ship together in the node archive and nothing is stored on the node, so installing the release is the whole change.
 
-### version crates/kernel/lillux/src/exec.rs::NOT_EXECUTED_SCHEMA
-
-Operator steps: None: a fixture inside the not-executed reader's tests, never compiled into a release binary.
-
 ### kind-schema core/protocol
 
 A protocol now declares a required `recording_depth` (opaque, captured, signalled or structured): how much of a run the node can record under it. A protocol file without one no longer loads.
