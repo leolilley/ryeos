@@ -1018,6 +1018,7 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
         .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&existing.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
@@ -1116,6 +1117,7 @@ fn host_retire_arguments(args: &NodeHostRetireArgs) -> Result<Vec<std::ffi::OsSt
         return Ok(vec!["host-retire".into(), "--orphaned".into()]);
     }
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
     Ok(vec![
         "host-retire".into(),
         "--app-root".into(),
@@ -2456,6 +2458,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         return Ok(());
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
 
     // Before anything is written: a host below the floor is refused by name.
     require_host_floor()?;
@@ -7038,6 +7041,31 @@ async fn upgrade_check(
     app_root: &std::path::Path,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{OK, WARN};
+    // An apply by another process is between its steps: the node is half
+    // upgraded, and what a plan would say now is not the apply's last word.
+    match ryeos_node::upgrade_lock::upgrade_in_progress_elsewhere(app_root) {
+        Ok(Some(held)) => {
+            return check(
+                "upgrade",
+                WARN,
+                serde_json::json!({
+                    "code": held.code(),
+                    "reason": "an upgrade apply is in progress",
+                    "pid": held.pid,
+                    "steps_done": held.steps_done,
+                    "fix": "wait for `ryeos node upgrade --confirm` to finish, then run `ryeos node doctor` again",
+                }),
+            );
+        }
+        Ok(None) => {}
+        Err(error) => {
+            return check(
+                "upgrade",
+                WARN,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    }
     let pending = match LocalLifecycleEnv::load(Some(app_root.to_path_buf())) {
         Ok(env) => {
             crate::node_upgrade::pending_upgrade(&env, crate::node_upgrade::UpgradeCheck::Doctor)
@@ -7275,6 +7303,12 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
     let Ok(config) = ryeos_node::NodeConfig::load_local(app_root) else {
         return;
     };
+    if let Err(error) = ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root) {
+        let _ = console.warning(&crate::tty::Diagnostic::warning(format!(
+            "offline-operations: not applied: {error:#}"
+        )));
+        return;
+    }
     let options = ryeos_node::offline_operation::ApplyOptions {
         lock_timeout: std::time::Duration::from_millis(200),
         ..Default::default()
@@ -7301,6 +7335,9 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     let Some(args) = parse_or_render_help::<StartArgs>(argv, console)? else {
         return Ok(());
     };
+    // A half-applied upgrade leaves the node between its steps: no start.
+    let config = ryeos_node::NodeConfig::load_local(args.app_root.clone())?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root)?;
     // Operator-signed requests queued for start apply first: one of them may
     // be the cure for what the check below would find.
     apply_offline_operations_before_start(args.app_root.clone(), console);

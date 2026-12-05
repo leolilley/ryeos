@@ -34,6 +34,7 @@ pub mod status;
 pub mod stop;
 pub mod supervision;
 pub mod trust_registry;
+pub mod upgrade_lock;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

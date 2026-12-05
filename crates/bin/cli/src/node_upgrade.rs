@@ -33,8 +33,12 @@ pub const CODE_FLAG_REQUIRED: &str = "upgrade_flag_required";
 pub const CODE_NODE_RUNNING: &str = "upgrade_node_running";
 /// Refusal code: a step the apply would run still has a value to supply.
 pub const CODE_STEP_INCOMPLETE: &str = "upgrade_step_incomplete";
-/// Refusal code: the confirmed digest is not the plan observed now.
+/// Refusal code: the confirmed digest is not the plan observed now, or the
+/// plan observed between two steps no longer ends with the confirmed steps
+/// still to run.
 pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
+/// Refusal code: another apply holds the node's upgrade lock.
+pub const CODE_UPGRADE_IN_PROGRESS: &str = ryeos_node::upgrade_lock::CODE_UPGRADE_IN_PROGRESS;
 
 /// Refusal code: `ryeos start` found a pending upgrade the operator must
 /// apply first.
@@ -1381,15 +1385,90 @@ fn finish_apply(
     }
 }
 
+/// Whether the plan observed between two steps still ends with the steps the
+/// confirmed plan has left, comparing each step's kind and command line.
+///
+/// The plan builder drops the steps that only carry a node to a running state
+/// (allow-restart, doctor, start) once nothing else changes the node, so a
+/// residual plan with no steps also matches a remainder made of only those.
+fn residual_matches(confirmed_remaining: &[Step], residual: &[Step]) -> bool {
+    if residual.len() == confirmed_remaining.len()
+        && residual
+            .iter()
+            .zip(confirmed_remaining)
+            .all(|(now, confirmed)| now.kind == confirmed.kind && now.argv == confirmed.argv)
+    {
+        return true;
+    }
+    residual.is_empty()
+        && confirmed_remaining
+            .iter()
+            .all(|step| UNCHANGING_STEP_KINDS.contains(&step.kind))
+}
+
+/// The refusal for an apply that finds another apply holding the node.
+fn in_progress_refusal(held: &ryeos_node::upgrade_lock::UpgradeInProgress) -> Refusal {
+    Refusal {
+        code: CODE_UPGRADE_IN_PROGRESS,
+        detail: format!(
+            "another `ryeos node upgrade --confirm` is applying an upgrade to this node (pid {}; steps done: {}); wait for it to finish, then run the dry run again",
+            held.pid,
+            held.steps_text()
+        ),
+    }
+}
+
 /// Apply a plan whose preconditions hold: run the steps a node user can run,
 /// in order, up to the first administrator step. Stops at the first failure.
-/// Each step takes the node's state lock itself, through its own verb.
-async fn apply_plan(console: &crate::tty::Console, json_output: bool, plan: &Plan) -> Result<()> {
+/// Each step takes the node's state lock itself, through its own verb, while
+/// the whole run holds the upgrade lock. Before each step the detectors run
+/// again, and the step runs only if the plan they give still ends with the
+/// confirmed steps that have not run yet.
+async fn apply_plan(
+    console: &crate::tty::Console,
+    json_output: bool,
+    plan: &Plan,
+    env: &ryeos_node::LocalLifecycleEnv,
+    facts: &Facts,
+    lock: &mut ryeos_node::upgrade_lock::UpgradeLock,
+) -> Result<()> {
     let (runnable, rest) = split_at_administrator(plan);
     let mut ran: Vec<&Step> = Vec::new();
     for (index, step) in runnable.iter().enumerate() {
         if !runs_in_process(step.kind) {
             continue;
+        }
+        let now = observe(
+            env,
+            facts.source.clone(),
+            facts.source_explicit,
+            facts.host_flags,
+        )
+        .await?;
+        let residual = build_plan(&now);
+        if !residual.blockers.is_empty() || !residual_matches(&plan.steps[index..], &residual.steps)
+        {
+            let refusal = Refusal {
+                code: CODE_PLAN_CHANGED,
+                detail: format!(
+                    "the node changed while the apply ran: the plan observed before `{}` is not the confirmed plan's remaining steps; {} step(s) ran, and the plan observed now is shown below{}; run the dry run again",
+                    step.title,
+                    ran.len(),
+                    if residual.blockers.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (blocked: {})", blocked_refusal(&residual).detail)
+                    }
+                ),
+            };
+            return finish_apply(
+                console,
+                json_output,
+                &ran,
+                &residual.steps,
+                Some(&refusal),
+                None,
+            );
         }
         if !json_output {
             console.text(&format!(
@@ -1408,6 +1487,7 @@ async fn apply_plan(console: &crate::tty::Console, json_output: bool, plan: &Pla
             return finish_apply(console, json_output, &ran, &remaining, Some(&refusal), None);
         }
         ran.push(step);
+        lock.record_step(step.kind)?;
     }
     if let Some(first) = rest.first() {
         let refusal = Refusal {
@@ -1435,6 +1515,33 @@ pub async fn run_node_upgrade_command(
         return Ok(());
     };
     let env = ryeos_node::LocalLifecycleEnv::load(args.app_root.clone())?;
+    // One apply at a time, for its whole run, taken before the plan is
+    // observed so two confirmations never interleave their steps.
+    let mut upgrade_lock = None;
+    if args.confirm.is_some() && !args.dry_run {
+        match ryeos_node::upgrade_lock::UpgradeLock::acquire(&env.config().app_root) {
+            Ok(lock) => upgrade_lock = Some(lock),
+            Err(error) => {
+                let Some(held) =
+                    error.downcast_ref::<ryeos_node::upgrade_lock::UpgradeInProgress>()
+                else {
+                    return Err(error);
+                };
+                let refusal = in_progress_refusal(held);
+                if args.json {
+                    crate::tty::write_json(&json!({
+                        "refusal": { "code": refusal.code, "detail": refusal.detail },
+                    }))?;
+                    return Err(ReportedLocalFailure(format!(
+                        "{}: {}",
+                        refusal.code, refusal.detail
+                    ))
+                    .into());
+                }
+                return Err(report_refusal(console, &refusal));
+            }
+        }
+    }
     let source = crate::lifecycle_commands::resolve_bundle_source(args.source.clone())?;
     let host_flags = HostValues {
         node_memory_bytes: args.node_memory_bytes,
@@ -1478,8 +1585,8 @@ pub async fn run_node_upgrade_command(
     } else {
         Some(blocked_refusal(&plan))
     };
-    if apply {
-        return apply_plan(console, args.json, &plan).await;
+    if apply && let Some(lock) = upgrade_lock.as_mut() {
+        return apply_plan(console, args.json, &plan, &env, &facts, lock).await;
     }
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
@@ -2059,5 +2166,69 @@ mod tests {
         assert_eq!(shell_word("/srv/my node"), "'/srv/my node'");
         assert_eq!(shell_word("/srv/node"), "/srv/node");
         assert_eq!(shell_word("it's"), "'it'\\''s'");
+    }
+
+    /// Facts for a node that needs the init, the epoch reset and the restart
+    /// clearance, then the checks.
+    fn three_changes() -> Facts {
+        let mut facts = settled();
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        facts.stored_epoch = Ok(Some(5));
+        facts.restart_inhibited = true;
+        facts
+    }
+
+    #[test]
+    fn residual_matches_compares_kind_and_command_of_the_suffix() {
+        let plan = build_plan(&three_changes());
+        assert_eq!(
+            kinds(&plan),
+            ["init", "epoch_reset", "allow_restart", "doctor", "start"]
+        );
+        for from in 0..plan.steps.len() {
+            assert!(residual_matches(&plan.steps[from..], &plan.steps[from..]));
+        }
+        // A residual that starts later or earlier than the remainder differs.
+        assert!(!residual_matches(&plan.steps[1..], &plan.steps[2..]));
+        assert!(!residual_matches(&plan.steps[2..], &plan.steps[1..]));
+        // The same kind with another command line differs.
+        let mut other = plan.steps[1..].to_vec();
+        other[0].argv.push("--extra".to_owned());
+        assert!(!residual_matches(&plan.steps[1..], &other));
+        // An empty residual stands for a remainder that only carries the node
+        // to a running state, and for nothing that still changes it.
+        assert!(residual_matches(&plan.steps[2..], &[]));
+        assert!(!residual_matches(&plan.steps[1..], &[]));
+        assert!(!residual_matches(&[], &plan.steps[4..]));
+    }
+
+    #[test]
+    fn the_start_check_refuses_after_every_prefix_until_the_last_node_change() {
+        let full = three_changes();
+        let plan = build_plan(&full);
+        assert!(first_upgrade_finding(&plan).is_some());
+
+        // After init: the bundles verify again, the epoch is still old.
+        let mut after_init = full.clone();
+        after_init.bundles = Health::Sound;
+        let residual = build_plan(&after_init);
+        assert_eq!(
+            kinds(&residual),
+            ["epoch_reset", "allow_restart", "doctor", "start"]
+        );
+        assert!(residual_matches(&plan.steps[1..], &residual.steps));
+        assert!(first_upgrade_finding(&residual).is_some());
+
+        // After the epoch reset the last node-changing step has run: the
+        // start check passes while the remaining steps only clear the
+        // inhibition and check the node.
+        let mut after_reset = after_init.clone();
+        after_reset.stored_epoch = Ok(Some(7));
+        let residual = build_plan(&after_reset);
+        assert!(residual.steps.is_empty());
+        assert!(residual_matches(&plan.steps[2..], &residual.steps));
+        assert!(first_upgrade_finding(&residual).is_none());
     }
 }
