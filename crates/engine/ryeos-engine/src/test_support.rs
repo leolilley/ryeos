@@ -223,19 +223,6 @@ where
 
 // ── Signer registry fixtures ────────────────────────────────────────
 
-/// The signing key a fixture stored as PKCS#8 PEM at `path`.
-fn load_fixture_key(path: &std::path::Path) -> lillux::crypto::Ed25519SigningKey {
-    let pem = std::fs::read_to_string(path).expect("read fixture node key");
-    lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&pem).expect("load fixture node key")
-}
-
-/// Create a fixture signing key file through Lillux's private key store and
-/// load it back.
-fn create_fixture_key(path: &std::path::Path) -> lillux::crypto::Ed25519SigningKey {
-    lillux::crypto::create_signing_key(path).expect("create fixture node key");
-    load_fixture_key(path)
-}
-
 /// Write the minimal public identity document for `node_key` under
 /// `app_root` unless the node already has one, so a fixture that created
 /// only the private key can load the signer registry.
@@ -272,9 +259,9 @@ pub fn pin_signer(
     std::fs::create_dir_all(&identity_dir).expect("create fixture node identity dir");
     let key_path = identity_dir.join("private_key.pem");
     let node_key = if key_path.exists() {
-        load_fixture_key(&key_path)
+        lillux::crypto::load_signing_key(&key_path).expect("load fixture node key")
     } else {
-        create_fixture_key(&key_path)
+        lillux::crypto::create_signing_key(&key_path).expect("create fixture node key")
     };
     write_node_public_identity(app_root, &node_key.public_key());
     pin_signer_with_node_key(app_root, &node_key, verifying_key, label, role, scope)
@@ -374,7 +361,7 @@ pub fn set_signer_status(
         .join("node")
         .join("identity")
         .join("private_key.pem");
-    let node_key = load_fixture_key(&key_path);
+    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
     let dir = crate::trust::signers_dir(app_root);
     let record_path = dir.join(format!("{fingerprint}.yaml"));
     let text = std::fs::read_to_string(&record_path).expect("read fixture signer record");
@@ -442,7 +429,7 @@ pub fn write_retired_holdings(
         .join("node")
         .join("identity")
         .join("private_key.pem");
-    let node_key = load_fixture_key(&key_path);
+    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
     let holdings = crate::trust::RetiredHoldings::new(fingerprint, digests);
     let dir = crate::trust::holdings_dir(app_root);
     std::fs::create_dir_all(&dir).expect("create fixture holdings dir");
