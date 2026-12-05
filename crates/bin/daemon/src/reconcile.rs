@@ -365,6 +365,10 @@ pub struct ActiveThreadReconcileReport {
     /// or builds a candidate, keyed by thread id with the stable typed reason
     /// ([`DEDICATED_SESSION_HOLDS_CANDIDATE`]).
     pub held_roots: BTreeMap<String, &'static str>,
+    /// Non-terminal threads this pass left with their process identity in
+    /// place (a kill, a liveness read or a compare-and-clear did not settle).
+    /// Stranded job scopes are swept only when this is empty.
+    pub unsettled_thread_ids: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -480,6 +484,22 @@ fn no_process_cause(pgid: Option<i64>, status: &str) -> Option<NoProcessCause> {
 
 /// Finalize a dead thread as failed. Centralized so the `Finalize` /
 /// `FinalizeExhausted` / orphan branches share identical bookkeeping.
+/// The kernel's memory record of a reconciled execution's cgroup scope.
+/// None where it held none (no scope, or a PID-namespace init).
+fn reconciled_scope_memory(
+    identity: &ryeos_app::process::ExecutionProcessIdentity,
+) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>> {
+    let recovery = identity.process_scope.as_ref()?;
+    if recovery.is_pid_namespace_init() {
+        return None;
+    }
+    Some(
+        recovery
+            .recover(recovery.control_timeout())
+            .and_then(|scope| scope.memory_outcome()),
+    )
+}
+
 fn finalize_dead(
     state: &AppState,
     mode: ActiveReconcileMode,
@@ -1644,6 +1664,7 @@ async fn reconcile_active_threads_inner(
         }
     }
     let mut reconciled = reconcile_in_process_handler_reservations(state, mode)?;
+    let mut unsettled_thread_ids = BTreeSet::new();
     // Orphan thread cleanup.
     let mut running_threads = state
         .state_store
@@ -1712,6 +1733,7 @@ async fn reconcile_active_threads_inner(
             active_thread_ids,
             resume_intents: Vec::new(),
             held_roots: BTreeMap::new(),
+            unsettled_thread_ids: BTreeSet::new(),
         });
     }
 
@@ -2035,6 +2057,10 @@ async fn reconcile_active_threads_inner(
         // whose stdout/wait ownership was lost in the crash. If the same-boot
         // leader is already gone, descendants cannot be proven absent and the
         // conservative quarantine below remains mandatory.
+        // The scope's memory record, read before the identity (the only
+        // retained copy of its recovery) is cleared: a job the kernel killed
+        // at its ceiling while the daemon was down is finalized as such.
+        let mut killed_at_limit: Option<(u64, lillux::ScopeMemoryEvents)> = None;
         if let Some(identity) = identity {
             if mode == ActiveReconcileMode::Live && group_liveness == IdentityLiveness::Alive {
                 continue;
@@ -2048,6 +2074,7 @@ async fn reconcile_active_threads_inner(
                             method = result.method,
                             "startup could not terminate exact orphan process group"
                         );
+                        unsettled_thread_ids.insert(thread.thread_id.clone());
                         continue;
                     }
                 }
@@ -2055,6 +2082,7 @@ async fn reconcile_active_threads_inner(
                     if target_liveness != IdentityLiveness::DeadOrStale
                         || !dead_identity_safe_to_clear(state, identity, &thread.thread_id)
                     {
+                        unsettled_thread_ids.insert(thread.thread_id.clone());
                         continue;
                     }
                 }
@@ -2065,9 +2093,11 @@ async fn reconcile_active_threads_inner(
                         group_liveness = ?group_liveness,
                         "process liveness is unavailable; refusing reconcile resume"
                     );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
                     continue;
                 }
             }
+            let memory = reconciled_scope_memory(identity);
             let cleared = settle_reconciled_process(state, &thread.thread_id, identity);
             match cleared {
                 Ok(true) => {}
@@ -2076,6 +2106,7 @@ async fn reconcile_active_threads_inner(
                         thread_id = %thread.thread_id,
                         "attached identity changed before reconcile compare-and-clear"
                     );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
                     continue;
                 }
                 Err(error) => {
@@ -2084,8 +2115,33 @@ async fn reconcile_active_threads_inner(
                         error = %format!("{error:#}"),
                         "failed to clear terminated process identity before reconcile"
                     );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
                     continue;
                 }
+            }
+            match memory {
+                Some(Ok(outcome)) => {
+                    if let Some(Some(limit_bytes)) = outcome.killed_at_limit() {
+                        killed_at_limit = Some((limit_bytes, outcome.events));
+                    }
+                }
+                Some(Err(error)) => tracing::warn!(
+                    thread_id = %thread.thread_id,
+                    %error,
+                    "memory_events_unavailable: the reconciled scope's memory record could not \
+                     be read; its outcome stands"
+                ),
+                None => {}
+            }
+            // Every process is gone and the evidence is read: remove the leaf.
+            if let Some(recovery) = identity.process_scope.as_ref()
+                && let Err(error) = recovery.retire_after_settlement()
+            {
+                tracing::warn!(
+                    thread_id = %thread.thread_id,
+                    %error,
+                    "reconciled job scope was not removed; it stays stranded"
+                );
             }
         }
 
@@ -2108,6 +2164,29 @@ async fn reconcile_active_threads_inner(
             &state.config.runtime_root().cache(),
             &thread.thread_id,
         )?;
+
+        if let Some((limit_bytes, events)) = killed_at_limit {
+            // A job killed at its own ceiling is never resumed.
+            state.state_store.clear_recovery_wait(&thread.thread_id)?;
+            finalize_dead(
+                state,
+                mode,
+                &thread.thread_id,
+                pgid,
+                &thread.status,
+                Some((
+                    ryeos_app::execution_resources::JOB_MEMORY_LIMIT_EXCEEDED,
+                    json!({
+                        "code": ryeos_app::execution_resources::JOB_MEMORY_LIMIT_EXCEEDED,
+                        "limit_bytes": limit_bytes,
+                        "oom_kill": events.oom_kill,
+                        "oom_group_kill": events.oom_group_kill,
+                    }),
+                )),
+                &mut reconciled,
+            )?;
+            continue;
+        }
 
         let no_process_cause = no_process_cause(pgid, &thread.status);
 
@@ -2724,6 +2803,7 @@ async fn reconcile_active_threads_inner(
         active_thread_ids,
         resume_intents: intents,
         held_roots,
+        unsettled_thread_ids,
     })
 }
 
