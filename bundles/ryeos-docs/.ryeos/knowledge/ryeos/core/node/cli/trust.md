@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:02:26Z:3402a1791b03dbbe851af109693dc1af8057799aeab82b099bf3f44e75a92b6e:t63PVfJbXkdKqqbRdWoPSXbEulEegxdrtAsGc2H1UrKKiD41UuB9tu3GvFjiJ3O8PjPgpNuTQXXkaAAMC7X8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:34:00Z:2de9d7f0223de2ce0422d88d022cbb9594c1157bbe86619514d80cb5062342d0:M9hR+UrvaFUKxd3/MR9g0wB/pNCgjmpOd4Ug2Nftk2pbkPSvOiWbXXABWSJ+65Wrzi3oZGYixzkDwkYtDbGMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -24,7 +24,7 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
 | `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
 | `ryeos trust succession-statement --old-key <private key file> --old-fingerprint <hex> --new-key <PUBLISHER_TRUST.toml\|ed25519:<base64>> --out <file>` | Write the succession statement a publisher signs with the old key it holds; refuses when the key file's fingerprint is not the one named or `--out` exists; reads no node or operator key, needs no node; apply the file with `trust succeed`. A key is succeeded at most once: `succeed` refuses an old key that is not active with `trust_succession_old_key_not_active` |
-| `ryeos bundle resign --source <dir> --signing-key <path> --fingerprint <hex> [--registry-root <dir>]...` | Re-sign every item of a bundle source tree and rebuild its manifest under a replacement publisher key; the key comes only from the explicit absolute `--signing-key` path (mode 0600, outside the node's state), and a key whose fingerprint is not the one named is refused with nothing written |
+| `ryeos bundle resign --source <dir> --signing-key <path> --fingerprint <hex> --registry-root <dir> [--registry-root <dir>]...` | Re-sign every item of a bundle source tree and rebuild its manifest under a replacement publisher key. The key comes only from the explicit absolute `--signing-key` path (mode 0600, not inside any node's `.ryeos/node` or `.ryeos/bundles`); a key whose fingerprint is not the one named is refused with nothing written. It reads no node: each `--registry-root` supplies kind schemas and parsers, and its `.ryeos/PUBLISHER_TRUST.toml` is the trust for them. It writes the source tree and, in the source's parent directory, a `.<name>.publish-staging` directory and `.publisher-locks/`. A source inside, holding or beside a node's state or installed bundles is refused `bundle_resign_source_in_node_state` |
 | `ryeos trust list` | List signer records (read-only) |
 | `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 

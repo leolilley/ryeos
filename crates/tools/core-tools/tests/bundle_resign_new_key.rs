@@ -70,11 +70,7 @@ fn registry_signed_by(root: &Path, key: &SigningKey) -> PathBuf {
         } else {
             format!("#!/bin/sh\necho test {name}\n")
         };
-        std::fs::write(&path, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&path, perms).unwrap();
+        lillux::atomic_fs::atomic_write_with_mode(&path, script.as_bytes(), 0o755).unwrap();
     }
     ryeos_core_tools::actions::build_bundle::rebuild_bundle_manifest(&registry, key)
         .unwrap_or_else(|e| panic!("prepare registry failed: {e:#}"));

@@ -362,7 +362,7 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     },
     LocalCommandDescriptor {
         tokens: &["bundle", "resign"],
-        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; touches no node files",
+        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; reads no node; writes the source and, beside it, a staging directory and .publisher-locks/",
         category: "meta",
     },
     LocalCommandDescriptor {
