@@ -620,17 +620,15 @@ impl TrustStore {
             })
             .map(|record| record.fingerprint.clone())
             .collect();
-        let pins = load_principal_pins(app_root, &node_key).map_err(|error| {
+        // Every store loaded for this root shares one pin holder. The load
+        // reads and verifies the pins under the pin lock and fills the holder
+        // only the first time; a pin writer is the only thing that replaces it.
+        let pin_view = PrincipalPinView::shared_for(app_root);
+        attach_principal_pins(app_root, &node_key, &pin_view).map_err(|error| {
             TrustError::PrincipalPinInvalid {
                 reason: error.to_string(),
             }
         })?;
-        // Every store loaded for this root shares one pin holder, so a pin
-        // swapped on the live node reaches all of them. Loading refreshes the
-        // holder from disk: a pin written but not swapped before a stop is
-        // read here at the next start.
-        let pin_view = PrincipalPinView::shared_for(app_root);
-        pin_view.swap(pins);
         let mut store = Self::from_registry(node_key, records)?
             .with_succession_chain(&chain)
             .with_key_links(links)

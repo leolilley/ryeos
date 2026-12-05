@@ -40,36 +40,43 @@ use super::principal_record::PrincipalKeyState;
 use super::registry::{SignerRecord, SignerRole, SignerStatus, TrustEvent, TrustEventKind};
 
 /// The principal records a node pins, held so a pin written on a live node
-/// takes effect at once for every store that shares the holder.
+/// takes effect for the next decision.
 ///
 /// Clones share one holder. [`Self::current_pins`] is the one accessor: it
 /// returns the whole current set as one immutable snapshot, so a decision that
 /// takes one snapshot sees the old set or the new set whole, never a mix, and
-/// nothing may keep the snapshot past the decision. [`Self::swap`] replaces the
-/// set; the node's own pin writers call it, under their pin lock, after the pin
-/// is written.
+/// nothing may keep the snapshot past the decision.
+///
+/// Only the node's pin writers (in `principal_pin`) replace the set, and they
+/// do it under the one pin lock, after the pin is on disk. A registry load
+/// reads and verifies the pins under that lock but only fills a holder that
+/// has never been filled (the first load in the process), so a load racing a
+/// writer cannot put an older set back.
 #[derive(Debug, Clone, Default)]
 pub struct PrincipalPinView {
-    slot: Arc<RwLock<Arc<Vec<PrincipalPinEntry>>>>,
+    slot: Arc<RwLock<Option<Arc<Vec<PrincipalPinEntry>>>>>,
 }
 
 impl PrincipalPinView {
     /// A holder of its own, holding `pins`.
     pub fn new(pins: Vec<PrincipalPinEntry>) -> Self {
         Self {
-            slot: Arc::new(RwLock::new(Arc::new(pins))),
+            slot: Arc::new(RwLock::new(Some(Arc::new(pins)))),
         }
     }
 
     /// The holder every store loaded from `app_root` shares, so one swap
     /// reaches the engine's stores, the executor's copies and every reader of
-    /// this node's trust.
+    /// this node's trust. The map is keyed by the canonical form of the root
+    /// (the root as given when it cannot be canonicalised, for instance before
+    /// it exists), so every spelling of one root reaches one holder.
     pub fn shared_for(app_root: &Path) -> Self {
         static SHARED: Mutex<BTreeMap<PathBuf, PrincipalPinView>> = Mutex::new(BTreeMap::new());
+        let key = std::fs::canonicalize(app_root).unwrap_or_else(|_| app_root.to_path_buf());
         let mut shared = SHARED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        shared.entry(app_root.to_path_buf()).or_default().clone()
+        shared.entry(key).or_default().clone()
     }
 
     /// The one accessor: the current pins as one snapshot.
@@ -78,16 +85,29 @@ impl PrincipalPinView {
             .slot
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(&slot)
+        slot.clone().unwrap_or_default()
     }
 
-    /// Replace the pins. Readers already holding a snapshot keep it.
-    pub fn swap(&self, pins: Vec<PrincipalPinEntry>) {
+    /// Replace the pins. Only a pin writer under the pin lock calls this.
+    /// Readers already holding a snapshot keep it.
+    pub(super) fn swap(&self, pins: Vec<PrincipalPinEntry>) {
         let mut slot = self
             .slot
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Arc::new(pins);
+        *slot = Some(Arc::new(pins));
+    }
+
+    /// Fill a holder that has never held a set; leave a filled one alone.
+    /// Only the registry load under the pin lock calls this.
+    pub(super) fn fill_if_unset(&self, pins: Vec<PrincipalPinEntry>) {
+        let mut slot = self
+            .slot
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = Some(Arc::new(pins));
+        }
     }
 }
 

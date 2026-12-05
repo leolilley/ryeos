@@ -10,6 +10,10 @@
 //!   `current_pins(`;
 //! - a function in those two files calls it more than once (two snapshots in
 //!   one decision could straddle a swap);
+//! - a file other than the pin writers (`principal_pin.rs`) and the holder's
+//!   own definition (`ownership.rs`) that works with the holder replaces its
+//!   contents (`swap(` or `fill_if_unset(`), so only a pin writer under the pin
+//!   lock does;
 //! - a struct field outside the pin store's own files holds the pins
 //!   (`PrincipalPinEntry` in a field type) or the holder is kept past a
 //!   request.
@@ -38,6 +42,15 @@ const HOLDER_USERS: &[&str] = &[
     "crates/engine/ryeos-engine/src/authority/trust.rs",
     "crates/daemon/ryeos-api/src/handlers/principal_record_extend.rs",
 ];
+
+/// The only files that replace the holder's contents: the holder's own
+/// definition and the pin writers, which hold the pin lock.
+const WRITERS: &[&str] = &[
+    "crates/engine/ryeos-engine/src/authority/trust/ownership.rs",
+    "crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs",
+];
+
+const FILL: &str = concat!("fill_if_", "unset(");
 
 const ACCESSOR: &str = concat!("current_", "pins(");
 
@@ -138,6 +151,15 @@ fn violations(sources: &[(String, String)]) -> Vec<String> {
                 }
             }
         }
+        let works_with_holder = production.contains("PrincipalPinView")
+            || production.contains("principal_pin_view(")
+            || production.contains("shared_for(");
+        if works_with_holder
+            && !WRITERS.contains(&relative.as_str())
+            && (production.contains(".swap(") || production.contains(FILL))
+        {
+            found.push(format!("{relative}: replaces the pin holder's contents"));
+        }
         if !HOLDER_USERS.contains(&relative.as_str()) && production.contains("PrincipalPinView") {
             found.push(format!("{relative}: names the pin holder"));
         }
@@ -164,6 +186,11 @@ fn a_planted_cached_copy_or_second_snapshot_is_found() {
         "crates/engine/ryeos-engine/src/authority/trust/ownership.rs".to_owned(),
         format!("fn two(g: &G) {{\n    let a = g.{ACCESSOR});\n    let b = g.{ACCESSOR});\n}}\n"),
     ));
+    sources.push((
+        "crates/daemon/ryeos-api/src/handlers/planted_writer.rs".to_owned(),
+        "fn planted(root: &Path, pins: Vec<PrincipalPinEntry>) {\n    PrincipalPinView::shared_for(root).swap(pins);\n}\n"
+            .to_owned(),
+    ));
     let found = violations(&sources).join("\n");
     assert!(
         found.contains("planted.rs: reads the pins outside"),
@@ -178,4 +205,8 @@ fn a_planted_cached_copy_or_second_snapshot_is_found() {
         "{found}"
     );
     assert!(found.contains("`two` takes 2 snapshots"), "{found}");
+    assert!(
+        found.contains("planted_writer.rs: replaces the pin holder's contents"),
+        "{found}"
+    );
 }

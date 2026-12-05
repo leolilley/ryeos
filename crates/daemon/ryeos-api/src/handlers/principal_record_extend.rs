@@ -186,7 +186,6 @@ pub async fn handle(
     // Judge the whole extension before any grant ends, so a refusal changes
     // nothing.
     check_principal_extension(&pinned, &verified, &ctx.fingerprint, quota).map_err(refuse)?;
-    let stopped = newly_stopped(&pinned, &verified);
 
     // The pin lock is held across: judging the new pins, ending the stopped
     // keys' grants, writing the pin, and swapping it into the live trust view.
@@ -198,6 +197,9 @@ pub async fn handle(
         revoked: Vec::new(),
         operator_grant_ended: false,
     };
+    // The keys the extension stops, worked out from the pinned and extended
+    // records the engine passes in under the pin lock.
+    let mut stopped: Vec<(String, PrincipalKeyState)> = Vec::new();
     let view = state.engine.trust_store.principal_pin_view();
     let outcome = extend_principal_pin_swapping(
         app_root,
@@ -207,7 +209,8 @@ pub async fn handle(
         quota,
         &request_digest,
         view.as_ref(),
-        |_, _| {
+        |previous, extended| {
+            stopped = newly_stopped(previous, extended);
             for (fp, key_state) in &stopped {
                 let stop = match key_state {
                     PrincipalKeyState::Retired => SignerStop::Retired,
@@ -701,13 +704,12 @@ mod tests {
         pin(&state, &pinned);
         // What the start-time load of the pin store does.
         let view = state.engine.trust_store.principal_pin_view().unwrap();
-        view.swap(
-            load_pins(
-                &state.config.app_root,
-                &state.identity.signing_key().verifying_key(),
-            )
-            .unwrap(),
-        );
+        ryeos_engine::trust::attach_principal_pins(
+            &state.config.app_root,
+            &state.identity.signing_key().verifying_key(),
+            &view,
+        )
+        .unwrap();
         let owner = |key: &SigningKey| {
             state
                 .engine

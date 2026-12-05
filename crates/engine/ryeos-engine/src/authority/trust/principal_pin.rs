@@ -511,6 +511,18 @@ pub fn write_principal_pin(
     record: &PrincipalRecord,
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
+    let _guard = lock_pins();
+    let entry = write_principal_pin_locked(app_root, node_key, record, request_digest)?;
+    swap_shared_from_disk(app_root, node_key)?;
+    Ok(entry)
+}
+
+fn write_principal_pin_locked(
+    app_root: &Path,
+    node_key: &SigningKey,
+    record: &PrincipalRecord,
+    request_digest: &str,
+) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
     let verified = record.verify().map_err(PrincipalPinRefusal::Record)?;
     let principal = verified.principal().to_string();
     let hex = hex_of_principal(&principal)
@@ -707,9 +719,50 @@ pub struct PrincipalExtension {
     pub report: PinReport,
 }
 
-/// Serializes self-extensions inside this process, so two extensions of one
-/// principal cannot both be judged against the same pinned head.
-static EXTENSION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The one pin lock. Every writer of the node's principal pins (an operator
+/// pin or unpin, a self-extension, and any later live writer) takes it for the
+/// whole of its write and its swap of the live holder, and a registry load
+/// takes it to read the pins. So two writers cannot both be judged against one
+/// pinned head, and a load cannot read pins from before a write and then put
+/// them back after it. It is not reentrant: nothing holding it may load the
+/// registry or take it again.
+static PIN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_pins() -> std::sync::MutexGuard<'static, ()> {
+    PIN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// After an operator pin or unpin (under the pin lock): put the pins now on
+/// disk into the node's shared holder.
+fn swap_shared_from_disk(
+    app_root: &Path,
+    node_key: &SigningKey,
+) -> Result<(), PrincipalPinRefusal> {
+    let pins = load_principal_pins(app_root, &node_key.verifying_key())?;
+    PrincipalPinView::shared_for(app_root).swap(pins);
+    Ok(())
+}
+
+/// Read the pins under the pin lock for a registry load, and fill `view` with
+/// them only when it has never been filled (the first load in the process,
+/// which is the start-time load). A later load reads and verifies the pins,
+/// so a damaged store still refuses, but never replaces the holder: only a pin
+/// writer does, so a load racing a writer cannot restore a key it revoked.
+/// Offline operations applied at start write pins through
+/// [`write_principal_pin`], which swaps the holder, so they reach it before the
+/// first request.
+pub fn attach_principal_pins(
+    app_root: &Path,
+    node_key: &VerifyingKey,
+    view: &PrincipalPinView,
+) -> Result<(), PrincipalPinRefusal> {
+    let _guard = lock_pins();
+    let pins = load_principal_pins(app_root, node_key)?;
+    view.fill_if_unset(pins);
+    Ok(())
+}
 
 /// Pin a member's own extension of the record the node already pins: verify
 /// it from the inception, judge it with [`check_principal_extension`], record
@@ -762,9 +815,7 @@ pub fn extend_principal_pin_swapping(
     view: Option<&PrincipalPinView>,
     before_write: impl FnOnce(&VerifiedPrincipalRecord, &VerifiedPrincipalRecord) -> Result<(), String>,
 ) -> Result<PrincipalExtension, PrincipalPinRefusal> {
-    let _guard = EXTENSION_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = lock_pins();
     let verified = record.verify().map_err(PrincipalPinRefusal::Record)?;
     if !is_digest(request_digest) {
         return Err(PrincipalPinRefusal::Malformed(
@@ -848,8 +899,9 @@ pub fn extend_principal_pin_swapping(
     write_node_signed(&journals, &format!("{hex}.json"), &journal_text, node_key)?;
 
     let entry = commit_pin(app_root, node_key, record, verified, &raw, request_digest)?;
-    if let Some(view) = view {
-        view.swap(next_pins);
+    match view {
+        Some(view) => view.swap(next_pins),
+        None => PrincipalPinView::shared_for(app_root).swap(next_pins),
     }
     Ok(PrincipalExtension {
         previous: pinned.record,
@@ -917,6 +969,20 @@ pub fn unconfirmed_extension_events(
 /// the tombstone of its pin id, and return that id. A put-back pin file with
 /// the same id stays dead.
 pub fn revoke_principal_pin(
+    app_root: &Path,
+    node_key: &SigningKey,
+    principal: &str,
+    reason: &str,
+    request_digest: &str,
+) -> Result<String, PrincipalPinRefusal> {
+    let _guard = lock_pins();
+    let pin_id =
+        revoke_principal_pin_locked(app_root, node_key, principal, reason, request_digest)?;
+    swap_shared_from_disk(app_root, node_key)?;
+    Ok(pin_id)
+}
+
+fn revoke_principal_pin_locked(
     app_root: &Path,
     node_key: &SigningKey,
     principal: &str,
@@ -1635,6 +1701,38 @@ mod tests {
         assert_eq!(
             load(app_root.path()).unwrap_err().code(),
             "principal_pin_invalid"
+        );
+    }
+
+    #[test]
+    fn principal_record_extend_a_registry_load_never_puts_back_a_revoked_key() {
+        use crate::authority::trust::SuccessionGraph;
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2), (ADD, &root, &k3)]);
+        let view = PrincipalPinView::shared_for(app_root.path());
+        attach_principal_pins(app_root.path(), &node().verifying_key(), &view).unwrap();
+        let revoked = root_with(&[(ADD, &root, &k2), (ADD, &root, &k3), (REVOKE, &k2, &k3)]);
+
+        // Loads run while the extension is pinned and swapped.
+        let loader = {
+            let (view, path) = (view.clone(), app_root.path().to_owned());
+            std::thread::spawn(move || {
+                for _ in 0..200 {
+                    attach_principal_pins(&path, &node().verifying_key(), &view).unwrap();
+                }
+            })
+        };
+        extend(app_root.path(), &revoked, &k2, None).unwrap();
+        loader.join().unwrap();
+        // And a load that comes after the extension.
+        attach_principal_pins(app_root.path(), &node().verifying_key(), &view).unwrap();
+
+        assert_eq!(view.current_pins()[0].record.head_seq(), 3);
+        let graph = SuccessionGraph::build(&[], &[]).with_pin_view(view);
+        let k3_bare = lillux::signature::compute_fingerprint(&k3.verifying_key());
+        assert_eq!(
+            graph.ownership_of(&k3_bare).unwrap_err().code(),
+            "owner_key_not_active"
         );
     }
 }
