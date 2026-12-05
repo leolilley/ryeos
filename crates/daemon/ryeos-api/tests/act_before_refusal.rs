@@ -58,7 +58,7 @@ fn is_operator_refusal(error: &anyhow::Error) -> bool {
             if matches!(
                 code.as_str(),
                 "local_operator_required"
-                    | "operator_owner_not_spoken_for"
+                    | "operator_key_required"
                     | "operator_class_required"
                     | "operator_rejects_remote_node"
             )
