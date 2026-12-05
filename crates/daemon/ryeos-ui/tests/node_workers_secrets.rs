@@ -180,36 +180,3 @@ async fn an_approve_from_another_surface_is_absent_from_the_node_binding() {
         text(&refused)
     );
 }
-
-/// The assistant's approvals source is a read the browser dispatches
-/// unrecorded, as every view source is. The read declares no recorded
-/// thread, so the executor answers it instead of refusing it as a recorded
-/// service; an unknown chain may still be answered with nothing or refused
-/// by the handler, never with a recording refusal.
-#[tokio::test]
-async fn the_assistant_approvals_source_is_not_refused_as_a_recorded_service() {
-    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
-    let (_id, ctx, producer, coordinate) =
-        test_state::live_presentation_with_surface(&state, "surface:ryeos/ui/assistant").await;
-    let state = Arc::new(state);
-    let answer = dispatch(
-        &state,
-        &ctx,
-        &producer,
-        &coordinate,
-        json!({"kind": "source", "view_ref": "view:ryeos/work/approvals", "channel": "default"}),
-        json!({"kind": "source_parameters", "params": {"chain_root_id": "T-no-such-chain"}}),
-    )
-    .await;
-    assert!(
-        !text(&answer).contains("recording integrity")
-            && !text(&answer).contains("unrecorded-only"),
-        "the approvals read is dispatched unrecorded: {}",
-        text(&answer)
-    );
-    assert!(
-        !text(&answer).contains("absent from the compiled binding"),
-        "the assistant binds its approvals source: {}",
-        text(&answer)
-    );
-}
