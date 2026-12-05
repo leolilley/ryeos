@@ -124,7 +124,7 @@ fn a_thread_without_a_cost_still_has_metrics_and_the_read_shows_them() {
 #[test]
 fn an_unsettled_thread_has_no_metrics_to_read() {
     let store = test_store();
-    born(&store);
+    let _ = born(&store);
     assert!(snapshot(&store).turn_metrics.is_none());
     let detail = store.get_thread(ROOT).expect("read").expect("thread");
     assert!(detail.turn_metrics.is_none());
