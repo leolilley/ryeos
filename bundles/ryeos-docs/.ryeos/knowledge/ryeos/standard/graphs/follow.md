@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T01:30:27Z:540abd5e64b9d863c166374bdbc8c8ff91674aee4fd32269b0459656aa79e28a:IhUA2nIP0B11nyQ3FwuzkqW2K7wQ6k3h/bGBKWQ/4nU0oInZ/5CYB/t7Yb9PYXEBjSdUmxnli8pCZoRjzekADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T18:30:52Z:f1e407d672350ccefab566487a60ec30419b1934b7a5199e88a46879f250b7f3:/HyJD78SvpYm5ISRsEaVaiPNVMuKsQUn9Ou26glczwHR6tLx/LafhX2bv05XunzGPlxcNbBV2rQyvjF5ZeoMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, follow, authoring, lineage, budget]
@@ -313,6 +313,14 @@ two edge kinds).
   its limit is refused with `budget_exceeded`, and the provider is never
   contacted. The settled and reserved charges of the whole run stay within its
   limit.
+- **Size the limit from the reservation.** A reservation is the context window
+  at the input rate plus the output ceiling at the output rate, plus any
+  per-request rate: $0.36384 for Claude Haiku 4.5 at the default ceiling. A
+  limit below one reservation refuses the first attempt. A cohort that runs N
+  members at once needs room for N reservations; with less, the extra members
+  are refused and the cohort stops launching, as below. See
+  [directives](../directives/directives.md#what-one-attempt-reserves) for the
+  figure and how a project lowers its output ceiling.
 - **At exhaustion a cohort stops launching.** When the shared budget refuses a
   cohort member, the cohort launches no further members. Members still waiting
   end with outcome `budget_exhausted`, and this still happens if the daemon
