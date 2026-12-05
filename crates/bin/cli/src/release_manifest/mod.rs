@@ -15,8 +15,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use lillux::crypto::{Fingerprint, PublicKey, TaggedSignature};
 use lillux::Sha256Digest;
+use lillux::crypto::{Fingerprint, PublicKey, TaggedSignature};
 use serde::Deserialize;
 
 mod version;
@@ -128,11 +128,14 @@ impl ReleaseRefusal {
 
 impl fmt::Display for ReleaseRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: ", self.code)?;
-        if let Some(archive) = &self.archive {
-            write!(f, "archive `{archive}`, ")?;
-        }
-        write!(f, "field `{}`: {}", self.field, self.detail)
+        let archive = match &self.archive {
+            Some(archive) => format!("archive `{archive}`, "),
+            None => String::new(),
+        };
+        f.write_str(&format!(
+            "{}: {archive}field `{}`: {}",
+            self.code, self.field, self.detail
+        ))
     }
 }
 

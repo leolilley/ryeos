@@ -1,6 +1,6 @@
-use lillux::crypto::{Ed25519SigningKey, KeyAlgorithm, TaggedSignature};
 use lillux::Sha256Digest;
-use serde_json::{json, Value};
+use lillux::crypto::{Ed25519SigningKey, KeyAlgorithm, TaggedSignature};
+use serde_json::{Value, json};
 
 use super::*;
 
