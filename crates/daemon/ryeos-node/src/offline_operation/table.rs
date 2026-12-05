@@ -730,11 +730,11 @@ static OPERATIONS: &[OperationSpec] = &[
         expected_result: &[],
         required_expected_result: &[],
         validate_request: |request| {
-            let arguments: handlers::AccountingLedgerResetArguments =
+            let arguments: crate::accounting_reset::ResetArguments =
                 serde_json::from_value(request.arguments.clone())?;
             arguments.validate()
         },
-        handler: Handler::EffectThenReceipt(handlers::reset_accounting_ledger),
+        handler: Handler::EffectThenReceipt(handlers::reset_accounting),
         recovery: Recovery {
             record: "the accounting.resets record in runtime state, whose body names the request digest",
             rerun: Rerun::RecognisesRecordedDigest,
@@ -1963,6 +1963,7 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.reset.accounting-ledger",
                 "node.authorize-client",
                 "node.remote.pin",
                 "node.registry.pin",
@@ -2083,7 +2084,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 24);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 25);
     }
 
     #[test]

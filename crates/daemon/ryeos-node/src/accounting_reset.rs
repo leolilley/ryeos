@@ -132,6 +132,66 @@ pub struct Consent {
     pub ledger_sha256: String,
 }
 
+/// The request arguments of the reset. The operator's CLI reads the stored
+/// schema number and the ledger file's sha256 before signing and puts both
+/// here; the handler reads both again under the locks and refuses on any
+/// difference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResetArguments {
+    /// The operator's acknowledgement that unsettled reservations and spend
+    /// in the old ledger are lost.
+    pub confirm: bool,
+    pub stored_schema: i32,
+    pub ledger_sha256: String,
+}
+
+impl ResetArguments {
+    /// Typed refusals for a missing `--confirm` and for a consent field that
+    /// is missing or malformed.
+    pub fn validate(&self) -> Result<()> {
+        if !self.confirm {
+            return Err(AccountingResetRefusal::confirm_required().into());
+        }
+        if self.stored_schema < 1 {
+            return Err(AccountingResetRefusal::consent_invalid("stored_schema").into());
+        }
+        if !crate::offline_operation::contract::is_digest(&self.ledger_sha256) {
+            return Err(AccountingResetRefusal::consent_invalid("ledger_sha256").into());
+        }
+        Ok(())
+    }
+
+    fn consent(&self) -> Consent {
+        Consent {
+            stored_schema: self.stored_schema,
+            ledger_sha256: self.ledger_sha256.clone(),
+        }
+    }
+}
+
+/// The reset as the operation handler runs it: this build's schema is the
+/// expected one and the process lock is waited for [`LOCK_WAIT`].
+pub fn apply(
+    runtime_dir: &Path,
+    arguments: &ResetArguments,
+    signer: DocumentSigner<'_>,
+    node_fingerprint: &str,
+    request_digest: &str,
+    now: &str,
+) -> Result<AccountingResetReceipt> {
+    reset_accounting_ledger(
+        runtime_dir,
+        ACCOUNTING_SCHEMA_VERSION,
+        &arguments.consent(),
+        signer,
+        node_fingerprint,
+        request_digest,
+        now,
+        LOCK_WAIT,
+    )
+}
+
 /// The anchor's last valid record as the reset recorded it, or the string
 /// `anchor unreadable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,12 +620,18 @@ pub fn doctor_finding(runtime_dir: &Path, expected: i32) -> DoctorFinding {
     let ledger = match lillux::PinnedDirectory::open(runtime_dir) {
         Ok(Some(runtime)) => match read_ledger_header(&runtime) {
             Ok(None) => json!({ "state": "absent" }),
+            // A running node keeps the log open, and a crashed one leaves it
+            // behind: either way the header may be stale and is not read, so
+            // this is a note, never a failure. The node's own open and the
+            // reset verb refuse a stale-header ledger typed.
             Ok(Some(_)) if !wal_is_empty(&runtime).unwrap_or(true) => {
-                severity = DoctorSeverity::Fail;
+                if severity == DoctorSeverity::Ok {
+                    severity = DoctorSeverity::Warn;
+                }
                 json!({
-                    "state": "write-ahead log pending",
-                    "code": "ledger_wal_not_checkpointed",
-                    "fix": ACCOUNTING_LEDGER_WAL_CURE,
+                    "state": "write-ahead log open",
+                    "note": "a running node keeps it open; the stored version is not read while it is non-empty",
+                    "if_the_node_is_stopped": ACCOUNTING_LEDGER_WAL_CURE,
                 })
             }
             Ok(Some(header)) if header.application_id != ACCOUNTING_APP_ID => {
@@ -994,23 +1060,24 @@ mod tests {
         assert!(fixture.exists("accounting.sqlite3"));
     }
 
+    /// The cure's effect: `PRAGMA wal_checkpoint(TRUNCATE)` folds the log into
+    /// the ledger file and empties the log. Stock SQLite opens are refused
+    /// outside a native ticket, so the checkpoint itself is not run here: the
+    /// test empties the log the way the checkpoint leaves it, and shows that the
+    /// refusal ends and the reset proceeds from there.
     #[test]
-    fn a_ledger_with_a_pending_wal_resets_after_the_named_checkpoint_step() {
+    fn a_ledger_with_a_pending_wal_resets_once_the_log_is_empty() {
         let fixture = Fixture::new(7);
-        let scratch = tempfile::tempdir().unwrap();
-        std::fs::remove_file(fixture.path("accounting.sqlite3-shm")).unwrap();
-        ryeos_app::accounting_version::plant_ledger_with_pending_wal(
-            scratch.path(),
-            fixture.dir.path(),
-            7,
-        )
-        .unwrap();
-        // The header is stale (the version sits only in the log) and the log
-        // is pending: the refusal names the step and reads no version.
+        std::fs::write(fixture.path("accounting.sqlite3-wal"), b"pending frames").unwrap();
         let error = inspect_for_consent(fixture.dir.path(), 8).unwrap_err();
         assert_eq!(code(&error), "ledger_wal_not_checkpointed");
-        // The step: checkpoint the log into the file.
-        ryeos_app::accounting_version::checkpoint_ledger_wal(fixture.dir.path()).unwrap();
+        assert!(
+            AccountingResetRefusal::find(&error).unwrap().fields["cure"]
+                .as_str()
+                .unwrap()
+                .contains("wal_checkpoint(TRUNCATE)")
+        );
+        std::fs::write(fixture.path("accounting.sqlite3-wal"), b"").unwrap();
         let consent = inspect_for_consent(fixture.dir.path(), 8).unwrap();
         assert_eq!(consent.stored_schema, 7);
         let receipt = fixture.reset(8, &consent).unwrap();

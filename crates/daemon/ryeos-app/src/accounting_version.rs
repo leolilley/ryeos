@@ -164,44 +164,6 @@ pub fn wal_is_empty(runtime: &lillux::PinnedDirectory) -> Result<bool> {
         == 0)
 }
 
-/// Plant a ledger-shaped WAL-mode database under `target` whose newest
-/// content (application id and `version`) sits only in a non-empty `-wal`,
-/// so the main file's header is stale. `scratch` is a directory the live
-/// source connection uses; the files are copied while it is open.
-#[cfg(any(test, feature = "test-support"))]
-pub fn plant_ledger_with_pending_wal(
-    scratch: &std::path::Path,
-    target: &std::path::Path,
-    version: i32,
-) -> Result<()> {
-    let name = crate::accounting_db::ACCOUNTING_DB_FILENAME;
-    let source = scratch.join(name);
-    let conn = rusqlite::Connection::open(&source)?;
-    conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
-    conn.execute_batch("PRAGMA wal_autocheckpoint=0; CREATE TABLE planted (x INTEGER);")?;
-    conn.execute_batch(&format!(
-        "PRAGMA application_id={}; PRAGMA user_version={version};",
-        crate::accounting_db::ACCOUNTING_APP_ID
-    ))?;
-    std::fs::copy(&source, target.join(name))?;
-    std::fs::copy(
-        scratch.join(format!("{name}-wal")),
-        target.join(format!("{name}-wal")),
-    )?;
-    drop(conn);
-    Ok(())
-}
-
-/// The operator step [`ACCOUNTING_LEDGER_WAL_CURE`] names, run through
-/// rusqlite: checkpoint the log into the ledger file under `dir`.
-#[cfg(any(test, feature = "test-support"))]
-pub fn checkpoint_ledger_wal(dir: &std::path::Path) -> Result<()> {
-    let conn = rusqlite::Connection::open(dir.join(crate::accounting_db::ACCOUNTING_DB_FILENAME))?;
-    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-    anyhow::ensure!(busy == 0, "the checkpoint was busy");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

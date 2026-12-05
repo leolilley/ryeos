@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T08:42:59Z:7787bfdaf4f58daf9f86256003010b8edbc1eb6d15d778f884bd86b6312d833e:oOQrLyQ9FB8dlk0AvPaVLJRR1YvR+0x54Hf2kVIM1dec+x0A1DI9Lmr35lAhq4hCEA42jjrFK0esXlZ7fiJABg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T13:51:26Z:4956b3ec58d93a7c9269fe4a874c5201d94a76017b2c535184bc007e3f3a33d6:NlbCExzrNEngqbhQe/14ivj26N6V41EmyXG6Bv9DV4vhE4H0GAY3s3DZA8J8TvSJweoPJFAWMxJSJMzRKe76Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -34,8 +34,9 @@ has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
 
 The `accounting_ledger` row reads the ledger file's header (it does not open
-the database): `current`, `absent`, a pending write-ahead log (`ledger_wal_not_checkpointed`,
-with the checkpoint step as its fix), or `older`/`newer` than this build, which
+the database): `current`, `absent`, an open write-ahead log (a warning, never a failure: a
+running node keeps it open, so the stored version is not read while it is
+non-empty; the checkpoint step for a stopped node is shown), or `older`/`newer` than this build, which
 fails with the typed `ledger_version_unsupported` code and, for an older
 ledger, the cure `ryeos node reset accounting-ledger` (see
 [Maintenance](maintenance.md)). It also names the latest reset recorded in

@@ -312,35 +312,6 @@ pub struct CapacityArguments {
     pub reason: String,
 }
 
-/// Reset the accounting ledger. The operator's CLI reads the stored schema
-/// number and the ledger file's sha256 before signing and puts both here; the
-/// handler reads both again under the locks and refuses on any difference.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AccountingLedgerResetArguments {
-    /// The operator's acknowledgement that unsettled reservations and spend
-    /// in the old ledger are lost.
-    pub confirm: bool,
-    pub stored_schema: i32,
-    pub ledger_sha256: String,
-}
-
-impl AccountingLedgerResetArguments {
-    pub fn validate(&self) -> Result<()> {
-        use crate::accounting_reset::AccountingResetRefusal;
-        if !self.confirm {
-            return Err(AccountingResetRefusal::confirm_required().into());
-        }
-        if self.stored_schema < 1 {
-            return Err(AccountingResetRefusal::consent_invalid("stored_schema").into());
-        }
-        if !is_digest(&self.ledger_sha256) {
-            return Err(AccountingResetRefusal::consent_invalid("ledger_sha256").into());
-        }
-        Ok(())
-    }
-}
-
 /// Move one bundle-release operation record aside, named by its operation
 /// id, its file name, or its path inside the operations directory.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1643,23 +1614,18 @@ pub(super) fn reset_execution_history_scratch(ctx: &HandlerContext<'_>) -> Resul
     Ok(serde_json::to_value(report)?)
 }
 
-pub(super) fn reset_accounting_ledger(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let arguments: AccountingLedgerResetArguments = ctx.arguments()?;
+pub(super) fn reset_accounting(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: crate::accounting_reset::ResetArguments = ctx.arguments()?;
     arguments.validate()?;
     let signer = ctx.operator_authorized()?;
     let config = config(ctx)?;
-    let receipt = crate::accounting_reset::reset_accounting_ledger(
+    let receipt = crate::accounting_reset::apply(
         &config.runtime_state_dir(),
-        ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION,
-        &crate::accounting_reset::Consent {
-            stored_schema: arguments.stored_schema,
-            ledger_sha256: arguments.ledger_sha256,
-        },
+        &arguments,
         signer,
         ctx.node.fingerprint(),
         ctx.request_digest,
         &lillux::time::iso8601_now(),
-        crate::accounting_reset::LOCK_WAIT,
     )?;
     Ok(serde_json::to_value(receipt)?)
 }
@@ -2921,35 +2887,6 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_accounting_ledger_reset_arguments_need_confirm() {
-        let arguments = |confirm| super::AccountingLedgerResetArguments {
-            confirm,
-            stored_schema: 7,
-            ledger_sha256: "a".repeat(64),
-        };
-        use crate::accounting_reset::AccountingResetRefusal;
-        let code = |error: &anyhow::Error| AccountingResetRefusal::find(error).unwrap().code;
-        let refusal = arguments(false).validate().unwrap_err();
-        assert_eq!(code(&refusal), "accounting_reset_confirm_required");
-        assert!(arguments(true).validate().is_ok());
-        let mut bad = arguments(true);
-        bad.stored_schema = 0;
-        let refusal = bad.validate().unwrap_err();
-        assert_eq!(code(&refusal), "accounting_reset_consent_invalid");
-        assert_eq!(
-            AccountingResetRefusal::find(&refusal).unwrap().fields["field"],
-            "stored_schema"
-        );
-        let mut bad = arguments(true);
-        bad.ledger_sha256 = "xyz".into();
-        let refusal = bad.validate().unwrap_err();
-        assert_eq!(
-            AccountingResetRefusal::find(&refusal).unwrap().fields["field"],
-            "ledger_sha256"
-        );
-    }
-
     use super::*;
     use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
     use crate::offline_operation::host::BareHost;
