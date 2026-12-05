@@ -1614,6 +1614,22 @@ pub(super) fn reset_execution_history_scratch(ctx: &HandlerContext<'_>) -> Resul
     Ok(serde_json::to_value(report)?)
 }
 
+pub(super) fn reset_accounting(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: crate::accounting_reset::ResetArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let signer = ctx.operator_authorized()?;
+    let config = config(ctx)?;
+    let receipt = crate::accounting_reset::apply(
+        &config.runtime_state_dir(),
+        &arguments,
+        signer,
+        ctx.node.fingerprint(),
+        ctx.request_digest,
+        &lillux::time::iso8601_now(),
+    )?;
+    Ok(serde_json::to_value(receipt)?)
+}
+
 pub(super) fn reset_replay_indexes(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
