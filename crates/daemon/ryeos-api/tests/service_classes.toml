@@ -444,6 +444,14 @@ filter = ["ctx.fingerprint == req.delegator"]
 handler_fns = ["handle"]
 filter = ["was_granted_by(&ctx.fingerprint)"]
 
+[services."identity/self-enrol"]
+handler_fns = ["handle"]
+filter = ["ctx.fingerprint"]
+
+[services."identity/self-enrol-renew"]
+handler_fns = ["handle_renew"]
+filter = ["ctx.fingerprint"]
+
 [services."items/effective"]
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]

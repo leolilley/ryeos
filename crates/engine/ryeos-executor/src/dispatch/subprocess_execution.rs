@@ -340,11 +340,7 @@ pub(crate) async fn dispatch_subprocess(
         kind: current_ref.kind.clone(),
         detail: error.to_string(),
     })?;
-    check_dispatch_capabilities(
-        &protocol.descriptor.capabilities,
-        request,
-        declares_pushed_head,
-    )?;
+    check_dispatch_capabilities(&protocol.descriptor, request, declares_pushed_head)?;
 
     use ryeos_engine::protocol_vocabulary::StdoutMode;
     if protocol.descriptor.stdout.mode == StdoutMode::Streaming && request.launch_mode == "detached"
