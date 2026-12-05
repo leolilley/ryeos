@@ -59,3 +59,56 @@ fn every_first_surface_has_a_ground_in_every_shipped_theme() {
         }
     }
 }
+
+/// Every picture a shipped theme names, as a Surface ground or a subject slot,
+/// is a picture item the bundle ships: open licence (CC0), a Met source, and
+/// a hero and a card rendition whose bytes are in the bundle.
+#[test]
+fn every_picture_a_theme_names_is_a_shipped_cc0_met_picture() {
+    let ai = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos");
+    let pictures = ai.join("pictures");
+    let mut named: BTreeSet<String> = BTreeSet::new();
+    for theme in yaml_files(&ai.join("themes/ryeos")) {
+        let doc = yaml(&theme);
+        for (_, ground) in doc["surface_grounds"].as_mapping().into_iter().flatten() {
+            named.insert(ground["picture"].as_str().unwrap().to_owned());
+        }
+        for (_, slots) in doc["grounds"].as_mapping().into_iter().flatten() {
+            for ground in slots.as_sequence().into_iter().flatten() {
+                named.insert(ground["picture"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    assert!(
+        named.len() > 3,
+        "the themes name the study's pictures: {named:?}"
+    );
+    for picture in &named {
+        let name = picture
+            .strip_prefix("picture:ryeos/")
+            .unwrap_or_else(|| panic!("{picture} is a shipped ryeos picture ref"));
+        let path = pictures.join("ryeos").join(format!("{name}.yaml"));
+        assert!(path.is_file(), "{picture} is shipped at {}", path.display());
+        let doc = yaml(&path);
+        assert_eq!(doc["licence"].as_str(), Some("cc0"), "{picture} is CC0");
+        assert!(
+            doc["source_url"].as_str().is_some_and(
+                |url| url.starts_with("https://www.metmuseum.org/art/collection/search/")
+            ),
+            "{picture} names its Met source"
+        );
+        let mut roles = BTreeSet::new();
+        for rendition in doc["renditions"].as_sequence().into_iter().flatten() {
+            roles.insert(rendition["role"].as_str().unwrap().to_owned());
+            let sha = rendition["sha256"].as_str().unwrap();
+            assert!(
+                pictures.join("blobs").join(format!("{sha}.webp")).is_file(),
+                "{picture}: the {sha} rendition's bytes are shipped"
+            );
+        }
+        assert!(
+            roles.contains("hero") && roles.contains("card"),
+            "{picture} has a hero and a card rendition: {roles:?}"
+        );
+    }
+}

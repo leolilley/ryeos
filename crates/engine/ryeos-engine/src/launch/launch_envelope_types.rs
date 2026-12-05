@@ -330,7 +330,7 @@ impl EnvelopeRoots {
 /// so its authoring signers carry the request's frozen endorsements; this plain
 /// form is for trees that are not an operator's project (a release source
 /// generation, whose configs are publisher-signed and never authored). Like
-/// every launch list it leaves out retired signers.
+/// every launch list it carries each retired signer with its retirement.
 pub fn trusted_signer_entries(store: &TrustStore) -> Vec<TrustedSignerEntry> {
     store.runtime_signer_entries()
 }

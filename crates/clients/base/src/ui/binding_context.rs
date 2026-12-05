@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use super::binding::UiBindingAttachment;
 use super::content::{SourceBinding, ViewBinding};
-use super::model::RyeOsCore;
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use super::model::RyeosCore;
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetainedUiBindingAttachment {
@@ -52,7 +52,7 @@ impl RetainedUiBindingAttachment {
     }
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     pub fn active_surface_attachment(&self) -> Option<&UiBindingAttachment> {
         let coordinate = self.active_surface()?.binding();
         let descriptor = self.binding_attachment(&coordinate.binding_attachment_id)?;
@@ -68,7 +68,7 @@ impl RyeOsCore {
 
     pub(crate) fn binding_attachment_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<&UiBindingAttachment> {
         self.binding_context_for_instance(instance)
             .map(|attachment| &attachment.descriptor)
@@ -76,7 +76,7 @@ impl RyeOsCore {
 
     pub(crate) fn binding_context_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<&RetainedUiBindingAttachment> {
         let mount = self.presentation.as_ref()?.mount(instance)?;
         let coordinate = mount.binding();
@@ -90,7 +90,7 @@ impl RyeOsCore {
 
     pub(crate) fn binding_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
     ) -> Option<&ViewBinding> {
         if self.mounted_view_ref(instance) != Some(view_ref) {
@@ -122,7 +122,7 @@ impl RyeOsCore {
     #[cfg(test)]
     pub(crate) fn stamp_instance_binding(
         &mut self,
-        instance: RyeOsViewInstanceKey,
+        instance: RyeosViewInstanceKey,
         attachment_id: &str,
     ) -> bool {
         let Some(retained) = self.binding_attachments.get(attachment_id) else {

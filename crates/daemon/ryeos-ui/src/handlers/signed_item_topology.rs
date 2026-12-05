@@ -12,10 +12,12 @@ use serde_json::Value;
 use ryeos_app::state::AppState;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::ItemSpace;
-use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
-use ryeos_engine::item_resolution::parse_signature_header;
+use ryeos_engine::contracts::SignatureEnvelope;
 use ryeos_engine::kind_registry::{DelegationVia, KindSchema};
-use ryeos_engine::trust::verify_item_signature;
+
+pub(crate) use ryeos_app::item_trust::{
+    TrustSummary, classify_trust_of_source, label_for_bare_id, namespace_for_bare_id,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -69,21 +71,6 @@ pub struct NodeStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composed: Option<bool>,
     pub executable: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct TrustSummary {
-    /// "trusted", "untrusted", "unsigned", or "unknown".
-    pub class: String,
-    /// Ed25519 signer fingerprint (SHA-256 hex of verifying key), if signed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signer: Option<String>,
-    /// Why a project item is not trusted when the class alone would
-    /// mislead: the session states no project identity, so no scoped signer
-    /// can be judged for it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -858,20 +845,6 @@ fn split_ref(ref_: &str) -> Option<(String, String)> {
     Some((parsed.kind, parsed.bare_id))
 }
 
-pub(crate) fn label_for_bare_id(bare_id: &str) -> String {
-    bare_id
-        .rsplit_once('/')
-        .map(|(_, label)| label)
-        .unwrap_or(bare_id)
-        .to_owned()
-}
-
-pub(crate) fn namespace_for_bare_id(bare_id: &str) -> Option<String> {
-    bare_id
-        .rsplit_once('/')
-        .map(|(namespace, _)| namespace.to_owned())
-}
-
 fn space_to_string(space: ItemSpace) -> String {
     space.as_str().to_owned()
 }
@@ -889,71 +862,9 @@ pub(crate) fn classify_trust(
     classify_trust_of_source(&raw, envelope, trust_store, space, kind, project)
 }
 
-/// Trust class of item source bytes already read, so a caller that shows text
-/// from those bytes shows exactly what was verified.
-pub(crate) fn classify_trust_of_source(
-    raw: &str,
-    envelope: Option<&SignatureEnvelope>,
-    trust_store: &ryeos_engine::trust::TrustStore,
-    space: ItemSpace,
-    kind: &str,
-    project: &ryeos_engine::contracts::LogicalProject,
-) -> Option<TrustSummary> {
-    let Some(envelope) = envelope else {
-        return Some(TrustSummary {
-            class: "unknown".into(),
-            signer: None,
-            reason: None,
-        });
-    };
-
-    let Some(header) = parse_signature_header(raw, envelope) else {
-        return Some(TrustSummary {
-            class: "unsigned".into(),
-            signer: None,
-            reason: None,
-        });
-    };
-
-    let signer = Some(header.signer_fingerprint.clone());
-    let ctx = ryeos_engine::trust::SignerContext::new(space, kind, project);
-    let class = match verify_item_signature(raw, &header, envelope, trust_store, &ctx) {
-        Ok((TrustClass::Trusted, _)) => "trusted",
-        Ok((TrustClass::Untrusted, _)) => "untrusted",
-        Ok((TrustClass::Unsigned, _)) => "unsigned",
-        Err(_) => "untrusted",
-    };
-
-    let reason = (class == "untrusted"
-        && space == ItemSpace::Project
-        && matches!(
-            project,
-            ryeos_engine::contracts::LogicalProject::Absent(
-                ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered
-            )
-        ))
-    .then(|| "no project identity for this session".to_owned());
-    Some(TrustSummary {
-        class: class.into(),
-        signer,
-        reason,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
-    use ryeos_engine::trust::{TrustStore, TrustedSigner, compute_fingerprint};
-
-    #[test]
-    fn label_and_namespace_split_bare_ids() {
-        assert_eq!(label_for_bare_id("ryeos/ryeos-ui/graph"), "graph");
-        assert_eq!(
-            namespace_for_bare_id("ryeos/ryeos-ui/graph"),
-            Some("ryeos/ryeos-ui".into())
-        );
-    }
 
     #[test]
     fn item_edges_extract_surface_extends_and_client_serves_kind() {
@@ -1148,62 +1059,5 @@ Then `rye_execute(item_type="directive", item_id="rye/code/quality/review", para
             !zeta.missing,
             "defined graph node must not be shown as missing"
         );
-    }
-
-    #[test]
-    fn classify_trust_does_not_trust_tampered_signed_content() {
-        let tmp = tempfile::tempdir().unwrap();
-        let item_path = tmp.path().join("item.yaml");
-        let signing_key = SigningKey::from_bytes(&[11u8; 32]);
-        let verifying_key = signing_key.verifying_key();
-        let fingerprint = compute_fingerprint(&verifying_key);
-        let trust_store = TrustStore::from_signers(vec![TrustedSigner {
-            fingerprint: fingerprint.clone(),
-            verifying_key,
-            label: Some("test".into()),
-        }]);
-        let envelope = SignatureEnvelope {
-            prefix: "#".into(),
-            suffix: None,
-            after_shebang: false,
-        };
-
-        let body = "name: trusted\n";
-        let signed = lillux::signature::sign_content_at(
-            body,
-            &signing_key,
-            "#",
-            None,
-            "2026-05-27T00:00:00Z",
-        );
-        std::fs::write(&item_path, signed).unwrap();
-        let trusted = classify_trust(
-            &item_path,
-            None,
-            Some(&envelope),
-            &trust_store,
-            ItemSpace::Bundle,
-            "config",
-            &ryeos_engine::trust::NO_PROJECT,
-        )
-        .expect("signed item should classify");
-        assert_eq!(trusted.class, "trusted");
-        assert_eq!(trusted.signer.as_deref(), Some(fingerprint.as_str()));
-
-        let tampered = std::fs::read_to_string(&item_path)
-            .unwrap()
-            .replace(body, "name: tampered\n");
-        std::fs::write(&item_path, tampered).unwrap();
-        let tampered = classify_trust(
-            &item_path,
-            None,
-            Some(&envelope),
-            &trust_store,
-            ItemSpace::Bundle,
-            "config",
-            &ryeos_engine::trust::NO_PROJECT,
-        )
-        .expect("tampered signed item should classify");
-        assert_ne!(tampered.class, "trusted");
     }
 }

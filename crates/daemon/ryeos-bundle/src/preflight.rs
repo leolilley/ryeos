@@ -3094,6 +3094,7 @@ strict_fields: warn
             standing_endorsement: Default::default(),
             activation: Default::default(),
             version: None,
+            display_name: None,
         }
     }
 

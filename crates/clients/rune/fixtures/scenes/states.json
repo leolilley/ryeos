@@ -146,7 +146,7 @@
   {
    "view": "view:ryeos/surfaces/list",
    "channel": "default",
-   "service": "service:ui/ryeos-ui/items/list",
+   "service": "service:items/list",
    "params": {
     "kind": "surface",
     "limit": 200,

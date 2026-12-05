@@ -16,6 +16,7 @@ mod host_access_e2e;
 mod inline_in_process_child_lineage_e2e;
 mod interpreter_rule_e2e;
 mod launch_refusal_e2e;
+mod launch_trust_directive_e2e;
 mod launch_trust_floor_e2e;
 mod launch_trust_hook_e2e;
 mod live_project_sourced_runtime_e2e;

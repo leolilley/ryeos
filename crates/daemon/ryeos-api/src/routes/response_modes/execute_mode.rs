@@ -759,6 +759,19 @@ pub fn resolve_execution_contract_with_posture(
     })
 }
 
+/// The signer a host-access grant may be matched against: an untrusted item's
+/// fingerprint is only what its header claims, so a grant pinned to a signer
+/// matches a verified one alone.
+fn verified_signer(root: &ryeos_engine::resolution::ResolvedAncestor) -> Option<&str> {
+    root.signer_fingerprint.as_deref().filter(|_| {
+        !matches!(
+            root.trust_class,
+            ryeos_engine::resolution::TrustClass::UntrustedProject
+                | ryeos_engine::resolution::TrustClass::Unsigned
+        )
+    })
+}
+
 /// Admission-time check of a root that declares host authority.
 ///
 /// Returns `None` for every ordinary root (its kind has no host-authority
@@ -850,7 +863,7 @@ pub(crate) fn admit_host_direct_execution(
     .map_err(ryeos_executor::dispatch_error::DispatchError::Internal)?;
     let subject = HostAccessSubject {
         item: &output.root.resolved_ref,
-        signer: output.root.signer_fingerprint.as_deref(),
+        signer: verified_signer(&output.root),
         source_closure: source_closure.as_deref(),
         runtime: None,
     };
@@ -3091,6 +3104,33 @@ mod tests {
 
     static NO_PROVIDER_ENVIRONMENT: ryeos_app::vault::ProviderEnvironment =
         ryeos_app::vault::ProviderEnvironment::none();
+
+    #[test]
+    fn host_access_signer_is_present_only_for_a_verified_root() {
+        use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+        use ryeos_engine::resolution::{ResolutionStepName, ResolvedAncestor, TrustClass};
+
+        let root = |trust_class: TrustClass| ResolvedAncestor {
+            requested_id: "directive:x".to_string(),
+            resolved_ref: "directive:x".to_string(),
+            source_path: std::path::PathBuf::from("/p/.ryeos/directives/x.md"),
+            source_space: ItemSpace::Project,
+            source_root: ItemSourceRoot::Project,
+            trust_class,
+            signer_fingerprint: Some("claimed-fp".to_string()),
+            alias_resolution: None,
+            added_by: ResolutionStepName::PipelineInit,
+            raw_content: String::new(),
+            source_content_digest: "s".to_string(),
+            raw_content_digest: "r".to_string(),
+        };
+        assert_eq!(
+            verified_signer(&root(TrustClass::TrustedProject)),
+            Some("claimed-fp")
+        );
+        assert_eq!(verified_signer(&root(TrustClass::UntrustedProject)), None);
+        assert_eq!(verified_signer(&root(TrustClass::Unsigned)), None);
+    }
 
     fn scopes(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
