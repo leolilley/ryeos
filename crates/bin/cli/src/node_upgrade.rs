@@ -48,7 +48,7 @@ pub const CODE_UPGRADE_REQUIRED: &str = "node_upgrade_required";
 pub const CODE_CHECK_FAILED: &str = "node_upgrade_check_failed";
 
 /// Blocker kinds that mean a check itself failed, rather than a finding.
-const CHECK_FAILED_KINDS: &[&str] = &["runtime_epoch_unreadable"];
+const CHECK_FAILED_KINDS: &[&str] = &["runtime_epoch_unreadable", "profile_identity_invalid"];
 
 /// The word printed where a value a step needs has not been supplied.
 const MISSING: &str = "MISSING";
@@ -74,6 +74,12 @@ pub struct Facts {
     pub bundles: Health,
     /// Whether the node's signed policy generation loads.
     pub policy: Health,
+    /// How the installed bundles compare with the same-named bundles of the
+    /// new bundle tree, or why they could not be compared.
+    pub bundle_drift: Observed<BundleDrift>,
+    /// Whether the profile the policy generation was built from still ships
+    /// the content it had then.
+    pub profile_drift: ProfileDrift,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
     /// The identity digest of the native binaries now installed.
@@ -130,6 +136,105 @@ pub enum JournalState {
 pub enum Health {
     Sound,
     NeedsReplacement { reason: String },
+}
+
+/// One bundle's installed and shipped versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleVersions {
+    pub name: String,
+    pub installed: String,
+    pub source: String,
+}
+
+impl BundleVersions {
+    fn text(&self) -> String {
+        format!("{} {} -> {}", self.name, self.installed, self.source)
+    }
+}
+
+/// How the installed bundles compare with the new bundle tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BundleDrift {
+    /// Installed and shipped identities differ and the shipped version is not
+    /// older.
+    pub differing: Vec<BundleVersions>,
+    /// The shipped version is older than the installed one.
+    pub older: Vec<BundleVersions>,
+    /// The shipped manifest does not verify under the node's trust: the bundle
+    /// name and the reason.
+    pub unverified: Vec<(String, String)>,
+    /// Installed bundles whose own manifest could not be read; the bundle
+    /// check reports those, and they are not compared.
+    pub installed_unreadable: Vec<String>,
+    /// Shipped and not installed.
+    pub source_only: Vec<String>,
+    /// Installed and not shipped.
+    pub installed_only: Vec<String>,
+}
+
+/// How one shipped bundle manifest relates to the installed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundleRelation {
+    Same,
+    Differs,
+    Older,
+}
+
+/// Compare the installed and the shipped manifest identity of one bundle. The
+/// shipped one is older only when both versions are comparable and the shipped
+/// one is lower; a version that is not comparable is never judged older.
+fn relate_bundle(
+    installed: &ryeos_engine::plan_builder::SignedBundleManifestIdentity,
+    shipped: &ryeos_engine::plan_builder::SignedBundleManifestIdentity,
+) -> BundleRelation {
+    if installed == shipped {
+        return BundleRelation::Same;
+    }
+    let comparable =
+        |version: &str| ryeos_engine::bundle_requirement::ComparableVersion::parse(version);
+    match (comparable(&shipped.version), comparable(&installed.version)) {
+        (Some(shipped), Some(installed)) if shipped < installed => BundleRelation::Older,
+        _ => BundleRelation::Differs,
+    }
+}
+
+/// A policy section the node holds that the shipped profile does not carry
+/// as the node has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnSection {
+    pub name: String,
+    pub difference: SectionDifference,
+    /// Recorded as applied by the operator; `None` when the generation
+    /// predates the record and cannot say.
+    pub applied_by_operator: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionDifference {
+    NotInProfile,
+    DiffersFromProfile,
+}
+
+/// Whether the profile the policy generation was built from still ships the
+/// content it had then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfileDrift {
+    /// Nothing could be compared; the reason says why.
+    NotChecked { reason: String },
+    /// The node's record of the profile is present and cannot be trusted.
+    Invalid { reason: String },
+    /// The shipped profile has the digest the generation was built from.
+    Unchanged,
+    /// The shipped profile's digest differs from the recorded one.
+    Changed {
+        node_profile: String,
+        recorded_digest: String,
+        shipped_digest: String,
+        /// Whether the generation carries the record of operator-applied
+        /// sections.
+        operator_record: bool,
+        own_sections: Vec<OwnSection>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -369,6 +474,135 @@ pub fn build_plan(facts: &Facts) -> Plan {
             );
         }
     }
+    match &facts.bundle_drift {
+        Err(reason) => findings.push(format!(
+            "not checked: installed bundles against the new bundle tree ({reason})"
+        )),
+        Ok(drift) => {
+            for (name, reason) in &drift.unverified {
+                findings.push(format!(
+                    "source bundle {name}: the manifest does not verify under the node's trust ({reason})"
+                ));
+                blockers.push(Blocker {
+                    kind: "upgrade_source_unverified",
+                    detail: format!(
+                        "the manifest of bundle `{name}` in {source} does not verify under this node's trust, so it is neither compared nor installed: {reason}"
+                    ),
+                });
+            }
+            for older in &drift.older {
+                findings.push(format!(
+                    "source bundle {}: version {} is older than the installed {}",
+                    older.name, older.source, older.installed
+                ));
+                blockers.push(Blocker {
+                    kind: "upgrade_source_older",
+                    detail: format!(
+                        "bundle `{}` in {source} is version {}, older than the installed version {}; an install never replaces a bundle with an older one. Install a bundle tree at least as new as the node's",
+                        older.name, older.source, older.installed
+                    ),
+                });
+            }
+            if !drift.differing.is_empty() {
+                let list = drift
+                    .differing
+                    .iter()
+                    .map(BundleVersions::text)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                findings.push(format!(
+                    "installed bundles: differ from the new bundle tree ({list})"
+                ));
+                if drift.older.is_empty() && drift.unverified.is_empty() {
+                    init_reasons.push(format!("bundles differ from {source}: {list}"));
+                }
+            } else if drift.older.is_empty() && drift.unverified.is_empty() {
+                findings.push("installed bundles: match the new bundle tree".to_owned());
+            }
+            if !drift.installed_unreadable.is_empty() {
+                findings.push(format!(
+                    "not compared: installed bundles whose manifest could not be read ({})",
+                    drift.installed_unreadable.join(", ")
+                ));
+            }
+            if !drift.source_only.is_empty() {
+                findings.push(format!(
+                    "bundles in the new tree and not installed: {}",
+                    drift.source_only.join(", ")
+                ));
+            }
+            if !drift.installed_only.is_empty() {
+                findings.push(format!(
+                    "bundles installed and not in the new tree: {}",
+                    drift.installed_only.join(", ")
+                ));
+            }
+        }
+    }
+    // The profile named by the record of what the generation was built from,
+    // used for the replacement when the substrate identity names none.
+    let mut record_profile: Option<String> = None;
+    match &facts.profile_drift {
+        ProfileDrift::NotChecked { reason } => {
+            findings.push(format!("not checked: policy profile ({reason})"));
+        }
+        ProfileDrift::Invalid { reason } => {
+            findings.push(format!("policy profile identity: invalid ({reason})"));
+            blockers.push(Blocker {
+                kind: "profile_identity_invalid",
+                detail: format!(
+                    "the node's record of the profile its policy generation was built from cannot be trusted: {reason}"
+                ),
+            });
+        }
+        ProfileDrift::Unchanged => findings.push(
+            "policy profile: the shipped profile is unchanged since the generation was built"
+                .to_owned(),
+        ),
+        ProfileDrift::Changed {
+            node_profile,
+            recorded_digest,
+            shipped_digest,
+            operator_record,
+            own_sections,
+        } => {
+            findings.push(format!(
+                "policy generation: built from profile `{node_profile}` whose shipped content changed ({recorded_digest} -> {shipped_digest})"
+            ));
+            replace_policy = true;
+            record_profile = Some(node_profile.clone());
+            init_notes.push(format!(
+                "the policy generation is replaced from the shipped profile `{node_profile}`; sections recorded as applied by the operator are carried over and every other section is retaken from the profile"
+            ));
+            if !operator_record {
+                init_notes.push(
+                    "this generation predates the record of operator-applied sections, so the replacement is refused until each differing section is named to keep or reset"
+                        .to_owned(),
+                );
+            }
+            if !own_sections.is_empty() {
+                let list = own_sections
+                    .iter()
+                    .map(|section| {
+                        let how = match section.difference {
+                            SectionDifference::NotInProfile => "not in the profile",
+                            SectionDifference::DiffersFromProfile => "differs from the profile",
+                        };
+                        let who = match section.applied_by_operator {
+                            Some(true) => "; applied by the operator",
+                            Some(false) => "",
+                            None => "; origin not recorded",
+                        };
+                        format!("{} ({how}{who})", section.name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                init_notes.push(format!(
+                    "policy sections of this node that differ from the shipped profile: {list}; whether a section is wider than the profile is not judged, so review each before applying"
+                ));
+            }
+        }
+    }
     match (&facts.recorded_substrate, &facts.new_substrate_digest) {
         (_, Err(reason)) => {
             findings.push(format!(
@@ -427,7 +661,10 @@ pub fn build_plan(facts: &Facts) -> Plan {
             // The replacement installs a named profile for the recorded host
             // class; both come from the identity the node recorded.
             let recorded = facts.recorded_substrate.as_ref().ok();
-            match recorded.and_then(|r| r.node_profile.as_deref()) {
+            match recorded
+                .and_then(|r| r.node_profile.as_deref())
+                .or(record_profile.as_deref())
+            {
                 Some(profile) => add_flag(&mut argv, "--node-profile", Some(profile)),
                 None => {
                     init_missing.push("--node-profile".to_owned());
@@ -725,6 +962,190 @@ fn detect_policy(app_root: &Path) -> Health {
     }
 }
 
+/// D3b: the installed bundles against the same-named bundles of the new
+/// bundle tree. A shipped manifest is verified under the node's own trust by
+/// the same path the node uses for a bundle source before it is compared; one
+/// that does not verify is recorded and never compared.
+fn detect_bundle_drift(app_root: &Path, source: &Path) -> Observed<BundleDrift> {
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
+    let installed = ryeos_node::installed_bundle_names(app_root)
+        .map_err(|error| format!("list the installed bundles: {error:#}"))?;
+    let shipped = ryeos_node::discover_bundles(source)
+        .map_err(|error| format!("list the bundles of {}: {error:#}", source.display()))?;
+    let installed_root = app_root.join(ryeos_engine::AI_DIR).join("bundles");
+    let mut drift = BundleDrift::default();
+    for (name, path) in &shipped {
+        if !installed.contains(name) {
+            drift.source_only.push(name.clone());
+            continue;
+        }
+        let shipped_identity =
+            match ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(
+                path, name, &trust,
+            ) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    drift.unverified.push((name.clone(), error.to_string()));
+                    continue;
+                }
+            };
+        let installed_identity =
+            match ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(
+                &installed_root.join(name),
+                name,
+                &trust,
+            ) {
+                Ok(identity) => identity,
+                Err(_) => {
+                    drift.installed_unreadable.push(name.clone());
+                    continue;
+                }
+            };
+        let versions = BundleVersions {
+            name: name.clone(),
+            installed: installed_identity.version.clone(),
+            source: shipped_identity.version.clone(),
+        };
+        match relate_bundle(&installed_identity, &shipped_identity) {
+            BundleRelation::Same => {}
+            BundleRelation::Differs => drift.differing.push(versions),
+            BundleRelation::Older => drift.older.push(versions),
+        }
+    }
+    drift.installed_only = installed
+        .iter()
+        .filter(|name| {
+            !shipped
+                .iter()
+                .any(|(shipped_name, _)| shipped_name == *name)
+        })
+        .cloned()
+        .collect();
+    Ok(drift)
+}
+
+/// The sections of the node's generation that the shipped profile does not
+/// carry as the node has them: absent from the profile, or with other content.
+fn own_sections(
+    installed: &std::collections::BTreeMap<String, serde_json::Value>,
+    operator_applied: Option<&std::collections::BTreeSet<String>>,
+    shipped: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Vec<OwnSection> {
+    installed
+        .iter()
+        .filter_map(|(name, body)| {
+            let difference = match shipped.get(name) {
+                None => SectionDifference::NotInProfile,
+                Some(profile_body) if profile_body != body => SectionDifference::DiffersFromProfile,
+                Some(_) => return None,
+            };
+            Some(OwnSection {
+                name: name.clone(),
+                difference,
+                applied_by_operator: operator_applied.map(|applied| applied.contains(name)),
+            })
+        })
+        .collect()
+}
+
+/// D4b: the record of the profile the policy generation was built from,
+/// against the profile the new bundle tree ships under the same name. An
+/// absent record, or a shipped profile that cannot be read, leaves the check
+/// not done; a record that is present and cannot be trusted is a failed check.
+fn detect_profile_drift(
+    app_root: &Path,
+    source: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> ProfileDrift {
+    let record = match ryeos_node::load_policy_profile_identity(app_root) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return ProfileDrift::NotChecked {
+                reason: "profile digest not recorded".to_owned(),
+            };
+        }
+        Err(error) => {
+            return ProfileDrift::Invalid {
+                reason: format!("{error:#}"),
+            };
+        }
+    };
+    if let Ok(recorded) = substrate
+        && let Some(named) = &recorded.node_profile
+        && *named != record.node_profile
+    {
+        return ProfileDrift::Invalid {
+            reason: format!(
+                "the record names profile `{}` and the substrate identity names `{named}`",
+                record.node_profile
+            ),
+        };
+    }
+    let not_checked = |reason: String| ProfileDrift::NotChecked { reason };
+    let trust = match ryeos_engine::trust::TrustStore::load_node_registry(app_root) {
+        Ok(trust) => trust,
+        Err(error) => {
+            return not_checked(format!(
+                "load node signer registry ({}): {error}",
+                error.code()
+            ));
+        }
+    };
+    let host_class = substrate
+        .as_ref()
+        .ok()
+        .and_then(|recorded| recorded.host_class.as_deref());
+    let shipped = match ryeos_node::load_shipped_node_profile(
+        app_root,
+        source,
+        &record.node_profile,
+        host_class,
+        &trust,
+    ) {
+        Ok(shipped) => shipped,
+        Err(error) => {
+            return not_checked(format!(
+                "the shipped profile `{}` could not be read or verified: {error:#}",
+                record.node_profile
+            ));
+        }
+    };
+    if shipped.digest == record.profile_digest {
+        return ProfileDrift::Unchanged;
+    }
+    let generation = ryeos_node_runtime::node_policy::generation::load_policy_generation(
+        app_root,
+        &trust,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    );
+    let (operator_record, own) = match &generation {
+        Ok(generation) => (
+            generation.operator_sections().is_some(),
+            own_sections(
+                generation.policies(),
+                generation.operator_sections(),
+                &shipped.policies,
+            ),
+        ),
+        Err(_) => (true, Vec::new()),
+    };
+    ProfileDrift::Changed {
+        node_profile: record.node_profile,
+        recorded_digest: record.profile_digest,
+        shipped_digest: shipped.digest,
+        operator_record,
+        own_sections: own,
+    }
+}
+
+/// The drift detectors' result for a check that does not run them: nothing
+/// differs and nothing is unverified.
+fn neutralise_drift(facts: &mut Facts) {
+    facts.bundle_drift = Ok(BundleDrift::default());
+    facts.profile_drift = ProfileDrift::Unchanged;
+}
+
 /// D5: the recorded substrate identity.
 fn detect_recorded_substrate(app_root: &Path) -> Observed<RecordedSubstrate> {
     ryeos_node::load_recorded_substrate_identity(app_root)
@@ -790,15 +1211,27 @@ fn detect_restart_inhibited(app_root: &Path) -> bool {
     )
 }
 
+/// Observe the node. `drift` runs the two detectors that compare the node
+/// with the new bundle tree (D3b, D4b); without it they report no difference.
 async fn observe(
     env: &ryeos_node::LocalLifecycleEnv,
     source: PathBuf,
     source_explicit: bool,
     host_flags: HostValues,
+    drift: bool,
 ) -> Result<Facts> {
     let app_root = env.config().app_root.clone();
     let running = detect_running(env).await?;
     let (host_binding, journal) = detect_host(&app_root);
+    let recorded_substrate = detect_recorded_substrate(&app_root);
+    let (bundle_drift, profile_drift) = if drift {
+        (
+            detect_bundle_drift(&app_root, &source),
+            detect_profile_drift(&app_root, &source, &recorded_substrate),
+        )
+    } else {
+        (Ok(BundleDrift::default()), ProfileDrift::Unchanged)
+    };
     Ok(Facts {
         running,
         host_flags,
@@ -806,7 +1239,9 @@ async fn observe(
         journal,
         bundles: detect_bundles(&app_root),
         policy: detect_policy(&app_root),
-        recorded_substrate: detect_recorded_substrate(&app_root),
+        bundle_drift,
+        profile_drift,
+        recorded_substrate,
         new_substrate_digest: detect_new_substrate(&source),
         stored_epoch: detect_stored_epoch(&app_root),
         current_epoch: ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch(),
@@ -844,7 +1279,9 @@ fn step_reason(plan: &Plan, step: &Step) -> String {
         "host_retire" | "host_setup" => &["host binding:"],
         "init" => &[
             "installed bundles: need",
+            "installed bundles: differ",
             "policy generation: does not",
+            "policy generation: built from",
             "substrate identity: recorded",
         ],
         "epoch_reset" => &["runtime epoch:"],
@@ -927,13 +1364,17 @@ pub(crate) async fn pending_upgrade(
         return Ok(None);
     }
     let source = crate::lifecycle_commands::resolve_bundle_source(None).unwrap_or_default();
-    let mut facts = observe(env, source, false, HostValues::default()).await?;
+    let drift = check == UpgradeCheck::Doctor;
+    let mut facts = observe(env, source, false, HostValues::default(), drift).await?;
     match check {
         UpgradeCheck::Start => {
             // A node that is already up is the start path's own business.
             if facts.running {
                 return Ok(None);
             }
+            // A node whose bundles or policy are older than the new tree but
+            // still valid starts as it is.
+            neutralise_drift(&mut facts);
         }
         UpgradeCheck::Doctor => {}
     }
@@ -1443,6 +1884,7 @@ async fn apply_plan(
             facts.source.clone(),
             facts.source_explicit,
             facts.host_flags,
+            true,
         )
         .await?;
         let residual = build_plan(&now);
@@ -1549,7 +1991,7 @@ pub async fn run_node_upgrade_command(
         controller_reserve_bytes: args.controller_reserve_bytes,
         controller_oom_score_adj: args.controller_oom_score_adj,
     };
-    let facts = observe(&env, source, args.source.is_some(), host_flags).await?;
+    let facts = observe(&env, source, args.source.is_some(), host_flags, true).await?;
     let plan = build_plan(&facts);
     let digest = if plan.is_empty() {
         None
@@ -1621,6 +2063,8 @@ mod tests {
             journal: JournalState::None,
             bundles: Health::Sound,
             policy: Health::Sound,
+            bundle_drift: Ok(BundleDrift::default()),
+            profile_drift: ProfileDrift::Unchanged,
             recorded_substrate: Ok(recorded()),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
             stored_epoch: Ok(Some(7)),
@@ -2230,5 +2674,340 @@ mod tests {
         assert!(residual.steps.is_empty());
         assert!(residual_matches(&plan.steps[2..], &residual.steps));
         assert!(first_upgrade_finding(&residual).is_none());
+    }
+    fn identity(
+        version: &str,
+        digest: &str,
+    ) -> ryeos_engine::plan_builder::SignedBundleManifestIdentity {
+        ryeos_engine::plan_builder::SignedBundleManifestIdentity {
+            name: "core".to_owned(),
+            version: version.to_owned(),
+            body_digest: digest.to_owned(),
+            signer_fingerprint: "fp".to_owned(),
+            provides_kinds: Vec::new(),
+            requires_kinds: Vec::new(),
+            uses_kinds: Vec::new(),
+            owns_namespaces: Vec::new(),
+        }
+    }
+
+    fn versions(name: &str, installed: &str, source: &str) -> BundleVersions {
+        BundleVersions {
+            name: name.to_owned(),
+            installed: installed.to_owned(),
+            source: source.to_owned(),
+        }
+    }
+
+    fn drifted(drift: BundleDrift) -> Facts {
+        let mut facts = settled();
+        facts.bundle_drift = Ok(drift);
+        facts
+    }
+
+    #[test]
+    fn bundles_are_related_by_identity_and_comparable_version() {
+        let installed = identity("0.5.1", "a");
+        assert_eq!(
+            relate_bundle(&installed, &identity("0.5.1", "a")),
+            BundleRelation::Same
+        );
+        assert_eq!(
+            relate_bundle(&installed, &identity("0.5.2", "b")),
+            BundleRelation::Differs
+        );
+        // Same version, other bytes: a re-signed or rebuilt bundle differs.
+        assert_eq!(
+            relate_bundle(&installed, &identity("0.5.1", "b")),
+            BundleRelation::Differs
+        );
+        assert_eq!(
+            relate_bundle(&installed, &identity("0.5.0", "b")),
+            BundleRelation::Older
+        );
+        assert_eq!(
+            relate_bundle(&identity("0.10.0", "a"), &identity("0.9.0", "b")),
+            BundleRelation::Older
+        );
+        // A version that is not comparable is never judged older.
+        assert_eq!(
+            relate_bundle(&installed, &identity("nightly", "b")),
+            BundleRelation::Differs
+        );
+    }
+
+    #[test]
+    fn a_differing_bundle_plans_the_init_with_a_note() {
+        let plan = build_plan(&drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.blockers.is_empty());
+        assert_eq!(kinds(&plan), ["init", "doctor", "start"]);
+        assert_eq!(
+            plan.steps[0].argv.join(" "),
+            "ryeos init --non-interactive --source /usr/share/ryeos --app-root /srv/node"
+        );
+        assert!(
+            plan.steps[0]
+                .notes
+                .iter()
+                .any(|note| note.contains("core 0.5.0 -> 0.5.1"))
+        );
+        let finding = first_upgrade_finding(&plan).unwrap();
+        assert!(
+            finding.reason.starts_with("installed bundles: differ"),
+            "{finding:?}"
+        );
+    }
+
+    #[test]
+    fn an_older_source_blocks_and_plans_no_replacement() {
+        let plan = build_plan(&drifted(BundleDrift {
+            older: vec![versions("core", "0.5.1", "0.5.0")],
+            ..BundleDrift::default()
+        }));
+        assert_eq!(plan.blockers.len(), 1);
+        assert_eq!(plan.blockers[0].kind, "upgrade_source_older");
+        for text in ["core", "0.5.1", "0.5.0"] {
+            assert!(plan.blockers[0].detail.contains(text), "{text}");
+        }
+        assert!(plan.steps.is_empty());
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
+
+        // Another bundle that differs is not planned while one is older.
+        let plan = build_plan(&drifted(BundleDrift {
+            older: vec![versions("core", "0.5.1", "0.5.0")],
+            differing: vec![versions("standard", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.steps.is_empty());
+    }
+
+    #[test]
+    fn an_unverified_source_blocks_by_name_and_is_never_planned() {
+        let plan = build_plan(&drifted(BundleDrift {
+            unverified: vec![("core".to_owned(), "unsigned".to_owned())],
+            ..BundleDrift::default()
+        }));
+        assert_eq!(plan.blockers[0].kind, "upgrade_source_unverified");
+        assert!(plan.blockers[0].detail.contains("`core`"));
+        assert!(plan.steps.is_empty());
+    }
+
+    #[test]
+    fn bundles_present_on_one_side_only_are_findings() {
+        let plan = build_plan(&drifted(BundleDrift {
+            source_only: vec!["scheduling".to_owned()],
+            installed_only: vec!["extra".to_owned()],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.is_empty());
+        assert!(
+            plan.findings
+                .iter()
+                .any(|f| f.contains("not installed: scheduling"))
+        );
+        assert!(
+            plan.findings
+                .iter()
+                .any(|f| f.contains("not in the new tree: extra"))
+        );
+    }
+
+    #[test]
+    fn a_bundle_failure_and_a_bundle_difference_share_one_init() {
+        let mut facts = drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        });
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        facts.profile_drift = changed_profile(Vec::new());
+        let plan = build_plan(&facts);
+        let inits: Vec<_> = plan.steps.iter().filter(|s| s.kind == "init").collect();
+        assert_eq!(inits.len(), 1);
+        let flags: Vec<_> = inits[0]
+            .argv
+            .iter()
+            .filter(|a| a.starts_with("--"))
+            .collect();
+        let mut unique = flags.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(flags.len(), unique.len(), "{:?}", inits[0].argv);
+        assert!(
+            inits[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("bundles need replacement"))
+        );
+        assert!(
+            inits[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("bundles differ from"))
+        );
+    }
+
+    fn changed_profile(own_sections: Vec<OwnSection>) -> ProfileDrift {
+        ProfileDrift::Changed {
+            node_profile: "standard".to_owned(),
+            recorded_digest: OLD_DIGEST.to_owned(),
+            shipped_digest: NEW_DIGEST.to_owned(),
+            operator_record: true,
+            own_sections,
+        }
+    }
+
+    #[test]
+    fn the_start_check_ignores_both_drift_detectors() {
+        let mut facts = drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            older: vec![versions("standard", "0.5.1", "0.5.0")],
+            unverified: vec![("web".to_owned(), "unsigned".to_owned())],
+            ..BundleDrift::default()
+        });
+        facts.profile_drift = changed_profile(Vec::new());
+        assert!(first_upgrade_finding(&build_plan(&facts)).is_some());
+        neutralise_drift(&mut facts);
+        assert!(build_plan(&facts).is_empty());
+        assert_eq!(first_upgrade_finding(&build_plan(&facts)), None);
+
+        let mut invalid = settled();
+        invalid.profile_drift = ProfileDrift::Invalid {
+            reason: "bad signature".to_owned(),
+        };
+        neutralise_drift(&mut invalid);
+        assert_eq!(first_upgrade_finding(&build_plan(&invalid)), None);
+    }
+
+    #[test]
+    fn an_unrecorded_profile_is_a_not_checked_finding_only() {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::NotChecked {
+            reason: "profile digest not recorded".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert!(plan.is_empty());
+        assert!(
+            plan.findings
+                .iter()
+                .any(|f| f == "not checked: policy profile (profile digest not recorded)")
+        );
+    }
+
+    #[test]
+    fn an_invalid_profile_record_is_a_failed_check() {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::Invalid {
+            reason: "signature does not verify".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "profile_identity_invalid");
+        assert!(plan.steps.is_empty());
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
+        let finding = first_upgrade_finding(&plan).unwrap();
+        assert!(finding.check_failed);
+        assert_eq!(
+            upgrade_required_refusal(Path::new("/srv/node"), &finding).code,
+            CODE_CHECK_FAILED
+        );
+    }
+
+    #[test]
+    fn a_changed_shipped_profile_plans_the_policy_replacement() {
+        let mut facts = settled();
+        facts.profile_drift = changed_profile(vec![
+            OwnSection {
+                name: "external_content".to_owned(),
+                difference: SectionDifference::DiffersFromProfile,
+                applied_by_operator: Some(true),
+            },
+            OwnSection {
+                name: "extra".to_owned(),
+                difference: SectionDifference::NotInProfile,
+                applied_by_operator: None,
+            },
+        ]);
+        let plan = build_plan(&facts);
+        assert!(plan.blockers.is_empty());
+        assert_eq!(kinds(&plan), ["init", "doctor", "start"]);
+        assert_eq!(
+            plan.steps[0].argv.join(" "),
+            "ryeos init --non-interactive --source /usr/share/ryeos --app-root /srv/node \
+             --node-profile standard --host-class local \
+             --replace-node-policy-generation --confirm-node-policy-generation-replacement"
+        );
+        let notes = plan.steps[0].notes.join("\n");
+        assert!(
+            notes.contains("external_content (differs from the profile; applied by the operator)")
+        );
+        assert!(notes.contains("extra (not in the profile; origin not recorded)"));
+        assert!(notes.contains("not judged"));
+        assert_eq!(
+            apply_preconditions(&plan, ApplyFlags::default())
+                .unwrap_err()
+                .code,
+            CODE_FLAG_REQUIRED
+        );
+        assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn an_unchanged_shipped_profile_adds_nothing() {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::Unchanged;
+        let plan = build_plan(&facts);
+        assert!(plan.is_empty());
+        assert!(
+            plan.findings
+                .iter()
+                .any(|f| f.starts_with("policy profile: the shipped profile is unchanged"))
+        );
+    }
+
+    #[test]
+    fn own_sections_are_the_ones_the_profile_does_not_carry_as_held() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let installed: BTreeMap<String, serde_json::Value> = [
+            ("same", json!({"a": 1})),
+            ("changed", json!({"a": 2})),
+            ("extra", json!({"a": 3})),
+        ]
+        .into_iter()
+        .map(|(name, body)| (name.to_owned(), body))
+        .collect();
+        let shipped: BTreeMap<String, serde_json::Value> = [
+            ("same", json!({"a": 1})),
+            ("changed", json!({"a": 1})),
+            ("new", json!({"a": 9})),
+        ]
+        .into_iter()
+        .map(|(name, body)| (name.to_owned(), body))
+        .collect();
+        let applied: BTreeSet<String> = ["changed".to_owned()].into();
+        let found = own_sections(&installed, Some(&applied), &shipped);
+        assert_eq!(
+            found,
+            [
+                OwnSection {
+                    name: "changed".to_owned(),
+                    difference: SectionDifference::DiffersFromProfile,
+                    applied_by_operator: Some(true),
+                },
+                OwnSection {
+                    name: "extra".to_owned(),
+                    difference: SectionDifference::NotInProfile,
+                    applied_by_operator: Some(false),
+                },
+            ]
+        );
+        assert!(
+            own_sections(&installed, None, &shipped)
+                .iter()
+                .all(|section| section.applied_by_operator.is_none())
+        );
     }
 }

@@ -105,6 +105,13 @@ Operator steps:
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
 
+### version crates/daemon/ryeos-node/src/init/policy_profile_identity.rs::POLICY_PROFILE_IDENTITY_SCHEMA_VERSION
+`ryeos init` now records, beside the policy generation it installs from a node profile, which profile and the digest of that profile's exact bytes (`.ryeos/node/policy-profile-identity.json`, signed by the node key). `ryeos node upgrade` and `ryeos node doctor` compare it with the profile the new install ships, and plan the policy generation replacement when it changed. A node initialized before this release has no record: its profile is listed as not checked, and the record is written the next time `ryeos init` or `ryeos node reset policy-generation` installs a generation from a profile. A record that does not verify is refused with `node_upgrade_check_failed`.
+
+Detector: D4b
+Operator steps:
+- None: nothing needs doing on an existing node. To start the comparison on a node with no record, run the node's next policy generation replacement (`ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`).
+
 ### node-policy profile release-authority.yaml
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;

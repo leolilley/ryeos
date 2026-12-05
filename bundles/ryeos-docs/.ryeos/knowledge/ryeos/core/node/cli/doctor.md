@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:58:22Z:e27defe9f3951656577e55586ac59f6ca78faa2b33844f6c2e573b46c47f8bb0:D/UAGhIRBFGfamwrfmHQAfBLbhxh7a0GDwKEZPx/UfmD4YVVXkhMdnsB7e+XJG+kTnuemUF1zHt1VUYs0syADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:16:12Z:b2f19d129d03c4ab2e53eb698c25d64e866bc009e322548a25a3406da3257278:VHu932QtQtjRD5+NbVZfWkc6zhEZ5/pyQKDDAWxmsRUw+y/d7PUwG5cNfiIKX7MkEvphU99Wr5pJUbjDJACMCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -36,7 +36,7 @@ has moved (session, candidate, base and current HEAD); each settles to
 The `upgrade` row runs the check `ryeos node upgrade --dry-run` makes: `ok` when
 no step would change the node and nothing blocks it, `warn` with the first
 finding and the fix `ryeos node upgrade --app-root <app> --dry-run` otherwise,
-and `n/a` when the node is not initialized.
+and `n/a` when the node is not initialized. Unlike the start check, it also reports installed bundles that differ from the new bundle tree and a policy generation built from a node profile whose shipped content has changed; a node that recorded no profile digest is listed as not checked, and one whose record does not verify is refused with `node_upgrade_check_failed`.
 
 The `service_window` row reports the running node's service window (see
 `ryeos node status`) as read for this doctor run: `ok` with
