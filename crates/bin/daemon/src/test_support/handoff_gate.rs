@@ -230,6 +230,7 @@ impl DaemonHarness {
         tweak: impl FnOnce(&mut Command),
     ) -> anyhow::Result<HandoffCrashGate> {
         self.stop_live_daemon_before_respawn().await?;
+        let bind_before = self.bind;
         let bind = self.respawn_bind();
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
@@ -254,6 +255,7 @@ impl DaemonHarness {
         )
         .await?;
         self.bind = read_actual_bind(&daemon_json)?;
+        Self::note_moved_endpoint(bind_before, self.bind);
         wait_for_daemon_ready(
             &mut self.child,
             self.bind,
@@ -279,7 +281,7 @@ impl DaemonHarness {
         boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
     ) -> anyhow::Result<ryeos_app::worker_handoff::test_support::HandoffPhaseCutEvidence> {
         self.stop_live_daemon_before_respawn().await?;
-        let bind = self.bind;
+        let bind = self.respawn_bind();
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
         let daemon_json = self.state_path.join("daemon.json");
