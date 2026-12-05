@@ -100,11 +100,17 @@ fn authorship_fact(
         .find(|member| member.source_space == ryeos_engine::contracts::ItemSpace::Project)
         .and_then(|member| member.signer_fingerprint.clone());
     if let Some(fingerprint) = signer {
-        let mut signer = serde_json::json!({ "fingerprint": fingerprint });
-        if let Some(name) = signer_label(&fingerprint) {
-            signer["name"] = Value::String(name);
+        let name = signer_label(&fingerprint);
+        // An item no pinned key vouches for carries only the fingerprint its
+        // header claims, which nothing verified: it is dropped, so the view
+        // leads with the trust word alone.
+        if item.trust_class == TrustClass::TrustedProject || name.is_some() {
+            let mut signer = serde_json::json!({ "fingerprint": fingerprint });
+            if let Some(name) = name {
+                signer["name"] = Value::String(name);
+            }
+            fact["signer"] = signer;
         }
-        fact["signer"] = signer;
     }
     Some(fact)
 }
@@ -776,11 +782,16 @@ mod tests {
 
     use serde_json::json;
 
-    use ryeos_engine::resolution::{EffectiveDefinitionDigest, TrustClass};
+    use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+    use ryeos_engine::engine::{EffectiveItem, EffectiveItemSource};
+    use ryeos_engine::resolution::{
+        EffectiveDefinitionDigest, ResolutionProvenance, ResolutionProvenanceNode,
+        ResolutionStepName, TrustClass,
+    };
 
     use super::{
         EffectiveUiItemIdentity, EmbeddedSurfaceIdentity, EmbeddedViewIdentity, ViewSetRefusal,
-        embed_identity_view_results, embed_view_set_results, embed_views_with,
+        authorship_fact, embed_identity_view_results, embed_view_set_results, embed_views_with,
         view_set_body_is_mapping,
     };
 
@@ -798,6 +809,62 @@ mod tests {
             .unwrap(),
             effective_trust_class,
         }
+    }
+
+    fn project_item_with_signer(trust_class: TrustClass, signer: &str) -> EffectiveItem {
+        let node = ResolutionProvenanceNode {
+            requested_id: "view:x/y".to_string(),
+            resolved_ref: "view:x/y".to_string(),
+            source_path: std::path::PathBuf::from("/p/.ryeos/views/x/y.yaml"),
+            source_space: ItemSpace::Project,
+            source_root: ItemSourceRoot::Project,
+            trust_class,
+            signer_fingerprint: Some(signer.to_string()),
+            alias_resolution: None,
+            added_by: ResolutionStepName::PipelineInit,
+            source_content_digest: "s".to_string(),
+            raw_content_digest: "r".to_string(),
+        };
+        EffectiveItem {
+            requested_ref: "view:x/y".to_string(),
+            canonical_ref: "view:x/y".to_string(),
+            effective_definition_digest: EffectiveDefinitionDigest::parse("a".repeat(64)).unwrap(),
+            kind: "view".to_string(),
+            trusted: trust_class == TrustClass::TrustedProject,
+            trust_class,
+            root_trust_class: trust_class,
+            source: EffectiveItemSource {
+                path: std::path::PathBuf::from("/p/.ryeos/views/x/y.yaml"),
+                content_hash: "h".to_string(),
+                bundle_root: None,
+            },
+            provenance: ResolutionProvenance {
+                root: node,
+                ancestors: Vec::new(),
+                references: Vec::new(),
+                referenced_items: Vec::new(),
+            },
+            composed_value: json!({}),
+            derived: std::collections::HashMap::new(),
+            policy_facts: std::collections::HashMap::new(),
+            diagnostics: Vec::new(),
+            shadows_bundle_item: false,
+        }
+    }
+
+    #[test]
+    fn untrusted_unlabelled_member_gives_no_signer_in_the_fact() {
+        let item = project_item_with_signer(TrustClass::UntrustedProject, "claimed-fp");
+        let fact = authorship_fact(&item, |_| None).unwrap();
+        assert!(fact.get("signer").is_none());
+        assert_eq!(fact["space"], "project");
+    }
+
+    #[test]
+    fn trusted_project_member_still_gives_its_signer() {
+        let item = project_item_with_signer(TrustClass::TrustedProject, "pinned-fp");
+        let fact = authorship_fact(&item, |_| None).unwrap();
+        assert_eq!(fact["signer"]["fingerprint"], "pinned-fp");
     }
 
     fn surface_binding_three_views() -> serde_json::Value {

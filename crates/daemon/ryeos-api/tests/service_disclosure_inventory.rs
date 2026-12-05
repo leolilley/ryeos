@@ -163,6 +163,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "external-content/runtime-snapshot-qualification",
     "external-content/runtime-snapshot-qualification-termination",
     "external-content/scrub",
+    "external-content/stranded",
     "external-content/terminate-bootstrap-runtime-source",
     "external-content/terminate-runtime-snapshot-qualification",
     "external-content/unregister",

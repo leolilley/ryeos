@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-05T03:04:20Z:06ba6f326059653d7da2786fdfb36f135e22ba34127402d38fd8dd28bdf26ec3:t/fLxnC2gzk3D03DiLrhPCtRjBd3h/5FYlbiJ8ZVd+s4BC42WwgyuRjU1hu1h+IZAFLoDy0kxhVgeNBwlUoAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+title: "Terracotta statuette of Nike, the personification of victory"
+date: "late 5th century BCE"
+source_url: https://www.metmuseum.org/art/collection/search/247903
+licence: cc0
+derived_from:
+  - "Met object 247903, Terracotta statuette of Nike, the personification of victory (https://www.metmuseum.org/art/collection/search/247903)"
+transform: "greyscale, object cut out onto a black background; re-encoded as WebP"
+renditions:
+  - role: hero
+    sha256: "a564b31f50352e07f2bf431a19a75bceba5d52a2cddcf3c3f7bda56a96005734"
+    media_type: image/webp
+    width: 1600
+    height: 1000
+    bytes: 45744
+  - role: card
+    sha256: "10b8e0bd73d86511bddd8729d7a0c04c511374ee28cd81202781e8f7f20e4d7b"
+    media_type: image/webp
+    width: 480
+    height: 300
+    bytes: 4568
