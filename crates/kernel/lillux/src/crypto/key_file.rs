@@ -22,9 +22,12 @@
 //!
 //! Slot kinds:
 //!
-//! - `password`: PBKDF2-HMAC-SHA256 over the password with a 16-byte salt, the
-//!   kdf named by an id the slot carries. The iteration count has a floor
-//!   ([`PASSWORD_ITERATIONS_FLOOR`]) enforced on every read.
+//! - `password`: Argon2id (version 0x13) over the password with a 16-byte
+//!   salt, the kdf named by an id the slot carries. The slot carries the full
+//!   parameter set (version, memory, passes, lanes, salt); each parameter has a
+//!   floor ([`ARGON2_MEMORY_KIB_FLOOR`], [`ARGON2_PASSES_FLOOR`],
+//!   [`ARGON2_LANES_FLOOR`]) and a ceiling, both enforced on every read, the
+//!   ceiling before any memory is allocated.
 //! - `supplied_secret`: a random 256-bit secret; the key-encryption key is
 //!   HKDF-SHA256 of the secret with the file id as salt (no slow kdf).
 //!
@@ -40,6 +43,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use anyhow::Context as _;
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use chacha20poly1305::aead::{Aead, Payload};
@@ -51,12 +55,22 @@ use zeroize::Zeroizing;
 
 /// The format string of the one key-file version.
 pub const KEY_FILE_FORMAT: &str = "ryeos/key-file/v1";
-/// The smallest PBKDF2 iteration count a password slot may carry.
-pub const PASSWORD_ITERATIONS_FLOOR: u32 = 600_000;
-/// The default PBKDF2 iteration count a new password slot carries.
-pub const PASSWORD_ITERATIONS_DEFAULT: u32 = 600_000;
-/// The kdf id of PBKDF2-HMAC-SHA256.
-pub const KDF_PBKDF2_HMAC_SHA256: &str = "pbkdf2-hmac-sha256";
+/// The kdf id of Argon2id, version 0x13. A later method takes a new id.
+pub const KDF_ARGON2ID_V19: &str = "argon2id-v19";
+/// The Argon2 version number the id names.
+const ARGON2_VERSION_NUMBER: u64 = 0x13;
+/// Argon2 memory floor and default, in KiB (64 MiB).
+pub const ARGON2_MEMORY_KIB_FLOOR: u32 = 64 * 1024;
+/// Argon2 passes floor and default.
+pub const ARGON2_PASSES_FLOOR: u32 = 3;
+/// Argon2 lanes floor and default.
+pub const ARGON2_LANES_FLOOR: u32 = 4;
+/// Argon2 memory ceiling, in KiB (4 GiB).
+pub const ARGON2_MEMORY_KIB_CEILING: u32 = 4 * 1024 * 1024;
+/// Argon2 passes ceiling.
+pub const ARGON2_PASSES_CEILING: u32 = 64;
+/// Argon2 lanes ceiling.
+pub const ARGON2_LANES_CEILING: u32 = 64;
 /// Key files are small; a larger file is refused unread.
 pub const MAX_KEY_FILE_BYTES: u64 = 64 * 1024;
 
@@ -243,23 +257,69 @@ pub fn process_unlock() -> Unlock {
     }
 }
 
+/// The Argon2id parameters of a password slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Argon2Params {
+    /// Memory in KiB.
+    pub memory_kib: u32,
+    pub passes: u32,
+    pub lanes: u32,
+}
+
+impl Argon2Params {
+    /// The default (and floor): 64 MiB, 3 passes, 4 lanes.
+    pub const DEFAULT: Self = Self {
+        memory_kib: ARGON2_MEMORY_KIB_FLOOR,
+        passes: ARGON2_PASSES_FLOOR,
+        lanes: ARGON2_LANES_FLOOR,
+    };
+
+    /// Refuse a set below the floor or above the ceiling in any parameter.
+    /// This allocates nothing.
+    pub fn check(&self) -> Result<(), KeyFileError> {
+        if self.memory_kib < ARGON2_MEMORY_KIB_FLOOR
+            || self.passes < ARGON2_PASSES_FLOOR
+            || self.lanes < ARGON2_LANES_FLOOR
+        {
+            return Err(KeyFileError::new(
+                "key_file_kdf_below_floor",
+                format!(
+                    "argon2id needs at least {ARGON2_MEMORY_KIB_FLOOR} KiB, {ARGON2_PASSES_FLOOR} passes and {ARGON2_LANES_FLOOR} lanes"
+                ),
+            ));
+        }
+        if self.memory_kib > ARGON2_MEMORY_KIB_CEILING
+            || self.passes > ARGON2_PASSES_CEILING
+            || self.lanes > ARGON2_LANES_CEILING
+        {
+            return Err(KeyFileError::new(
+                "key_file_kdf_above_ceiling",
+                format!(
+                    "argon2id allows at most {ARGON2_MEMORY_KIB_CEILING} KiB, {ARGON2_PASSES_CEILING} passes and {ARGON2_LANES_CEILING} lanes"
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A slot to write.
 pub enum SlotSpec {
-    /// A password slot at `iterations` (at least the floor).
+    /// A password slot with the given Argon2id parameters.
     Password {
         password: Zeroizing<Vec<u8>>,
-        iterations: u32,
+        params: Argon2Params,
     },
     /// A supplied-secret slot.
     SuppliedSecret(Zeroizing<[u8; 32]>),
 }
 
 impl SlotSpec {
-    /// A password slot at the default iteration count.
+    /// A password slot at the default Argon2id parameters.
     pub fn password(password: &[u8]) -> Self {
         Self::Password {
             password: Zeroizing::new(password.to_vec()),
-            iterations: PASSWORD_ITERATIONS_DEFAULT,
+            params: Argon2Params::DEFAULT,
         }
     }
 
@@ -275,7 +335,7 @@ pub fn slots_for_unlock(unlock: &Unlock) -> Vec<SlotSpec> {
     if let Some(password) = &unlock.password {
         slots.push(SlotSpec::Password {
             password: password.clone(),
-            iterations: PASSWORD_ITERATIONS_DEFAULT,
+            params: Argon2Params::DEFAULT,
         });
     }
     if let Some(secret) = &unlock.supplied_secret {
@@ -343,27 +403,30 @@ impl KeyFileHeader {
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// PBKDF2-HMAC-SHA256 producing 32 bytes.
-pub fn pbkdf2_hmac_sha256_32(password: &[u8], salt: &[u8], iterations: u32) -> Zeroizing<[u8; 32]> {
-    let base = <HmacSha256 as Mac>::new_from_slice(password)
-        .expect("HMAC-SHA256 accepts keys of any length");
-    let mut first = base.clone();
-    first.update(salt);
-    first.update(&1u32.to_be_bytes());
-    let mut u: [u8; 32] = first.finalize().into_bytes().into();
-    let mut t = u;
-    for _ in 1..iterations {
-        let mut mac = base.clone();
-        mac.update(&u);
-        u = mac.finalize().into_bytes().into();
-        for (accumulated, byte) in t.iter_mut().zip(u.iter()) {
-            *accumulated ^= byte;
-        }
+/// Argon2id (version 0x13) producing 32 bytes. The parameters are checked
+/// against the floor and the ceiling before any memory is allocated.
+pub fn argon2id_32(
+    password: &[u8],
+    salt: &[u8],
+    params: Argon2Params,
+) -> Result<Zeroizing<[u8; 32]>, KeyFileError> {
+    params.check()?;
+    let library =
+        Params::new(params.memory_kib, params.passes, params.lanes, Some(32)).map_err(|_| {
+            KeyFileError::new("key_file_malformed", "the argon2 parameters are invalid")
+        })?;
+    let mut blocks = vec![Block::default(); library.block_count()];
+    let mut out = Zeroizing::new([0u8; 32]);
+    let result = Argon2::new(Algorithm::Argon2id, Version::V0x13, library)
+        .hash_password_into_with_memory(password, salt, out.as_mut_slice(), &mut blocks);
+    // The working memory held password-derived state: overwrite it, since the
+    // crate's own zeroizing is not enabled.
+    for block in blocks.iter_mut() {
+        zeroize::Zeroize::zeroize(AsMut::<[u64]>::as_mut(block));
     }
-    let out = Zeroizing::new(t);
-    zeroize::Zeroize::zeroize(&mut u);
-    zeroize::Zeroize::zeroize(&mut t);
-    out
+    drop(blocks);
+    result.map_err(|_| KeyFileError::new("key_file_malformed", "argon2id failed"))?;
+    Ok(out)
 }
 
 /// HKDF-SHA256 (RFC 5869), the first 32 bytes of output.
@@ -457,25 +520,18 @@ pub fn seal(
     let mut slot_values = Vec::with_capacity(slots.len());
     for slot in slots {
         let value = match slot {
-            SlotSpec::Password {
-                password,
-                iterations,
-            } => {
-                if *iterations < PASSWORD_ITERATIONS_FLOOR {
-                    return Err(KeyFileError::new(
-                        "key_file_kdf_below_floor",
-                        format!(
-                            "a password slot needs at least {PASSWORD_ITERATIONS_FLOOR} iterations"
-                        ),
-                    ));
-                }
+            SlotSpec::Password { password, params } => {
+                params.check()?;
                 let salt = super::generate_random_bytes::<SALT_LEN>();
                 let kdf = json!({
-                    "id": KDF_PBKDF2_HMAC_SHA256,
-                    "iterations": iterations,
+                    "id": KDF_ARGON2ID_V19,
+                    "version": ARGON2_VERSION_NUMBER,
+                    "memory_kib": params.memory_kib,
+                    "passes": params.passes,
+                    "lanes": params.lanes,
                     "salt": B64.encode(salt),
                 });
-                let kek = pbkdf2_hmac_sha256_32(password, &salt, *iterations);
+                let kek = argon2id_32(password, &salt, *params)?;
                 let nonce = super::generate_random_bytes::<NONCE_LEN>();
                 let aad = slot_aad(&file_id, &public, SLOT_PASSWORD, Some(&kdf));
                 let wrapped = aead_seal(&kek, &nonce, &aad, data_key.as_slice());
@@ -630,26 +686,32 @@ fn unwrap_slot(
                 .get("kdf")
                 .ok_or_else(|| malformed("a password slot names no kdf"))?;
             let id = text(kdf, "id")?;
-            if id != KDF_PBKDF2_HMAC_SHA256 {
+            if id != KDF_ARGON2ID_V19 {
                 return Err(KeyFileError::new(
                     "key_file_kdf_unknown",
                     format!("kdf `{id}` is not one this build reads"),
                 ));
             }
-            let iterations = kdf
-                .get("iterations")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| malformed("the kdf names no iteration count"))?;
-            if iterations < u64::from(PASSWORD_ITERATIONS_FLOOR) {
+            if kdf.get("version").and_then(Value::as_u64) != Some(ARGON2_VERSION_NUMBER) {
                 return Err(KeyFileError::new(
-                    "key_file_kdf_below_floor",
-                    format!(
-                        "{iterations} iterations is below the floor of {PASSWORD_ITERATIONS_FLOOR}"
-                    ),
+                    "key_file_kdf_unknown",
+                    "the argon2 version is not 0x13",
                 ));
             }
-            let iterations = u32::try_from(iterations)
-                .map_err(|_| malformed("the iteration count is out of range"))?;
+            let number = |field: &str| -> Result<u32, KeyFileError> {
+                kdf.get(field)
+                    .and_then(Value::as_u64)
+                    .map(|value| u32::try_from(value).unwrap_or(u32::MAX))
+                    .ok_or_else(|| malformed("the kdf is missing a cost parameter"))
+            };
+            let params = Argon2Params {
+                memory_kib: number("memory_kib")?,
+                passes: number("passes")?,
+                lanes: number("lanes")?,
+            };
+            // Floor and ceiling refuse the whole file before any memory is
+            // allocated, whether or not another slot would open it.
+            params.check()?;
             let Some(password) = &unlock.password else {
                 return Ok(None);
             };
@@ -660,7 +722,7 @@ fn unwrap_slot(
                 return Err(malformed("the kdf salt is shorter than 16 bytes"));
             }
             let aad = slot_aad(file_id, public, kind, Some(kdf));
-            let kek = pbkdf2_hmac_sha256_32(password, &salt, iterations);
+            let kek = argon2id_32(password, &salt, params)?;
             return Ok(aead_open(&kek, &nonce, &aad, &wrapped).and_then(into_key));
         }
         SLOT_SUPPLIED_SECRET => {
@@ -862,18 +924,46 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    // Published vectors: RFC 7914 section 11, PBKDF2-HMAC-SHA-256 test
-    // vectors (dkLen 64). Only the first 32 bytes, the first PBKDF2 block,
-    // are compared, because the derivation here yields 32 bytes.
+    // Published vector: RFC 9106 section 5.3, the Argon2id test vector
+    // (version 0x13; password 32 x 0x01, salt 16 x 0x02, secret 8 x 0x03,
+    // associated data 12 x 0x04, 3 passes, 32 KiB, 4 lanes, 32-byte tag). The
+    // expected tag was also reproduced independently with OpenSSL's ARGON2ID
+    // KDF. It exercises the crate with the exact algorithm and version this
+    // module selects.
     #[test]
-    fn pbkdf2_hmac_sha256_matches_rfc_7914_section_11() {
+    fn argon2id_matches_rfc_9106_section_5_3() {
+        let params = argon2::ParamsBuilder::new()
+            .m_cost(32)
+            .t_cost(3)
+            .p_cost(4)
+            .output_len(32)
+            .data(argon2::AssociatedData::new(&[4u8; 12]).unwrap())
+            .build()
+            .unwrap();
+        let secret = [3u8; 8];
+        let mut blocks = vec![Block::default(); params.block_count()];
+        let argon =
+            Argon2::new_with_secret(&secret, Algorithm::Argon2id, Version::V0x13, params).unwrap();
+        let mut out = [0u8; 32];
+        argon
+            .hash_password_into_with_memory(&[1u8; 32], &[2u8; 16], &mut out, &mut blocks)
+            .unwrap();
         assert_eq!(
-            hex(pbkdf2_hmac_sha256_32(b"passwd", b"salt", 1).as_slice()),
-            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+            hex(&out),
+            "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
         );
+    }
+
+    // The wiring of `argon2id_32`: the default parameters (64 MiB, 3 passes,
+    // 4 lanes), a 16-byte salt of 0x02 and the password "correct horse". The
+    // expected bytes come from `openssl kdf ... ARGON2ID` (memcost 65536,
+    // iter 3, lanes 4, version 19), not from this crate.
+    #[test]
+    fn argon2id_32_is_wired_to_argon2id_v13_with_the_slot_parameters() {
+        let out = argon2id_32(b"correct horse", &[2u8; 16], Argon2Params::DEFAULT).unwrap();
         assert_eq!(
-            hex(pbkdf2_hmac_sha256_32(b"Password", b"NaCl", 80000).as_slice()),
-            "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"
+            hex(out.as_slice()),
+            "a621651423a735add22ff0be77561a592a84b374f0065afe6d623bd3d6f3062c"
         );
     }
 
@@ -1049,12 +1139,20 @@ mod tests {
             &[SlotSpec::password(b"pw")],
         )
         .unwrap();
-        // Raising is accepted by the floor but fails authentication.
+        // Raising a parameter is accepted by the floor but fails
+        // authentication, as does any other edit of the slot's kdf block.
         let raised = edit(&bytes, |doc| {
-            doc["slots"][0]["kdf"]["iterations"] = json!(600_001);
+            doc["slots"][0]["kdf"]["passes"] = json!(4);
         });
         assert_eq!(
             code(open(&raised, &Unlock::none().with_password(b"pw"))),
+            "key_file_no_slot_opens"
+        );
+        let wider = edit(&bytes, |doc| {
+            doc["slots"][0]["kdf"]["lanes"] = json!(5);
+        });
+        assert_eq!(
+            code(open(&wider, &Unlock::none().with_password(b"pw"))),
             "key_file_no_slot_opens"
         );
         let salted = edit(&bytes, |doc| {
@@ -1066,26 +1164,95 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_slot_below_the_kdf_floor_is_refused() {
-        let bytes = seal(
+    fn password_file() -> Vec<u8> {
+        seal(
             KeyFileAlgorithm::Ed25519,
             &[3u8; 32],
             "r",
             &[SlotSpec::password(b"pw")],
         )
-        .unwrap();
-        let lowered = edit(&bytes, |doc| {
-            doc["slots"][0]["kdf"]["iterations"] = json!(1000);
-        });
+        .unwrap()
+    }
+
+    #[test]
+    fn a_slot_below_the_kdf_floor_in_any_parameter_is_refused() {
+        let bytes = password_file();
+        for (field, low) in [("memory_kib", 32 * 1024), ("passes", 2), ("lanes", 3)] {
+            let lowered = edit(&bytes, |doc| {
+                doc["slots"][0]["kdf"][field] = json!(low);
+            });
+            assert_eq!(
+                code(open(&lowered, &Unlock::none().with_password(b"pw"))),
+                "key_file_kdf_below_floor",
+                "{field}"
+            );
+            // Even when no password is supplied, the weak file is refused.
+            assert_eq!(
+                code(open(&lowered, &Unlock::none())),
+                "key_file_kdf_below_floor",
+                "{field}"
+            );
+        }
+        for params in [
+            Argon2Params {
+                memory_kib: 1024,
+                ..Argon2Params::DEFAULT
+            },
+            Argon2Params {
+                passes: 2,
+                ..Argon2Params::DEFAULT
+            },
+            Argon2Params {
+                lanes: 1,
+                ..Argon2Params::DEFAULT
+            },
+        ] {
+            let refused_write = seal(
+                KeyFileAlgorithm::Ed25519,
+                &[3u8; 32],
+                "r",
+                &[SlotSpec::Password {
+                    password: Zeroizing::new(b"pw".to_vec()),
+                    params,
+                }],
+            );
+            assert_eq!(code(refused_write), "key_file_kdf_below_floor");
+        }
+    }
+
+    #[test]
+    fn a_slot_above_the_kdf_ceiling_is_refused_before_any_allocation() {
+        let bytes = password_file();
+        // The memory values would need terabytes if they were allocated; the
+        // refusal comes first. Each parameter has its own ceiling.
+        for (field, high) in [
+            ("memory_kib", u64::from(ARGON2_MEMORY_KIB_CEILING) + 1),
+            ("memory_kib", u64::from(u32::MAX)),
+            ("passes", u64::from(ARGON2_PASSES_CEILING) + 1),
+            ("lanes", u64::from(ARGON2_LANES_CEILING) + 1),
+        ] {
+            let raised = edit(&bytes, |doc| {
+                doc["slots"][0]["kdf"][field] = json!(high);
+            });
+            assert_eq!(
+                code(open(&raised, &Unlock::none().with_password(b"pw"))),
+                "key_file_kdf_above_ceiling",
+                "{field}"
+            );
+        }
         assert_eq!(
-            code(open(&lowered, &Unlock::none().with_password(b"pw"))),
-            "key_file_kdf_below_floor"
-        );
-        // Even when no password is supplied, the weak file is refused.
-        assert_eq!(
-            code(open(&lowered, &Unlock::none())),
-            "key_file_kdf_below_floor"
+            argon2id_32(
+                b"pw",
+                &[0u8; 16],
+                Argon2Params {
+                    memory_kib: u32::MAX,
+                    ..Argon2Params::DEFAULT
+                }
+            )
+            .map(|_| ())
+            .unwrap_err()
+            .code(),
+            "key_file_kdf_above_ceiling"
         );
         let refused_write = seal(
             KeyFileAlgorithm::Ed25519,
@@ -1093,10 +1260,25 @@ mod tests {
             "r",
             &[SlotSpec::Password {
                 password: Zeroizing::new(b"pw".to_vec()),
-                iterations: 1000,
+                params: Argon2Params {
+                    passes: ARGON2_PASSES_CEILING + 1,
+                    ..Argon2Params::DEFAULT
+                },
             }],
         );
-        assert_eq!(code(refused_write), "key_file_kdf_below_floor");
+        assert_eq!(code(refused_write), "key_file_kdf_above_ceiling");
+    }
+
+    #[test]
+    fn the_password_slot_carries_the_full_argon2_parameter_set() {
+        let document: Value = serde_json::from_slice(&password_file()).unwrap();
+        let kdf = &document["slots"][0]["kdf"];
+        assert_eq!(kdf["id"], KDF_ARGON2ID_V19);
+        assert_eq!(kdf["version"], 0x13);
+        assert_eq!(kdf["memory_kib"], ARGON2_MEMORY_KIB_FLOOR);
+        assert_eq!(kdf["passes"], ARGON2_PASSES_FLOOR);
+        assert_eq!(kdf["lanes"], ARGON2_LANES_FLOOR);
+        assert!(kdf["salt"].is_string());
     }
 
     #[test]
@@ -1109,7 +1291,7 @@ mod tests {
         )
         .unwrap();
         let unknown = edit(&bytes, |doc| {
-            doc["slots"][0]["kdf"]["id"] = json!("argon2id");
+            doc["slots"][0]["kdf"]["id"] = json!("pbkdf2-hmac-sha256");
         });
         assert_eq!(
             code(open(&unknown, &Unlock::none().with_password(b"pw"))),
