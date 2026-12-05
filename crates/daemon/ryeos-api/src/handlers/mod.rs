@@ -158,6 +158,7 @@ pub mod scheduler_register;
 pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
+pub mod self_enrol;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
@@ -387,6 +388,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
+    self_enrol::DESCRIPTOR,
+    self_enrol::RENEW_DESCRIPTOR,
     endorsements::RECORD,
     endorsements::REVOKE,
     endorsements::LIST,

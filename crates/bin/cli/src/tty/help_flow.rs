@@ -912,6 +912,10 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node authorization revoke --fingerprint <FINGERPRINT> --reason <TEXT> [--keep-delegates] [--app-root <DIR>]",
             "--fingerprint     grant to revoke\n--reason          why it is revoked\n--keep-delegates  leave the grants it granted\n--app-root <DIR>  application root",
         ),
+        "node reset accounting-ledger" => (
+            "ryeos node reset accounting-ledger --confirm [--app-root <DIR>]",
+            "--confirm         confirm that unsettled reservations and spend in the old ledger are lost\n--app-root <DIR>  application root",
+        ),
         "node reset replay-indexes" => (
             "ryeos node reset replay-indexes --confirm [--app-root <DIR>]",
             "--confirm         confirm replay-index retirement\n--app-root <DIR>  application root",
