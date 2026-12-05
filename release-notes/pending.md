@@ -117,6 +117,16 @@ The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a vers
 Operator steps:
 1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
 
+### version crates/engine/ryeos-engine/src/authority/isolation/policy.rs::ISOLATION_POLICY_VERSION
+
+The isolation policy is version 12. Its `enclosure_inits` list names each trusted init by name and by the sha256 of its executable (`{name, sha256}`), and the node trusts a hosted node's container init only when the bytes read through `/proc/1/exe` match an entry by name and digest. The release image pins `tini` 0.19.0-3+b8 and checks its digest at build; every shipped init profile lists that one entry. A version-11 isolation body (the three bare names `catatonit`, `dumb-init`, `tini`) is refused by its schema number, not read.
+
+Operator steps:
+- A node initialised or reset on this release's profiles already carries version 12: nothing more. For an installed node, the isolation section changes with the rc.1 upgrade's policy-generation replacement ("Upgrading an installed node from rc.1"); if `ryeos node doctor` names the isolation section at the wrong schema, with the node stopped run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --reset-section isolation --reset-section host_access --confirm` (the refusal prints the command with the node's own app root).
+- If you applied your own isolation policy, re-apply it in the version-12 shape afterwards with `ryeos node policy-apply isolation <file>`: an `enclosure_inits` entry is now `{name: <init>, sha256: "<64 hex digits>"}`, not a bare name.
+- A hosted node run under `docker --init`, catatonit or dumb-init, or any init other than the release image's `tini`, is no longer trusted by name alone: the doctor refusal prints the init's name and digest, and you add a signed `{name, sha256}` entry for it to your isolation policy (`ryeos node policy-apply isolation <file>`). Nothing is trusted silently.
+- Nothing is stored on the node beyond the policy section itself, so there is no history reset.
+
 ### version crates/engine/ryeos-isolation-protocol/src/lib.rs::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA
 
 The isolation adapter may now send an optional third status document, `ryeos.isolation-adapter.target-not-executed/v1`, after the applied-launch receipt, when the target was never executed. The daemon reads it to report a launch that did not start; its absence changes nothing.

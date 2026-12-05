@@ -1647,6 +1647,15 @@ fn prepare_runtime_launch_inputs(
             ));
         }
         let resolution = resolve_binding_closure(request, name, &canonical)?;
+        // A binding is judged like the primary: the classes the runtime
+        // declares for it, widened only by what node launch_trust policy
+        // admits for the binding's own kind.
+        let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
+            &request.engine.kinds,
+            request.node_policy.map(|policy| &**policy),
+            &canonical.kind,
+            &declaration.allowed_trust,
+        )?;
         validate_prepared_item(
             PreparedItemRole::Binding(name),
             &resolution.root.resolved_ref,
@@ -1654,7 +1663,7 @@ fn prepare_runtime_launch_inputs(
             resolution.effective_trust_class,
             &declaration.allowed_kinds,
             &declaration.allowed_spaces,
-            &declaration.allowed_trust,
+            &binding_allowed_trust,
         )?;
         binding_records.insert(
             name.clone(),
