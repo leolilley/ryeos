@@ -109,9 +109,82 @@ impl NodePolicySection for CommandRegistrationPolicySection {
     }
 }
 
+/// Whether `node` carries a grant that `shipped` does not: a claim rule, a
+/// system-source capability, or a bundle-source capability (or a bundle entry
+/// with one) absent from the shipped body. A body that does not read as this
+/// section is judged wider.
+pub fn widens(shipped: &Value, node: &Value) -> bool {
+    fn items<'a>(body: &'a Value, field: &str) -> Option<&'a Vec<Value>> {
+        body.get(field)?.as_array()
+    }
+    fn bundles<'a>(body: &'a Value) -> Option<&'a serde_json::Map<String, Value>> {
+        body.get("bundle_source_caps")?.as_object()
+    }
+    let (Some(shipped_rules), Some(node_rules)) =
+        (items(shipped, "claim_rules"), items(node, "claim_rules"))
+    else {
+        return true;
+    };
+    let (Some(shipped_system), Some(node_system)) = (
+        items(shipped, "system_source_caps"),
+        items(node, "system_source_caps"),
+    ) else {
+        return true;
+    };
+    let (Some(shipped_bundles), Some(node_bundles)) = (bundles(shipped), bundles(node)) else {
+        return true;
+    };
+    if node_rules.iter().any(|rule| !shipped_rules.contains(rule))
+        || node_system.iter().any(|cap| !shipped_system.contains(cap))
+    {
+        return true;
+    }
+    node_bundles.iter().any(|(name, caps)| {
+        let Some(caps) = caps.as_array() else {
+            return true;
+        };
+        let known = shipped_bundles.get(name).and_then(Value::as_array);
+        caps.iter()
+            .any(|cap| !known.is_some_and(|known| known.contains(cap)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::CommandRegistrationAuthority;
+    use serde_json::json;
+
+    fn body(system: &[&str], bundle_caps: &[(&str, &[&str])]) -> serde_json::Value {
+        json!({
+            "schema": 1,
+            "claim_rules": [],
+            "system_source_caps": system,
+            "bundle_source_caps": bundle_caps
+                .iter()
+                .map(|(name, caps)| ((*name).to_owned(), json!(caps)))
+                .collect::<serde_json::Map<_, _>>(),
+        })
+    }
+
+    #[test]
+    fn widening_is_an_added_grant() {
+        let shipped = body(&["a"], &[("core", &["x"])]);
+        assert!(super::widens(
+            &shipped,
+            &body(&["a", "b"], &[("core", &["x"])])
+        ));
+        assert!(super::widens(
+            &shipped,
+            &body(&["a"], &[("core", &["x", "y"])])
+        ));
+        assert!(super::widens(
+            &shipped,
+            &body(&["a"], &[("core", &["x"]), ("web", &[])])
+        ));
+        assert!(!super::widens(&shipped, &body(&[], &[("core", &[])])));
+        assert!(!super::widens(&shipped, &shipped));
+        assert!(super::widens(&shipped, &json!({"schema": 1})));
+    }
 
     #[test]
     fn selected_bundle_requires_explicit_entry_even_when_caps_are_empty() {

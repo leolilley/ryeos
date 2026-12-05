@@ -161,6 +161,22 @@ impl NodePolicySection for NodeLaunchTrustPolicySection {
     }
 }
 
+/// Whether `node` admits any (kind, class) pair that `shipped` does not. A
+/// body that does not read as this section is judged wider, so a section that
+/// cannot be compared is never passed as safe.
+pub fn widens(shipped: &Value, node: &Value) -> bool {
+    let read = |body: &Value| serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone()).ok();
+    let (Some(shipped), Some(node)) = (read(shipped), read(node)) else {
+        return true;
+    };
+    node.admit.iter().any(|(kind, classes)| {
+        let admitted = shipped.admit.get(kind);
+        classes
+            .iter()
+            .any(|class| !admitted.is_some_and(|known| known.contains(class)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +202,24 @@ mod tests {
         .unwrap();
         assert_eq!(policy.admitted_for("tool"), [TrustClass::UntrustedProject]);
         assert!(policy.admitted_for("knowledge").is_empty());
+    }
+
+    #[test]
+    fn widening_is_an_added_admit_entry() {
+        let shipped = serde_json::json!({"schema": 1, "admit": {"tool": ["untrusted_project"]}});
+        let more = serde_json::json!({
+            "schema": 1,
+            "admit": {"tool": ["untrusted_project"], "knowledge": ["untrusted_project"]}
+        });
+        assert!(super::widens(&shipped, &more));
+        assert!(super::widens(
+            &serde_json::json!({"schema": 1, "admit": {}}),
+            &shipped
+        ));
+        let none = serde_json::json!({"schema": 1, "admit": {}});
+        assert!(!super::widens(&shipped, &none));
+        assert!(!super::widens(&shipped, &shipped));
+        assert!(super::widens(&shipped, &serde_json::json!({"schema": 1})));
     }
 
     #[test]

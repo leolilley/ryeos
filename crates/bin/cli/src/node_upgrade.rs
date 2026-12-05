@@ -12,6 +12,7 @@
 //! needs replaced, the runtime-store epoch reset, clearing a restart
 //! inhibition, then `ryeos node doctor` and `ryeos start`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -37,6 +38,10 @@ pub const CODE_STEP_INCOMPLETE: &str = "upgrade_step_incomplete";
 /// plan observed between two steps no longer ends with the confirmed steps
 /// still to run.
 pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
+/// Refusal code: a changed operator section that is judged wider, or has no
+/// judge, or that `ryeos init` cannot decide alone, has no `--keep-section` or
+/// `--reset-section` choice.
+pub const CODE_SECTION_CHOICE_REQUIRED: &str = "upgrade_section_choice_required";
 /// Refusal code: another apply holds the node's upgrade lock.
 pub const CODE_UPGRADE_IN_PROGRESS: &str = ryeos_node::upgrade_lock::CODE_UPGRADE_IN_PROGRESS;
 
@@ -82,6 +87,8 @@ pub struct Facts {
     pub profile_drift: ProfileDrift,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
+    /// The sections the operator named to keep or reset on this command line.
+    pub section_choices: SectionChoices,
     /// The identity digest of the native binaries now installed.
     pub new_substrate_digest: Observed<String>,
     /// The operator-schema epoch stamped on the runtime store; `None` when
@@ -90,6 +97,21 @@ pub struct Facts {
     pub current_epoch: u32,
     /// A restart-inhibition record is present (or unreadable).
     pub restart_inhibited: bool,
+}
+
+/// Policy sections the operator named to keep (carry the installed policy) or
+/// reset (take the shipped profile's), passed to the plan's init exactly as
+/// `ryeos init` takes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SectionChoices {
+    pub keep: BTreeSet<String>,
+    pub reset: BTreeSet<String>,
+}
+
+impl SectionChoices {
+    fn decided(&self, section: &str) -> bool {
+        self.keep.contains(section) || self.reset.contains(section)
+    }
 }
 
 /// A fact that could not be observed carries the reason instead.
@@ -168,6 +190,13 @@ pub struct BundleDrift {
     pub installed_unreadable: Vec<String>,
     /// Shipped and not installed.
     pub source_only: Vec<String>,
+    /// The shipped-only bundles whose manifest does not verify under the
+    /// node's trust: the bundle name and the reason.
+    pub source_only_unverified: Vec<(String, String)>,
+    /// The bundles an init that carries the node's profile installs, when that
+    /// profile could be read; `None` means an init installs every bundle of
+    /// the tree.
+    pub profile_bundles: Option<Vec<String>>,
     /// Installed and not shipped.
     pub installed_only: Vec<String>,
 }
@@ -204,9 +233,33 @@ fn relate_bundle(
 pub struct OwnSection {
     pub name: String,
     pub difference: SectionDifference,
+    pub judgement: Judgement,
     /// Recorded as applied by the operator; `None` when the generation
     /// predates the record and cannot say.
     pub applied_by_operator: Option<bool>,
+}
+
+/// A section type's verdict on whether the node's body grants more than the
+/// shipped profile's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judgement {
+    /// The section type declares no judge, or there is nothing to compare.
+    NotJudged,
+    Wider,
+    NotWider,
+}
+
+impl Judgement {
+    fn text(self, difference: SectionDifference) -> &'static str {
+        match (self, difference) {
+            (Judgement::Wider, _) => "WIDER than the shipped profile",
+            (Judgement::NotWider, _) => "not wider",
+            (Judgement::NotJudged, SectionDifference::DiffersFromProfile) => {
+                "differs, not judged for widening"
+            }
+            (Judgement::NotJudged, SectionDifference::NotInProfile) => "not judged for widening",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +274,9 @@ pub enum SectionDifference {
 pub enum ProfileDrift {
     /// Nothing could be compared; the reason says why.
     NotChecked { reason: String },
+    /// The shipped profile could not be read or does not verify under the
+    /// node's trust.
+    SourceUnverified { reason: String },
     /// The node's record of the profile is present and cannot be trusted.
     Invalid { reason: String },
     /// The shipped profile has the digest the generation was built from.
@@ -281,6 +337,9 @@ pub struct Plan {
     pub facts: serde_json::Value,
     /// Flags to repeat on the apply command so it reproduces this plan.
     pub apply_flags: Vec<String>,
+    /// The changed operator sections that still need a `--keep-section` or
+    /// `--reset-section` choice.
+    pub section_choices_needed: Vec<String>,
 }
 
 impl Plan {
@@ -455,6 +514,7 @@ pub fn build_plan(facts: &Facts) -> Plan {
     let mut init_missing: Vec<String> = Vec::new();
     let mut replace_policy = false;
     let mut replace_substrate = false;
+    let mut section_choices_needed: Vec<String> = Vec::new();
 
     match &facts.bundles {
         Health::Sound => findings.push("installed bundles: verify and load offline".to_owned()),
@@ -546,6 +606,17 @@ pub fn build_plan(facts: &Facts) -> Plan {
         ProfileDrift::NotChecked { reason } => {
             findings.push(format!("not checked: policy profile ({reason})"));
         }
+        ProfileDrift::SourceUnverified { reason } => {
+            findings.push(format!(
+                "policy profile: the shipped profile cannot be read or verified ({reason})"
+            ));
+            blockers.push(Blocker {
+                kind: "upgrade_source_unverified",
+                detail: format!(
+                    "the shipped policy profile in {source} cannot be read or does not verify under this node's trust, so it is neither compared nor installed: {reason}"
+                ),
+            });
+        }
         ProfileDrift::Invalid { reason } => {
             findings.push(format!("policy profile identity: invalid ({reason})"));
             blockers.push(Blocker {
@@ -581,7 +652,15 @@ pub fn build_plan(facts: &Facts) -> Plan {
                 );
             }
             if !own_sections.is_empty() {
-                let list = own_sections
+                // Sections without a judge come first, then the ones judged
+                // wider, then the rest.
+                let mut ordered: Vec<&OwnSection> = own_sections.iter().collect();
+                ordered.sort_by_key(|section| match section.judgement {
+                    Judgement::NotJudged => 0,
+                    Judgement::Wider => 1,
+                    Judgement::NotWider => 2,
+                });
+                let list = ordered
                     .iter()
                     .map(|section| {
                         let how = match section.difference {
@@ -593,13 +672,30 @@ pub fn build_plan(facts: &Facts) -> Plan {
                             Some(false) => "",
                             None => "; origin not recorded",
                         };
-                        format!("{} ({how}{who})", section.name)
+                        format!(
+                            "{} ({how}{who}; {})",
+                            section.name,
+                            section.judgement.text(section.difference)
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
                 init_notes.push(format!(
-                    "policy sections of this node that differ from the shipped profile: {list}; whether a section is wider than the profile is not judged, so review each before applying"
+                    "policy sections of this node that differ from the shipped profile, sections without a judge first: {list}"
                 ));
+            }
+            // A changed section the operator applied (or whose origin is not
+            // recorded) needs a choice unless it is judged not wider; a
+            // generation with no operator record also needs one for every
+            // section that differs from the profile, as `ryeos init` requires.
+            for section in own_sections {
+                let operator_owned = section.applied_by_operator != Some(false);
+                let init_needs =
+                    !operator_record && section.difference == SectionDifference::DiffersFromProfile;
+                let ruled = operator_owned && section.judgement != Judgement::NotWider;
+                if (init_needs || ruled) && !facts.section_choices.decided(&section.name) {
+                    section_choices_needed.push(section.name.clone());
+                }
             }
         }
     }
@@ -652,6 +748,20 @@ pub fn build_plan(facts: &Facts) -> Plan {
         }
     }
 
+    if let Some(both) = facts
+        .section_choices
+        .keep
+        .intersection(&facts.section_choices.reset)
+        .next()
+    {
+        blockers.push(Blocker {
+            kind: "upgrade_section_choice_conflict",
+            detail: format!("section `{both}` is named both to keep and to reset"),
+        });
+    }
+    if !replace_policy {
+        section_choices_needed.clear();
+    }
     if !init_reasons.is_empty() || replace_policy || replace_substrate {
         let mut argv: Vec<String> = ["ryeos", "init"].iter().map(|p| (*p).to_owned()).collect();
         add_flag(&mut argv, "--non-interactive", None);
@@ -680,6 +790,14 @@ pub fn build_plan(facts: &Facts) -> Plan {
                 "--confirm-node-policy-generation-replacement",
                 None,
             );
+            for section in &facts.section_choices.keep {
+                argv.push("--keep-section".to_owned());
+                argv.push(section.clone());
+            }
+            for section in &facts.section_choices.reset {
+                argv.push("--reset-section".to_owned());
+                argv.push(section.clone());
+            }
         }
         if replace_substrate && let Ok(new) = &facts.new_substrate_digest {
             add_flag(&mut argv, "--substrate-image-digest", Some(new));
@@ -690,6 +808,60 @@ pub fn build_plan(facts: &Facts) -> Plan {
             );
             add_flag(&mut argv, "--replace-substrate-identity", None);
             add_flag(&mut argv, "--confirm-substrate-identity-replacement", None);
+        }
+        // The bundles this init would newly install: the node's profile
+        // selects them when init carries one, otherwise every bundle of the
+        // tree that is not installed.
+        if let Ok(drift) = &facts.bundle_drift {
+            let selected: Vec<&String> = drift
+                .source_only
+                .iter()
+                .filter(|name| match (&drift.profile_bundles, replace_policy) {
+                    (Some(profile), true) => profile.contains(*name),
+                    _ => true,
+                })
+                .collect();
+            for name in &selected {
+                if let Some((_, reason)) = drift
+                    .source_only_unverified
+                    .iter()
+                    .find(|(unverified, _)| unverified == *name)
+                {
+                    findings.push(format!(
+                        "new install {name}: the manifest does not verify under the node's trust ({reason})"
+                    ));
+                    blockers.push(Blocker {
+                        kind: "upgrade_source_unverified",
+                        detail: format!(
+                            "the manifest of bundle `{name}` in {source} would be newly installed by the init and does not verify under this node's trust: {reason}"
+                        ),
+                    });
+                }
+            }
+            if !selected.is_empty() {
+                init_notes.push(format!(
+                    "new installs: {}",
+                    selected
+                        .iter()
+                        .map(|name| name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        if !replace_policy
+            && (!facts.section_choices.keep.is_empty() || !facts.section_choices.reset.is_empty())
+        {
+            findings.push(
+                "--keep-section and --reset-section are ignored: no policy generation replacement is planned"
+                    .to_owned(),
+            );
+        }
+        if replace_policy && !section_choices_needed.is_empty() {
+            init_notes.push(format!(
+                "a choice is required for each of these sections before the apply: {}; pass --keep-section <name> to carry the installed policy or --reset-section <name> to take the profile's",
+                section_choices_needed.join(", ")
+            ));
         }
         let mut init = step("init", "install the bundle tree", argv);
         init.missing = init_missing;
@@ -822,6 +994,16 @@ pub fn build_plan(facts: &Facts) -> Plan {
         }
     }
 
+    for (flag, names) in [
+        ("--keep-section", &facts.section_choices.keep),
+        ("--reset-section", &facts.section_choices.reset),
+    ] {
+        for name in names {
+            apply_flags.push(flag.to_owned());
+            apply_flags.push(name.clone());
+        }
+    }
+
     let facts_json = json!({
         "source": source,
         "running": facts.running,
@@ -841,6 +1023,7 @@ pub fn build_plan(facts: &Facts) -> Plan {
         blockers,
         facts: facts_json,
         apply_flags,
+        section_choices_needed,
     }
 }
 
@@ -962,11 +1145,40 @@ fn detect_policy(app_root: &Path) -> Health {
     }
 }
 
+/// The bundles an init that carries the node's recorded profile installs: the
+/// profile named by the recorded substrate identity, else by the profile
+/// record. `None` when no profile is named or it cannot be read.
+fn profile_bundle_selection(
+    app_root: &Path,
+    source: &Path,
+    trust: &ryeos_engine::trust::TrustStore,
+    substrate: &Observed<RecordedSubstrate>,
+) -> Option<Vec<String>> {
+    let recorded = substrate.as_ref().ok();
+    let name = match recorded.and_then(|r| r.node_profile.clone()) {
+        Some(name) => name,
+        None => {
+            ryeos_node::load_policy_profile_identity(app_root)
+                .ok()
+                .flatten()?
+                .node_profile
+        }
+    };
+    let host_class = recorded.and_then(|r| r.host_class.as_deref());
+    ryeos_node::load_shipped_node_profile(app_root, source, &name, host_class, trust)
+        .ok()
+        .map(|profile| profile.bundles)
+}
+
 /// D3b: the installed bundles against the same-named bundles of the new
 /// bundle tree. A shipped manifest is verified under the node's own trust by
 /// the same path the node uses for a bundle source before it is compared; one
 /// that does not verify is recorded and never compared.
-fn detect_bundle_drift(app_root: &Path, source: &Path) -> Observed<BundleDrift> {
+fn detect_bundle_drift(
+    app_root: &Path,
+    source: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> Observed<BundleDrift> {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
     let installed = ryeos_node::installed_bundle_names(app_root)
@@ -974,22 +1186,29 @@ fn detect_bundle_drift(app_root: &Path, source: &Path) -> Observed<BundleDrift> 
     let shipped = ryeos_node::discover_bundles(source)
         .map_err(|error| format!("list the bundles of {}: {error:#}", source.display()))?;
     let installed_root = app_root.join(ryeos_engine::AI_DIR).join("bundles");
-    let mut drift = BundleDrift::default();
+    let mut drift = BundleDrift {
+        profile_bundles: profile_bundle_selection(app_root, source, &trust, substrate),
+        ..BundleDrift::default()
+    };
     for (name, path) in &shipped {
+        let verified =
+            ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(path, name, &trust);
         if !installed.contains(name) {
             drift.source_only.push(name.clone());
+            if let Err(error) = verified {
+                drift
+                    .source_only_unverified
+                    .push((name.clone(), error.to_string()));
+            }
             continue;
         }
-        let shipped_identity =
-            match ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(
-                path, name, &trust,
-            ) {
-                Ok(identity) => identity,
-                Err(error) => {
-                    drift.unverified.push((name.clone(), error.to_string()));
-                    continue;
-                }
-            };
+        let shipped_identity = match verified {
+            Ok(identity) => identity,
+            Err(error) => {
+                drift.unverified.push((name.clone(), error.to_string()));
+                continue;
+            }
+        };
         let installed_identity =
             match ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(
                 &installed_root.join(name),
@@ -1035,14 +1254,23 @@ fn own_sections(
     installed
         .iter()
         .filter_map(|(name, body)| {
-            let difference = match shipped.get(name) {
-                None => SectionDifference::NotInProfile,
-                Some(profile_body) if profile_body != body => SectionDifference::DiffersFromProfile,
+            let (difference, judgement) = match shipped.get(name) {
+                None => (SectionDifference::NotInProfile, Judgement::NotJudged),
+                Some(profile_body) if profile_body != body => {
+                    let judgement =
+                        match ryeos_node_runtime::node_policy::sections::widening_judge(name) {
+                            None => Judgement::NotJudged,
+                            Some(widens) if widens(profile_body, body) => Judgement::Wider,
+                            Some(_) => Judgement::NotWider,
+                        };
+                    (SectionDifference::DiffersFromProfile, judgement)
+                }
                 Some(_) => return None,
             };
             Some(OwnSection {
                 name: name.clone(),
                 difference,
+                judgement,
                 applied_by_operator: operator_applied.map(|applied| applied.contains(name)),
             })
         })
@@ -1051,8 +1279,9 @@ fn own_sections(
 
 /// D4b: the record of the profile the policy generation was built from,
 /// against the profile the new bundle tree ships under the same name. An
-/// absent record, or a shipped profile that cannot be read, leaves the check
-/// not done; a record that is present and cannot be trusted is a failed check.
+/// absent record, or an unreadable trust registry, leaves the check not done;
+/// a record that is present and cannot be trusted is a failed check, and a
+/// shipped profile that cannot be read or verified is an unverified source.
 fn detect_profile_drift(
     app_root: &Path,
     source: &Path,
@@ -1105,10 +1334,12 @@ fn detect_profile_drift(
     ) {
         Ok(shipped) => shipped,
         Err(error) => {
-            return not_checked(format!(
-                "the shipped profile `{}` could not be read or verified: {error:#}",
-                record.node_profile
-            ));
+            return ProfileDrift::SourceUnverified {
+                reason: format!(
+                    "the shipped profile `{}` could not be read or verified: {error:#}",
+                    record.node_profile
+                ),
+            };
         }
     };
     if shipped.digest == record.profile_digest {
@@ -1219,6 +1450,7 @@ async fn observe(
     source_explicit: bool,
     host_flags: HostValues,
     drift: bool,
+    section_choices: SectionChoices,
 ) -> Result<Facts> {
     let app_root = env.config().app_root.clone();
     let running = detect_running(env).await?;
@@ -1226,7 +1458,7 @@ async fn observe(
     let recorded_substrate = detect_recorded_substrate(&app_root);
     let (bundle_drift, profile_drift) = if drift {
         (
-            detect_bundle_drift(&app_root, &source),
+            detect_bundle_drift(&app_root, &source, &recorded_substrate),
             detect_profile_drift(&app_root, &source, &recorded_substrate),
         )
     } else {
@@ -1242,6 +1474,7 @@ async fn observe(
         bundle_drift,
         profile_drift,
         recorded_substrate,
+        section_choices,
         new_substrate_digest: detect_new_substrate(&source),
         stored_epoch: detect_stored_epoch(&app_root),
         current_epoch: ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch(),
@@ -1365,7 +1598,15 @@ pub(crate) async fn pending_upgrade(
     }
     let source = crate::lifecycle_commands::resolve_bundle_source(None).unwrap_or_default();
     let drift = check == UpgradeCheck::Doctor;
-    let mut facts = observe(env, source, false, HostValues::default(), drift).await?;
+    let mut facts = observe(
+        env,
+        source,
+        false,
+        HostValues::default(),
+        drift,
+        SectionChoices::default(),
+    )
+    .await?;
     match check {
         UpgradeCheck::Start => {
             // A node that is already up is the start path's own business.
@@ -1436,7 +1677,7 @@ pub(crate) fn report_refusal(console: &crate::tty::Console, refusal: &Refusal) -
 #[command(
     name = "ryeos node upgrade",
     about = "Plan the upgrade of an existing node to newly installed binaries and bundles.",
-    long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan: the steps a node user can run (init, execution-history reset, allow-restart, doctor) run in order through their own verbs, and the apply stops at the first step that needs administrator rights, printing it and every later step as exact commands to run; re-run the dry run afterwards, since nothing is remembered between runs. The apply refuses while a daemon is running and never stops or starts one. A plan that resets execution history needs --reset-execution-history; one whose init replaces the policy generation or the substrate identity needs --replace-node-policy-generation or --replace-substrate-identity.",
+    long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan: the steps a node user can run (init, execution-history reset, allow-restart, doctor) run in order through their own verbs, and the apply stops at the first step that needs administrator rights, printing it and every later step as exact commands to run; re-run the dry run afterwards, since nothing is remembered between runs. The apply refuses while a daemon is running and never stops or starts one. A policy replacement names each changed operator section that is wider than the shipped profile or has no judge in --keep-section or --reset-section; the apply refuses until each is named. A plan that resets execution history needs --reset-execution-history; one whose init replaces the policy generation or the substrate identity needs --replace-node-policy-generation or --replace-substrate-identity.",
     no_binary_name = true
 )]
 struct NodeUpgradeArgs {
@@ -1488,6 +1729,19 @@ struct NodeUpgradeArgs {
     /// Required when the plan's init carries that flag.
     #[arg(long)]
     replace_substrate_identity: bool,
+
+    /// Keep this section's installed policy through the init's policy
+    /// replacement (repeatable), as `ryeos init --keep-section` takes it.
+    /// Required for each changed operator section that is judged wider or has
+    /// no judge, and for each differing section of a generation that predates
+    /// the operator record.
+    #[arg(long = "keep-section", action = clap::ArgAction::Append, value_name = "SECTION")]
+    keep_section: Vec<String>,
+
+    /// Take this section from the shipped profile even if an operator applied
+    /// it (repeatable), as `ryeos init --reset-section` takes it.
+    #[arg(long = "reset-section", action = clap::ArgAction::Append, value_name = "SECTION")]
+    reset_section: Vec<String>,
 
     /// Emit the plan as JSON.
     #[arg(long)]
@@ -1673,6 +1927,15 @@ fn step_text(step: &Step) -> String {
 fn apply_preconditions(plan: &Plan, flags: ApplyFlags) -> std::result::Result<(), Refusal> {
     if !plan.blockers.is_empty() {
         return Err(blocked_refusal(plan));
+    }
+    if !plan.section_choices_needed.is_empty() {
+        return Err(Refusal {
+            code: CODE_SECTION_CHOICE_REQUIRED,
+            detail: format!(
+                "these changed policy sections need a choice; name each with --keep-section <name> (carry the installed policy) or --reset-section <name> (take the shipped profile's): {}",
+                plan.section_choices_needed.join(", ")
+            ),
+        });
     }
     if plan.steps.iter().any(|step| step.kind == "stop") {
         return Err(Refusal {
@@ -1885,6 +2148,7 @@ async fn apply_plan(
             facts.source_explicit,
             facts.host_flags,
             true,
+            facts.section_choices.clone(),
         )
         .await?;
         let residual = build_plan(&now);
@@ -1991,7 +2255,19 @@ pub async fn run_node_upgrade_command(
         controller_reserve_bytes: args.controller_reserve_bytes,
         controller_oom_score_adj: args.controller_oom_score_adj,
     };
-    let facts = observe(&env, source, args.source.is_some(), host_flags, true).await?;
+    let section_choices = SectionChoices {
+        keep: args.keep_section.iter().cloned().collect(),
+        reset: args.reset_section.iter().cloned().collect(),
+    };
+    let facts = observe(
+        &env,
+        source,
+        args.source.is_some(),
+        host_flags,
+        true,
+        section_choices,
+    )
+    .await?;
     let plan = build_plan(&facts);
     let digest = if plan.is_empty() {
         None
@@ -2066,6 +2342,7 @@ mod tests {
             bundle_drift: Ok(BundleDrift::default()),
             profile_drift: ProfileDrift::Unchanged,
             recorded_substrate: Ok(recorded()),
+            section_choices: SectionChoices::default(),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
             stored_epoch: Ok(Some(7)),
             current_epoch: 7,
@@ -2923,14 +3200,17 @@ mod tests {
             OwnSection {
                 name: "external_content".to_owned(),
                 difference: SectionDifference::DiffersFromProfile,
+                judgement: Judgement::NotJudged,
                 applied_by_operator: Some(true),
             },
             OwnSection {
                 name: "extra".to_owned(),
                 difference: SectionDifference::NotInProfile,
+                judgement: Judgement::NotJudged,
                 applied_by_operator: None,
             },
         ]);
+        facts.section_choices.keep = ["external_content".to_owned(), "extra".to_owned()].into();
         let plan = build_plan(&facts);
         assert!(plan.blockers.is_empty());
         assert_eq!(kinds(&plan), ["init", "doctor", "start"]);
@@ -2938,14 +3218,19 @@ mod tests {
             plan.steps[0].argv.join(" "),
             "ryeos init --non-interactive --source /usr/share/ryeos --app-root /srv/node \
              --node-profile standard --host-class local \
-             --replace-node-policy-generation --confirm-node-policy-generation-replacement"
+             --replace-node-policy-generation --confirm-node-policy-generation-replacement \
+             --keep-section external_content --keep-section extra"
         );
         let notes = plan.steps[0].notes.join("\n");
+        assert!(notes.contains(
+            "external_content (differs from the profile; applied by the operator; differs, not judged for widening)"
+        ));
         assert!(
-            notes.contains("external_content (differs from the profile; applied by the operator)")
+            notes.contains(
+                "extra (not in the profile; origin not recorded; not judged for widening)"
+            )
         );
-        assert!(notes.contains("extra (not in the profile; origin not recorded)"));
-        assert!(notes.contains("not judged"));
+        assert!(notes.contains("sections without a judge first"));
         assert_eq!(
             apply_preconditions(&plan, ApplyFlags::default())
                 .unwrap_err()
@@ -2995,11 +3280,13 @@ mod tests {
                 OwnSection {
                     name: "changed".to_owned(),
                     difference: SectionDifference::DiffersFromProfile,
+                    judgement: Judgement::NotJudged,
                     applied_by_operator: Some(true),
                 },
                 OwnSection {
                     name: "extra".to_owned(),
                     difference: SectionDifference::NotInProfile,
+                    judgement: Judgement::NotJudged,
                     applied_by_operator: Some(false),
                 },
             ]
@@ -3009,5 +3296,170 @@ mod tests {
                 .iter()
                 .all(|section| section.applied_by_operator.is_none())
         );
+    }
+
+    fn section(name: &str, judgement: Judgement, applied_by_operator: Option<bool>) -> OwnSection {
+        OwnSection {
+            name: name.to_owned(),
+            difference: SectionDifference::DiffersFromProfile,
+            judgement,
+            applied_by_operator,
+        }
+    }
+
+    fn with_sections(sections: Vec<OwnSection>, operator_record: bool) -> Facts {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::Changed {
+            node_profile: "standard".to_owned(),
+            recorded_digest: OLD_DIGEST.to_owned(),
+            shipped_digest: NEW_DIGEST.to_owned(),
+            operator_record,
+            own_sections: sections,
+        };
+        facts
+    }
+
+    #[test]
+    fn an_unjudged_changed_section_refuses_until_it_is_named() {
+        let mut facts = with_sections(
+            vec![section("isolation", Judgement::NotJudged, Some(true))],
+            true,
+        );
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_SECTION_CHOICE_REQUIRED);
+        assert!(refusal.detail.contains("isolation"));
+        let digest = plan_digest(&plan).unwrap();
+
+        facts.section_choices.keep.insert("isolation".to_owned());
+        let kept = build_plan(&facts);
+        assert!(kept.section_choices_needed.is_empty());
+        assert!(apply_preconditions(&kept, everything_allowed()).is_ok());
+        assert!(
+            kept.steps[0]
+                .argv
+                .join(" ")
+                .ends_with("--keep-section isolation")
+        );
+        assert_ne!(plan_digest(&kept).unwrap(), digest);
+        assert!(
+            kept.apply_flags
+                .join(" ")
+                .contains("--keep-section isolation")
+        );
+
+        let mut reset = settled();
+        reset.profile_drift = facts.profile_drift.clone();
+        reset.section_choices.reset.insert("isolation".to_owned());
+        let reset = build_plan(&reset);
+        assert!(apply_preconditions(&reset, everything_allowed()).is_ok());
+        assert!(
+            reset.steps[0]
+                .argv
+                .join(" ")
+                .ends_with("--reset-section isolation")
+        );
+    }
+
+    #[test]
+    fn only_a_not_wider_section_defaults_without_a_choice() {
+        let plan = build_plan(&with_sections(
+            vec![
+                section("launch_trust", Judgement::Wider, Some(true)),
+                section("command_registration", Judgement::NotWider, Some(true)),
+                section("isolation", Judgement::NotJudged, Some(false)),
+            ],
+            true,
+        ));
+        assert_eq!(plan.section_choices_needed, ["launch_trust"]);
+        let notes = plan.steps[0].notes.join("\n");
+        assert!(notes.contains("launch_trust (differs from the profile; applied by the operator; WIDER than the shipped profile)"));
+        assert!(notes.contains(
+            "command_registration (differs from the profile; applied by the operator; not wider)"
+        ));
+        // Sections without a judge are listed first, then the wider ones.
+        assert!(notes.find("isolation").unwrap() < notes.find("launch_trust").unwrap());
+        assert!(notes.find("launch_trust").unwrap() < notes.find("command_registration").unwrap());
+    }
+
+    #[test]
+    fn a_generation_without_an_operator_record_needs_a_choice_for_each_difference() {
+        let facts = with_sections(
+            vec![section("launch_trust", Judgement::NotWider, None)],
+            false,
+        );
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["launch_trust"]);
+        let mut chosen = facts;
+        chosen
+            .section_choices
+            .reset
+            .insert("launch_trust".to_owned());
+        assert!(build_plan(&chosen).section_choices_needed.is_empty());
+    }
+
+    #[test]
+    fn a_section_named_to_keep_and_to_reset_blocks_the_plan() {
+        let mut facts = with_sections(Vec::new(), true);
+        facts.section_choices.keep.insert("isolation".to_owned());
+        facts.section_choices.reset.insert("isolation".to_owned());
+        let plan = build_plan(&facts);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|b| b.kind == "upgrade_section_choice_conflict")
+        );
+    }
+
+    #[test]
+    fn an_unverifiable_shipped_profile_blocks_but_an_absent_record_does_not() {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::SourceUnverified {
+            reason: "signature does not verify".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "upgrade_source_unverified");
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
+        assert!(plan.steps.is_empty());
+    }
+
+    #[test]
+    fn new_installs_are_listed_and_an_unverifiable_one_blocks() {
+        let mut facts = drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            source_only: vec!["scheduling".to_owned(), "extra".to_owned()],
+            profile_bundles: Some(vec!["core".to_owned(), "scheduling".to_owned()]),
+            ..BundleDrift::default()
+        });
+        // Without a policy replacement the init installs every bundle.
+        let plan = build_plan(&facts);
+        assert!(
+            plan.steps[0]
+                .notes
+                .iter()
+                .any(|n| n == "new installs: scheduling, extra")
+        );
+        // With the profile carried, only its bundles are installed.
+        facts.profile_drift = changed_profile(Vec::new());
+        let plan = build_plan(&facts);
+        assert!(
+            plan.steps[0]
+                .notes
+                .iter()
+                .any(|n| n == "new installs: scheduling")
+        );
+
+        if let Ok(drift) = &mut facts.bundle_drift {
+            drift.source_only_unverified = vec![("extra".to_owned(), "unsigned".to_owned())];
+        }
+        // `extra` is outside the profile the init carries: not installed, no block.
+        assert!(build_plan(&facts).blockers.is_empty());
+        if let Ok(drift) = &mut facts.bundle_drift {
+            drift.source_only_unverified = vec![("scheduling".to_owned(), "unsigned".to_owned())];
+        }
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "upgrade_source_unverified");
+        assert!(plan.blockers[0].detail.contains("`scheduling`"));
     }
 }

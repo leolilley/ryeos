@@ -2839,6 +2839,8 @@ pub struct ShippedNodeProfile {
     pub digest: String,
     /// The policy sections the profile would install for the host class.
     pub policies: BTreeMap<String, serde_json::Value>,
+    /// The exact bundle inventory an initialization from this profile installs.
+    pub bundles: Vec<String>,
 }
 
 /// Read, verify and narrow the profile `name` of `source_dir` for `app_root`,
@@ -2858,6 +2860,7 @@ pub fn load_shipped_node_profile(
     Ok(ShippedNodeProfile {
         digest,
         policies: profile.policies().clone(),
+        bundles: profile.exact_bundles().to_vec(),
     })
 }
 
