@@ -667,8 +667,8 @@ pub(crate) mod tests {
         QualificationRemoteVerifierSource,
         ProductQualificationPolicySource,
     ) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]).verifying_key();
-        let publisher = lillux::crypto::fingerprint(&key);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).public_key();
+        let publisher = key.fingerprint().to_hex();
         let mut policy = launch_purpose().policy_source;
         policy.publisher_fingerprint = publisher.clone();
         let selection = ProductQualificationRemoteVerifierSelection {
@@ -740,7 +740,7 @@ pub(crate) mod tests {
                 signer_fingerprint: publisher.clone(),
                 verifying_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
                 ),
             }],
             executor: RetainedBundleExecutorSource {
