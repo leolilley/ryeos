@@ -85,6 +85,10 @@ pub struct Facts {
     /// Whether the profile the policy generation was built from still ships
     /// the content it had then.
     pub profile_drift: ProfileDrift,
+    /// The content digest of the node's current signed policy generation
+    /// (`None` when the node has none yet), or why it could not be read. This
+    /// names the generation a policy replacement would replace.
+    pub policy_generation: Observed<Option<String>>,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
     /// The sections the operator named to keep or reset on this command line.
@@ -174,6 +178,15 @@ impl BundleVersions {
     }
 }
 
+/// The signed-manifest content digests of one bundle name, installed and
+/// shipped, so a same-version bundle whose content changed is still seen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BundleIdentityFact {
+    pub name: String,
+    pub installed_digest: Option<String>,
+    pub source_digest: Option<String>,
+}
+
 /// How the installed bundles compare with the new bundle tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BundleDrift {
@@ -197,6 +210,10 @@ pub struct BundleDrift {
     /// profile could be read; `None` means an init installs every bundle of
     /// the tree.
     pub profile_bundles: Option<Vec<String>>,
+    /// The signed-manifest content digest of each installed and each shipped
+    /// bundle, by name in sorted order. A shipped digest is present only for a
+    /// manifest that verified under the node's trust.
+    pub identities: Vec<BundleIdentityFact>,
     /// Installed and not shipped.
     pub installed_only: Vec<String>,
 }
@@ -1013,6 +1030,24 @@ pub fn build_plan(facts: &Facts) -> Plan {
         "new_substrate_digest": facts.new_substrate_digest.as_ref().ok(),
         "stored_epoch": facts.stored_epoch.as_ref().ok().cloned().flatten(),
         "current_epoch": facts.current_epoch,
+        "bundle_identities": match &facts.bundle_drift {
+            Ok(drift) => json!(
+                drift
+                    .identities
+                    .iter()
+                    .map(|identity| json!({
+                        "name": identity.name,
+                        "installed_digest": identity.installed_digest,
+                        "source_digest": identity.source_digest,
+                    }))
+                    .collect::<Vec<_>>()
+            ),
+            Err(error) => json!({ "unobserved": error }),
+        },
+        "policy_generation": match &facts.policy_generation {
+            Ok(digest) => json!(digest),
+            Err(error) => json!({ "unobserved": error }),
+        },
     });
 
     Plan {
@@ -1190,9 +1225,26 @@ fn detect_bundle_drift(
         profile_bundles: profile_bundle_selection(app_root, source, &trust, substrate),
         ..BundleDrift::default()
     };
+    let mut identities: std::collections::BTreeMap<String, BundleIdentityFact> =
+        std::collections::BTreeMap::new();
+    for name in &installed {
+        let installed_digest = ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(
+            &installed_root.join(name),
+            name,
+            &trust,
+        )
+        .ok()
+        .map(|identity| identity.body_digest);
+        identities.entry(name.clone()).or_default().installed_digest = installed_digest;
+    }
     for (name, path) in &shipped {
         let verified =
             ryeos_engine::plan_builder::verify_bundle_source_manifest_identity(path, name, &trust);
+        let entry = identities.entry(name.clone()).or_default();
+        entry.source_digest = verified
+            .as_ref()
+            .ok()
+            .map(|identity| identity.body_digest.clone());
         if !installed.contains(name) {
             drift.source_only.push(name.clone());
             if let Err(error) = verified {
@@ -1240,6 +1292,13 @@ fn detect_bundle_drift(
                 .any(|(shipped_name, _)| shipped_name == *name)
         })
         .cloned()
+        .collect();
+    drift.identities = identities
+        .into_iter()
+        .map(|(name, mut identity)| {
+            identity.name = name;
+            identity
+        })
         .collect();
     Ok(drift)
 }
@@ -1377,6 +1436,21 @@ fn neutralise_drift(facts: &mut Facts) {
     facts.profile_drift = ProfileDrift::Unchanged;
 }
 
+/// The content digest of the node's current signed policy generation, read
+/// whether or not the drift detectors run, so the plan names the generation
+/// the node holds now.
+fn detect_policy_generation(app_root: &Path) -> Observed<Option<String>> {
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
+    ryeos_node_runtime::node_policy::generation::load_optional_policy_generation(
+        app_root,
+        &trust,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    )
+    .map(|generation| generation.map(|generation| generation.digest().to_owned()))
+    .map_err(|error| format!("{error:#}"))
+}
+
 /// D5: the recorded substrate identity.
 fn detect_recorded_substrate(app_root: &Path) -> Observed<RecordedSubstrate> {
     ryeos_node::load_recorded_substrate_identity(app_root)
@@ -1473,6 +1547,7 @@ async fn observe(
         policy: detect_policy(&app_root),
         bundle_drift,
         profile_drift,
+        policy_generation: detect_policy_generation(&app_root),
         recorded_substrate,
         section_choices,
         new_substrate_digest: detect_new_substrate(&source),
@@ -1869,6 +1944,11 @@ fn emit(
         }
         None => Ok(()),
     }
+}
+
+/// Whether the confirmed digest names a plan other than the one observed now.
+fn confirmation_stale(confirmed: &str, current: Option<&str>) -> bool {
+    Some(confirmed) != current
 }
 
 /// The confirmed digest names another plan than the one observed now: the
@@ -2288,7 +2368,7 @@ pub async fn run_node_upgrade_command(
     let mut apply = false;
     let refusal = if plan.blockers.is_empty() {
         match (&args.confirm, args.dry_run || plan.is_empty()) {
-            (Some(confirmed), false) if Some(confirmed.as_str()) != digest.as_deref() => {
+            (Some(confirmed), false) if confirmation_stale(confirmed, digest.as_deref()) => {
                 Some(plan_changed(confirmed, digest.as_deref()))
             }
             (Some(_), false) => match apply_preconditions(&plan, flags) {
@@ -2341,6 +2421,7 @@ mod tests {
             policy: Health::Sound,
             bundle_drift: Ok(BundleDrift::default()),
             profile_drift: ProfileDrift::Unchanged,
+            policy_generation: Ok(Some("sha256:generation-a".to_owned())),
             recorded_substrate: Ok(recorded()),
             section_choices: SectionChoices::default(),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
@@ -2348,6 +2429,59 @@ mod tests {
             current_epoch: 7,
             restart_inhibited: false,
         }
+    }
+
+    fn identity(name: &str, installed: &str, source: &str) -> BundleIdentityFact {
+        BundleIdentityFact {
+            name: name.to_owned(),
+            installed_digest: Some(installed.to_owned()),
+            source_digest: Some(source.to_owned()),
+        }
+    }
+
+    fn digest_of(facts: &Facts) -> String {
+        plan_digest(&build_plan(facts)).unwrap()
+    }
+
+    #[test]
+    fn a_same_version_source_bundle_with_new_content_moves_the_plan_digest() {
+        let mut before = settled();
+        if let Ok(drift) = &mut before.bundle_drift {
+            drift.identities = vec![identity("core", "sha256:a", "sha256:b")];
+        }
+        let mut after = before.clone();
+        if let Ok(drift) = &mut after.bundle_drift {
+            drift.identities = vec![identity("core", "sha256:a", "sha256:c")];
+        }
+        assert_ne!(digest_of(&before), digest_of(&after));
+        assert_eq!(digest_of(&before), digest_of(&before.clone()));
+    }
+
+    #[test]
+    fn a_new_policy_generation_moves_the_plan_digest() {
+        let before = settled();
+        let mut after = settled();
+        after.policy_generation = Ok(Some("sha256:generation-b".to_owned()));
+        assert_ne!(digest_of(&before), digest_of(&after));
+        let mut unread = settled();
+        unread.policy_generation = Err("unreadable".to_owned());
+        assert_ne!(digest_of(&before), digest_of(&unread));
+    }
+
+    #[test]
+    fn a_confirmation_of_an_older_plan_is_refused_as_changed() {
+        let mut before = settled();
+        before.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        let mut after = before.clone();
+        after.policy_generation = Ok(Some("sha256:generation-b".to_owned()));
+        let confirmed = digest_of(&before);
+        let current = digest_of(&after);
+        assert!(!confirmation_stale(&confirmed, Some(&confirmed)));
+        assert!(confirmation_stale(&confirmed, Some(&current)));
+        assert_eq!(
+            plan_changed(&confirmed, Some(&current)).code,
+            CODE_PLAN_CHANGED
+        );
     }
 
     fn kinds(plan: &Plan) -> Vec<&'static str> {
