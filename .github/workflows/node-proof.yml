@@ -47,6 +47,15 @@ on:
         type: choice
         options: [debug, release]
         default: debug
+      release_page_version:
+        description: Instead of a proof script, run a published release page's install commands as written, for this version (e.g. 0.6.0-rc.1); empty runs the proof script
+        type: string
+        default: ""
+      release_page_runner:
+        description: Runner image for the release page run
+        type: choice
+        options: [ubuntu-24.04, ubuntu-latest]
+        default: ubuntu-24.04
 
 # The inputs, read in one place: every step uses these.
 env:
@@ -69,6 +78,7 @@ concurrency:
 jobs:
   node-proof:
     name: Node proof
+    if: ${{ inputs.release_page_version == '' }}
     # Pinned like release-rollover: ubuntu-latest's Rust coreutils `install` is
     # a multi-call link that host setup's root-owned executable check refuses.
     runs-on: ubuntu-24.04
@@ -222,3 +232,160 @@ jobs:
           path: ${{ runner.temp }}/node-proof-logs
           if-no-files-found: ignore
           retention-days: 7
+
+  # A published release's install page, run as written on a fresh runner from
+  # the release's public assets: nothing is built from this ref, and no secret
+  # or environment is named. Each page command is its own step, run exactly as
+  # the page prints it, and its exit code and first lines are recorded in the
+  # job summary; a refusal is recorded, not hidden. Changes the page does not
+  # ask for are separate steps whose names start with DEVIATION, each run only
+  # after the page's own command was seen to need it.
+  release-page-proof:
+    name: Release page install, as written
+    if: ${{ inputs.release_page_version != '' }}
+    runs-on: ${{ inputs.release_page_runner }}
+    timeout-minutes: 60
+    env:
+      PAGE_VERSION: ${{ inputs.release_page_version }}
+    steps:
+      - name: Validate the version
+        run: |
+          [[ "$PAGE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] \
+            || { echo "::error::release_page_version must be a release version such as 0.6.0-rc.1"; exit 1; }
+          PAGE_LOG="$RUNNER_TEMP/node-proof-logs/release-page"
+          echo "PAGE_LOG=$PAGE_LOG" >> "$GITHUB_ENV"
+          mkdir -p "$PAGE_LOG"
+          cat > "$PAGE_LOG/page.sh" <<'EOF'
+          # Run one page command exactly as written; record its exit code and
+          # first lines. Never fails the step: the summary is the result.
+          page() {
+            local label="$1" cmd="$2" out="$PAGE_LOG/$1.log" rc=0
+            printf '+ %s\n' "$cmd"
+            bash -c "$cmd" >"$out" 2>&1 || rc=$?
+            cat "$out"
+            echo "$rc" >"$PAGE_LOG/$label.rc"
+            {
+              echo "### \`$cmd\`"
+              echo "exit $rc"
+              echo '```'
+              head -n 25 "$out"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          EOF
+          echo "## Release page install of $PAGE_VERSION, as written" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Platform facts the page states
+        # The page says Linux 6.9 or newer, x86-64, glibc 2.34 or newer. A
+        # kernel or glibc below that is a finding against the page.
+        run: |
+          kernel="$(uname -r)"; glibc="$(ldd --version | head -n 1)"
+          userns="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          {
+            echo "### Platform"
+            echo "- kernel: \`$kernel\` ($(uname -m))"
+            echo "- glibc: \`$glibc\`"
+            echo "- os: \`$(. /etc/os-release && echo "$PRETTY_NAME")\`"
+            echo "- kernel.apparmor_restrict_unprivileged_userns: \`$userns\`"
+            echo "- init: \`$(ps -p 1 -o comm=)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$(printf '%s\n' 6.9 "${kernel%%-*}" | sort -V | head -n 1)" != 6.9 ]]; then
+            echo "::warning::FINDING: kernel $kernel is below the page's Linux 6.9 floor"
+            echo "- FINDING: kernel below the page's 6.9 floor" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: "DEVIATION: install runit (the page supports runit only)"
+        run: |
+          sudo -n apt-get update -q
+          sudo -n apt-get install -y --no-install-recommends runit
+          sudo -n mkdir -p /etc/runit/sv /etc/runit/runsvdir/default
+          if ! pgrep -af runsvdir | grep -E -- '/etc/(runit/runsvdir/default|service)'; then
+            sudo -n setsid -f /usr/bin/runsvdir -P /etc/runit/runsvdir/default
+          fi
+          echo "- DEVIATION: runit installed (the page states runit only)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Page 1: fetch the installer"
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page fetch "curl -fsSLO https://raw.githubusercontent.com/leolilley/ryeos/v${PAGE_VERSION}/deploy/install/ryeos-install.sh"
+
+      - name: "Page 2: install as an administrator"
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page install "sudo bash ryeos-install.sh --version ${PAGE_VERSION}"
+
+      - name: "Page 3: initialise the node, as written"
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page init "ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local"
+
+      - name: "DEVIATION: relax unprivileged user namespaces, only if init was refused for them"
+        id: userns
+        run: |
+          if [[ "$(cat "$PAGE_LOG/init.rc")" != 0 ]] && grep -qi -e 'user namespace' -e 'userns' -e 'sandbox' "$PAGE_LOG/init.log"; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            echo "- DEVIATION: kernel.apparmor_restrict_unprivileged_userns=0 after init was refused" >> "$GITHUB_STEP_SUMMARY"
+            echo "applied=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "DEVIATION: place the default app root on its own volume, only if init refused the root disk"
+        id: volume
+        run: |
+          log="$PAGE_LOG/init.log"
+          if [[ "$(cat "$PAGE_LOG/init.rc")" != 0 ]] && grep -qi -e 'durable' -e 'root disk' -e 'same filesystem' "$log"; then
+            volume="$RUNNER_TEMP/app-root.ext4"
+            truncate -s 8G "$volume"
+            mkfs.ext4 -q -F "$volume"
+            app="$HOME/.local/share/ryeos"
+            rm -rf "$app"
+            mkdir -p "$app"
+            sudo -n mount -o loop "$volume" "$app"
+            sudo -n chown "$(id -u):$(id -g)" "$app"
+            echo "- DEVIATION: the default app root $app mounted on its own ext4 volume after init refused the root disk" >> "$GITHUB_STEP_SUMMARY"
+            echo "applied=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Page 3 again, after a deviation"
+        if: ${{ steps.userns.outputs.applied == 'true' || steps.volume.outputs.applied == 'true' }}
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page init-again "ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local"
+
+      - name: "Page 4: host setup"
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page host-setup "ryeos node host setup --confirm --node-memory-bytes 8GiB --node-processes 4096"
+
+      - name: "Page 5: start"
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page start "ryeos start"
+
+      - name: "Page 6: status"
+        run: |
+          . "$PAGE_LOG/page.sh"
+          page status "ryeos node status"
+
+      - name: Result
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Exit codes"
+            for label in fetch install init init-again host-setup start status; do
+              if [[ -f "$PAGE_LOG/$label.rc" ]]; then echo "- $label: $(cat "$PAGE_LOG/$label.rc")"; fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          for label in fetch install host-setup start status; do
+            [[ "$(cat "$PAGE_LOG/$label.rc" 2>/dev/null || echo missing)" == 0 ]] || { echo "::error::page step $label did not succeed"; failed=1; }
+          done
+          init_rc="$(cat "$PAGE_LOG/init-again.rc" 2>/dev/null || cat "$PAGE_LOG/init.rc")"
+          [[ "$init_rc" == 0 ]] || { echo "::error::page step init did not succeed"; failed=1; }
+          exit "${failed:-0}"
+
+      - name: Upload the page logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-page-proof-${{ inputs.release_page_version }}-${{ inputs.release_page_runner }}
+          path: ${{ runner.temp }}/node-proof-logs/release-page
+          retention-days: 14
