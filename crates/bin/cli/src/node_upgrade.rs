@@ -61,6 +61,7 @@ const CHECK_FAILED_KINDS: &[&str] = &[
     "substrate_identity_unreadable",
     "policy_generation_unreadable",
     "bundle_check_failed",
+    "source_kinds_unreadable",
 ];
 
 /// The longest value text a plan note carries for one section value.
@@ -110,6 +111,13 @@ pub struct Facts {
     /// read. Read whether or not the drift detectors run, so a replacement
     /// planned for any reason can name the sections it changes.
     pub policy_sections: Observed<PolicySections>,
+    /// The policy sections the node checks against the installed kinds when
+    /// it starts, each in the body the replacement would leave (the shipped
+    /// one when adopted, the node's own when carried), checked against the
+    /// kinds of the new bundle tree: the section name and the check's error
+    /// for each body that fails. An error means the new tree's kinds could not
+    /// be read. Empty when no shipped profile is named.
+    pub policy_kind_check: Observed<Vec<(String, String)>>,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
     /// The sections the operator named to keep or reset on this command line.
@@ -873,6 +881,26 @@ pub fn build_plan(facts: &Facts) -> Plan {
                         detail: format!(
                             "section `{}` is new in this release, so the node has nothing to keep; name it with --reset-section to adopt the shipped value",
                             section.name
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    if replace_policy {
+        match &facts.policy_kind_check {
+            Err(reason) => blockers.push(Blocker {
+                kind: "source_kinds_unreadable",
+                detail: format!(
+                    "the kinds of the new bundle tree could not be read to check the policy the replacement would leave: {reason}"
+                ),
+            }),
+            Ok(unfit) => {
+                for (section, error) in unfit {
+                    blockers.push(Blocker {
+                        kind: "upgrade_policy_unfit_for_kinds",
+                        detail: format!(
+                            "the `{section}` policy the replacement would leave does not fit the new bundle tree's kinds, so the node would refuse to start: {error}"
                         ),
                     });
                 }
@@ -1720,6 +1748,88 @@ fn policy_sections_of(app_root: &Path, profile: &NamedShippedProfile) -> Observe
     )
 }
 
+/// The policy sections the node checks against its kinds at start.
+const KIND_CHECKED_SECTIONS: [&str; 2] = ["launch_trust", "host_access"];
+
+/// The error the start-time kind check gives for `body` as the section
+/// `name`, or `None` when the body fits `kinds`. A body that does not read
+/// as the section is also unfit, since the node would refuse it.
+fn unfit_for_kinds(
+    name: &str,
+    body: &serde_json::Value,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> Option<String> {
+    use ryeos_node_runtime::node_policy::sections::{host_access, launch_trust};
+    let result = match name {
+        "launch_trust" => {
+            serde_json::from_value::<launch_trust::NodeLaunchTrustPolicy>(body.clone())
+                .map_err(anyhow::Error::from)
+                .and_then(|policy| policy.check_against_kinds(kinds))
+        }
+        "host_access" => serde_json::from_value::<host_access::NodeHostAccessPolicy>(body.clone())
+            .map_err(anyhow::Error::from)
+            .and_then(|policy| policy.check_against_kinds(kinds)),
+        _ => return None,
+    };
+    result.err().map(|error| format!("{error:#}"))
+}
+
+/// The kind-checked sections of the policy a replacement would leave, each
+/// checked against the kinds of the new bundle tree. A section the operator
+/// resets, retakes from the profile, or that is new in the release is the
+/// shipped body; one the operator keeps, or carries, is the node's own.
+fn policy_kind_check_of(
+    app_root: &Path,
+    source: &Path,
+    profile: &NamedShippedProfile,
+    choices: &SectionChoices,
+) -> Observed<Vec<(String, String)>> {
+    let Some((shipped, trust)) = profile.as_ref().map_err(Clone::clone)? else {
+        return Ok(Vec::new());
+    };
+    let installed = match ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(
+        app_root, trust,
+    ) {
+        Ok(Some(installed)) => Some(installed),
+        // An unreadable generation is reported by the section listing.
+        Ok(None) | Err(_) => None,
+    };
+    let roots: Vec<PathBuf> = ryeos_node::discover_bundles(source)
+        .map_err(|error| format!("list the bundles of {}: {error:#}", source.display()))?
+        .into_iter()
+        .filter(|(name, _)| shipped.bundles.contains(name))
+        .map(|(_, path)| {
+            path.join(ryeos_engine::AI_DIR)
+                .join(ryeos_engine::KIND_SCHEMAS_DIR)
+        })
+        .filter(|dir| dir.is_dir())
+        .collect();
+    let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&roots, trust)
+        .map_err(|error| format!("load the kind schemas of {}: {error}", source.display()))?;
+    let held = installed
+        .as_ref()
+        .map(|installed| (&installed.policies, installed.operator_sections.as_ref()));
+    let mut unfit = Vec::new();
+    for name in KIND_CHECKED_SECTIONS {
+        let node_body = held.and_then(|(policies, _)| policies.get(name));
+        let shipped_body = shipped.policies.get(name);
+        let retaken =
+            held.is_some_and(|(_, applied)| applied.is_some_and(|applied| !applied.contains(name)));
+        let adopted = choices.reset.contains(name)
+            || (!choices.keep.contains(name) && retaken)
+            || node_body.is_none();
+        let body = if adopted {
+            shipped_body.or(node_body)
+        } else {
+            node_body
+        };
+        if let Some(error) = body.and_then(|body| unfit_for_kinds(name, body, &kinds)) {
+            unfit.push((name.to_owned(), error));
+        }
+    }
+    Ok(unfit)
+}
+
 /// D4b: the record of the profile the policy generation was built from,
 /// against the profile the new bundle tree ships under the same name. An
 /// absent record alone leaves the check not done; a record that is present
@@ -1784,6 +1894,7 @@ fn detect_profile_drift(
 fn neutralise_drift(facts: &mut Facts) {
     facts.bundle_drift = Ok(BundleDrift::default());
     facts.policy_sections = Ok(PolicySections::NoProfile);
+    facts.policy_kind_check = Ok(Vec::new());
     if !matches!(facts.profile_drift, ProfileDrift::Invalid { .. }) {
         facts.profile_drift = ProfileDrift::Unchanged;
     }
@@ -1907,6 +2018,12 @@ async fn observe(
         policy_generation: detect_policy_generation(&app_root),
         shipped_profile_digest: shipped_profile_digest_of(&named_profile),
         policy_sections: policy_sections_of(&app_root, &named_profile),
+        policy_kind_check: policy_kind_check_of(
+            &app_root,
+            &source,
+            &named_profile,
+            &section_choices,
+        ),
         recorded_substrate,
         section_choices,
         new_substrate_digest: detect_new_substrate(&source),
@@ -2786,6 +2903,7 @@ mod tests {
                 operator_record: true,
                 own_sections: Vec::new(),
             }),
+            policy_kind_check: Ok(Vec::new()),
             recorded_substrate: Ok(recorded()),
             section_choices: SectionChoices::default(),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
@@ -4444,6 +4562,40 @@ mod tests {
             .reset
             .insert("launch_trust".to_owned());
         assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn an_adopted_policy_unfit_for_the_source_kinds_blocks_the_plan() {
+        let mut facts = with_sections(Vec::new(), true);
+        let fit = build_plan(&facts);
+        assert!(
+            !fit.blockers
+                .iter()
+                .any(|blocker| blocker.kind == "upgrade_policy_unfit_for_kinds")
+        );
+        facts.policy_kind_check = Ok(vec![(
+            "launch_trust".to_owned(),
+            "names unknown kind `tool`".to_owned(),
+        )]);
+        let blocked = build_plan(&facts);
+        let blocker = blocked
+            .blockers
+            .iter()
+            .find(|blocker| blocker.kind == "upgrade_policy_unfit_for_kinds")
+            .expect("an unfit body blocks");
+        assert!(blocker.detail.contains("launch_trust"));
+        assert!(blocker.detail.contains("unknown kind `tool`"));
+    }
+
+    #[test]
+    fn unreadable_source_kinds_are_a_failed_check_under_a_replacement() {
+        let mut facts = with_sections(Vec::new(), true);
+        facts.policy_kind_check = Err("no kind schemas".to_owned());
+        let refusal = apply_preconditions(&build_plan(&facts), everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_CHECK_FAILED);
+        let mut settled_facts = settled();
+        settled_facts.policy_kind_check = Err("no kind schemas".to_owned());
+        assert!(build_plan(&settled_facts).blockers.is_empty());
     }
 
     #[test]
