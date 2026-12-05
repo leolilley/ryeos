@@ -2381,7 +2381,7 @@ mod tests {
                 "widget": "sections",
                 "sources": {
                     "threads": { "ref": "service:threads/list" },
-                    "bundles": { "ref": "service:ui/ryeos-ui/items/list" }
+                    "bundles": { "ref": "service:items/list" }
                 },
                 "sections": [
                     {

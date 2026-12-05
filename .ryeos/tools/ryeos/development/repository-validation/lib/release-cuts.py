@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T04:24:05Z:4d9fadd36df52cb56329a82b02200f8da4926bd2d720b65516918fd62b9cb2c2:QzVqGCL7QSAtIUgwht9PLRbLgMDicePE9RCOnm44GMEm47D3joCSQyv5UYbgLyvG39kL8mtFqF3gq7BrQIYQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T08:41:58Z:c665112ffe900c37174ba74d29a992cecdaeb3601e12f72e3c9ee557efa0998e:OUMdOCFJbCKShfr/30JutpaBgfEnVvE5CjQhEnSFDfPh8dZLmFx0OIvUJA9k4NEks02+cJ/BwCfL7r7yNrQ4CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -7,6 +7,7 @@
 
     release-cuts.py report --to REF [--version X.Y.Z[-rc.N]]
     release-cuts.py check  --to REF  --version X.Y.Z[-rc.N]
+    release-cuts.py notes-body --to REF --version X.Y.Z[-rc.N]
 
 A cut is read from `git diff <start> <REF>`, where start is the last release
 tag reachable from REF: for a stable vX.Y.Z the previous stable tag (so the
@@ -56,6 +57,14 @@ and only for a stable version whose major or minor differs from the start
 tag's (0.5.19 to 0.6.0). For an rc or a patch range the clean-cut entry is
 reported as not applicable to this range and never refused; every cut there
 needs its own entry.
+
+`notes-body` prints the release page body for the version, read from REF: the
+file `release-notes/v<version>.md` when REF has it, otherwise
+`release-notes/pending.md` with its header (the title and explanatory
+paragraphs before the first `## ` heading) dropped. The body is the title line
+`# ryeos <version>` followed by everything from the first `## ` heading on. It
+exits 1 naming the file when there is no such file or the body has no `## `
+section, so a release never falls back to generated notes.
 """
 
 from __future__ import annotations
@@ -440,6 +449,21 @@ def detector_problem(value: str | None) -> str | None:
     return None
 
 
+def notes_body(to: str, version: str) -> str:
+    """The release page body for `version` as of `to`; SystemExit when empty."""
+    own = f"{NOTES_DIR}/v{version}.md"
+    path, text = own, show(to, own)
+    if text is None:
+        path, text = PENDING, show(to, PENDING)
+    if text is None:
+        raise SystemExit(f"error: neither {own} nor {PENDING} exists at {to[:12]}; there is no release body to publish")
+    lines = text.splitlines()
+    first = next((i for i, line in enumerate(lines) if line.startswith("## ")), None)
+    if first is None:
+        raise SystemExit(f"error: {path} at {to[:12]} has no `## ` section; there is no release body to publish")
+    return f"# ryeos {version}\n\n" + "\n".join(lines[first:]).rstrip("\n") + "\n"
+
+
 def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | None]]:
     """Entry id -> whether it carries operator steps, and entry id -> the problem
     with its `Detector:` line (None when it has a valid one). An id written in
@@ -482,13 +506,18 @@ def detail(cut: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("report", "check"))
+    parser.add_argument("command", choices=("report", "check", "notes-body"))
     parser.add_argument("--to", required=True)
     parser.add_argument("--version")
     args = parser.parse_args()
     if args.command == "check" and not args.version:
         parser.error("check needs --version")
+    if args.command == "notes-body" and not args.version:
+        parser.error("notes-body needs --version")
     to = git("rev-parse", "--verify", f"{args.to}^{{commit}}").strip()
+    if args.command == "notes-body":
+        sys.stdout.write(notes_body(to, args.version))
+        return 0
     start = start_tag(to, args.version)
     found = cuts(start, to)
     files = notes_files(to, args.version)
