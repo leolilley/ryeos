@@ -249,14 +249,6 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
     setup
 }
 
-/// Whether the offered native substrate differs from the recorded one.
-fn substrate_changed(facts: &Facts) -> bool {
-    match (&facts.recorded_substrate, &facts.new_substrate_digest) {
-        (Ok(recorded), Ok(new)) => &recorded.image_digest != new,
-        _ => false,
-    }
-}
-
 /// Build the plan from the facts. Pure: the same facts give the same plan.
 pub fn build_plan(facts: &Facts) -> Plan {
     let app = path_arg(&facts.app_root);
