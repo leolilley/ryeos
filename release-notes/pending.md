@@ -370,6 +370,14 @@ Operator steps:
 - None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
 
+### node-policy section bundle_publication.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed. The section's qualification and substrate-build signer keys are also read through Lillux's one strict key path: a key that is not a valid full-order Ed25519 point is refused when the policy loads, not at first use. The field names and the 32-byte key format are unchanged, and the shipped policies' keys pass.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads and whose keys are valid, which is every node initialised or reset on this release's profiles. A key that could never verify is refused earlier.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
 ### bundle-resign claude-code
 
 Operator steps:
@@ -400,6 +408,7 @@ Operator steps:
 The core bundle is re-signed by three changes in this release. Installing the release brings all of them.
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
+- Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
 - Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
 
 Operator steps:
