@@ -576,6 +576,59 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
     );
 }
 
+/// A stage is not content the node holds: a pin re-scoped after staging so it
+/// no longer claims the bundle's namespace admits nothing at apply. The apply
+/// is refused with `bundle_namespace_not_claimed`; nothing is installed or
+/// registered.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims() {
+    use ryeos_node::trust_registry::{Actor, Change, apply_change};
+    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+    let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;
+    let signer = staged_manifest_signer(&b, &digest);
+    let registrations_before = registrations(&b);
+    let request_digest = queue_apply(&b, &arguments(&b, BUNDLE, &digest)).await;
+
+    b.stop_gracefully().await.expect("stop the node");
+    let mut scope = ryeos_engine::trust::TrustStore::load_node_registry(app_root(&b))
+        .expect("load the registry")
+        .signer(&signer)
+        .expect("the stage's signer is pinned")
+        .scope
+        .clone();
+    scope.namespaces = vec!["claimed-elsewhere".to_owned()];
+    scope.runtime_authority.clear();
+    let lock = StateLock::acquire(&default_lock_path(app_root(&b)))
+        .expect("take the stopped node's state lock");
+    let operator = fixture.user_fp();
+    let change_digest = lillux::sha256_hex(b"bundle-staging-apply-e2e/rescope");
+    apply_change(
+        app_root(&b),
+        &lock,
+        &Actor {
+            node_key: &fixture.node,
+            operator: &operator,
+            request_digest: &change_digest,
+        },
+        &Change::Scope {
+            fingerprint: signer.clone(),
+            scope,
+        },
+    )
+    .expect("re-scope the stage's signer");
+    drop(lock);
+    b.respawn_with(|_| {}).await.expect("the node boots");
+
+    let result = receipt_result(&b, &request_digest);
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert!(
+        result.to_string().contains("bundle_namespace_not_claimed"),
+        "{result:#}"
+    );
+    nothing_was_installed(&b);
+    assert_eq!(registrations(&b), registrations_before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why() {
     let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;

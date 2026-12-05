@@ -250,7 +250,8 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
             key: publisher.verifying_key(),
             label: "retiring test publisher".to_owned(),
             role: SignerRole::Publisher,
-            scope: SignerScope::publisher_default(),
+            scope: SignerScope::publisher_default()
+                .with_publisher_claims(&[HELD_BUNDLE, SUCCESSOR_BUNDLE], &[]),
         },
     )?;
     let held_source = bundle_source(&publisher, HELD_BUNDLE, HELD_PATH, "retiring/held")?;
@@ -394,6 +395,60 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         !app_root
             .join(".ryeos/node/bundles")
             .join(format!("{SUCCESSOR_BUNDLE}.yaml"))
+            .exists(),
+        "the refused bundle was not registered"
+    );
+    Ok(())
+}
+
+/// A bundle whose first id segment the publisher's pin does not claim is
+/// refused at a native install, typed, and nothing is installed or registered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_native_install_outside_the_publishers_namespaces_is_refused_and_installs_nothing()
+-> Result<()> {
+    let (mut h, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _user_space, fixture| {
+            register_standard_composition(state_path, fixture)?;
+            authorize_fixture_bundle(state_path, HELD_BUNDLE, &fixture.node)?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await
+    .context("start the node")?;
+    h.stop_gracefully().await.context("orderly stop")?;
+    let app_root: PathBuf = h.state_path.clone();
+
+    let publisher = publisher_key();
+    apply_trust_change(
+        &app_root,
+        &fixture,
+        "namespace-e2e/pin",
+        &Change::Pin {
+            key: publisher.verifying_key(),
+            label: "namespace test publisher".to_owned(),
+            role: SignerRole::Publisher,
+            scope: SignerScope::publisher_default()
+                .with_publisher_claims(&["claimed-elsewhere"], &[]),
+        },
+    )?;
+    let source = bundle_source(&publisher, HELD_BUNDLE, HELD_PATH, "retiring/held")?;
+    let refused = install(&h, HELD_BUNDLE, source.path()).await?;
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success(),
+        "an unclaimed namespace admits nothing: stdout={} stderr={stderr}",
+        String::from_utf8_lossy(&refused.stdout)
+    );
+    assert!(stderr.contains("bundle_namespace_not_claimed"), "{stderr}");
+    assert!(
+        !app_root.join(".ryeos/bundles").join(HELD_BUNDLE).exists(),
+        "the refused bundle was not installed"
+    );
+    assert!(
+        !app_root
+            .join(".ryeos/node/bundles")
+            .join(format!("{HELD_BUNDLE}.yaml"))
             .exists(),
         "the refused bundle was not registered"
     );
