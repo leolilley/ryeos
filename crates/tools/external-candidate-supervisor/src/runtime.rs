@@ -1309,7 +1309,7 @@ impl LiveExternalCandidateSupervisor {
             "captured launcher differs from retained admitted bootstrap artifact"
         );
         let spec_digest = spec.digest()?;
-        let signing_key = attached.supervisor_signing_key().clone();
+        let signing_key = attached.supervisor_signing_key_handle();
         let lease_ready = ready_boot_inputs
             .map(|verified_inputs| {
                 ryeos_external_execution::supervisor::LeaseReadyPlan::observe(

@@ -129,7 +129,7 @@ struct SupervisorStore {
     _lifetime_lock: lillux::PinnedDirectoryLock,
     bootstrap: ExternalSupervisorBootstrap,
     transport_capture: ExternalSupervisorTransportCapture,
-    supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
+    supervisor_signing_key: Arc<lillux::crypto::Ed25519SigningKey>,
     attachment_request: ExternalChannelAttachRequest,
     binding: Option<ExecutionChannelBinding>,
     launch_intent: Option<ExternalSupervisorLaunchIntent>,
@@ -452,7 +452,7 @@ impl PreparedExternalSupervisorJournal {
             _lifetime_lock: lifetime_lock,
             bootstrap,
             transport_capture,
-            supervisor_signing_key,
+            supervisor_signing_key: Arc::new(supervisor_signing_key),
             attachment_request,
             binding: None,
             launch_intent: None,
@@ -483,6 +483,12 @@ impl PreparedExternalSupervisorJournal {
 
     pub fn supervisor_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.0.supervisor_signing_key
+    }
+
+    /// A shared handle to the supervisor signing key, for the live supervisor
+    /// that keeps signing after the journal moves on.
+    pub fn supervisor_signing_key_handle(&self) -> Arc<lillux::crypto::Ed25519SigningKey> {
+        Arc::clone(&self.0.supervisor_signing_key)
     }
 
     pub fn attachment_request(&self) -> &ExternalChannelAttachRequest {
@@ -637,6 +643,12 @@ impl AttachedExternalSupervisorJournal {
         &self.0.supervisor_signing_key
     }
 
+    /// A shared handle to the supervisor signing key, for the live supervisor
+    /// that keeps signing after the journal moves on.
+    pub fn supervisor_signing_key_handle(&self) -> Arc<lillux::crypto::Ed25519SigningKey> {
+        Arc::clone(&self.0.supervisor_signing_key)
+    }
+
     pub fn begin_launch(
         mut self,
         guest_store_identity: GuestJournalStoreIdentity,
@@ -752,6 +764,12 @@ impl LaunchIntentExternalSupervisorJournal {
 
     pub fn supervisor_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.0.supervisor_signing_key
+    }
+
+    /// A shared handle to the supervisor signing key, for the live supervisor
+    /// that keeps signing after the journal moves on.
+    pub fn supervisor_signing_key_handle(&self) -> Arc<lillux::crypto::Ed25519SigningKey> {
+        Arc::clone(&self.0.supervisor_signing_key)
     }
 
     pub fn launch_intent(&self) -> &ExternalSupervisorLaunchIntent {
