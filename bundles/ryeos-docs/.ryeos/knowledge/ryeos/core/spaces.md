@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:db76e36807ffd6914477af258935d99cb13d57cd92715930f6e871c22a3eab55:7cuZif4q4qybcjl3fTKEn6ojvHs9rYQAkyhhZocGnAKRefDkFvoM4mWxkYycgKMXNk6yjFsPhkN+GuhKgRUHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:28:39Z:44e3458b6c83d15d3a5fe59e3bca1053806c43a6712feeaed3d622fc4f206711:sNn4O7Y2r1TJrvgvrssWzUid5sOmX8Hx2jbNqX5h7frAB+6KfttMKPm451Bx+lKROEsdrXN1P9aUgRTqFKmlDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, spaces, resolution, bundles]
@@ -164,7 +164,7 @@ every other kind's ref whose bare id equals `ryeos/core` or starts with
 `ryeos/core/`.
 
 A project file whose ref is inside an owned namespace is not a candidate. It
-is refused with a 409 `reserved_namespace_shadow` that names the owning
+is refused with a 409 `project_item_shadows_installed_bundle` that names the owning
 bundle, the project file and the cure, and the project copy never runs. The
 same holds for executor-chain hops: a tool whose `executor_id` names a
 runtime in an owned namespace gets that runtime from the bundle only. To
@@ -176,7 +176,7 @@ An installed bundle's own name is reserved the same way. The first segment of
 an item ref names the bundle that owns the item's runtime authority, so a
 project item whose first segment equals an installed bundle's name (for
 example `.ryeos/tools/core/x.yaml` while the `core` bundle is installed) is
-refused with the same 409 `reserved_namespace_shadow`. A project may still be
+refused with the same 409 `project_item_shadows_installed_bundle`. A project may still be
 a bundle in its own right, for developing a bundle before publishing it, as
 long as its manifest `name` and item namespace are unique among installed
 bundles. A project item that would mint runtime authority from a project

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T10:50:14Z:771d4ea0bae63cf579bbeef3c0ffa87027dc01a4bd3dc41eb07f54b7e8d3d090:rrak28QQ4pTu3YTuS0XVPghS2FCTj1fUI46vCl1xr5JnIAq9NiK3chz/TKb8hrFSfRFxRJVdshJ2m/wbc8hYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:50Z:0105ecc08ef5775cbeea27ed9a7e9e0c438d91ab08d8ae86c85de12ac11b9321:jj1+C5wqJXUyL25S6K/Mot17E+1N6R9R0/sBOpSOIpGGkBzrKRHIqsN/1GfBFsMEhgHru161Dc7vbYRYLpoIAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/bundle-release
 name: portable-signed-capture
 version: "1.0.0"
@@ -10,7 +10,7 @@ filesystem_authority: captured_execution
 network_authority: isolated
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-tool-products, relationship: python_to_portable_signed_capture_tool, kind: tree, mount_root: execution_runtime, mount: python-gnu}
-  - {id: unsigned_bundle, relationship_ref: config:bundle-release/portable-build-products, relationship: portable_bundle_to_signed_capture_tool, kind: tree, mount_root: execution_runtime, mount: unsigned-native-bundle}
+  - {id: unsigned_bundle, relationship_ref: config:release-execution/portable-build-products, relationship: portable_bundle_to_signed_capture_tool, kind: tree, mount_root: execution_runtime, mount: unsigned-native-bundle}
 env_config:
   interpreter: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
 config:
