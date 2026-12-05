@@ -15,8 +15,9 @@ use url::Url;
 
 use ryeos_accounting::{
     BillableDimension, ChargeReconciliationAuthority, ClosedBillableDimensionSet, FinalityContract,
-    HexDigest, ProviderAccountingAuthority, ProviderChargeCapContract, SpendBoundAuthority,
-    SpendBoundCertificate, SpendTariffDocument, UsdNanos, require_same_unit, validate_unit,
+    HexDigest, ProviderAccountingAuthority, ProviderChargeCapContract, RefusalAt,
+    SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument, UsdNanos, require_same_unit,
+    validate_unit,
 };
 
 mod cache_marks;
@@ -1184,6 +1185,14 @@ pub struct ReportedFinalChargeConfig {
     pub covered_dimensions: ClosedBillableDimensionSet,
 }
 
+/// Prefix a spend-authority refusal with its provider-config context. The
+/// original error stays in the chain, so a typed unit refusal is still found
+/// by `AmountUnitInvalid::find` / `AmountUnitMismatch::find`.
+fn provider_config_error(error: anyhow::Error, context: &str) -> anyhow::Error {
+    let message = format!("provider config{context}: {error}");
+    error.context(message)
+}
+
 fn validate_subject_label(label: &str, value: &str) -> std::result::Result<(), String> {
     if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
         return Err(format!(
@@ -1198,8 +1207,9 @@ impl SpendAuthorityConfig {
     /// provider's reported-cost declaration state. A unit that is not a unit,
     /// or a reported-cost unit that differs from the route's tariff or cap
     /// unit, is refused at config load (`amount_unit_invalid`,
-    /// `amount_unit_mismatch` with `at: "config"`).
-    pub fn validate_documents(&self, provider: &ProviderConfig) -> std::result::Result<(), String> {
+    /// `amount_unit_mismatch` with `at: "config"`). Those refusals stay typed
+    /// in the error's cause chain.
+    pub fn validate_documents(&self, provider: &ProviderConfig) -> Result<()> {
         if let Some(tariff) = &self.tariff {
             tariff.validate()?;
         }
@@ -1214,7 +1224,7 @@ impl SpendAuthorityConfig {
             .and_then(|metadata| metadata.usage.as_ref())
             .and_then(|usage| usage.reported_cost_unit.as_deref());
         if let Some(reported) = reported_cost_unit {
-            validate_unit(reported).map_err(|error| error.to_string())?;
+            validate_unit(reported)?;
             for declared in [
                 self.tariff.as_ref().map(|tariff| tariff.unit.as_str()),
                 self.request_charge_cap
@@ -1224,20 +1234,22 @@ impl SpendAuthorityConfig {
             .into_iter()
             .flatten()
             {
-                require_same_unit(reported, declared, "config", None)
-                    .map_err(|error| error.to_string())?;
+                require_same_unit(reported, declared, RefusalAt::Config, None)?;
             }
         }
         Ok(())
     }
 
-    pub fn validate(&self, provider: &ProviderConfig) -> std::result::Result<(), String> {
-        validate_subject_label("billing_principal", &self.billing_principal)?;
+    pub fn validate(&self, provider: &ProviderConfig) -> Result<()> {
+        validate_subject_label("billing_principal", &self.billing_principal)
+            .map_err(anyhow::Error::msg)?;
         validate_subject_label(
             "credential_authority_generation",
             &self.credential_authority_generation,
-        )?;
-        validate_subject_label("pricing_contract_subject", &self.pricing_contract_subject)?;
+        )
+        .map_err(anyhow::Error::msg)?;
+        validate_subject_label("pricing_contract_subject", &self.pricing_contract_subject)
+            .map_err(anyhow::Error::msg)?;
         self.validate_documents(provider)?;
         if provider
             .pricing
@@ -1245,10 +1257,9 @@ impl SpendAuthorityConfig {
             .is_some_and(|pricing| pricing.explicitly_free)
             && (self.tariff.is_some() || self.request_charge_cap.is_some())
         {
-            return Err(
+            bail!(
                 "spend_authority tariff/cap contracts cannot be combined with \
                  pricing.explicitly_free"
-                    .to_string(),
             );
         }
         if self.reported_final_charge.is_some() {
@@ -1260,10 +1271,9 @@ impl SpendAuthorityConfig {
                 .and_then(|metadata| metadata.usage.as_ref())
                 .is_some_and(|usage| usage.reported_cost_path.is_some());
             if !has_reported_cost_path {
-                return Err(
+                bail!(
                     "spend_authority.reported_final_charge requires streaming metadata \
                      usage.reported_cost_path"
-                        .to_string(),
                 );
             }
         }
@@ -1800,9 +1810,7 @@ impl ProviderConfig {
             if let Some(spend_authority) = resolved.spend_authority.as_ref() {
                 spend_authority
                     .validate_documents(&resolved)
-                    .map_err(|error| {
-                        anyhow::anyhow!("provider config{profile_context}: {error}")
-                    })?;
+                    .map_err(|error| provider_config_error(error, &profile_context))?;
             }
             if let Some(tool_choice) = resolved
                 .schemas
@@ -2200,7 +2208,7 @@ impl ProviderConfig {
         if let Some(spend_authority) = self.spend_authority.as_ref() {
             spend_authority
                 .validate(self)
-                .map_err(|error| anyhow::anyhow!("provider config{context}: {error}"))?;
+                .map_err(|error| provider_config_error(error, context))?;
         }
 
         self.validate_cache_marks_route(context)?;
@@ -4558,23 +4566,20 @@ profiles:
             .unwrap();
         let error = with_tariff(COVERED, &reported_in("eur"))
             .validate("")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("amount_unit_mismatch"), "{error}");
-        assert!(error.contains("at config"), "{error}");
-        assert!(
-            error.contains("`eur`") && error.contains("`usd`"),
-            "{error}"
-        );
+            .unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.at, RefusalAt::Config);
+        assert_eq!(mismatch.left_unit, "eur");
+        assert_eq!(mismatch.right_unit, "usd");
     }
 
     #[test]
     fn a_reported_cost_unit_that_is_not_a_unit_is_refused_at_config_load() {
         let error = with_tariff(COVERED, &reported_in("USD"))
             .validate("")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("amount_unit_invalid"), "{error}");
+            .unwrap_err();
+        let invalid = ryeos_accounting::AmountUnitInvalid::find(&error).expect("typed refusal");
+        assert_eq!(invalid.unit.as_deref(), Some("USD"));
     }
 
     #[test]
@@ -4587,8 +4592,9 @@ profiles:
         {
             tariff.unit = "Usd".to_string();
         }
-        let error = provider.validate("").unwrap_err().to_string();
-        assert!(error.contains("amount_unit_invalid"), "{error}");
+        let error = provider.validate("").unwrap_err();
+        let invalid = ryeos_accounting::AmountUnitInvalid::find(&error).expect("typed refusal");
+        assert_eq!(invalid.unit.as_deref(), Some("Usd"));
 
         let mut provider = with_tariff(COVERED, "");
         if let Some(tariff) = provider
@@ -4630,9 +4636,10 @@ profiles:
             "    spend_authority:\n      billing_principal: p\n      credential_authority_generation: g\n      pricing_contract_subject: s\n      tariff:\n        schema_version: 2\n        unit: eur\n        pricing_generation: t\n        input_per_million: \"1\"\n        output_per_million: \"2\"\n        covered_dimensions: [input_tokens, output_tokens]\n",
             &reported_in("usd"),
         );
-        let error = provider.validate("").unwrap_err().to_string();
-        assert!(error.contains("amount_unit_mismatch"), "{error}");
-        assert!(error.contains("profile marked"), "{error}");
+        let error = provider.validate("").unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.at, RefusalAt::Config);
+        assert!(error.to_string().contains("profile marked"), "{error}");
     }
 }
 

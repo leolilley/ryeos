@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::money::UsdNanos;
-use crate::unit::{require_same_unit, validate_unit};
+use crate::unit::{RefusalAt, require_same_unit, validate_unit};
 
 /// A lowercase hex sha-256 digest. Wire decoding validates the shape; an
 /// arbitrary string can never enter through serde.
@@ -212,6 +212,24 @@ pub struct ProviderAccountingAuthority {
 }
 
 impl ProviderAccountingAuthority {
+    /// Every unit this authority states money in: the paid certificate's
+    /// unit and the embedded tariff's unit, in that order. A free or
+    /// advisory route with no tariff states none.
+    pub fn units(&self) -> Vec<&str> {
+        let mut units = Vec::new();
+        if let SpendBoundAuthority::Paid { certificate, .. } = &self.spend_bound {
+            units.push(match certificate {
+                SpendBoundCertificate::ProviderEnforcedChargeCap { unit, .. }
+                | SpendBoundCertificate::DerivedWorstCaseCharge { unit, .. } => unit.as_str(),
+            });
+        }
+        if let ChargeReconciliationAuthority::DeterministicTariff { tariff } = &self.reconciliation
+        {
+            units.push(tariff.unit.as_str());
+        }
+        units
+    }
+
     /// Digest over every field except `authority_digest` itself, via
     /// canonical JSON.
     pub fn compute_digest(&self) -> Result<HexDigest, String> {
@@ -223,25 +241,26 @@ impl ProviderAccountingAuthority {
         HexDigest::of_canonical_json(&value)
     }
 
-    pub fn validate(&self) -> Result<(), String> {
-        let computed = self.compute_digest()?;
+    /// Unit refusals ([`crate::AmountUnitInvalid`],
+    /// [`crate::AmountUnitMismatch`]) stay typed in the error's cause chain.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let computed = self.compute_digest().map_err(anyhow::Error::msg)?;
         if computed != self.authority_digest {
-            return Err(format!(
+            anyhow::bail!(
                 "authority digest mismatch: sealed {} computed {}",
                 self.authority_digest.as_str(),
                 computed.as_str()
-            ));
+            );
         }
         if self.provider_id.is_empty() || self.model_name.is_empty() {
-            return Err("authority attribution fields must be non-empty".to_string());
+            anyhow::bail!("authority attribution fields must be non-empty");
         }
         if let SpendBoundAuthority::Paid { maximum, .. } = &self.spend_bound
             && maximum.is_zero()
         {
-            return Err(
+            anyhow::bail!(
                 "paid spend bound must have a positive maximum; zero cost requires an \
                  explicitly-free contract"
-                    .to_string(),
             );
         }
         if let ChargeReconciliationAuthority::DeterministicTariff { tariff } = &self.reconciliation
@@ -253,12 +272,11 @@ impl ProviderAccountingAuthority {
                 SpendBoundCertificate::ProviderEnforcedChargeCap { unit, .. }
                 | SpendBoundCertificate::DerivedWorstCaseCharge { unit, .. } => unit,
             };
-            validate_unit(certificate_unit).map_err(|error| error.to_string())?;
+            validate_unit(certificate_unit)?;
             if let ChargeReconciliationAuthority::DeterministicTariff { tariff } =
                 &self.reconciliation
             {
-                require_same_unit(certificate_unit, &tariff.unit, "config", None)
-                    .map_err(|error| error.to_string())?;
+                require_same_unit(certificate_unit, &tariff.unit, RefusalAt::Config, None)?;
             }
         }
         Ok(())
@@ -357,22 +375,17 @@ pub struct SpendTariffDocument {
 pub const SPEND_TARIFF_SCHEMA_VERSION: u32 = 2;
 
 impl SpendTariffDocument {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema_version != SPEND_TARIFF_SCHEMA_VERSION {
-            return Err(format!(
-                "unsupported tariff schema_version {}",
-                self.schema_version
-            ));
+            anyhow::bail!("unsupported tariff schema_version {}", self.schema_version);
         }
-        validate_unit(&self.unit).map_err(|error| error.to_string())?;
+        validate_unit(&self.unit)?;
         if self.pricing_generation.is_empty() {
-            return Err("tariff pricing_generation must be non-empty".to_string());
+            anyhow::bail!("tariff pricing_generation must be non-empty");
         }
         for dim in self.covered_dimensions.as_slice() {
             if self.rate_for(*dim).is_none() {
-                return Err(format!(
-                    "tariff covers dimension {dim:?} without declaring its rate"
-                ));
+                anyhow::bail!("tariff covers dimension {dim:?} without declaring its rate");
             }
         }
         Ok(())
@@ -445,19 +458,19 @@ pub struct ProviderChargeCapContract {
 pub const PROVIDER_CHARGE_CAP_SCHEMA_VERSION: u32 = 2;
 
 impl ProviderChargeCapContract {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema_version != PROVIDER_CHARGE_CAP_SCHEMA_VERSION {
-            return Err(format!(
+            anyhow::bail!(
                 "unsupported charge-cap schema_version {}",
                 self.schema_version
-            ));
+            );
         }
-        validate_unit(&self.unit).map_err(|error| error.to_string())?;
+        validate_unit(&self.unit)?;
         if !self.cap_field_pointer.starts_with('/') {
-            return Err("cap_field_pointer must be a JSON pointer".to_string());
+            anyhow::bail!("cap_field_pointer must be a JSON pointer");
         }
         if self.maximum.is_zero() {
-            return Err("charge-cap maximum must be positive".to_string());
+            anyhow::bail!("charge-cap maximum must be positive");
         }
         Ok(())
     }
@@ -471,6 +484,7 @@ impl ProviderChargeCapContract {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::unit::{AmountUnitInvalid, AmountUnitMismatch};
 
     fn digest_of(tag: &str) -> HexDigest {
         HexDigest::new(lillux::cas::sha256_hex(tag.as_bytes())).unwrap()
@@ -726,11 +740,13 @@ mod tests {
             let mut t = tariff();
             t.unit = bad.to_string();
             let error = t.validate().unwrap_err();
-            assert!(error.contains("amount_unit_invalid"), "{bad}: {error}");
+            let refusal = AmountUnitInvalid::find(&error).expect("typed refusal");
+            assert_eq!(refusal.code(), "amount_unit_invalid", "{bad}");
             let mut c = cap();
             c.unit = bad.to_string();
             let error = c.validate().unwrap_err();
-            assert!(error.contains("amount_unit_invalid"), "{bad}: {error}");
+            let refusal = AmountUnitInvalid::find(&error).expect("typed refusal");
+            assert_eq!(refusal.code(), "amount_unit_invalid", "{bad}");
         }
         tariff().validate().unwrap();
         cap().validate().unwrap();
@@ -743,6 +759,7 @@ mod tests {
         assert!(
             t.validate()
                 .unwrap_err()
+                .to_string()
                 .contains("unsupported tariff schema_version 1")
         );
         let mut c = cap();
@@ -750,6 +767,7 @@ mod tests {
         assert!(
             c.validate()
                 .unwrap_err()
+                .to_string()
                 .contains("unsupported charge-cap schema_version 1")
         );
         // The version-1 field is not read as a unit: the old shape does not parse.
@@ -783,7 +801,9 @@ mod tests {
             *unit = "eur".to_string();
         }
         let error = a.sealed().unwrap().validate().unwrap_err();
-        assert!(error.contains("amount_unit_mismatch"), "{error}");
-        assert!(error.contains("at config"), "{error}");
+        let mismatch = AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.code(), "amount_unit_mismatch");
+        assert_eq!(mismatch.at, RefusalAt::Config);
+        assert_eq!(mismatch.left_unit, "eur");
     }
 }

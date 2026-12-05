@@ -96,6 +96,34 @@ impl std::fmt::Display for AmountUnitInvalid {
 
 impl std::error::Error for AmountUnitInvalid {}
 
+/// Where a unit refusal was found. A closed set: no call site can invent
+/// a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalAt {
+    Admission,
+    Arithmetic,
+    Settlement,
+    Config,
+}
+
+impl RefusalAt {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RefusalAt::Admission => "admission",
+            RefusalAt::Arithmetic => "arithmetic",
+            RefusalAt::Settlement => "settlement",
+            RefusalAt::Config => "config",
+        }
+    }
+}
+
+impl std::fmt::Display for RefusalAt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// Typed refusal: a sum, comparison or settlement across two units.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmountUnitMismatch {
@@ -103,7 +131,7 @@ pub struct AmountUnitMismatch {
     pub right_unit: String,
     /// Where the mismatch was found, e.g. `config` for a signed document
     /// checked at load.
-    pub at: String,
+    pub at: RefusalAt,
     /// The reservation the mismatch belongs to, where one applies.
     pub reservation_id: Option<String>,
 }
@@ -120,7 +148,7 @@ impl AmountUnitMismatch {
         serde_json::json!({
             "left_unit": self.left_unit,
             "right_unit": self.right_unit,
-            "at": self.at,
+            "at": self.at.as_str(),
             "reservation_id": self.reservation_id,
         })
     }
@@ -147,11 +175,177 @@ impl std::fmt::Display for AmountUnitMismatch {
 
 impl std::error::Error for AmountUnitMismatch {}
 
+/// Typed refusal: a unit appears twice in one amount set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmountUnitDuplicate {
+    pub unit: String,
+}
+
+impl AmountUnitDuplicate {
+    pub const CODE: &'static str = "amount_unit_duplicate";
+
+    pub fn code(&self) -> &'static str {
+        Self::CODE
+    }
+
+    /// The structured fields the refusal carries on every error surface.
+    pub fn details(&self) -> serde_json::Value {
+        serde_json::json!({ "unit": self.unit })
+    }
+
+    /// The refusal in `error`'s cause chain, if any.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+impl std::fmt::Display for AmountUnitDuplicate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: unit `{}` appears twice in one amount set",
+            Self::CODE,
+            self.unit
+        )
+    }
+}
+
+impl std::error::Error for AmountUnitDuplicate {}
+
+/// Typed refusal: a charge in a unit that no budget the caller is under can
+/// hold. `units_budgeted` lists the units that can be held, sorted by bytes.
+/// For the interim ledger the refusing level is the ledger itself:
+/// `budget_kind` is `ledger` and there is no budget id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetUnitNotBudgeted {
+    /// The unit that was asked for.
+    pub unit_required: String,
+    /// The kind of the refusing budget level.
+    pub budget_kind: String,
+    /// The units the refusing level can hold, sorted by bytes.
+    pub units_budgeted: Vec<String>,
+}
+
+impl BudgetUnitNotBudgeted {
+    pub const CODE: &'static str = "budget_unit_not_budgeted";
+
+    /// A refusal by the ledger: `budgeted` is the ledger's unit set.
+    pub fn ledger(unit_required: &str, budgeted: &[&str]) -> Self {
+        let mut units_budgeted: Vec<String> =
+            budgeted.iter().map(|unit| unit.to_string()).collect();
+        units_budgeted.sort();
+        Self {
+            unit_required: unit_required.to_string(),
+            budget_kind: "ledger".to_string(),
+            units_budgeted,
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        Self::CODE
+    }
+
+    /// The structured fields the refusal carries on every error surface.
+    pub fn details(&self) -> serde_json::Value {
+        serde_json::json!({
+            "unit_required": self.unit_required,
+            "budget_kind": self.budget_kind,
+            "units_budgeted": self.units_budgeted,
+        })
+    }
+
+    /// The refusal in `error`'s cause chain, if any.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+impl std::fmt::Display for BudgetUnitNotBudgeted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: no {} budget holds unit `{}`; units budgeted: [{}]",
+            Self::CODE,
+            self.budget_kind,
+            self.unit_required,
+            self.units_budgeted.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for BudgetUnitNotBudgeted {}
+
+/// Typed refusal: a second unit inside one execution. The first build holds
+/// one unit per execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionUnitConflict {
+    /// The unit the execution already holds.
+    pub unit_held: String,
+    /// The unit the refused charge asked for.
+    pub unit_required: String,
+}
+
+impl ExecutionUnitConflict {
+    pub const CODE: &'static str = "execution_unit_conflict";
+
+    pub fn code(&self) -> &'static str {
+        Self::CODE
+    }
+
+    /// The structured fields the refusal carries on every error surface.
+    pub fn details(&self) -> serde_json::Value {
+        serde_json::json!({
+            "unit_held": self.unit_held,
+            "unit_required": self.unit_required,
+        })
+    }
+
+    /// The refusal in `error`'s cause chain, if any.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+impl std::fmt::Display for ExecutionUnitConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: this execution holds unit `{}` and cannot also charge `{}`",
+            Self::CODE,
+            self.unit_held,
+            self.unit_required
+        )
+    }
+}
+
+impl std::error::Error for ExecutionUnitConflict {}
+
+/// Refuse a second distinct unit among one execution's spend authorities.
+/// The first unit seen is the one held.
+pub fn ensure_single_unit<'a>(
+    units: impl IntoIterator<Item = &'a str>,
+) -> Result<(), ExecutionUnitConflict> {
+    let mut held: Option<&str> = None;
+    for unit in units {
+        match held {
+            None => held = Some(unit),
+            Some(first) if first == unit => {}
+            Some(first) => {
+                return Err(ExecutionUnitConflict {
+                    unit_held: first.to_string(),
+                    unit_required: unit.to_string(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refuse unless `left` and `right` are the same unit (byte equality).
 pub fn require_same_unit(
     left: &str,
     right: &str,
-    at: &str,
+    at: RefusalAt,
     reservation_id: Option<&str>,
 ) -> Result<(), AmountUnitMismatch> {
     if left == right {
@@ -160,7 +354,7 @@ pub fn require_same_unit(
     Err(AmountUnitMismatch {
         left_unit: left.to_string(),
         right_unit: right.to_string(),
-        at: at.to_string(),
+        at,
         reservation_id: reservation_id.map(str::to_string),
     })
 }
@@ -222,7 +416,7 @@ impl Amount {
     /// Sum two amounts of the same unit. Different units are refused with
     /// [`AmountUnitMismatch`]; arithmetic overflow is a typed money error.
     pub fn checked_add(&self, other: &Amount) -> Result<Amount, AmountArithmeticError> {
-        require_same_unit(&self.unit, &other.unit, "amount_add", None)
+        require_same_unit(&self.unit, &other.unit, RefusalAt::Arithmetic, None)
             .map_err(AmountArithmeticError::Mismatch)?;
         let nanos = self
             .nanos
@@ -289,9 +483,11 @@ impl AmountSet {
     }
 
     /// Insert an amount; a unit already present is refused.
-    pub fn insert(&mut self, amount: Amount) -> Result<(), String> {
+    pub fn insert(&mut self, amount: Amount) -> Result<(), AmountUnitDuplicate> {
         if self.0.contains_key(amount.unit()) {
-            return Err(format!("unit `{}` appears twice", amount.unit()));
+            return Err(AmountUnitDuplicate {
+                unit: amount.unit.clone(),
+            });
         }
         self.0.insert(amount.unit, amount.nanos);
         Ok(())
@@ -336,9 +532,7 @@ impl<'de> Deserialize<'de> for AmountSet {
                 while let Some((unit, nanos)) = map.next_entry::<String, UsdNanos>()? {
                     validate_unit(&unit).map_err(A::Error::custom)?;
                     if set.0.insert(unit.clone(), nanos).is_some() {
-                        return Err(A::Error::custom(format!(
-                            "duplicate unit `{unit}` in an amount set"
-                        )));
+                        return Err(A::Error::custom(AmountUnitDuplicate { unit }));
                     }
                 }
                 Ok(set)
@@ -352,6 +546,46 @@ impl<'de> Deserialize<'de> for AmountSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interim_refusals_carry_their_structured_fields() {
+        let refusal = BudgetUnitNotBudgeted::ledger("eur", &["usd"]);
+        assert_eq!(refusal.code(), "budget_unit_not_budgeted");
+        assert_eq!(
+            refusal.details(),
+            serde_json::json!({
+                "unit_required": "eur",
+                "budget_kind": "ledger",
+                "units_budgeted": ["usd"],
+            })
+        );
+        let error = anyhow::Error::new(refusal);
+        assert!(BudgetUnitNotBudgeted::find(&error).is_some());
+    }
+
+    #[test]
+    fn a_second_unit_in_one_execution_is_refused() {
+        assert!(ensure_single_unit(["usd", "usd"]).is_ok());
+        assert!(ensure_single_unit(std::iter::empty::<&str>()).is_ok());
+        let conflict = ensure_single_unit(["usd", "usd", "eur"]).unwrap_err();
+        assert_eq!(conflict.code(), "execution_unit_conflict");
+        assert_eq!(
+            conflict.details(),
+            serde_json::json!({"unit_held": "usd", "unit_required": "eur"})
+        );
+        let error = anyhow::Error::new(conflict);
+        assert!(ExecutionUnitConflict::find(&error).is_some());
+    }
+
+    #[test]
+    fn refusal_at_is_a_closed_snake_case_set() {
+        assert_eq!(
+            serde_json::to_string(&RefusalAt::Settlement).unwrap(),
+            "\"settlement\""
+        );
+        assert_eq!(RefusalAt::Arithmetic.as_str(), "arithmetic");
+        assert_eq!(RefusalAt::Admission.as_str(), "admission");
+    }
 
     #[test]
     fn validate_unit_table() {
@@ -457,11 +691,13 @@ mod tests {
         built
             .insert(Amount::new("usd", UsdNanos::ZERO).unwrap())
             .unwrap();
-        assert!(
-            built
-                .insert(Amount::new("usd", UsdNanos::ZERO).unwrap())
-                .is_err()
-        );
+        let duplicate = built
+            .insert(Amount::new("usd", UsdNanos::ZERO).unwrap())
+            .unwrap_err();
+        assert_eq!(duplicate.code(), "amount_unit_duplicate");
+        assert_eq!(duplicate.details(), serde_json::json!({"unit": "usd"}));
+        let error = anyhow::Error::new(duplicate);
+        assert!(AmountUnitDuplicate::find(&error).is_some());
     }
 
     #[test]
@@ -473,6 +709,7 @@ mod tests {
                 assert_eq!(mismatch.code(), "amount_unit_mismatch");
                 assert_eq!(mismatch.left_unit, "usd");
                 assert_eq!(mismatch.right_unit, "eur");
+                assert_eq!(mismatch.at, RefusalAt::Arithmetic);
             }
             other => panic!("expected a mismatch, got {other:?}"),
         }
@@ -482,7 +719,7 @@ mod tests {
 
     #[test]
     fn mismatch_refusal_details_carry_every_field() {
-        let refusal = require_same_unit("usd", "eur", "config", None).unwrap_err();
+        let refusal = require_same_unit("usd", "eur", RefusalAt::Config, None).unwrap_err();
         assert_eq!(
             refusal.details(),
             serde_json::json!({
@@ -494,6 +731,6 @@ mod tests {
         );
         let error = anyhow::Error::new(refusal);
         assert!(AmountUnitMismatch::find(&error).is_some());
-        assert!(require_same_unit("usd", "usd", "config", None).is_ok());
+        assert!(require_same_unit("usd", "usd", RefusalAt::Config, None).is_ok());
     }
 }

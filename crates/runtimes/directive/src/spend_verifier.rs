@@ -167,7 +167,12 @@ pub fn verify_prepared_spend_bound(
                     })?;
                 // The certificate's unit is the unit the sealed maximum is in;
                 // the resolved tariff must state its rates in that same unit.
-                ryeos_accounting::require_same_unit(unit, &tariff.unit, "config", None)?;
+                ryeos_accounting::require_same_unit(
+                    unit,
+                    &tariff.unit,
+                    ryeos_accounting::RefusalAt::Config,
+                    None,
+                )?;
                 let tariff_digest = tariff
                     .digest()
                     .map_err(|error| anyhow!("tariff digest: {error}"))?;
@@ -220,7 +225,12 @@ pub fn verify_prepared_spend_bound(
                     })?;
                 // The certificate's unit is the unit the sealed maximum is in;
                 // the resolved cap contract must state its maximum in it too.
-                ryeos_accounting::require_same_unit(unit, &cap.unit, "config", None)?;
+                ryeos_accounting::require_same_unit(
+                    unit,
+                    &cap.unit,
+                    ryeos_accounting::RefusalAt::Config,
+                    None,
+                )?;
                 let cap_digest = cap
                     .digest()
                     .map_err(|error| anyhow!("charge-cap contract digest: {error}"))?;
@@ -635,7 +645,7 @@ mod tests {
         let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
         assert_eq!(mismatch.left_unit, "usd");
         assert_eq!(mismatch.right_unit, "eur");
-        assert_eq!(mismatch.at, "config");
+        assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Config);
     }
 
     #[test]

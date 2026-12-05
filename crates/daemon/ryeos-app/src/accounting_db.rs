@@ -42,7 +42,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use ryeos_accounting::{
-    AttemptBudgetState, AuthorityHealth, BillableDimension, ChargeBasis,
+    AttemptBudgetState, AuthorityHealth, BillableDimension, BudgetUnitNotBudgeted, ChargeBasis,
     ChargeReconciliationAuthority, HexDigest, MAX_RAW_DECIMAL_LEN, MoneyError,
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_VERSION, ProviderAccountingAuthority,
     ProviderAttemptBudgetRecord, ProviderAttemptBudgetTransitionV1, ProviderCallPublicationProof,
@@ -51,7 +51,7 @@ use ryeos_accounting::{
     ResourceRequestAttribution, ResourceSpendAuthority, ResourceUsageCoverage,
     ResourceUsageObservation, ResourceUsagePartition, SpendAccounting, SpendBoundAuthority,
     SpendBoundCertificate, SpendTariffDocument, TokenAccounting, UsdNanos,
-    VerifiedPreparedSpendBound, transition_id,
+    VerifiedPreparedSpendBound, ensure_single_unit, transition_id,
 };
 use ryeos_engine::launch_envelope_types::AggregateExecutionLimits;
 use ryeos_state::sqlite_schema;
@@ -61,6 +61,33 @@ use crate::accounting_anchor::{AccountingAnchor, AnchorAgreement, genesis_chain_
 /// RYAC = 0x5259_4143 ("RY" + "AC" for accounting).
 pub const ACCOUNTING_APP_ID: i32 = 0x5259_4143;
 pub const ACCOUNTING_SCHEMA_VERSION: i32 = 9;
+/// The units the ledger can hold today: its amounts are unit-less
+/// [`UsdNanos`], so a charge in any other unit would be summed against the
+/// wrong budget. Byte-sorted. Interim: removed when the ledger stores a unit
+/// per account.
+pub const LEDGER_BUDGETED_UNITS: &[&str] = &["usd"];
+
+/// Refuse a unit the ledger cannot hold, typed, before any write.
+pub fn require_ledger_unit(unit: &str) -> std::result::Result<(), BudgetUnitNotBudgeted> {
+    if LEDGER_BUDGETED_UNITS.contains(&unit) {
+        Ok(())
+    } else {
+        Err(BudgetUnitNotBudgeted::ledger(unit, LEDGER_BUDGETED_UNITS))
+    }
+}
+
+/// Refuse a provider authority whose units the ledger cannot hold, and one
+/// that states money in a second unit inside the one execution.
+pub fn require_provider_authority_units_budgeted(
+    authority: &ProviderAccountingAuthority,
+) -> Result<()> {
+    let units = authority.units();
+    for unit in &units {
+        require_ledger_unit(unit)?;
+    }
+    ensure_single_unit(units)?;
+    Ok(())
+}
 pub const ACCOUNTING_DB_FILENAME: &str = "accounting.sqlite3";
 pub const ACCOUNTING_INITIALIZED_FILENAME: &str = "accounting.initialized";
 const ACCOUNTING_INITIALIZED_CONTENT: &[u8] = b"ryeos-accounting-v1\n";
@@ -2693,7 +2720,7 @@ fn validate_resource_financial_operations_layout(
         let state = ResourceBudgetState::parse(&state)
             .ok_or_else(|| anyhow::anyhow!("resource operation has invalid state"))?;
         let authority: ResourceAccountingAuthority = serde_json::from_str(&authority_json)?;
-        authority.validate().map_err(anyhow::Error::msg)?;
+        authority.validate()?;
         if authority.authority_digest.as_str() != authority_digest
             || authority.stable_resource_id != stable_resource_id
         {
@@ -4721,7 +4748,7 @@ impl AccountingDb {
                 bail!("resource-owner release operation is absent, unissued, or contradictory");
             }
             let authority: ResourceAccountingAuthority = serde_json::from_str(&authority_json)?;
-            authority.validate().map_err(anyhow::Error::msg)?;
+            authority.validate()?;
             let maximum_occupancy_milliseconds = match authority.spend {
                 ResourceSpendAuthority::Bounded {
                     maximum_occupancy_milliseconds,
@@ -4870,8 +4897,8 @@ impl AccountingDb {
             .context("resource owner gate id is not a canonical digest")?;
         args.authority
             .validate()
-            .map_err(anyhow::Error::msg)
             .context("resource accounting authority is invalid")?;
+        require_ledger_unit(&args.authority.tariff.unit)?;
 
         self.with_conn(|conn| {
             immediate_transaction(conn, "resource financial reservation", || {
@@ -4902,6 +4929,7 @@ impl AccountingDb {
         conn: &Connection,
         args: ResourceReservationArgs<'_>,
     ) -> Result<ResourceOperationReserveOutcome> {
+        require_ledger_unit(&args.authority.tariff.unit)?;
         let existing: Option<(
             String,
             String,
@@ -5472,7 +5500,7 @@ impl AccountingDb {
                 self.require_active_account(conn, "directive_item", directive_budget_id)?;
             }
             let authority: ResourceAccountingAuthority = serde_json::from_str(&authority_json)?;
-            authority.validate().map_err(anyhow::Error::msg)?;
+            authority.validate()?;
             if authority.authority_digest.as_str() != authority_digest {
                 bail!("stored resource authority digest diverges from its payload");
             }
@@ -6670,6 +6698,7 @@ impl AccountingDb {
     }
 
     fn reserve_in_tx(&self, conn: &Connection, args: &ReserveArgs<'_>) -> Result<ReserveOutcome> {
+        require_provider_authority_units_budgeted(args.authority)?;
         if !lillux::valid_hash(args.provider_coordinate_key) {
             bail!("provider reservation coordinate key is not a canonical digest");
         }
@@ -14733,6 +14762,123 @@ mod tests {
             reserve(&db, THREAD, "G-other", 1, 1, "h1", &authority, EXEC, None).unwrap_err();
         assert!(format!("{error:#}").contains("gate"));
         assert_healthy_verify(&db);
+    }
+
+    #[test]
+    fn the_ledger_units_are_the_byte_sorted_interim_set() {
+        assert_eq!(LEDGER_BUDGETED_UNITS, ["usd"]);
+        let mut sorted = LEDGER_BUDGETED_UNITS.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(sorted, LEDGER_BUDGETED_UNITS);
+        assert!(require_ledger_unit("usd").is_ok());
+        let refusal = require_ledger_unit("eur").unwrap_err();
+        assert_eq!(
+            refusal.details(),
+            serde_json::json!({
+                "unit_required": "eur",
+                "budget_kind": "ledger",
+                "units_budgeted": ["usd"],
+            })
+        );
+    }
+
+    #[test]
+    fn a_provider_reserve_in_an_unbudgeted_unit_is_refused_and_the_ledger_is_unchanged() {
+        let (_dir, db) = setup();
+        birth(&db, EXEC, Some(DIRECTIVE), Some("10"));
+        open_gate(&db, THREAD, GENERATION, EXEC);
+        let mut tariff = tariff_io();
+        tariff.unit = "eur".to_string();
+        let mut authority = tariff_authority("a", "0.5", None, &tariff);
+        if let SpendBoundAuthority::Paid {
+            certificate: SpendBoundCertificate::DerivedWorstCaseCharge { unit, .. },
+            ..
+        } = &mut authority.spend_bound
+        {
+            *unit = "eur".to_string();
+        }
+        let authority = authority.sealed().unwrap();
+        let error = reserve(
+            &db,
+            THREAD,
+            GENERATION,
+            1,
+            1,
+            "h1",
+            &authority,
+            EXEC,
+            Some(DIRECTIVE),
+        )
+        .unwrap_err();
+        let refusal = BudgetUnitNotBudgeted::find(&error).expect("typed refusal");
+        assert_eq!(refusal.code(), "budget_unit_not_budgeted");
+        assert_eq!(refusal.unit_required, "eur");
+        assert_eq!(refusal.budget_kind, "ledger");
+        assert_eq!(refusal.units_budgeted, vec!["usd".to_string()]);
+        assert_amounts(&db, EXEC, "execution", "0", "0");
+        assert_amounts(&db, EXEC, "directive_item", "0", "0");
+        assert_eq!(
+            sql(&db, |conn| conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_attempt_reservation",
+                    [],
+                    |row| { row.get::<_, i64>(0) }
+                )
+                .unwrap()),
+            0
+        );
+        assert_healthy_verify(&db);
+    }
+
+    #[test]
+    fn a_resource_reserve_in_an_unbudgeted_unit_is_refused_and_the_ledger_is_unchanged() {
+        let (_dir, db) = setup();
+        birth(&db, EXEC, None, None);
+        open_gate(&db, THREAD, GENERATION, EXEC);
+        let mut authority = resource_authority(ResourceSpendAuthority::Advisory);
+        authority.tariff.unit = "eur".to_string();
+        let authority = authority.sealed().unwrap();
+        let operation_id = digest_of("unbudgeted-unit-operation").as_str().to_owned();
+        let request_digest = digest_of("unbudgeted-unit-request").as_str().to_owned();
+        let (owner, gate) = open_resource_owner_gate(&db);
+        let error = db
+            .reserve_resource_operation(ReserveResourceOperationArgs {
+                owner_gate_id: &gate,
+                operation_id: &operation_id,
+                request_digest: &request_digest,
+                execution_budget_id: EXEC,
+                directive_budget_id: None,
+                root_chain_id: "root-chain",
+                audit_chain_root_id: "audit-chain",
+                thread_id: THREAD,
+                launch_generation: GENERATION,
+                owner_incarnation: &owner,
+                authority: &authority,
+                now_ms: NOW,
+            })
+            .unwrap_err();
+        let refusal = BudgetUnitNotBudgeted::find(&error).expect("typed refusal");
+        assert_eq!(refusal.unit_required, "eur");
+        assert_eq!(refusal.budget_kind, "ledger");
+        assert_eq!(refusal.units_budgeted, vec!["usd".to_string()]);
+        assert_amounts(&db, EXEC, "execution", "0", "0");
+        assert_eq!(
+            sql(&db, |conn| conn
+                .query_row(
+                    "SELECT COUNT(*) FROM resource_financial_operation",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap()),
+            0
+        );
+        assert_healthy_verify(&db);
+    }
+
+    #[test]
+    fn a_usd_provider_authority_passes_the_ledger_unit_check() {
+        let authority = tariff_authority("a", "0.5", None, &tariff_io());
+        assert!(require_provider_authority_units_budgeted(&authority).is_ok());
     }
 
     #[test]

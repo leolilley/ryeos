@@ -72,7 +72,7 @@ impl StoredEnvelope {
         ) {
             bail!("precontact envelope original birth is not trusted Reserved");
         }
-        self.authority.validate().map_err(anyhow::Error::msg)?;
+        self.authority.validate()?;
         self.occupancy_start
             .validate()
             .map_err(anyhow::Error::msg)?;
