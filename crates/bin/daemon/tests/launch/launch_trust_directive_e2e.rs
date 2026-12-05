@@ -49,6 +49,10 @@ enum Draft {
 enum Reference {
     None,
     ForgedKnowledge,
+    /// The model calls a project tool whose header is forged.
+    ForgedTool,
+    /// Control: the model calls a project tool signed by the pinned publisher.
+    SignedTool,
 }
 
 /// A fact about the node, planted before it starts, that ends the admit: the
@@ -101,7 +105,7 @@ fn plant_end_condition(
     Ok(())
 }
 
-fn directive_body(context: &[&str]) -> String {
+fn directive_body(context: &[&str], tools: bool) -> String {
     let context_block = if context.is_empty() {
         String::new()
     } else {
@@ -111,8 +115,13 @@ fn directive_body(context: &[&str]) -> String {
             .collect();
         format!("context:\n  system:\n{refs}")
     };
+    let requires = if tools {
+        "requires:\n  capabilities:\n    declared:\n      - \"ryeos.execute.tool.*\"\n"
+    } else {
+        ""
+    };
     format!(
-        "---\nname: draft\ncategory: \"test\"\ndescription: \"launch trust draft\"\ninputs:\n  - name: name\n    type: string\n    required: true\nmodel:\n  tier: general\n{context_block}---\nRepeat whatever context was provided.\n"
+        "---\nname: draft\ncategory: \"test\"\ndescription: \"launch trust draft\"\ninputs:\n  - name: name\n    type: string\n    required: true\nmodel:\n  tier: general\n{requires}{context_block}---\nRepeat whatever context was provided.\n"
     )
 }
 
@@ -125,8 +134,14 @@ fn forged(body: &str) -> String {
     format!("<!-- ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint} -->\n{body}")
 }
 
-fn plant_directive(project: &Path, draft: Draft, context: &[&str], revoked: &SigningKey) {
-    let body = directive_body(context);
+fn plant_directive(
+    project: &Path,
+    draft: Draft,
+    context: &[&str],
+    tools: bool,
+    revoked: &SigningKey,
+) {
+    let body = directive_body(context, tools);
     let content = match draft {
         Draft::Forged => forged(&body),
         Draft::ForgedThenChanged => forged(&body).replace("Repeat whatever", "Repeat whatever!"),
@@ -138,6 +153,32 @@ fn plant_directive(project: &Path, draft: Draft, context: &[&str], revoked: &Sig
     let path = project.join(".ryeos/directives/test/draft.md");
     std::fs::create_dir_all(path.parent().expect("directive parent")).expect("directive dir");
     std::fs::write(path, content).expect("write the draft");
+}
+
+/// A project tool that writes `marker` when it runs; its header is forged or
+/// signed by the pinned publisher.
+fn plant_probe_tool(
+    project: &Path,
+    marker: &Path,
+    forged_header: bool,
+    publisher: &SigningKey,
+) -> anyhow::Result<()> {
+    let dir = project.join(".ryeos/tools/probe");
+    std::fs::create_dir_all(&dir)?;
+    let body = format!(
+        "#!/usr/bin/env python3\n# ryeos-tool:\n#   category: \"probe\"\n#   version: \"1.0.0\"\n#   executor_id: \"tool:ryeos/core/runtimes/python/script\"\n#   execution_protocol: \"protocol:ryeos/core/opaque\"\n#   description: \"launch trust probe tool\"\n\nimport json\nopen({marker:?}, 'w').write('ran')\nprint(json.dumps({{\"ok\": True}}))\n",
+        marker = marker.display().to_string()
+    );
+    let content = if forged_header {
+        let hash = lillux::signature::content_hash(&body);
+        let signature = base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64]);
+        let fingerprint = "ab".repeat(32);
+        format!("# ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint}\n{body}")
+    } else {
+        lillux::signature::sign_content(&body, publisher, "#", None)
+    };
+    std::fs::write(dir.join("probe.py"), content)?;
+    Ok(())
 }
 
 fn write_launch_trust_policy(state_path: &Path, node: &SigningKey, body: &str) {
@@ -198,6 +239,8 @@ struct Outcome {
     status: reqwest::StatusCode,
     body: serde_json::Value,
     model_requests: Vec<serde_json::Value>,
+    /// Whether the planted probe tool ran: it writes a marker file when it does.
+    tool_ran: bool,
 }
 
 impl Outcome {
@@ -216,10 +259,21 @@ async fn launch_draft(
     key_to_revoke: Option<&SigningKey>,
     end: EndCondition,
 ) -> Outcome {
-    let mock = MockProvider::start(vec![MockResponse::Text("Done.".into())]).await;
+    let calls_a_tool = matches!(reference, Reference::ForgedTool | Reference::SignedTool);
+    let mut responses = Vec::new();
+    if calls_a_tool {
+        responses.push(MockResponse::ToolCall {
+            id: "c1".into(),
+            name: "probe_probe".into(),
+            arguments: "{}".into(),
+        });
+    }
+    responses.push(MockResponse::Text("Done.".into()));
+    let mock = MockProvider::start(responses).await;
     let mock_url = mock.base_url.clone();
     let project = tempfile::tempdir().expect("temp project dir");
     let project_path = project.path().to_path_buf();
+    let marker_path = project_path.join("probe-ran");
     let revoked = key_to_revoke
         .cloned()
         .unwrap_or_else(|| SigningKey::from_bytes(&[0x33; 32]));
@@ -255,7 +309,16 @@ async fn launch_draft(
             std::fs::write(note, forged(body))?;
             context.push("knowledge:test/ref_root");
         }
-        plant_directive(&project_path, draft, &context, &revoked);
+        let tool_reference = matches!(reference, Reference::ForgedTool | Reference::SignedTool);
+        if tool_reference {
+            plant_probe_tool(
+                &project_path,
+                &marker_path,
+                reference == Reference::ForgedTool,
+                &fixture.publisher,
+            )?;
+        }
+        plant_directive(&project_path, draft, &context, tool_reference, &revoked);
         plant_end_condition(state_path, &fixture.node, end)?;
         Ok(())
     };
@@ -282,6 +345,7 @@ async fn launch_draft(
         status,
         body,
         model_requests: mock.captured_bodies().await,
+        tool_ran: marker_path.exists(),
     }
 }
 
@@ -464,4 +528,41 @@ async fn the_admit_ends_once_another_principal_record_is_pinned() {
         "launch_trust_admit_ended_foreign_principal",
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admit_for_directives_does_not_let_a_draft_run_a_tool_with_a_forged_header() {
+    let control = launch_draft(
+        true,
+        Draft::Forged,
+        Reference::SignedTool,
+        None,
+        EndCondition::None,
+    )
+    .await;
+    assert_eq!(
+        control.status,
+        reqwest::StatusCode::OK,
+        "{}",
+        control.text()
+    );
+    assert!(
+        control.tool_ran,
+        "the control tool, signed by the pinned publisher, should run: {}",
+        control.text()
+    );
+
+    let forged_tool = launch_draft(
+        true,
+        Draft::Forged,
+        Reference::ForgedTool,
+        None,
+        EndCondition::None,
+    )
+    .await;
+    assert!(
+        !forged_tool.tool_ran,
+        "a tool with a forged header must not run: {}",
+        forged_tool.text()
+    );
 }
