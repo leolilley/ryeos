@@ -940,6 +940,71 @@ fn check_prepared_testimony(
     Ok(())
 }
 
+/// Largest minted-token file `ryeos admission claim` reads.
+const MINTED_TOKEN_MAX_BYTES: u64 = 64 * 1024;
+
+/// Claim a `local_client` admission token on the node, as the key
+/// `RYEOS_CLIENT_KEY` names. The token file is the minted result the operator
+/// handed over (`ryeos admission-token`'s JSON); the claim carries exactly its
+/// token, class, scopes and label, signed by that key, and the node's
+/// verifier decides. With no key selected the claim is refused: it never
+/// falls back to the operator key, which a token cannot admit.
+pub(crate) async fn admission_claim(
+    app_root: &Path,
+    parameters: &Value,
+) -> Result<Value, CliError> {
+    use crate::transport::signing::CLIENT_KEY_ENV;
+    if std::env::var_os(CLIENT_KEY_ENV).is_none() {
+        return Err(local(format!(
+            "client_key_required: admission claim signs with the key {CLIENT_KEY_ENV} names; set it \
+             to the key being admitted (an absolute path to a mode 0600 key file)"
+        )));
+    }
+    let path = parameters
+        .get("token_file")
+        .and_then(Value::as_str)
+        .ok_or_else(|| local("admission claim needs --token-file, the minted token's JSON"))?;
+    let file = std::fs::File::open(path).map_err(CliError::Io)?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut std::io::Read::take(file, MINTED_TOKEN_MAX_BYTES + 1),
+        &mut text,
+    )
+    .map_err(CliError::Io)?;
+    if text.len() as u64 > MINTED_TOKEN_MAX_BYTES {
+        return Err(local(format!(
+            "the token file is larger than {MINTED_TOKEN_MAX_BYTES} bytes"
+        )));
+    }
+    let minted: ryeos_api::handlers::admission_claim::MintedToken = serde_json::from_str(&text)
+        .map_err(|error| {
+            local(format!(
+                "the token file is not a minted admission token: {error}"
+            ))
+        })?;
+    let signer = crate::transport::signing::Signer::resolve(app_root)?;
+    let daemon_url = crate::transport::http::resolve_daemon_url(app_root).await?;
+    let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
+    let mut nonce_bytes = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut nonce_bytes);
+    let nonce = base64::engine::general_purpose::STANDARD.encode(nonce_bytes);
+    let request = ryeos_api::handlers::admission_claim::signed_local_claim(
+        &discovered.principal_id,
+        &minted,
+        &signer.public_key(),
+        |bytes| signer.sign_bytes_base64(bytes),
+        lillux::time::unix_secs_now(),
+        &nonce,
+    )
+    .map_err(|refusal| local(refusal.to_string()))?;
+    let body = serde_json::to_vec(&request).map_err(local_error)?;
+    let url = format!(
+        "{}/admission/claim",
+        discovered.base_url.trim_end_matches('/')
+    );
+    Ok(crate::transport::http::post_json_keyless(&url, &body).await?)
+}
+
 /// Claim an admission token on a remote. Without `--as-principal` the claim
 /// is the node's own, made by the node-owned `remote/admit` service. With it,
 /// the claim is a `remote_principal` claim signed here with the caller's own
@@ -1342,6 +1407,8 @@ pub(crate) async fn thread_verify_attestation(
         None => {
             let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
                 .map_err(|error| local(format!("load the node signer registry: {error}")))?;
+            // The full signer list, retired signers included: a pin names a
+            // key the node's registry holds, not what a runtime receives.
             trust
                 .signer_entries()
                 .iter()

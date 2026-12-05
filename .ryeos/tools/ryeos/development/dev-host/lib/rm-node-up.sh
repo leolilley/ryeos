@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T06:56:17Z:6bd98c8749f6f28ec1002f0ad336d180f13919f0cfaf43cf67c365336e16bf4a:RxC8Mcd0VM1z2n+AvEz/632aDCRbfUnjJxI+sT2vON1DS7c2oYZGiS0kXoGHEV6nCzrX06etULoHjLEQrt/tDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T08:33:45Z:8a04d5dc782b63baed6ab03070e63c2739229010aa33fa7d8cfaaa3db984e910:52VUZpc/rP7jaD0VagT16ncQaaaDH7dA/kdypSXFq8o7UirMuEO3OsJP9ZkwpOLBF9dkdk0XO4V1RzRaVOgWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -12,8 +12,19 @@
 #                        the node's app root is DIR/<track>/app
 #     --node-table PATH  the node table (required): an absolute path to a file you own
 #                        that group and others cannot write
-#     --memory-bytes N   enclosing memory ceiling for `host setup` (default 1073741824)
+#     --memory-bytes N   enclosing memory ceiling for `host setup` (default
+#                        1073741824). This helper refuses more than 1 GiB: the
+#                        machine is shared. The standing release node needs 4 GiB
+#                        for cargo_vendor (it peaked at 3.12 GiB with the daemon in
+#                        the same cgroup; 1 GiB OOM-killed the daemon) and gets it
+#                        from `ryeos node host setup --node-memory-bytes 4294967296`
+#                        in its own install recipe, not from this helper.
 #     --processes M      task ceiling for `host setup` (default 512)
+#     --controller-reserve-bytes R  memory kept for the daemon inside the
+#                        ceiling (default 268435456); no job gets more than the
+#                        ceiling less this
+#     --controller-oom-score-adj S  the daemon's oom_score_adj, -999 to -1
+#                        (default -500); jobs can lower themselves no further
 #     --scopes yes|no    whether the host class requires process scopes, so one root
 #                        `host setup` runs (required; the node table says which)
 #     --throwaway        confirms, never replaces, the node table's check: a build whose manifest
@@ -23,6 +34,12 @@
 #                        in its Build profile cell, and this flag is also given
 #     --bundle-trust     also pass each staged bundle's PUBLISHER_TRUST.toml that
 #                        names the development key's fingerprint and nothing else
+#     --no-dev-trust     initialise the node with no development trust file at all, so
+#                        it pins the official key only (the init default). Refused
+#                        with --bundle-trust, and refused when any staged bundle's
+#                        PUBLISHER_TRUST.toml names the development key (a dev-signed
+#                        build could not verify its own bundles, and a refused init
+#                        still spends an incarnation). The lifecycle log records it.
 #
 # Steps, each skipped when the node's lifecycle log already records it, so a
 # restart resumes: staged, installed, initialised, provisioned (only when the
@@ -42,20 +59,24 @@ set -euo pipefail
 usage() { sed -n '/^#   rm-node-up.sh/,/^# class needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 5 ]] || usage
 track=$1 profile=$2 class=$3 run=$4 bind=$5; shift 5
-memory=1073741824 processes=512 bundle_trust=0 throwaway=0 scopes= node_root= node_table=
+memory=1073741824 processes=512 reserve=268435456 oom_score=-500 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
         --node-table) node_table=${2:?}; shift 2 ;;
         --memory-bytes) memory=${2:?}; shift 2 ;;
         --processes) processes=${2:?}; shift 2 ;;
+        --controller-reserve-bytes) reserve=${2:?}; shift 2 ;;
+        --controller-oom-score-adj) oom_score=${2:?}; shift 2 ;;
         --scopes) scopes=${2:?}; shift 2 ;;
         --bundle-trust) bundle_trust=1; shift ;;
+        --no-dev-trust) no_dev_trust=1; shift ;;
         --throwaway) throwaway=1; shift ;;
         *) usage ;;
     esac
 done
 
+[[ $no_dev_trust == 0 || $bundle_trust == 0 ]] || { echo "rm-node-up: --no-dev-trust and --bundle-trust name opposite things; give one" >&2; exit 2; }
 [[ $track =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ && $track != stage ]] || { echo "rm-node-up: bad track name: $track" >&2; exit 2; }
 [[ $profile =~ ^[a-z][a-z0-9-]*$ && $class =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "rm-node-up: bad profile or class" >&2; exit 2; }
 [[ $run =~ ^[0-9]+$ ]] || { echo "rm-node-up: the run id must be a number" >&2; exit 2; }
@@ -150,33 +171,50 @@ fi
 if ! done_step initialised; then
     dev_trust="$root/.dev-keys/PUBLISHER_DEV_TRUST.toml"
     [[ -f $dev_trust ]] || { echo "rm-node-up: $dev_trust is missing" >&2; exit 1; }
-    build_commit="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$prefix/BUILD-SOURCE.json")"
-    [[ $build_commit =~ ^[0-9a-f]{7,64}$ ]] || { echo "rm-node-up: bad commit in $prefix/BUILD-SOURCE.json" >&2; exit 1; }
-    built_hash="$(git -C "$root" show "$build_commit:.dev-keys/PUBLISHER_DEV_TRUST.toml" | sha256sum | cut -d' ' -f1)"
-    [[ $built_hash == "$(sha256sum "$dev_trust" | cut -d' ' -f1)" ]] || { echo "rm-node-up: the dev trust file in this checkout differs from the one in the build's commit $build_commit" >&2; exit 1; }
     dev_fp="$(python3 -I - "$dev_trust" <<'PY'
 import sys, tomllib
 print(tomllib.load(open(sys.argv[1], "rb"))["fingerprint"])
 PY
 )"
-    trust_args=(--trust-file "$dev_trust")
-    if [[ $bundle_trust == 1 ]]; then
+    if [[ $no_dev_trust == 1 ]]; then
+        # Official trust only. A build whose bundles are signed by the development key
+        # cannot verify under it, so refuse that before init (a refused init spends an
+        # incarnation). The check reads the staged bundles' own trust files.
         while IFS= read -r f; do
-            fp_ok="$(python3 -I - "$f" "$dev_fp" <<'PY'
+            names_dev="$(python3 -I - "$f" "$dev_fp" <<'PY'
+import sys, tomllib
+doc = tomllib.load(open(sys.argv[1], "rb"))
+print("yes" if doc.get("fingerprint") == sys.argv[2] else "no")
+PY
+)"
+            [[ $names_dev == no ]] || { echo "rm-node-up: refusing --no-dev-trust: $f names the development key, so run $run is dev-signed and would not verify without it" >&2; exit 3; }
+        done < <(find "$prefix/share/ryeos" -name PUBLISHER_TRUST.toml | sort)
+        trust_args=()
+        printf '%s no-dev-trust (official trust only; no --trust-file passed)\n' "$(date -u +%FT%TZ)" >> "$log"
+    else
+        build_commit="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$prefix/BUILD-SOURCE.json")"
+        [[ $build_commit =~ ^[0-9a-f]{7,64}$ ]] || { echo "rm-node-up: bad commit in $prefix/BUILD-SOURCE.json" >&2; exit 1; }
+        built_hash="$(git -C "$root" show "$build_commit:.dev-keys/PUBLISHER_DEV_TRUST.toml" | sha256sum | cut -d' ' -f1)"
+        [[ $built_hash == "$(sha256sum "$dev_trust" | cut -d' ' -f1)" ]] || { echo "rm-node-up: the dev trust file in this checkout differs from the one in the build's commit $build_commit" >&2; exit 1; }
+        trust_args=(--trust-file "$dev_trust")
+        if [[ $bundle_trust == 1 ]]; then
+            while IFS= read -r f; do
+                fp_ok="$(python3 -I - "$f" "$dev_fp" <<'PY'
 import sys, tomllib
 doc = tomllib.load(open(sys.argv[1], "rb"))
 print("yes" if doc.get("fingerprint") == sys.argv[2] and set(doc) <= {"fingerprint", "owner"} else "no")
 PY
 )"
-            if [[ $fp_ok == yes ]]; then
-                trust_args+=(--trust-file "$f")
-                printf '%s trust-file %s sha256 %s\n' "$(date -u +%FT%TZ)" "$f" "$(sha256sum "$f" | cut -d' ' -f1)" >> "$log"
-            else
-                echo "rm-node-up: not passing $f (it names more than the development key)" >&2
-            fi
-        done < <(find "$prefix/share/ryeos" -name PUBLISHER_TRUST.toml | sort)
+                if [[ $fp_ok == yes ]]; then
+                    trust_args+=(--trust-file "$f")
+                    printf '%s trust-file %s sha256 %s\n' "$(date -u +%FT%TZ)" "$f" "$(sha256sum "$f" | cut -d' ' -f1)" >> "$log"
+                else
+                    echo "rm-node-up: not passing $f (it names more than the development key)" >&2
+                fi
+            done < <(find "$prefix/share/ryeos" -name PUBLISHER_TRUST.toml | sort)
+        fi
+        printf '%s trust-file %s sha256 %s\n' "$(date -u +%FT%TZ)" "$dev_trust" "$(sha256sum "$dev_trust" | cut -d' ' -f1)" >> "$log"
     fi
-    printf '%s trust-file %s sha256 %s\n' "$(date -u +%FT%TZ)" "$dev_trust" "$(sha256sum "$dev_trust" | cut -d' ' -f1)" >> "$log"
     # A fresh node binds to the substrate it runs on. For a native install that is
     # the same measurement scripts/pkg/install-local-direct.sh makes: sha256 over
     # the protocol line and the sha256 of each required binary, protocol 1.
@@ -203,7 +241,8 @@ if ! done_step provisioned && ! done_step provision-skipped; then
         # stdin closed and a timeout, so a sudo rule that does not match fails
         # at once with sudo's own message instead of waiting on a password.
         timeout 120 "$ryeos" node host setup --confirm --app-root "$app_root" \
-            --node-memory-bytes "$memory" --node-processes "$processes" </dev/null
+            --node-memory-bytes "$memory" --node-processes "$processes" \
+            --controller-reserve-bytes "$reserve" --controller-oom-score-adj "$oom_score" </dev/null
         mark provisioned
     else
         mark provision-skipped

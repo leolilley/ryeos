@@ -83,7 +83,7 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     },
     LocalCommandDescriptor {
         tokens: &["init"],
-        summary: "Initialize RyeOS with an interactive first-contact ceremony",
+        summary: "Initialize ryeos with an interactive first-contact ceremony",
         category: "lifecycle",
     },
     #[cfg(feature = "model-provider-setup")]
@@ -216,6 +216,26 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "authorization", "export-revocations"],
+        summary: "Write a node-signed export of every revocation the node holds; runs on a live node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "backup", "recovery-key", "create"],
+        summary: "Create the operator-held key a credential backup is sealed to, outside the app root",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "backup", "create"],
+        summary: "Write a signed backup of a stopped node's credentials, its private keys sealed to a recovery key",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "backup", "verify"],
+        summary: "Verify a credential backup or revocation export offline, against a pinned node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
         summary: "Discard predecessor graph/provider replay indexes",
         category: "maintenance",
@@ -324,6 +344,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["trust", "succeed"],
         summary: "Replace a pinned signer by the key a signed succession statement names",
         category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["trust", "succession-statement"],
+        summary: "Write the statement that replaces a publisher key by a new one, signed by the old key you name by path; touches no node",
+        category: "meta",
     },
     LocalCommandDescriptor {
         tokens: &["trust", "principal", "pin"],
@@ -631,7 +656,12 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
+        (
+            "trust",
+            Some(
+                verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed" | "succession-statement"),
+            ),
+        ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
@@ -641,6 +671,31 @@ pub async fn try_dispatch(
         }
         ("project", Some(verb @ ("register" | "unregister"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup"))
+            if argv.get(2).map(String::as_str) == Some("recovery-key")
+                && argv.get(3).map(String::as_str) == Some("create") =>
+        {
+            crate::lifecycle_credential_backup::run_recovery_key(&argv[4..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("create") => {
+            crate::lifecycle_credential_backup::run_create(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("verify") => {
+            crate::lifecycle_credential_backup::run_verify(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("authorization"))
+            if argv.get(2).map(String::as_str) == Some("export-revocations") =>
+        {
+            crate::lifecycle_credential_backup::run_export_revocations(&argv[3..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("operator")) if argv.get(2).map(String::as_str) == Some("rotate") => {
@@ -723,13 +778,25 @@ struct NodeHostSetupArgs {
     /// association for the current account and node.
     #[arg(long)]
     confirm: bool,
-    /// Finite enclosing memory ceiling for the node and its worker scopes.
-    #[arg(long)]
+    /// Finite enclosing memory ceiling for the node and its worker scopes,
+    /// in bytes or with a unit (`8GiB`, `512 MiB`, `2GB`).
+    #[arg(long, value_parser = parse_byte_size)]
     node_memory_bytes: u64,
 
     /// Finite enclosing task ceiling for the node and its worker scopes.
     #[arg(long)]
     node_processes: u32,
+
+    /// Memory kept for the daemon inside the node's memory ceiling, in bytes
+    /// or with a unit. No job is given more than the ceiling less this.
+    #[arg(long, value_parser = parse_byte_size)]
+    controller_reserve_bytes: u64,
+
+    /// The daemon's oom_score_adj, -999 to -1, set while its start is still
+    /// privileged. Jobs start above it and can lower themselves no further
+    /// than it. The install recipes use -500.
+    #[arg(long, allow_hyphen_values = true)]
+    controller_oom_score_adj: i16,
 
     /// The publisher's signing key: owned by the node's account, mode 0600.
     /// The five publisher flags come together or not at all; with them, the
@@ -851,7 +918,7 @@ fn require_publisher_paths_outside_projects(
 fn host_provision_arguments(
     app_root: &Path,
     account: &lillux::ControllerAccount,
-    node_resources: &lillux::ProcessScopeResourceLimits,
+    node_resources: &lillux::NodeHostResources,
     bundle_publisher: Option<&ryeos_node::supervision::BundlePublisherDeclaration>,
 ) -> Result<Vec<std::ffi::OsString>> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
@@ -861,13 +928,52 @@ fn host_provision_arguments(
         "--controller-account-json".into(),
         serde_json::to_string(account)?.into(),
         "--node-resources-json".into(),
-        serde_json::to_string(node_resources)?.into(),
+        node_resources.to_json().map_err(anyhow::Error::msg)?.into(),
     ];
     if let Some(declaration) = bundle_publisher {
         arguments.push("--bundle-publisher-json".into());
         arguments.push(lillux::canonical_json(&serde_json::to_value(declaration)?)?.into());
     }
     Ok(arguments)
+}
+
+/// A byte count written as a whole number of bytes, or a whole number with a
+/// unit: binary `KiB`, `MiB`, `GiB`, `TiB` or decimal `KB`, `MB`, `GB`, `TB`
+/// (`B` for bytes). Case-sensitive, one optional space, no fractions, and a
+/// value that overflows 64 bits is refused.
+fn parse_byte_size(text: &str) -> std::result::Result<u64, String> {
+    let trimmed = text.trim();
+    let split = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (digits, unit) = trimmed.split_at(split);
+    if digits.is_empty() {
+        return Err(format!(
+            "`{text}` is not a byte size; write bytes or a whole number with a unit, for example 8GiB"
+        ));
+    }
+    let number: u64 = digits
+        .parse()
+        .map_err(|_| format!("`{text}` is too large for a byte size"))?;
+    let multiplier: u64 = match unit.strip_prefix(' ').unwrap_or(unit) {
+        "" | "B" => 1,
+        "KiB" => 1 << 10,
+        "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
+        "TiB" => 1 << 40,
+        "KB" => 1_000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        "TB" => 1_000_000_000_000,
+        other => {
+            return Err(format!(
+                "`{text}` has unknown unit `{other}`; use B, KiB, MiB, GiB, TiB, KB, MB, GB or TB"
+            ));
+        }
+    };
+    number
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("`{text}` is too large for a byte size"))
 }
 
 fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) -> Result<()> {
@@ -877,11 +983,19 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     if !args.confirm {
         anyhow::bail!("host setup requires --confirm");
     }
-    let node_resources = lillux::ProcessScopeResourceLimits {
+    let init = lillux::host_floor::init_system();
+    if !init.has_host_service_adapter() {
+        return Err(host_service_init_unsupported(init));
+    }
+    let node_resources = lillux::NodeHostResources {
         maximum_memory_bytes: args.node_memory_bytes,
         maximum_processes: args.node_processes,
+        controller_reserve_bytes: args.controller_reserve_bytes,
+        controller_oom_score_adj: args.controller_oom_score_adj,
     };
-    node_resources.validate().map_err(anyhow::Error::msg)?;
+    node_resources
+        .validate()
+        .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
@@ -915,11 +1029,47 @@ fn installed_daemon() -> Result<PathBuf> {
         .join("ryeosd"))
 }
 
+/// The bundle tree an install wrote beside a binary: `<prefix>/share/ryeos`
+/// for a binary at `<prefix>/bin/<name>`.
+fn bundle_source_beside(binary: &Path) -> Result<PathBuf> {
+    let bin_dir = binary
+        .parent()
+        .with_context(|| format!("binary {} has no directory", binary.display()))?;
+    if bin_dir.file_name().and_then(|name| name.to_str()) != Some("bin") {
+        anyhow::bail!(
+            "the running ryeos binary {} is not in a `<prefix>/bin` directory, so it has no bundle tree beside it; pass --source",
+            binary.display()
+        );
+    }
+    let prefix = bin_dir
+        .parent()
+        .with_context(|| format!("binary directory {} has no prefix", bin_dir.display()))?;
+    Ok(prefix.join("share").join("ryeos"))
+}
+
+/// The explicit `--source`, or the bundle tree beside the running binary.
+/// A default that does not exist is refused here, naming the path and the flag.
+fn resolve_bundle_source(explicit: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(source) = explicit {
+        return Ok(source);
+    }
+    let binary = std::env::current_exe().context("locate the running ryeos binary")?;
+    let source = bundle_source_beside(&binary)?;
+    if !source.is_dir() {
+        anyhow::bail!(
+            "no bundle tree at {} (beside the running binary {}); pass --source",
+            source.display(),
+            binary.display()
+        );
+    }
+    Ok(source)
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos node host retire",
     about = "Retire an administrator-owned host service",
-    long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every RyeOS node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
+    long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every ryeos node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
     no_binary_name = true
 )]
 struct NodeHostRetireArgs {
@@ -927,7 +1077,7 @@ struct NodeHostRetireArgs {
     #[arg(long, conflicts_with = "orphaned")]
     app_root: Option<PathBuf>,
 
-    /// Retire every RyeOS node service whose recorded app root no longer exists.
+    /// Retire every ryeos node service whose recorded app root no longer exists.
     #[arg(long)]
     orphaned: bool,
 
@@ -995,9 +1145,10 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
 )]
 struct NodePolicyGenerationResetArgs {
     /// Image seed root containing the bundles and `.ryeos/node/init/profiles/`.
-    /// It is measured; the request pins its digest.
-    #[arg(long, default_value = "/usr/share/ryeos")]
-    source: PathBuf,
+    /// It is measured; the request pins its digest. Defaults to the bundle
+    /// tree beside the running binary (`<prefix>/share/ryeos`).
+    #[arg(long)]
+    source: Option<PathBuf>,
 
     /// Exact publisher-signed profile to install (for example `standard`).
     #[arg(long)]
@@ -1068,17 +1219,17 @@ impl NodePolicyGenerationResetArgs {
     }
 
     /// Each trust document as a path inside the seed.
-    fn trust_documents(&self) -> Result<Vec<String>> {
+    fn trust_documents(&self, source: &Path) -> Result<Vec<String>> {
         self.trust_files
             .iter()
             .map(|file| {
-                file.strip_prefix(&self.source)
+                file.strip_prefix(source)
                     .map(|relative| relative.to_string_lossy().into_owned())
                     .map_err(|_| {
                         anyhow::anyhow!(
                             "trust file {} is outside the image seed {}; the seed digest cannot vouch for it",
                             file.display(),
-                            self.source.display()
+                            source.display()
                         )
                     })
             })
@@ -1094,9 +1245,10 @@ fn run_node_policy_generation_reset_command(
         return Ok(());
     };
     args.validate()?;
+    let source = resolve_bundle_source(args.source.clone())?;
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
-    let trust_documents = args.trust_documents()?;
-    let seed_digest = ryeos_node::offline_operation::seed::seed_tree_digest(&args.source)
+    let trust_documents = args.trust_documents(&source)?;
+    let seed_digest = ryeos_node::offline_operation::seed::seed_tree_digest(&source)
         .context("measure the image seed")?;
     let substrate_image_digest = match &args.substrate_image_digest {
         Some(digest) => digest.clone(),
@@ -1120,7 +1272,7 @@ fn run_node_policy_generation_reset_command(
     // recomputes it and refuses before any change if it differs.
     let policy_generation = ryeos_node::prospective_replacement_policy_digest(
         &app_root,
-        &args.source,
+        &source,
         &args.node_profile,
         &args.host_class,
         &args.trust_files,
@@ -1128,7 +1280,7 @@ fn run_node_policy_generation_reset_command(
     )
     .context("compute the policy generation the image seed would install")?;
     let host = crate::offline_apply::CliHost::new()
-        .with_image_seed(args.source.clone(), substrate_image_digest);
+        .with_image_seed(source.clone(), substrate_image_digest);
     let applied = host.apply(
         &app_root,
         "node.reset.policy-generation",
@@ -1308,7 +1460,7 @@ fn run_node_replay_reset_command(argv: &[String], console: &crate::tty::Console)
         }))?;
     } else {
         let mut status =
-            crate::tty::StatusBanner::new(crate::tty::Tone::Success, "REPLAY INDEX RESET COMPLETE");
+            crate::tty::StatusBanner::new(crate::tty::Tone::Good, "REPLAY INDEX RESET COMPLETE");
         status.detail = path.as_str().map(str::to_owned);
         status.rows = vec![
             crate::tty::Row::key_value("replay indexes", replay_reset_summary(report)),
@@ -1566,10 +1718,8 @@ fn run_node_auth_reset_command(argv: &[String], console: &crate::tty::Console) -
             "receipt": applied.receipt.digest()?,
         }))?;
     } else {
-        let mut status = crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
-            "AUTHORIZATION RESET COMPLETE",
-        );
+        let mut status =
+            crate::tty::StatusBanner::new(crate::tty::Tone::Good, "AUTHORIZATION RESET COMPLETE");
         status.rows = vec![
             crate::tty::Row::key_value("discarded grants", discarded.to_string()),
             crate::tty::Row::key_value("operator", operator),
@@ -1638,7 +1788,7 @@ fn run_node_auth_revoke_command(argv: &[String], console: &crate::tty::Console) 
             "receipt": applied.receipt.digest()?,
         }))?;
     } else {
-        let mut status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "GRANT REVOKED");
+        let mut status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "GRANT REVOKED");
         status.rows = revoked
             .iter()
             .map(|grant| {
@@ -1741,9 +1891,9 @@ fn run_execution_history_scratch_command(
     };
     let mut status = crate::tty::StatusBanner::new(
         if report.left.is_empty() {
-            crate::tty::Tone::Success
+            crate::tty::Tone::Good
         } else {
-            crate::tty::Tone::Warning
+            crate::tty::Tone::Warn
         },
         if report.dry_run {
             "EXECUTION HISTORY SCRATCH PREVIEW"
@@ -1953,7 +2103,7 @@ fn run_execution_history_reset_command(
         progress.finish()?;
     }
     let mut status = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if report.dry_run {
             "EXECUTION HISTORY SCAN COMPLETE"
         } else if !report.performed {
@@ -2181,10 +2331,11 @@ struct InitArgs {
 
     /// Source directory containing bundle subdirectories.
     /// Each immediate child with a `.ryeos/` subdirectory is installed as a bundle.
-    /// Defaults to `/usr/share/ryeos` (packaged install).
+    /// Defaults to the bundle tree beside the running binary
+    /// (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
     /// Override for dev (`bundles`), Docker (`/opt/ryeos`), etc.
-    #[arg(long, default_value = "/usr/share/ryeos")]
-    source: PathBuf,
+    #[arg(long)]
+    source: Option<PathBuf>,
 
     /// Additional publisher trust doc(s) to pin before verifying bundles.
     /// Each file should be a PUBLISHER_TRUST.toml with public_key and fingerprint.
@@ -2286,6 +2437,9 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
 
+    // Before anything is written: a host below the floor is refused by name.
+    require_host_floor()?;
+
     let substrate_identity = match (args.substrate_image_digest, args.substrate_protocol) {
         (Some(digest), Some(protocol)) => Some(ryeos_node::SubstrateIdentity::new(
             digest,
@@ -2296,11 +2450,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         (None, None) => None,
         _ => unreachable!("clap enforces paired substrate identity arguments"),
     };
+    // The interactive flow installs nothing on an initialised node, so an
+    // unresolvable default source is its to report only if it initialises.
+    let (source_dir, source_unresolved) = match resolve_bundle_source(args.source) {
+        Ok(source) => (source, None),
+        Err(error) => (PathBuf::new(), Some(error)),
+    };
     let opts = ryeos_node::InitOptions {
         app_root,
         bind: args.bind,
         uds_path: args.uds_path,
-        source_dir: args.source,
+        source_dir,
         trust_files: args.trust_files,
         node_profile: args.node_profile,
         host_class: args.host_class,
@@ -2312,6 +2472,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         invalidate_bindings: args.invalidate_bindings,
         skip_preflight: false,
     };
+
+    // Init itself needs no host service: a class that will need one where this
+    // init system has no adapter is only told so here.
+    if let Err(error) =
+        ryeos_node::preflight_host_service_adapter(&opts, lillux::host_floor::init_system())
+        && format!("{error:#}").starts_with("host_service_init_unsupported")
+    {
+        console.warning(&crate::tty::Diagnostic::warning(format!(
+            "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
+        )))?;
+    }
 
     if !args.json
         && !args.non_interactive
@@ -2330,9 +2501,15 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     {
         return crate::tty::onboarding_flow::run(
             console,
-            crate::tty::onboarding_flow::OnboardingOptions { init: opts },
+            crate::tty::onboarding_flow::OnboardingOptions {
+                init: opts,
+                source_unresolved,
+            },
         )
         .await;
+    }
+    if let Some(error) = source_unresolved {
+        return Err(error);
     }
 
     let mut progress = if args.json {
@@ -2374,7 +2551,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         crate::tty::write_json(&report)?;
     } else {
         let mut status =
-            crate::tty::StatusBanner::new(crate::tty::Tone::Success, "INITIALIZATION COMPLETE");
+            crate::tty::StatusBanner::new(crate::tty::Tone::Good, "INITIALIZATION COMPLETE");
         status.detail = Some(format!(
             "{} bundles installed",
             report.bundles_installed.len()
@@ -2653,8 +2830,7 @@ fn run_node_allow_restart_command(argv: &[String], console: &crate::tty::Console
         banner.detail = Some(format!("{} has nothing to clear", app_root.display()));
         banner
     } else {
-        let mut banner =
-            crate::tty::StatusBanner::new(crate::tty::Tone::Success, "RESTART ALLOWED");
+        let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RESTART ALLOWED");
         banner.detail = Some(format!(
             "cleared `{}` recorded at {}; the next start may proceed",
             crate::offline_apply::text(cleared, "reason").unwrap_or("unknown"),
@@ -2738,7 +2914,7 @@ fn capacity_reissue_banner(
         banner
     } else {
         crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
+            crate::tty::Tone::Good,
             format!(
                 "CAPACITY RE-ISSUED: epoch {} → {}",
                 report.from_epoch, report.to_epoch
@@ -2830,7 +3006,7 @@ fn capacity_repair_banner(
 ) -> crate::tty::StatusBanner {
     let mut banner = if report.repaired {
         crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
+            crate::tty::Tone::Good,
             format!(
                 "CAPACITY ACCOUNT REPAIRED: epoch {}, debit sequence {}",
                 report.epoch, report.sequence
@@ -2932,7 +3108,7 @@ fn capacity_reanchor_banner(
         banner
     } else {
         crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
+            crate::tty::Tone::Good,
             "CAPACITY RE-ANCHORED: the account is now authorised at this place".to_owned(),
         )
     };
@@ -3073,7 +3249,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             serde_json::json!({
                 "current": ryeos_engine::AI_DIR,
                 "superseded": ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR,
-                "note": "both are present; the node reads only the current one and ignores the superseded one, which RyeOS never renames or removes",
+                "note": "both are present; the node reads only the current one and ignores the superseded one, which ryeos never renames or removes",
             }),
         ));
     }
@@ -3293,6 +3469,8 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             serde_json::json!({ "note": "not initialized" }),
         ));
     }
+
+    checks.push(host_floor_check(&lillux::host_floor::observe()));
 
     // The complete signed policy generation, compiled as the daemon compiles
     // it. A section this release newly requires is named with its cure.
@@ -3863,9 +4041,9 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         let mut section = crate::tty::Section::named("checks");
         for c in &checks {
             let tone = match c.status.as_str() {
-                s if s == OK => crate::tty::Tone::Success,
-                s if s == FAIL => crate::tty::Tone::Failure,
-                s if s == WARN => crate::tty::Tone::Warning,
+                s if s == OK => crate::tty::Tone::Good,
+                s if s == FAIL => crate::tty::Tone::Danger,
+                s if s == WARN => crate::tty::Tone::Warn,
                 _ => crate::tty::Tone::Neutral,
             };
             section
@@ -3877,7 +4055,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             if c.status != OK || c.name == "isolation" {
                 section.rows.push(
                     crate::tty::Row::text(format!("{}: {}", c.name, c.detail))
-                        .with_tone(crate::tty::Tone::Secondary),
+                        .with_tone(crate::tty::Tone::Muted),
                 );
             }
             if c.name == "remote_content_testimonies" {
@@ -3893,7 +4071,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                             finding["coordinate_id"].as_str().unwrap_or_default(),
                             finding["fix"].as_str().unwrap_or_default(),
                         ))
-                        .with_tone(crate::tty::Tone::Secondary),
+                        .with_tone(crate::tty::Tone::Muted),
                     );
                 }
             }
@@ -3908,7 +4086,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                             finding["field"].as_str().unwrap_or_default(),
                             finding["fix"].as_str().unwrap_or_default(),
                         ))
-                        .with_tone(crate::tty::Tone::Secondary),
+                        .with_tone(crate::tty::Tone::Muted),
                     );
                 }
             }
@@ -3923,12 +4101,12 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         console.document(&document)?;
         if ok {
             let mut summary =
-                crate::tty::StatusBanner::new(crate::tty::Tone::Success, "DOCTOR PASSED");
+                crate::tty::StatusBanner::new(crate::tty::Tone::Good, "DOCTOR PASSED");
             summary.detail = Some(format!("{} checks", checks.len()));
             console.status(&summary)?;
         } else {
             let mut summary =
-                crate::tty::StatusBanner::new(crate::tty::Tone::Failure, "DOCTOR FAILED");
+                crate::tty::StatusBanner::new(crate::tty::Tone::Danger, "DOCTOR FAILED");
             summary.detail = Some(format!("{} checks", checks.len()));
             summary.rows.push(crate::tty::Row::text(
                 "rerun with --json for the complete structured report",
@@ -5154,10 +5332,10 @@ fn app_root_storage_line(
     ) {
         (Some(evidence), _) => (
             format!("durable ({}): {}", evidence.source.as_str(), evidence.basis),
-            crate::tty::Tone::Secondary,
+            crate::tty::Tone::Muted,
         ),
-        (None, Some(reason)) => (format!("not durable: {reason}"), crate::tty::Tone::Warning),
-        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warning),
+        (None, Some(reason)) => (format!("not durable: {reason}"), crate::tty::Tone::Warn),
+        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warn),
     }
 }
 
@@ -5175,13 +5353,13 @@ fn in_place_root_line(
                 evidence.provider,
                 evidence.basis
             ),
-            crate::tty::Tone::Secondary,
+            crate::tty::Tone::Muted,
         ),
         (Some(refusal), _) => (
             format!("not usable, objects held there are refused: {refusal}"),
-            crate::tty::Tone::Warning,
+            crate::tty::Tone::Warn,
         ),
-        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warning),
+        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warn),
     }
 }
 
@@ -5199,13 +5377,10 @@ fn decision_line(
                 evidence.provider,
                 evidence.basis
             ),
-            crate::tty::Tone::Secondary,
+            crate::tty::Tone::Muted,
         ),
-        (None, Some(reason)) => (
-            format!("{name} missing: {reason}"),
-            crate::tty::Tone::Warning,
-        ),
-        (None, None) => (format!("{name} not decided"), crate::tty::Tone::Warning),
+        (None, Some(reason)) => (format!("{name} missing: {reason}"), crate::tty::Tone::Warn),
+        (None, None) => (format!("{name} not decided"), crate::tty::Tone::Warn),
     }
 }
 
@@ -5224,7 +5399,7 @@ fn capability_section(
             .unwrap_or_else(|| "not inspected".to_owned());
         section.rows.push(
             crate::tty::Row::text(format!("no verified capability report: {note}"))
-                .with_tone(crate::tty::Tone::Warning),
+                .with_tone(crate::tty::Tone::Warn),
         );
         return section;
     };
@@ -5352,11 +5527,11 @@ fn capability_section(
         let (now, tone) = match proof.confirm_swap_unreachable() {
             Ok(()) => (
                 format!("{} still holds", basis_name(proof)),
-                crate::tty::Tone::Secondary,
+                crate::tty::Tone::Muted,
             ),
             Err(reason) => (
                 format!("{} no longer holds: {reason}", basis_name(proof)),
-                crate::tty::Tone::Warning,
+                crate::tty::Tone::Warn,
             ),
         };
         section.rows.push(
@@ -5392,9 +5567,9 @@ fn capability_section(
         .push(crate::tty::Row::key_value("generation witness", &witness));
     let floor = &report.floor;
     let floor_tone = if floor.admitted {
-        crate::tty::Tone::Success
+        crate::tty::Tone::Good
     } else {
-        crate::tty::Tone::Failure
+        crate::tty::Tone::Danger
     };
     section.rows.push(
         crate::tty::Row::key_value(
@@ -5424,7 +5599,7 @@ fn capability_section(
         let (text, tone) = if strongest {
             (
                 format!("  met {label} by {} {proof}", met.name),
-                crate::tty::Tone::Secondary,
+                crate::tty::Tone::Muted,
             )
         } else {
             (
@@ -5432,7 +5607,7 @@ fn capability_section(
                     "  met {label} by {} {proof}, a weaker grade it names",
                     met.name
                 ),
-                crate::tty::Tone::Warning,
+                crate::tty::Tone::Warn,
             )
         };
         section
@@ -5442,7 +5617,7 @@ fn capability_section(
     for (name, reason) in &floor.unmet {
         section.rows.push(
             crate::tty::Row::text(format!("  unmet {name}: {reason}"))
-                .with_tone(crate::tty::Tone::Failure),
+                .with_tone(crate::tty::Tone::Danger),
         );
     }
     for (name, evidence) in &report.provided {
@@ -5452,13 +5627,13 @@ fn capability_section(
                 "  proves {name} ({source} by {}): {}",
                 evidence.provider, evidence.basis
             ))
-            .with_tone(crate::tty::Tone::Secondary),
+            .with_tone(crate::tty::Tone::Muted),
         );
     }
     for (name, reason) in &report.missing {
         section.rows.push(
             crate::tty::Row::text(format!("  cannot prove {name}: {reason}"))
-                .with_tone(crate::tty::Tone::Secondary),
+                .with_tone(crate::tty::Tone::Muted),
         );
     }
     section
@@ -5629,7 +5804,7 @@ fn vault_ceiling_row(
 
 /// Build a check row in core-tools doctor vocabulary (its constructor is
 /// module-private; the fields are the contract).
-/// The `host_services` row: WARN when a RyeOS node service records an app
+/// The `host_services` row: WARN when a ryeos node service records an app
 /// root that no longer exists; NA when this host has no native service
 /// directory readable without root.
 fn host_services_check(
@@ -5802,11 +5977,114 @@ fn bundle_publisher_service_check(
 /// entries from before the cut), unscoped project-space signers other than the
 /// operator and the authoring key, and endorsements whose project this node
 /// neither has a registration for nor holds a head of.
-/// Fingerprints of keys whose private half is published (the repository's
-/// development publisher key). A succession from one of them could have been
-/// signed by anyone.
-const KNOWN_PUBLIC_KEYS: &[&str] =
-    &["741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"];
+/// The `known_public_trust` row: a known-public key (the development
+/// publisher key) trusted beside a profile or bundle signed by an official
+/// publisher key is a mixed node and fails, with the same code start and
+/// trust-add refuse with. A development node whose other bundles are signed by
+/// third-party keys is a warning: anything signed with the public key loads
+/// beside them. A retired known-public key a build admits is a warning until it
+/// is revoked.
+fn known_public_trust_check(
+    app_root: &Path,
+    records: &[ryeos_engine::trust::SignerRecord],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let store = match ryeos_engine::trust::TrustStore::load_node_registry(app_root) {
+        Ok(store) => store,
+        Err(error) => {
+            return check(
+                "known_public_trust",
+                FAIL,
+                serde_json::json!({ "error": error.to_string() }),
+            );
+        }
+    };
+    if let Err(error) =
+        ryeos_node_runtime::bundle_bootstrap::judge_installed_node(app_root, &store, None)
+    {
+        if let Some(refused) = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<ryeos_engine::trust::KnownPublicTrustRefused>())
+        {
+            return check(
+                "known_public_trust",
+                FAIL,
+                serde_json::json!({
+                    "code": refused.code(),
+                    "fingerprint": refused.fingerprint,
+                    "status": refused.status.as_str(),
+                    "official_signer": refused.official_signer,
+                    "fix": "this node trusts a key whose private half is public beside bundles signed by the official publisher key. Reinstall from an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the development key",
+                }),
+            );
+        }
+        let code = error
+            .chain()
+            .find_map(|cause| {
+                cause.downcast_ref::<ryeos_engine::trust::KnownPublicTrustUnjudgeable>()
+            })
+            .map(|refused| refused.code())
+            .unwrap_or(ryeos_engine::trust::KNOWN_PUBLIC_TRUST_UNJUDGEABLE_CODE);
+        return check(
+            "known_public_trust",
+            FAIL,
+            serde_json::json!({
+                "code": code,
+                "error": format!("{error:#}"),
+                "fix": "this node trusts a known-public key and a bundle's signer cannot be read; repair or remove that bundle, or reinstall without the development trust file",
+            }),
+        );
+    }
+    // The judgment above has read every signer whenever a known-public key is
+    // held; without one there is nothing to warn about.
+    let verifying = ryeos_node_runtime::bundle_bootstrap::installed_bundle_signer_fingerprints(
+        app_root, &store,
+    )
+    .unwrap_or_default();
+    if let Some((known_public, third_party)) = ryeos_engine::trust::known_public_beside_third_party(
+        records
+            .iter()
+            .map(|record| (record.fingerprint.as_str(), record.status)),
+        verifying.iter().map(String::as_str),
+    ) {
+        let label = records
+            .iter()
+            .find(|record| record.fingerprint == known_public)
+            .map(|record| record.label.as_str())
+            .unwrap_or("");
+        return check(
+            "known_public_trust",
+            WARN,
+            serde_json::json!({
+                "known_public": known_public,
+                "label": label,
+                "third_party_signer": third_party,
+                "note": format!("this node trusts the known-public key {known_public} ({label}): anything signed with it loads beside the bundles signed by {third_party}. That is fine for development; a node that serves anyone is initialised without the development trust file"),
+            }),
+        );
+    }
+    let retired = ryeos_engine::trust::retired_known_public(
+        records
+            .iter()
+            .map(|record| (record.fingerprint.as_str(), record.status)),
+    );
+    if retired.is_empty() {
+        check(
+            "known_public_trust",
+            OK,
+            serde_json::json!({ "mixed": false }),
+        )
+    } else {
+        check(
+            "known_public_trust",
+            WARN,
+            serde_json::json!({
+                "retired_known_public": retired,
+                "fix": "the development key is retired but still on the registry: finish the move by revoking it once only official-signed bundles remain",
+            }),
+        )
+    }
+}
 
 fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doctor::CheckResult> {
     use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
@@ -5850,6 +6128,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
             return rows;
         }
     };
+    rows.push(known_public_trust_check(app_root, &records));
     let unscoped: Vec<serde_json::Value> = records
         .iter()
         .filter(|record| {
@@ -5939,7 +6218,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
                 && event
                     .predecessor
                     .as_deref()
-                    .is_some_and(|predecessor| KNOWN_PUBLIC_KEYS.contains(&predecessor))
+                    .is_some_and(ryeos_engine::trust::is_known_public)
         })
         .map(|event| {
             serde_json::json!({
@@ -6649,6 +6928,64 @@ struct IsolationPolicyInspection {
     status: &'static str,
 }
 
+/// The distributions the host floor is met on, for the refusal's words.
+const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE \
+    kernel, Fedora, Arch and Void";
+
+/// A node whose host class needs process scopes runs under a host service, and
+/// only runit has an adapter: refuse where that service is about to be used.
+fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
+    let init = lillux::host_floor::init_system();
+    if init.has_host_service_adapter() {
+        return Ok(());
+    }
+    let runtime = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)?;
+    if matches!(
+        runtime.inspection().process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    ) {
+        return Err(host_service_init_unsupported(init));
+    }
+    Ok(())
+}
+
+fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
+    anyhow::anyhow!(
+        "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
+         only runit has one. Use a host class without process scopes, or a runit host",
+        init.name()
+    )
+}
+
+fn require_host_floor() -> Result<()> {
+    lillux::host_floor::judge(&lillux::host_floor::observe())
+        .map_err(|refused| anyhow::anyhow!("{refused}\nsupported: {SUPPORTED_DISTROS}"))
+}
+
+/// The doctor row for the host floor: what was found, and the refusal if the
+/// host is below it.
+fn host_floor_check(
+    facts: &lillux::host_floor::HostFloorFacts,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    let found = serde_json::json!({
+        "kernel_floor": lillux::host_floor::KERNEL_FLOOR,
+        "glibc_floor": lillux::host_floor::GLIBC_FLOOR.to_string(),
+        "glibc": facts.glibc.map(|version| version.to_string()),
+        "init_system": lillux::host_floor::init_system().name(),
+    });
+    match lillux::host_floor::judge(facts) {
+        Ok(()) => check("host_floor", OK, found),
+        Err(refused) => {
+            let mut detail = found;
+            detail["code"] = refused.code().into();
+            detail["error"] = refused.to_string().into();
+            detail["fix"] = format!("run the node on a supported host: {SUPPORTED_DISTROS}").into();
+            check("host_floor", FAIL, detail)
+        }
+    }
+}
+
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
@@ -6693,11 +7030,31 @@ fn node_policy_failure_detail(
     app_root: &std::path::Path,
     error: anyhow::Error,
 ) -> serde_json::Value {
+    let error = ryeos_node::name_policy_generation_cure(app_root, error);
+    let mut detail = node_policy_cause_detail(&error);
+    // The recorded substrate identity is what a reset's refusal names. It is
+    // shown for comparison only: the reset never reads it as the digest.
+    if let (Ok(recorded), Some(object)) = (
+        ryeos_node::load_recorded_substrate_identity(app_root),
+        detail.as_object_mut(),
+    ) {
+        object.insert(
+            "recorded_substrate_identity_unverified".to_owned(),
+            serde_json::json!({
+                "image_digest": recorded.image_digest,
+                "protocol": recorded.protocol,
+                "compare_with": "the digest of the release image being installed",
+            }),
+        );
+    }
+    detail
+}
+
+fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
     use ryeos_node_runtime::node_policy::generation::{
         NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
     };
-    let error = ryeos_node::name_policy_generation_cure(app_root, error);
-    if let Some(detail) = stale_section_schema_detail(&error) {
+    if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
     match error
@@ -6865,6 +7222,7 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     };
     apply_offline_operations_before_start(args.app_root.clone(), console);
     let env = LocalLifecycleEnv::load(args.app_root)?;
+    require_host_service_adapter_for_node(&env.config().app_root)?;
     let controller = LifecycleController::from_env(env);
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
@@ -6894,11 +7252,11 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
         return Ok(());
     }
     if report.already_running {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "RUNNING");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
         console.status(&status)?;
         warn_if_stale_daemon(console, &report.status)?;
     } else {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "STARTED");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "STARTED");
         console.status(&status)?;
     }
     render_lifecycle_status(console, &report.status)?;
@@ -7106,10 +7464,10 @@ async fn run_stop_command(argv: &[String], console: &crate::tty::Console) -> Res
         return Ok(());
     }
     if report.already_stopped {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "ALREADY STOPPED");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "ALREADY STOPPED");
         console.status(&status)?;
     } else {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "STOPPED");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "STOPPED");
         console.status(&status)?;
     }
     render_lifecycle_status(console, &report.status)?;
@@ -7124,7 +7482,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
     let mut banner = match status {
         LifecycleStatus::NotInitialized { diagnostics } => {
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Warning,
+                crate::tty::Tone::Warn,
                 "NOT INITIALIZED — RUN: RYEOS INIT",
             );
             banner
@@ -7161,7 +7519,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             service_window,
             ..
         } => {
-            let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "RUNNING");
+            let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
             for (key, value) in ryeos_node::status::capacity_status_rows(
                 capacity.as_ref(),
                 capacity_error.as_deref(),
@@ -7196,7 +7554,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         }
         LifecycleStatus::Stale { diagnostics, .. } => {
             let mut banner =
-                crate::tty::StatusBanner::new(crate::tty::Tone::Warning, "STALE DAEMON METADATA");
+                crate::tty::StatusBanner::new(crate::tty::Tone::Warn, "STALE DAEMON METADATA");
             banner.detail = Some(diagnostics.message.clone());
             banner
         }
@@ -7205,7 +7563,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             diagnostics,
         } => {
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Failure,
+                crate::tty::Tone::Danger,
                 "LIVE DAEMON CONTROL IS UNUSABLE",
             );
             banner.detail = Some(diagnostics.message.clone());
@@ -7224,7 +7582,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         } => {
             let pid = metadata.pid.unwrap_or_default();
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Active,
+                crate::tty::Tone::Accent,
                 format!(
                     "STARTING — DAEMON (PID {pid}) IS IN {}",
                     startup.phase.as_str()
@@ -7258,7 +7616,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         LifecycleStatus::Failed { metadata, startup } => {
             let pid = metadata.pid.unwrap_or_default();
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Failure,
+                crate::tty::Tone::Danger,
                 format!("FAILED — DAEMON (PID {pid}) COULD NOT START"),
             );
             banner
@@ -7278,7 +7636,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         }
     };
     if matches!(status, LifecycleStatus::Running { .. }) {
-        banner.tone = crate::tty::Tone::Success;
+        banner.tone = crate::tty::Tone::Good;
     }
     console.status(&banner)?;
     Ok(())
@@ -7354,6 +7712,113 @@ fn policy_carry_choices(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    fn development_signing_key() -> lillux::crypto::SigningKey {
+        lillux::crypto::load_signing_key(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.dev-keys/PUBLISHER_DEV.pem")
+                .canonicalize()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// A node root with one registered bundle signed by `bundle_signer`, with
+    /// `bundle_signer` and the development key pinned as bundle publishers.
+    fn node_with_bundle_signed_by(bundle_signer: &lillux::crypto::SigningKey) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for key in [bundle_signer.clone(), development_signing_key()] {
+            ryeos_engine::test_support::pin_signer(
+                root.path(),
+                &key.verifying_key(),
+                "fixture",
+                ryeos_engine::trust::SignerRole::Publisher,
+                ryeos_engine::trust::SignerScope::everywhere(),
+            );
+        }
+        let bundle = root.path().join(".ryeos/bundles/core");
+        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        std::fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content("name: core\n", bundle_signer, "#", None),
+        )
+        .unwrap();
+        let node_key = lillux::crypto::load_signing_key(
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let registrations = root.path().join(".ryeos/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let body = serde_json::json!({ "kind": "node", "path": bundle });
+        std::fs::write(
+            registrations.join("core.yaml"),
+            lillux::signature::sign_content(
+                &serde_yaml::to_string(&body).unwrap(),
+                &node_key,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+        root
+    }
+
+    fn known_public_row(root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+        let node_key = ryeos_engine::trust::load_node_verifying_key(root).unwrap();
+        let (records, _) = ryeos_engine::trust::load_signer_records_reporting(
+            &ryeos_engine::trust::signers_dir(root),
+            &node_key,
+        )
+        .unwrap();
+        super::known_public_trust_check(root, &records)
+    }
+
+    #[test]
+    fn doctor_names_the_development_key_trusted_beside_an_official_signed_bundle() {
+        let official = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let _official = ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(
+            &official.verifying_key(),
+        ));
+        let root = node_with_bundle_signed_by(&official);
+        let row = known_public_row(root.path());
+        assert_eq!(row.name, "known_public_trust");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        assert_eq!(row.detail["code"], "known_public_trust_in_mixed_node");
+        assert_eq!(
+            row.detail["fingerprint"],
+            "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+        );
+    }
+
+    #[test]
+    fn doctor_warns_with_the_development_label_beside_a_third_party_bundle() {
+        let third_party = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let root = node_with_bundle_signed_by(&third_party);
+        let row = known_public_row(root.path());
+        assert_eq!(
+            row.status,
+            ryeos_core_tools::actions::doctor::WARN,
+            "{row:?}"
+        );
+        assert_eq!(
+            row.detail["known_public"],
+            "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+        );
+        assert!(!row.detail["label"].as_str().unwrap().is_empty(), "{row:?}");
+        assert_eq!(
+            row.detail["third_party_signer"],
+            lillux::crypto::fingerprint(&third_party.verifying_key())
+        );
+    }
+
+    #[test]
+    fn doctor_passes_an_all_development_node() {
+        let root = node_with_bundle_signed_by(&development_signing_key());
+        let row = known_public_row(root.path());
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK, "{row:?}");
+    }
+
     #[test]
     fn the_principals_detail_lists_each_pin_with_its_keys_by_state() {
         use ryeos_engine::trust::{
@@ -8118,6 +8583,10 @@ mod tests {
                 "268435456",
                 "--node-processes",
                 "64",
+                "--controller-reserve-bytes",
+                "67108864",
+                "--controller-oom-score-adj",
+                "-500",
             ]
             .into_iter()
             .chain(extra.iter().copied()),
@@ -8164,9 +8633,11 @@ mod tests {
             serde_json::json!({"implementation": "unix", "uid": 1000, "gid": 1000}),
         )
         .unwrap();
-        let resources = lillux::ProcessScopeResourceLimits {
+        let resources = lillux::NodeHostResources {
             maximum_memory_bytes: 268435456,
             maximum_processes: 64,
+            controller_reserve_bytes: 67108864,
+            controller_oom_score_adj: -500,
         };
         let plain =
             host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
@@ -8710,9 +9181,169 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_default_bundle_source_is_the_tree_beside_the_binary() {
+        let prefix = tempfile::tempdir().unwrap();
+        let binary = prefix.path().join("bin").join("ryeos");
+        assert_eq!(
+            bundle_source_beside(&binary).unwrap(),
+            prefix.path().join("share").join("ryeos")
+        );
+        assert_eq!(
+            bundle_source_beside(Path::new("/usr/bin/ryeos")).unwrap(),
+            PathBuf::from("/usr/share/ryeos")
+        );
+        let error = bundle_source_beside(Path::new("/opt/target/debug/ryeos"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pass --source"), "{error}");
+    }
+
+    #[test]
+    fn an_explicit_bundle_source_is_taken_as_given() {
+        let explicit = PathBuf::from("/opt/ryeos");
+        assert_eq!(
+            resolve_bundle_source(Some(explicit.clone())).unwrap(),
+            explicit
+        );
+    }
+
+    #[test]
+    fn byte_sizes_take_bytes_or_a_unit() {
+        assert_eq!(parse_byte_size("8589934592"), Ok(8 << 30));
+        assert_eq!(parse_byte_size("8GiB"), Ok(8 << 30));
+        assert_eq!(parse_byte_size("512 MiB"), Ok(512 << 20));
+        assert_eq!(parse_byte_size("2GB"), Ok(2_000_000_000));
+        assert_eq!(parse_byte_size("64KiB"), Ok(64 << 10));
+        assert_eq!(parse_byte_size("1TiB"), Ok(1 << 40));
+        assert_eq!(parse_byte_size("100B"), Ok(100));
+        for refused in [
+            "",
+            "GiB",
+            "1.5GiB",
+            "8 gib",
+            "8  GiB",
+            "8XB",
+            "-1",
+            "99999999999TiB",
+        ] {
+            assert!(
+                parse_byte_size(refused).is_err(),
+                "`{refused}` must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn host_setup_takes_the_memory_ceiling_in_human_units() {
+        use clap::Parser as _;
+        let args = NodeHostSetupArgs::try_parse_from([
+            "--confirm",
+            "--node-memory-bytes",
+            "8GiB",
+            "--node-processes",
+            "512",
+            "--controller-reserve-bytes",
+            "512MiB",
+            "--controller-oom-score-adj",
+            "-500",
+        ])
+        .unwrap();
+        assert_eq!(args.node_memory_bytes, 8 << 30);
+        assert_eq!(args.node_processes, 512);
+        assert_eq!(args.controller_reserve_bytes, 512 << 20);
+        assert_eq!(args.controller_oom_score_adj, -500);
+    }
+
+    #[test]
+    fn host_setup_requires_the_reserve_and_oom_score() {
+        use clap::Parser as _;
+        for missing in ["--controller-reserve-bytes", "--controller-oom-score-adj"] {
+            let mut argv = vec![
+                "--confirm",
+                "--node-memory-bytes",
+                "1GiB",
+                "--node-processes",
+                "512",
+                "--controller-reserve-bytes",
+                "128MiB",
+                "--controller-oom-score-adj",
+                "-500",
+            ];
+            let at = argv.iter().position(|arg| *arg == missing).unwrap();
+            argv.drain(at..at + 2);
+            assert!(
+                NodeHostSetupArgs::try_parse_from(argv).is_err(),
+                "{missing}"
+            );
+        }
+    }
+
+    /// The administrator step's argv keeps the exact shape the installed
+    /// sudoers rule admits: `host-provision --app-root <root>
+    /// --controller-account-json <one token> --node-resources-json <one
+    /// token>`, with the optional publisher token last. Every JSON value is one
+    /// token with no spaces, and no other argument is added.
+    #[test]
+    fn host_provision_argv_keeps_the_sudoers_shape() {
+        let account: lillux::ControllerAccount = serde_json::from_value(
+            serde_json::json!({"implementation": "unix", "uid": 1000, "gid": 998}),
+        )
+        .unwrap();
+        let resources = lillux::NodeHostResources {
+            maximum_memory_bytes: 4294967296,
+            maximum_processes: 512,
+            controller_reserve_bytes: 536870912,
+            controller_oom_score_adj: -500,
+        };
+        let argv = host_provision_arguments(
+            Path::new("/home/leo/ryeos-rm/probe/app"),
+            &account,
+            &resources,
+            None,
+        )
+        .unwrap();
+        let argv: Vec<&str> = argv.iter().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(
+            [argv[0], argv[1], argv[2], argv[3], argv[5]],
+            [
+                "host-provision",
+                "--app-root",
+                "/home/leo/ryeos-rm/probe/app",
+                "--controller-account-json",
+                "--node-resources-json",
+            ]
+        );
+        assert_eq!(argv.len(), 7);
+        for token in [argv[4], argv[6]] {
+            assert!(
+                !token.is_empty() && !token.contains(char::is_whitespace),
+                "{token}"
+            );
+        }
+        assert_eq!(
+            lillux::NodeHostResources::from_json(argv[6]).unwrap(),
+            resources
+        );
+    }
+
+    #[test]
+    fn host_setup_refuses_an_oom_score_outside_the_range_typed() {
+        let resources = lillux::NodeHostResources {
+            maximum_memory_bytes: 1073741824,
+            maximum_processes: 512,
+            controller_reserve_bytes: 134217728,
+            controller_oom_score_adj: -1000,
+        };
+        assert_eq!(
+            resources.validate().unwrap_err().code(),
+            "node_resources_oom_score_outside_range"
+        );
+    }
+
     fn policy_generation_reset_args(confirm: bool) -> NodePolicyGenerationResetArgs {
         NodePolicyGenerationResetArgs {
-            source: PathBuf::from("/usr/share/ryeos"),
+            source: Some(PathBuf::from("/usr/share/ryeos")),
             node_profile: "standard".to_string(),
             host_class: "local".to_string(),
             trust_files: Vec::new(),

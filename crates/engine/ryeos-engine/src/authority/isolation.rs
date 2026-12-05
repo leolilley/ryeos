@@ -66,8 +66,8 @@ pub use policy::{
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
     IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, floor_requires_outright, nested_sandbox_from,
-    valid_host_class_name,
+    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
+    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
 };
 use provenance::redacted_plan_digest;
 pub use provenance::{
@@ -4836,7 +4836,7 @@ impl IsolationRuntime {
             .as_ref()
             .map(lillux::time::OriginalNamespaceOccupancyHandoff::original_deadline);
         let (
-            supervised_status,
+            mut supervised_status,
             status_writer,
             status_fd,
             adapter_lifecycle,
@@ -4914,6 +4914,14 @@ impl IsolationRuntime {
                 )
             }
         };
+        // Every adapter launch reads the adapter's not-executed document: a
+        // target Lillux never executed is a spawn failure, never a run failure.
+        supervised_status
+            .accept_target_not_executed(
+                ryeos_isolation_protocol::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+                ryeos_isolation_protocol::MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES,
+            )
+            .map_err(|reason| refused(format!("accept not-executed status: {reason}")))?;
         inherited_fds.push(status_writer);
         let mut authorities = Vec::new();
         let mut mounts = Vec::new();

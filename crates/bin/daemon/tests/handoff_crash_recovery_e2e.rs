@@ -385,7 +385,7 @@ fn portable_worker_source() -> Result<BTreeMap<String, Vec<u8>>> {
             }
         }],
         "notifications":[],
-        "ignored_notifications":{},
+        "ignored_notifications":[],
         "server_requests":[]
     }))?;
     Ok(BTreeMap::from([
@@ -523,6 +523,8 @@ version: "1.0.0"
 executor_id: "@subprocess"
 description: "Portable handoff qualification worker."
 execution_protocol: {execution_protocol}
+recording_depths:
+  - {{ protocol: "{execution_protocol}", depth: structured }}
 external_product_slots: []
 supported_target:
   os: linux

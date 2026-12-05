@@ -80,6 +80,22 @@ pub async fn post_json(
     read_json(resp).await
 }
 
+/// POST JSON to a keyless route (`auth: none`), whose authority is carried
+/// in the body itself, such as an admission claim signed by the claimant.
+pub async fn post_json_keyless(url: &str, body: &[u8]) -> Result<Value, TransportError> {
+    let resp = signed_client()?
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body.to_vec())
+        .send()
+        .await
+        .map_err(|e| TransportError::Unreachable {
+            bind: url.to_string(),
+            detail: format!("request send: {e}"),
+        })?;
+    read_json(resp).await
+}
+
 /// Signed GET to the daemon, returning the response body as `Value`.
 pub async fn get_json(url: &str, headers: &SignHeaders) -> Result<Value, TransportError> {
     let resp = signed_client()?

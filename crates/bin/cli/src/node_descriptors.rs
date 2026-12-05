@@ -72,9 +72,14 @@ pub fn load_verified_policy_snapshot_with_trust(
 pub fn load_command_descriptors_from_snapshot(
     snapshot: &NodeConfigSnapshot,
 ) -> Vec<LoadedCommandDescriptor> {
+    command_descriptors(&snapshot.commands)
+}
+
+/// One descriptor per command spelling: the canonical tokens and each alias.
+pub fn command_descriptors(commands: &[CommandDef]) -> Vec<LoadedCommandDescriptor> {
     let mut out = Vec::new();
 
-    for command in &snapshot.commands {
+    for command in commands {
         out.push(LoadedCommandDescriptor {
             command: command.clone(),
             tokens: command.tokens.clone(),
@@ -281,6 +286,12 @@ mod tests {
                 "scheduler-explain.yaml",
                 vec!["nightly"],
                 serde_json::json!({"schedule_id": "nightly"}),
+            ),
+            (
+                "scheduling",
+                "scheduler-explain-fire.yaml",
+                vec!["nightly@1700000000000"],
+                serde_json::json!({"fire_id": "nightly@1700000000000"}),
             ),
             (
                 "scheduling",

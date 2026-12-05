@@ -268,18 +268,30 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                     details: Some(refusal.details()),
                     ..Self::generic(refusal.code(), refusal.to_string())
                 },
-                None => match crate::dispatch_error::quarantined_large_object(public_error) {
-                    Some(quarantined) => {
-                        Self::generic(public_error.code(), quarantined.to_string())
-                    }
-                    None => {
-                        match crate::dispatch_error::refused_reference_large_object(public_error) {
-                            Some(refused) => {
-                                Self::generic(public_error.code(), refused.to_string())
-                            }
-                            None => Self::generic(public_error.code(), public_error.to_string()),
+                None => match crate::dispatch_error::qualification_refusal(public_error)
+                    .and_then(|refusal| refusal.details())
+                {
+                    Some(details) => Self {
+                        details: Some(details),
+                        ..Self::generic(public_error.code(), public_error.to_string())
+                    },
+                    None => match crate::dispatch_error::quarantined_large_object(public_error) {
+                        Some(quarantined) => {
+                            Self::generic(public_error.code(), quarantined.to_string())
                         }
-                    }
+                        None => {
+                            match crate::dispatch_error::refused_reference_large_object(
+                                public_error,
+                            ) {
+                                Some(refused) => {
+                                    Self::generic(public_error.code(), refused.to_string())
+                                }
+                                None => {
+                                    Self::generic(public_error.code(), public_error.to_string())
+                                }
+                            }
+                        }
+                    },
                 },
             },
         };
@@ -340,11 +352,11 @@ mod tests {
             project_path: ".ryeos/tools/ryeos/core/runtimes/python/function.yaml".to_string(),
         };
         assert_eq!(error.http_status(), axum::http::StatusCode::CONFLICT);
-        assert_eq!(error.code(), "reserved_namespace_shadow");
+        assert_eq!(error.code(), "project_item_shadows_installed_bundle");
         assert!(!error.retryable());
 
         let v = dispatch_error_value(&error);
-        assert_eq!(v["code"], "reserved_namespace_shadow");
+        assert_eq!(v["code"], "project_item_shadows_installed_bundle");
         assert_eq!(v["item_ref"], "tool:ryeos/core/runtimes/python/function");
         assert_eq!(v["details"]["namespace"], "ryeos/core");
         assert_eq!(v["details"]["owning_bundle"], "core");

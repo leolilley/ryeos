@@ -1785,7 +1785,7 @@ composer: handler:ryeos/core/identity
                 Some(identity) => LogicalProject::Stated(identity.clone()),
                 None => LogicalProject::Absent(LogicalProjectAbsence::NotStated),
             },
-        ));
+        ))?;
         let content = TestProjectContent::default()
             .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
@@ -1800,6 +1800,89 @@ composer: handler:ryeos/core/identity
             &checkout,
             &content,
         )
+    }
+
+    /// A node whose installed bundle sits under its own `.ryeos`, with one
+    /// publisher pinned for `space` only. Returns the engine, the app root and
+    /// the installed bundle's root.
+    fn node_with_installed_bundle(
+        config: &ScopedConfig,
+        space: crate::trust::SignerSpace,
+    ) -> (crate::engine::Engine, tempfile::TempDir, PathBuf) {
+        use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+        let app = tempfile::tempdir().unwrap();
+        let bundle = app.path().join(".ryeos/bundles/sample");
+        let node_key = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]).verifying_key();
+        let mut record = SignerRecord::new(
+            &config.author.verifying_key(),
+            "publisher",
+            SignerRole::Publisher,
+            SignerScope {
+                spaces: vec![space],
+                kinds: vec!["*".to_string()],
+                projects: Vec::new(),
+            },
+            SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        let mut engine = crate::engine::Engine::new(
+            config.kinds.clone(),
+            crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors(),
+            vec![bundle.clone()],
+        )
+        .with_node_config_root(app.path().to_path_buf());
+        engine.trust_store = TrustStore::from_registry(node_key, vec![record]).unwrap();
+        for root in [&bundle, &app.path().to_path_buf()] {
+            std::fs::create_dir_all(root.join(".ryeos/config")).unwrap();
+        }
+        (engine, app, bundle)
+    }
+
+    fn assert_out_of_scope(result: Result<Option<serde_json::Value>, EngineError>) {
+        match result {
+            Err(EngineError::Trust(error)) => assert_eq!(error.code(), "signer_out_of_scope"),
+            Err(other) => panic!("expected signer_out_of_scope, got {other}"),
+            Ok(value) => panic!("an out-of-scope signer must not be admitted: {value:?}"),
+        }
+    }
+
+    #[test]
+    fn an_installed_bundle_s_config_is_judged_as_the_bundle_s_not_the_node_s() {
+        let config = scoped_config();
+        let (engine, _app, bundle) =
+            node_with_installed_bundle(&config, crate::trust::SignerSpace::Bundle);
+        std::fs::write(bundle.join(".ryeos/config/scoped.yaml"), &config.document).unwrap();
+        let loaded = engine
+            .load_trusted_node_over_bundle_config("scoped.yaml")
+            .unwrap()
+            .expect("the bundle's config loads");
+        assert_eq!(loaded["name"], "scoped");
+    }
+
+    #[test]
+    fn a_node_config_signed_by_a_bundle_only_publisher_is_refused() {
+        let config = scoped_config();
+        let (engine, app, _bundle) =
+            node_with_installed_bundle(&config, crate::trust::SignerSpace::Bundle);
+        std::fs::write(
+            app.path().join(".ryeos/config/scoped.yaml"),
+            &config.document,
+        )
+        .unwrap();
+        assert_out_of_scope(engine.load_trusted_node_over_bundle_config("scoped.yaml"));
+    }
+
+    #[test]
+    fn a_bundle_config_signed_outside_the_bundle_scope_is_still_refused() {
+        let config = scoped_config();
+        for space in [
+            crate::trust::SignerSpace::Node,
+            crate::trust::SignerSpace::Project,
+        ] {
+            let (engine, _app, bundle) = node_with_installed_bundle(&config, space);
+            std::fs::write(bundle.join(".ryeos/config/scoped.yaml"), &config.document).unwrap();
+            assert_out_of_scope(engine.load_trusted_node_over_bundle_config("scoped.yaml"));
+        }
     }
 
     fn assert_untrusted(result: Result<LaunchConfigSnapshotSet, EngineError>) {
@@ -1883,8 +1966,9 @@ composer: handler:ryeos/core/identity
                     false,
                 ),
             ] {
-                let roots =
-                    engine.launch_config_roots(&project_roots(&own).with_logical_project(logical));
+                let roots = engine
+                    .launch_config_roots(&project_roots(&own).with_logical_project(logical))
+                    .unwrap();
                 let result = load_launch_config_snapshots_with_proof(
                     &declarations(),
                     &roots,

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:ca0850428b28d0be4a9b87678e8f668f85e9b493f930b2d1028136b592108697:IsOrJ7Yn4/dYWMI/pJNbkJ8Fr35nrvQ8vXXkLWBYXMdeoPl8EnVg4ezQLlUY3Ro+zl3QetsDb3uqzogkZnDIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T22:16:50Z:3aee7df2d4af446667b7f139c8179ac71aefbac7e81482dd9f7fe849d21ec7af:558bLiqg/x/OmLSM9Qv49ecSneNY3V36m7Uh+4mjifdYTn+0dpEcCHMMaaygcJPKlx+izPOVIRbtYZhfdfmLDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -53,6 +53,14 @@ The envelope prefix and suffix vary by file type:
 | YAML (`*.yaml`) | `#` | (none) |
 | Markdown (`*.md`) | `<!--` | `-->` |
 | Other | Configurable via `SignatureEnvelope` | (none) |
+
+Each kind declares which file extensions it accepts and the envelope for each:
+a tool takes `.py` and `.sh` (`#`, below the shebang), `.yaml` and `.yml`
+(`#`), and `.js`, `.ts`, `.mjs` and `.cjs` (`//`); configuration takes YAML.
+No kind accepts `.json`: JSON has no comment to carry the signature line, and
+a signed file that parsed as YAML under a `.json` name would not be JSON, so
+authoring an item with that extension is refused. Configuration a worker
+writes is YAML.
 
 The signed content is every byte of the file except the signature line
 itself. For scripts with a shebang (`.py`, `.sh`), the signature line
@@ -172,7 +180,7 @@ key the node has pinned, for that project.
 can declare `owns_namespaces` (core owns `ryeos/core`). A project file inside
 an owned namespace, such as a copy of a core runtime at
 `.ryeos/tools/ryeos/core/runtimes/python/function.yaml`, is refused with a 409
-`reserved_namespace_shadow` instead of winning resolution, even when a pinned
+`project_item_shadows_installed_bundle` instead of winning resolution, even when a pinned
 key signed it. An installed bundle's name is reserved the same way, so a
 project item under another installed bundle's name is refused too. See
 [Spaces](spaces.md).

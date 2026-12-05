@@ -442,6 +442,7 @@ config_schema:
             {
                 "id":"turn.start",
                 "method":"turn/start",
+                "turn_start":true,
                 "effect_class":"external_effect",
                 "request_schema":"schema/turn-request.json",
                 "response_schema":"schema/turn-response.json",
@@ -455,13 +456,13 @@ config_schema:
                         "kind":{"op":"literal","value":"state"},
                         "expected":{"op":"literal","value":"idle"},
                         "next":{"op":"literal","value":"turn_running"},
-                        "turn_id":{"op":"pointer","pointer":"/response/result/turn/id","max_string_bytes":256}
+                        "turn_id":{"op":"pointer","pointer":"/bridge/turn_id","max_string_bytes":256}
                     }}},
                     {"when":[],"value":{"op":"object","fields":{
                         "kind":{"op":"literal","value":"state"},
                         "expected":{"op":"literal","value":"turn_running"},
                         "next":{"op":"literal","value":"idle"},
-                        "completed_turn_id":{"op":"pointer","pointer":"/response/result/turn/id","max_string_bytes":256}
+                        "completed_turn_id":{"op":"pointer","pointer":"/bridge/turn_id","max_string_bytes":256}
                     }}}
                 ],
                 "result_retention":"ephemeral",
@@ -514,7 +515,7 @@ config_schema:
             }
         ],
         "notifications":[],
-        "ignored_notifications":{},
+        "ignored_notifications":[],
         "server_requests":[]
     });
     let mut profile_sources = BTreeMap::from([
@@ -592,6 +593,8 @@ version: "1.0.0"
 executor_id: "@subprocess"
 description: Joined external candidate structured-session fixture
 execution_protocol: protocol:ryeos/core/trusted_structured_session
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }}
 filesystem_authority: node_policy
 session_resources:
   real_uid_process_limit: 4096
@@ -797,10 +800,15 @@ fn configure_real_codex_handshake_profile(
             .cloned()
             .collect(),
     );
-    profile["ignored_notifications"] = serde_json::json!({
-        "remoteControl/status/changed":
-            hosted_profile["ignored_notifications"]["remoteControl/status/changed"]
-    });
+    profile["ignored_notifications"] = serde_json::Value::Array(
+        hosted_profile["ignored_notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["method"] == "remoteControl/status/changed")
+            .cloned()
+            .collect(),
+    );
     sources.insert(
         "baseline.json".into(),
         b"check_for_update_on_startup = false\n".to_vec(),

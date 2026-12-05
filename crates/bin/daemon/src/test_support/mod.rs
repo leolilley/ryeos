@@ -47,7 +47,9 @@
 //! is kept, the node starts under a protected host-runtime binding inside a
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
+pub mod bundle_release_fixture;
 pub mod callback_probe;
+pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
@@ -691,6 +693,8 @@ enum FastBundleSelection {
     StandardCentralAuth,
     Development,
     DevelopmentHosted,
+    ReleaseAuthority,
+    BundleSource,
 }
 
 impl DaemonHarness {
@@ -1013,6 +1017,47 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but under the shipped release-authority
+    /// composition: Core, bundle-release, environment-qualification and graph.
+    /// Needs that bundle set prepared.
+    pub async fn start_fast_release_authority_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::ReleaseAuthority,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    /// Like [`start_fast_with`], but under the shipped bundle-source
+    /// composition: Core and bundle-source. Needs that bundle set prepared.
+    pub async fn start_fast_bundle_source_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::BundleSource,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// [`start_fast_development_with`] under the Development profile's
     /// `hosted` host class: the trusted process-group lane a hosting
     /// provider runs, where `sessions:trusted_process_group` is provided
@@ -1135,6 +1180,63 @@ impl DaemonHarness {
         S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
         F: FnOnce(&mut Command),
     {
+        Self::start_fast_with_bundle_root_override(
+            node_key,
+            user_key,
+            bundle_selection,
+            None,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    /// [`Self::start_fast_development_hosted_with`] with one named bundle
+    /// registered from `bundle_root` instead of the workspace's published
+    /// copy. The root is normally a private copy of that published bundle, so
+    /// a test can alter the copy's bytes without touching the bundle every
+    /// other suite shares. Profile validation still runs: the bundle's record
+    /// is checked against the override root's own signed record body. The
+    /// bundle must be one the Development profile selects, and the option is
+    /// an argument, never an environment variable or configuration read.
+    pub async fn start_fast_development_hosted_with_bundle_root<S, F>(
+        bundle_name: &str,
+        bundle_root: &Path,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        let selected = fast_fixture::FastFixtureProfile::Development.exact_bundles()?;
+        anyhow::ensure!(
+            bundle_name != "core" && selected.iter().any(|name| name == bundle_name),
+            "bundle root override names `{bundle_name}`, which the Development profile does not select (or is core)"
+        );
+        Self::start_fast_with_bundle_root_override(
+            None,
+            None,
+            FastBundleSelection::DevelopmentHosted,
+            Some((bundle_name.to_owned(), bundle_root.to_path_buf())),
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    async fn start_fast_with_bundle_root_override<S, F>(
+        node_key: Option<SigningKey>,
+        user_key: Option<SigningKey>,
+        bundle_selection: FastBundleSelection,
+        bundle_root_override: Option<(String, PathBuf)>,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
         let state_dir_outer = tempfile::tempdir()?;
         let user_space = tempfile::tempdir()?;
 
@@ -1163,6 +1265,16 @@ impl DaemonHarness {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
             }
+            FastBundleSelection::ReleaseAuthority => {
+                let names = fast_fixture::FastFixtureProfile::ReleaseAuthority.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
+            FastBundleSelection::BundleSource => {
+                let names = fast_fixture::FastFixtureProfile::BundleSource.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
         };
 
         let selected_profile = match bundle_selection {
@@ -1177,6 +1289,10 @@ impl DaemonHarness {
             FastBundleSelection::DevelopmentHosted => {
                 fast_fixture::FastFixtureProfile::DevelopmentHosted
             }
+            FastBundleSelection::ReleaseAuthority => {
+                fast_fixture::FastFixtureProfile::ReleaseAuthority
+            }
+            FastBundleSelection::BundleSource => fast_fixture::FastFixtureProfile::BundleSource,
         };
         let fixture = match (node_key, user_key) {
             (Some(node_key), Some(user_key)) => {
@@ -1222,10 +1338,26 @@ impl DaemonHarness {
             FastBundleSelection::Development | FastBundleSelection::DevelopmentHosted => {
                 fast_fixture::register_development_composition(&state_path, &fixture)?
             }
+            FastBundleSelection::ReleaseAuthority => {
+                fast_fixture::register_release_authority_composition(&state_path, &fixture)?
+            }
+            FastBundleSelection::BundleSource => {
+                fast_fixture::register_bundle_source_composition(&state_path, &fixture)?
+            }
             FastBundleSelection::CoreOnly | FastBundleSelection::CoreScheduling => {}
         }
+        if let Some((name, root)) = bundle_root_override.as_ref() {
+            fast_fixture::register_bundle_record_at(&state_path, &fixture, name, root)?;
+        }
         plant(&state_path, user_space.path(), &fixture)?;
-        fast_fixture::validate_profile_bundle_records(&state_path, &fixture, selected_profile)?;
+        fast_fixture::validate_profile_bundle_records(
+            &state_path,
+            &fixture,
+            selected_profile,
+            bundle_root_override
+                .as_ref()
+                .map(|(name, root)| (name.as_str(), root.as_path())),
+        )?;
         fast_fixture::seal_initialized_state(&state_path)?;
 
         // Authorize the user key (wildcard scope) so `post_execute` can sign

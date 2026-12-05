@@ -1083,6 +1083,36 @@ pub(crate) fn classify_prepared_session_admission_error(
     // The shared launch classifier also keeps the content binding refusals
     // typed, so a session admission names the same code a launch does.
     super::external_content::classify_quarantined_large_object(error)
+        .or_else(|| classify_executor_identity_refusal(error))
+}
+
+/// The stable code of a launch refused because a worker executable's bytes or
+/// its signed item-source sidecar no longer match what the bundle declared.
+pub(crate) const EXECUTOR_IDENTITY_CHANGED_CODE: &str = "executor_identity_changed";
+
+/// Keep the executor-identity refusals typed across the opaque admission
+/// boundary. The match is on the engine's own typed errors found in the cause
+/// chain, never on message text; the engine's error types are unchanged and
+/// their text stays as the refusal's detail.
+fn classify_executor_identity_refusal(
+    error: &anyhow::Error,
+) -> Option<crate::dispatch_error::DispatchError> {
+    use ryeos_engine::error::EngineError;
+    let identity =
+        error
+            .chain()
+            .find_map(|cause| match cause.downcast_ref::<EngineError>()? {
+                changed @ (EngineError::BinHashMismatch { .. }
+                | EngineError::BinSidecarInvalid { .. }) => Some(changed),
+                _ => None,
+            })?;
+    Some(
+        crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+            code: EXECUTOR_IDENTITY_CHANGED_CODE.to_owned(),
+            message: identity.to_string(),
+            binding: None,
+        },
+    )
 }
 
 /// Project the preparer-selected dependencies through current read-side
@@ -2752,6 +2782,20 @@ fn validate_retained_session_process_control(
         &state.engine,
         capsule,
     )?;
+    // The retained executor must still provide the depth this protocol
+    // requires; judged from the closure alone, after the signer refusals above.
+    ryeos_app::persistent_session_admission::admit_retained_recording_depth(
+        capsule_protocol_identity(capsule)?.0,
+        &descriptor,
+        &capsule.execution_closure,
+    )
+    .map_err(|refusal| {
+        anyhow::Error::new(
+            crate::dispatch_error::DispatchError::RecordingDepthUnavailable {
+                reason: refusal.reason,
+            },
+        )
+    })?;
     if let Some(holding) = descriptor.holding.as_ref() {
         let reported = state.isolation.reported_guarantees();
         ryeos_engine::protocols::require_holding_met(
@@ -5251,7 +5295,7 @@ mod tests {
 
     #[test]
     fn a_contained_holding_never_takes_private_realizations() {
-        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n";
+        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n";
         let mut descriptor: ryeos_engine::protocols::descriptor::ProtocolDescriptor =
             serde_yaml::from_str(body).unwrap();
         descriptor.qualification_callback =
@@ -5273,7 +5317,7 @@ mod tests {
 
     #[test]
     fn tool_private_realizations_require_callback_protocol_and_trusted_lane() {
-        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n";
+        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n";
         let mut descriptor: ryeos_engine::protocols::descriptor::ProtocolDescriptor =
             serde_yaml::from_str(body).unwrap();
         let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();
@@ -5750,6 +5794,44 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_executor_payload_or_sidecar_keeps_its_typed_launch_classification() {
+        use ryeos_engine::error::EngineError;
+        let payload = anyhow::Error::new(EngineError::BinHashMismatch {
+            bin: "worker-adapter".to_owned(),
+            declared: "a".repeat(64),
+            computed: "b".repeat(64),
+        })
+        .context("admit persistent-session dependency `session_worker`")
+        .context("admit persistent-session dependency `session_worker`");
+        let dispatch = classify_prepared_session_admission_error(&payload).unwrap();
+        assert_eq!(dispatch.code(), EXECUTOR_IDENTITY_CHANGED_CODE);
+        assert!(dispatch.to_string().contains("hash mismatch"), "{dispatch}");
+
+        let sidecar = anyhow::Error::new(EngineError::BinSidecarInvalid {
+            bin: "worker-adapter".to_owned(),
+            reason: "signature verification failed".to_owned(),
+        })
+        .context("admit persistent-session dependency `session_worker`");
+        let dispatch = classify_prepared_session_admission_error(&sidecar).unwrap();
+        assert_eq!(dispatch.code(), EXECUTOR_IDENTITY_CHANGED_CODE);
+        assert!(
+            dispatch.to_string().contains("sidecar invalid"),
+            "{dispatch}"
+        );
+
+        // Text that only looks like the engine's message is not classified.
+        let text_only = anyhow::anyhow!(
+            "binary `worker-adapter` hash mismatch: manifest declares x, on-disk computed y"
+        );
+        assert!(classify_prepared_session_admission_error(&text_only).is_none());
+        // Another engine error is left unclassified.
+        let other = anyhow::Error::new(EngineError::BinNotRegularFile {
+            bin: "worker-adapter".to_owned(),
+        });
+        assert!(classify_prepared_session_admission_error(&other).is_none());
+    }
+
+    #[test]
     fn executable_search_requires_a_materialized_directory() {
         use ryeos_state::objects::ExternalContentManifestEntryKind::{Dir, File, Symlink};
 
@@ -6170,6 +6252,7 @@ mod tests {
                     host_origin: None,
                 },
                 admitted_project_root: Some(logical_admission_workspace()),
+                recording_depths: Vec::new(),
             },
             execution_realization_hash: "8".repeat(64),
             source_binding_hash: None,
@@ -6178,6 +6261,141 @@ mod tests {
             process_environment: BTreeMap::new(),
             runtime_ref: "runtime:fixture/session".to_owned(),
             executor_ref: "native:fixture".to_owned(),
+        }
+    }
+
+    const DEPTH_PROTOCOL_REF: &str = "protocol:ryeos/core/depth_session";
+
+    /// A session capsule whose retained protocol document is signed by `key`,
+    /// requires `required` and retains `depths` as the executor declarations.
+    fn depth_session_capsule(
+        key: &lillux::crypto::SigningKey,
+        required: &str,
+        depths: &[(&str, &str)],
+    ) -> AdmittedPersistentSessionCapsule {
+        let body = format!(
+            "kind: protocol\nname: depth_session\ncategory: ryeos/core\nabi_version: v1\n\
+stdin: {{ shape: opaque }}\nstdout: {{ shape: opaque_bytes, mode: terminal }}\n\
+env_injections: []\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  \
+allows_detached: false\nlifecycle: {{ mode: managed }}\ncallback_channel: none\n\
+recording_depth: {required}\nsession:\n  process_mode: pooled_requests\n  \
+cleanup_authority: not_required\n  workspace_authority: runtime_workspace\n  \
+network_authority: node_policy\n  runtime_env_allowlist: []\n  \
+channel: inherited_unix_socket\n  channel_env: RYEOS_SESSION_FD\n  framing: u32_be_json\n  \
+wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
+        );
+        let document = lillux::signature::sign_content(&body, key, "#", None);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
+        let ryeos_state::objects::AdmittedLaunchArtifactIdentity::DirectItemExecutor {
+            protocol_ref,
+            protocol_content_hash,
+            protocol_signer_fingerprint,
+            ..
+        } = &mut capsule.artifact_identity
+        else {
+            unreachable!()
+        };
+        *protocol_ref = DEPTH_PROTOCOL_REF.to_owned();
+        *protocol_content_hash = lillux::signature::content_hash(&body);
+        *protocol_signer_fingerprint = fingerprint;
+        let ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan,
+            protocol_descriptor_document,
+            recording_depths,
+            ..
+        } = &mut capsule.execution_closure
+        else {
+            unreachable!()
+        };
+        *execution_plan = json!({
+            "plan_id":"plan:depth", "root_executor_id":"tool:test/runtime",
+            "root_ref":"tool:test/evaluate", "item_kind":"tool", "nodes":[],
+            "entrypoint":"entry", "capabilities":{
+                "requires_model":false, "requires_subprocess":true,
+                "requires_network":false, "custom":[]
+            },
+            "materialization_requirements":[],
+            "filesystem_authority_ceiling":"captured_execution",
+            "network_authority_ceiling":"isolated",
+            "target_requirement":null,
+            "endpoint_requirement":{"kind":"local"},
+            "external_endpoint_binding":null,
+            "subprocess_limits":null, "resource_authority_ceiling":"node_policy",
+            "cache_key":"depth", "executor_authorities":[]
+        });
+        *protocol_descriptor_document = document;
+        *recording_depths = depths
+            .iter()
+            .map(
+                |(protocol, depth)| ryeos_state::objects::AdmittedRecordingDepth {
+                    protocol: (*protocol).to_owned(),
+                    depth: (*depth).to_owned(),
+                },
+            )
+            .collect();
+        capsule
+    }
+
+    /// Session restore judges the recording depth the retained protocol
+    /// requires from the retained executor declarations, with the typed code,
+    /// before the holding and process-control checks are reached.
+    #[test]
+    fn a_retained_session_without_the_required_depth_is_refused_with_the_typed_code() {
+        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let root = tempfile::tempdir().unwrap();
+        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        state.engine = Arc::new((*state.engine).clone().with_node_trust_store(
+            ryeos_engine::trust::TrustStore::from_signers(vec![
+                ryeos_engine::trust::TrustedSigner {
+                    fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
+                    verifying_key: key.verifying_key(),
+                    label: None,
+                },
+            ]),
+        ));
+        let judge = |capsule: &AdmittedPersistentSessionCapsule| {
+            let session = retained_session_protocol(&state.engine, capsule).unwrap();
+            validate_retained_session_process_control(&state, capsule, &session)
+        };
+        let depth_refusal = |error: &anyhow::Error| {
+            error.chain().find_map(|cause| {
+                match cause.downcast_ref::<crate::dispatch_error::DispatchError>() {
+                    Some(
+                        dispatch
+                        @ crate::dispatch_error::DispatchError::RecordingDepthUnavailable {
+                            ..
+                        },
+                    ) => Some(dispatch.code().to_owned()),
+                    _ => None,
+                }
+            })
+        };
+
+        let uncovered: [&[(&str, &str)]; 3] = [
+            &[],
+            &[("protocol:ryeos/core/other", "structured")],
+            &[(DEPTH_PROTOCOL_REF, "captured")],
+        ];
+        for depths in uncovered {
+            let error = judge(&depth_session_capsule(&key, "structured", depths))
+                .expect_err("an uncovered depth was admitted on restore");
+            assert_eq!(
+                depth_refusal(&error).as_deref(),
+                Some("recording_depth_unavailable"),
+                "{error:#}"
+            );
+        }
+
+        // A covering declaration, and an opaque protocol, pass the depth
+        // judgement; nothing that follows may be reported as a depth refusal.
+        for capsule in [
+            depth_session_capsule(&key, "structured", &[(DEPTH_PROTOCOL_REF, "structured")]),
+            depth_session_capsule(&key, "opaque", &[]),
+        ] {
+            if let Err(error) = judge(&capsule) {
+                assert_eq!(depth_refusal(&error), None, "{error:#}");
+            }
         }
     }
 

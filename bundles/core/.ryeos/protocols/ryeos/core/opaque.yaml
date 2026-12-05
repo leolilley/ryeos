@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-08T05:52:35Z:1e9bceaf1a5a7e2c8883df39b44684dcdf3d258b15bf1f15f1434a61d9b1221a:w+6sF4MRgPqkPCD9yrJUmoNOYsfmWYJIQDscp1IE8r5k+8Yej6EQh7VOXgj7ZTK8U4pE9unKXZAotOkSKMzUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:8535552164e42e536d5ae613338cab48aef910953434191648c45b1d879182cb:py95JcdeU2mn65ME85ZNW1KW7nUrPHeDWU4YO+KXAXnlnRB4UGCenitN0Jf2qbAKuWA3VMWOUXrSf3pQ72sDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: opaque
 category: ryeos/core
@@ -19,6 +19,7 @@ capabilities:
 lifecycle:
   mode: detached_ok
 callback_channel: none
+recording_depth: opaque
 execution_evidence:
   handler: handler:ryeos/core/direct-execution-evidence
   config: {}

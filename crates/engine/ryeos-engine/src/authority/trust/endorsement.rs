@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -599,11 +599,8 @@ impl SignedEndorsement {
         if lillux::signature::compute_fingerprint(key) != self.body.endorser_fingerprint()? {
             return Err(bad());
         }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&self.signature)
-            .map_err(|_| bad())?;
-        let signature = Signature::from_slice(&bytes).map_err(|_| bad())?;
-        key.verify(&self.body.signing_bytes()?, &signature)
+        let key = super::keys::from_trusted(key).map_err(|_| bad())?;
+        super::keys::verify_base64(&key, &self.body.signing_bytes()?, &self.signature)
             .map_err(|_| bad())
     }
 }

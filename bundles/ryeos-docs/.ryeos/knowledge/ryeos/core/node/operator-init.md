@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:32Z:8ed246d08140bb70c2eaf0efdb90fd6abb647fc66166c45a48a2ee1d6c800c56:7wfzwnjruc1FVfY47C5OeM9+C0MeVmijfiDSEdKtNRLeLXL37g5l778o9WkrxaZLkxfGFMoRefKOMVjCCrYkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:34:09Z:32ac0f6d9577988d3d7e98f258e5968477080cff378d79e6757d3d2889470f67:tC3D5LBp+qQXQTducUi14PvkFBdNGNcdD7socm+ZBTo+KWUrAXkVGbgi1CGDLFYaz4+dtgs0w3D27bxRl8nxCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -20,7 +20,8 @@ registrations. The daemon must not substitute for it.
 ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>]
 ```
 
-Defaults are `/usr/share/ryeos` for source and the XDG data dir
+Defaults are the bundle tree beside the running binary
+(`<prefix>/share/ryeos`; `/usr/share/ryeos` for the package) for source and the XDG data dir
 (`~/.local/share/ryeos`) for the app root, overridable via `--app-root`
 or `RYEOS_APP_ROOT`. Every fresh initialization requires
 `--node-profile <name>` to select a complete publisher-signed init profile from
@@ -179,11 +180,12 @@ Once, after `ryeos init`, the account that will run the node associates it with
 a native host service:
 
 ```bash
-ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500
 ```
 
 The two values are the finite memory and task ceilings that enclose the node
-and its jobs. Host setup runs its own administrator step (do not prefix it with
+and its jobs; the memory ceiling takes bytes or a unit (`8GiB`). Host setup runs its own administrator step (do not prefix it with
 `sudo`). It never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". It elevates only an exact root-owned `ryeosd` that sits beside the
 `ryeos` you ran, in a directory tree root owns and no one else can write: a
 binary under a home prefix is refused. Install under a root-owned prefix (the

@@ -339,6 +339,16 @@ pub(crate) fn require_method_runtime_protocol<'a>(
         .require(protocol_ref)
         .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref.to_string()))?;
     subprocess_execution::validate_method_protocol_contract(protocol, kind)?;
+    // The method wire runs at the depth its protocol declares, judged against
+    // the method runtime's own declarations like any other launch.
+    ryeos_engine::protocols::admit_runtime_recording_depth(
+        &protocol.canonical_ref,
+        &protocol.descriptor,
+        &verified_runtime.yaml,
+    )
+    .map_err(|error| DispatchError::RecordingDepthUnavailable {
+        reason: error.to_string(),
+    })?;
     Ok(protocol)
 }
 
@@ -370,7 +380,7 @@ pub(crate) fn decode_method_runtime_result(
 /// V5.2 native-runtime cap fields (`launch_mode`, `target_site_id`,
 /// provenance project source) are still surfaced so
 /// `check_dispatch_capabilities` reproduces the pinned 400 wording
-/// (see `crates/bin/daemon/tests/dispatch_pin.rs`).
+/// (see `crates/bin/daemon/tests/node_misc/dispatch_pin.rs`).
 ///
 /// **B1**: `original_root_kind` is the kind parsed from the user's
 /// original `/execute` `item_ref`. The runtime cap gate fires ONLY
@@ -2236,6 +2246,23 @@ pub(crate) async fn dispatch_method(
     //    that subscription and the stream would observe no events.
     //    Launch mode and usage attribution are carried from the request,
     //    not hardcoded.
+    // A member's method thread passes the same membership launch gate as
+    // every other launch, before its row exists. Method threads hold no caps,
+    // so the gate judges the method target's own execute capability.
+    crate::execution::launch::admit_member_launch_gate(
+        state,
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            request.acting_principal,
+            handler_context.as_ref(),
+            Some(canonical_ref),
+            &[],
+        ),
+        &canonical_ref.to_string(),
+    )
+    .map_err(|error| match error {
+        crate::execution::launch::BuildAndLaunchError::LaunchPreparation(dispatch) => *dispatch,
+        other => DispatchError::Internal(anyhow::anyhow!("{other}")),
+    })?;
     let thread_id = request
         .pre_minted_thread_id
         .clone()
@@ -5060,6 +5087,7 @@ fn require_prepared_launch_secret_availability(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: &ctx.principal_fingerprint,
+            lineage: ryeos_app::vault::RecipientLineage::RootExecution,
         },
         &names,
         project_authority,
@@ -5089,6 +5117,13 @@ fn require_prepared_launch_secret_availability(
             DispatchError::LaunchPolicyForbidden {
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
+                binding: None,
+            }
+        }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
                 binding: None,
             }
         }
@@ -5634,6 +5669,30 @@ fn finish_root_dispatch_preflight(
                 .protocols
                 .require(&protocol_ref)
                 .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref))?;
+            // The item's own composed descriptor must declare the depth this
+            // protocol requires; checked before anything is spawned.
+            let depths = ryeos_engine::protocols::item_recording_depths(
+                execution,
+                &root_admission.resolution_output().composed.composed,
+            )
+            .map_err(|error| match error.code() {
+                Some("recording_depth_foreign_protocol") => {
+                    DispatchError::RecordingDepthForeignProtocol {
+                        reason: error.to_string(),
+                    }
+                }
+                _ => DispatchError::RecordingDepthUnavailable {
+                    reason: error.to_string(),
+                },
+            })?;
+            ryeos_engine::protocols::admit_recording_depth(
+                &selected.canonical_ref,
+                &selected.descriptor,
+                &depths,
+            )
+            .map_err(|error| DispatchError::RecordingDepthUnavailable {
+                reason: error.to_string(),
+            })?;
             validate_direct_result_retention(
                 selected,
                 root_admission.resolved_result_policy().retention,
@@ -7220,7 +7279,7 @@ mod tests {
             ),
         };
         let direct = reserved_namespace_shadow_error(&error).expect("typed refusal");
-        assert_eq!(direct.code(), "reserved_namespace_shadow");
+        assert_eq!(direct.code(), "project_item_shadows_installed_bundle");
         assert_eq!(direct.http_status(), axum::http::StatusCode::CONFLICT);
 
         let wrapped = anyhow::Error::new(error).context("admitted root resolution failed");
