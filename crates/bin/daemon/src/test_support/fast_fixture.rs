@@ -533,7 +533,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // Init completion binds the immutable substrate coordinate and selected
     // composition profile, matching the authored policy generation below.
     let substrate = ryeos_node::SubstrateIdentity::new(
-        format!("sha256:{}", "1".repeat(64)),
+        fixture_substrate_digest(),
         1,
         Some(profile.name().to_owned()),
         Some(fixture_host_class_of_profile(profile)?.to_owned()),
@@ -1555,4 +1555,15 @@ fn hosted_host_enclosure_floor(
         !name.is_some_and(enclosure_only)
     });
     Ok(())
+}
+
+/// The substrate identity a fixture node records: the native digest of the
+/// `ryeosd` and `ryeos` built beside the test executables, so `ryeos start`
+/// finds the node's binaries unchanged. A build without the CLI beside the
+/// daemon never runs `ryeos start`, and records a fixed placeholder.
+fn fixture_substrate_digest() -> String {
+    let daemon = super::ryeosd_binary();
+    let bin_dir = daemon.parent().expect("ryeosd binary has a parent dir");
+    ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
+        .unwrap_or_else(|_| format!("sha256:{}", "1".repeat(64)))
 }

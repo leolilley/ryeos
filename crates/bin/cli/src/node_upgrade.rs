@@ -3003,7 +3003,7 @@ mod tests {
         }
     }
 
-    fn identity(name: &str, installed: &str, source: &str) -> BundleIdentityFact {
+    fn identity_fact(name: &str, installed: &str, source: &str) -> BundleIdentityFact {
         BundleIdentityFact {
             name: name.to_owned(),
             installed_digest: Some(installed.to_owned()),
@@ -3019,11 +3019,11 @@ mod tests {
     fn a_same_version_source_bundle_with_new_content_moves_the_plan_digest() {
         let mut before = settled();
         if let Ok(drift) = &mut before.bundle_drift {
-            drift.identities = vec![identity("core", "sha256:a", "sha256:b")];
+            drift.identities = vec![identity_fact("core", "sha256:a", "sha256:b")];
         }
         let mut after = before.clone();
         if let Ok(drift) = &mut after.bundle_drift {
-            drift.identities = vec![identity("core", "sha256:a", "sha256:c")];
+            drift.identities = vec![identity_fact("core", "sha256:a", "sha256:c")];
         }
         assert_ne!(digest_of(&before), digest_of(&after));
         assert_eq!(digest_of(&before), digest_of(&before.clone()));
