@@ -39,9 +39,7 @@ use ryeos_app::accounting_db::{
     ACCOUNTING_APP_ID, ACCOUNTING_DB_FILENAME, ACCOUNTING_INITIALIZED_FILENAME,
     ACCOUNTING_SCHEMA_VERSION,
 };
-use ryeos_app::accounting_version::{
-    ACCOUNTING_LEDGER_WAL_CURE, read_ledger_header, wal_is_empty,
-};
+use ryeos_app::accounting_version::{ACCOUNTING_LEDGER_WAL_CURE, read_ledger_header, wal_is_empty};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};

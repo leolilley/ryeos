@@ -11785,13 +11785,13 @@ fn refuse_unsupported_accounting_version(conn: &Connection, path: &Path) -> Resu
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if version != ACCOUNTING_SCHEMA_VERSION {
-        return Err(anyhow::Error::new(
-            crate::accounting_version::LedgerVersionUnsupported::new(
+        return Err(
+            anyhow::Error::new(crate::accounting_version::LedgerVersionUnsupported::new(
                 version,
                 ACCOUNTING_SCHEMA_VERSION,
-            ),
-        )
-        .context(format!("accounting ledger {}", path.display())));
+            ))
+            .context(format!("accounting ledger {}", path.display())),
+        );
     }
     Ok(())
 }
@@ -16952,7 +16952,10 @@ mod tests {
             }
             None => {
                 assert!(message.contains("ledger_version_unsupported"), "{message}");
-                assert!(!message.contains("ryeos node reset accounting-ledger"), "{message}");
+                assert!(
+                    !message.contains("ryeos node reset accounting-ledger"),
+                    "{message}"
+                );
             }
         }
         assert!(message.contains("no downgrade"), "{message}");
@@ -16977,7 +16980,10 @@ mod tests {
                 .expect("typed refusal");
             assert_eq!(refusal.stored, stored);
             assert_eq!(refusal.expected, ACCOUNTING_SCHEMA_VERSION);
-            assert_eq!(refusal.cure.contains("ryeos node reset accounting-ledger"), names_reset);
+            assert_eq!(
+                refusal.cure.contains("ryeos node reset accounting-ledger"),
+                names_reset
+            );
         }
         let foreign = Connection::open_in_memory().unwrap();
         foreign.execute_batch("PRAGMA user_version=3;").unwrap();

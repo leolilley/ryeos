@@ -2937,11 +2937,17 @@ mod tests {
         bad.stored_schema = 0;
         let refusal = bad.validate().unwrap_err();
         assert_eq!(code(&refusal), "accounting_reset_consent_invalid");
-        assert_eq!(AccountingResetRefusal::find(&refusal).unwrap().fields["field"], "stored_schema");
+        assert_eq!(
+            AccountingResetRefusal::find(&refusal).unwrap().fields["field"],
+            "stored_schema"
+        );
         let mut bad = arguments(true);
         bad.ledger_sha256 = "xyz".into();
         let refusal = bad.validate().unwrap_err();
-        assert_eq!(AccountingResetRefusal::find(&refusal).unwrap().fields["field"], "ledger_sha256");
+        assert_eq!(
+            AccountingResetRefusal::find(&refusal).unwrap().fields["field"],
+            "ledger_sha256"
+        );
     }
 
     use super::*;

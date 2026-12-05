@@ -184,7 +184,10 @@ pub fn plant_ledger_with_pending_wal(
         crate::accounting_db::ACCOUNTING_APP_ID
     ))?;
     std::fs::copy(&source, target.join(name))?;
-    std::fs::copy(scratch.join(format!("{name}-wal")), target.join(format!("{name}-wal")))?;
+    std::fs::copy(
+        scratch.join(format!("{name}-wal")),
+        target.join(format!("{name}-wal")),
+    )?;
     drop(conn);
     Ok(())
 }
