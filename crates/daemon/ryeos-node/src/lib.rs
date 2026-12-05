@@ -21,6 +21,7 @@ pub mod lifecycle_wire;
 pub mod metadata;
 pub mod model_setup;
 pub mod native_capacity;
+pub mod native_substrate;
 pub mod node_journal;
 pub mod offline_operation;
 pub mod operator_layout;

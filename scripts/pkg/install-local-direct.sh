@@ -921,17 +921,12 @@ installed_user_bins=("${required_bins[@]}")
 installed_user_bins+=("${host_support_bins[@]}")
 
 native_substrate_digest() {
-    local binary digest
-    command -v sha256sum >/dev/null 2>&1 || return 1
-    {
-        printf '%s\n' 'ryeos/native-substrate/v1'
-        for binary in "${required_bins[@]}"; do
-            [[ -f "$target_dir/$binary" && ! -L "$target_dir/$binary" ]] || return 1
-            digest="$(sha256sum -- "$target_dir/$binary")" || return 1
-            digest="${digest%% *}"
-            printf '%s %s\n' "$binary" "$digest"
-        done
-    } | sha256sum | cut -d' ' -f1
+    # The digest recipe lives in the installed ryeos binary; print the hex only.
+    local digest
+    [[ -x "$target_dir/ryeos" && ! -L "$target_dir/ryeos" ]] || return 1
+    digest="$("$target_dir/ryeos" node substrate-digest --bin-dir "$target_dir")" || return 1
+    [[ "$digest" == sha256:* ]] || return 1
+    printf '%s\n' "${digest#sha256:}"
 }
 
 if [[ $run_populate -eq 1 && $install_transaction_active -eq 0 ]]; then

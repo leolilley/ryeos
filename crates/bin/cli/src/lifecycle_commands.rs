@@ -138,6 +138,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "substrate-digest"],
+        summary: "Print the identity digest (sha256:<hex>) of the native ryeosd and ryeos binaries in a directory; touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "capacity", "reissue"],
         summary: "Open the next native-capacity epoch on a stopped node, under the operator key",
         category: "lifecycle",
@@ -505,6 +510,10 @@ pub async fn try_dispatch(
         }
         ("node", Some("allow-restart")) => {
             run_node_allow_restart_command(&argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("substrate-digest")) => {
+            run_node_substrate_digest_command(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("capacity")) if argv.get(2).map(String::as_str) == Some("reissue") => {
@@ -2839,6 +2848,31 @@ fn run_node_allow_restart_command(argv: &[String], console: &crate::tty::Console
         banner
     };
     console.status(&status)?;
+    Ok(())
+}
+
+// ── ryeos node substrate-digest ─────────────────────────────────────
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node substrate-digest",
+    about = "Print the identity digest of the native substrate installed in a directory: \
+             `sha256:<hex>` over the `ryeosd` and `ryeos` binaries it holds. Pass it to \
+             `ryeos init --substrate-image-digest` with `--substrate-protocol 1`. Needs no node.",
+    no_binary_name = true
+)]
+struct NodeSubstrateDigestArgs {
+    /// Directory holding the installed `ryeosd` and `ryeos` binaries.
+    #[arg(long)]
+    bin_dir: PathBuf,
+}
+
+fn run_node_substrate_digest_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeSubstrateDigestArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let digest = ryeos_node::native_substrate::native_substrate_image_digest(&args.bin_dir)?;
+    crate::tty::write_raw(&digest)?;
     Ok(())
 }
 

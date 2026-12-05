@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T08:33:45Z:8a04d5dc782b63baed6ab03070e63c2739229010aa33fa7d8cfaaa3db984e910:52VUZpc/rP7jaD0VagT16ncQaaaDH7dA/kdypSXFq8o7UirMuEO3OsJP9ZkwpOLBF9dkdk0XO4V1RzRaVOgWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:27:04Z:5e8c21b0ccff50e41705df91fa6358c792755c097820d60a8d48859d01fcba39:XInJunZQsKgZZKbCAxfs/7JBp0eEWYCra2MnQ+xm7Td4tlqVjmLD3tO5M4TSKMP+aByb0SKMZyc+7Mz63pa8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -216,20 +216,15 @@ PY
         printf '%s trust-file %s sha256 %s\n' "$(date -u +%FT%TZ)" "$dev_trust" "$(sha256sum "$dev_trust" | cut -d' ' -f1)" >> "$log"
     fi
     # A fresh node binds to the substrate it runs on. For a native install that is
-    # the same measurement scripts/pkg/install-local-direct.sh makes: sha256 over
-    # the protocol line and the sha256 of each required binary, protocol 1.
-    substrate_digest="$({
-        printf '%s\n' 'ryeos/native-substrate/v1'
-        for binary in ryeosd ryeos; do
-            [[ -f "$prefix/bin/$binary" && ! -L "$prefix/bin/$binary" ]] || { echo "rm-node-up: $prefix/bin/$binary is missing" >&2; exit 1; }
-            printf '%s %s\n' "$binary" "$(sha256sum -- "$prefix/bin/$binary" | cut -d' ' -f1)"
-        done
-    } | sha256sum | cut -d' ' -f1)"
-    printf '%s substrate-digest sha256:%s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
+    # the digest the installed ryeos computes over the ryeosd and ryeos binaries
+    # in the prefix, offered with protocol 1.
+    substrate_digest="$("$prefix/bin/ryeos" node substrate-digest --bin-dir "$prefix/bin")" \
+        || { echo "rm-node-up: cannot measure the native substrate in $prefix/bin" >&2; exit 1; }
+    printf '%s substrate-digest %s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
     "$ryeos" init --non-interactive \
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
-        --substrate-image-digest "sha256:$substrate_digest" --substrate-protocol 1 \
+        --substrate-image-digest "$substrate_digest" --substrate-protocol 1 \
         --node-profile "$profile" --host-class "$class" \
         --bind "$bind" --app-root "$app_root" </dev/null
     mark initialised

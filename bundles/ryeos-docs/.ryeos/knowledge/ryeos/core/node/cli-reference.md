@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:39:16Z:1063ba370af05f0b0ddad1f3dc4a7a15f86c4728967219924a602fc47417e85e:cSzw4osZ3PX9ku5/lx8XAQxZlCij43iPQb4q6ZQX5dioVGQviS74eW/0AZNwlwVAca2edXGMNgQaO/2/gYbkCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:27:04Z:4955cf5ece2d94a8c2b9b990c8ed28071717a3f94fc14776353dc17cc384c5de:D7Fnv+Phexgv2IUe6G2ToIy7tQE5tKXJNGHX+MRkM/IubSqIf+ZLpnxj/DO3EUNa1TTGHPvAcmvpIXa8xOmvAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -25,6 +25,7 @@ The `ryeos` CLI has two execution paths:
    `node offline-operation facts`,
    `node offline-operation list`,
    `node offline-operation submit`,
+   `node substrate-digest`,
    `node external-execution ...`,
    `trust pin`,
    `trust scope`,
