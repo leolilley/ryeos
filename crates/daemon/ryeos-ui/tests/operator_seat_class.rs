@@ -65,6 +65,26 @@ async fn approvals(state: &Arc<ryeos_app::state::AppState>, seat: &Seat) -> Stri
     }
 }
 
+async fn decline(state: &Arc<ryeos_app::state::AppState>, seat: &Seat) -> String {
+    let answer = dispatch(
+        state,
+        seat,
+        json!({"kind": "affordance", "view_ref": "view:ryeos/work/approvals", "affordance_id": "decline"}),
+        json!({"kind": "selection", "record": {
+            "chain_root_id": "T-no-such-chain",
+            "approval_id": "no-such-approval",
+            "request_digest": format!("sha256:{}", "00".repeat(32)),
+            "option_set_digest": format!("sha256:{}", "00".repeat(32)),
+            "state": "pending"
+        }}),
+    )
+    .await;
+    match answer {
+        Ok(value) => value.to_string(),
+        Err(error) => format!("{error:#}"),
+    }
+}
+
 fn operator_seat_field(state: &ryeos_app::state::AppState, session_id: &str) -> bool {
     ryeos_ui::state::get_ui_state(state)
         .unwrap()
@@ -300,4 +320,44 @@ async fn a_planted_vault_value_is_absent_from_the_operators_answers() {
             "{target}: a vault value reached an answer"
         );
     }
+}
+
+/// The browser's Decline reaches the resolve-approval act as the operator from
+/// the operator's own seat, and is refused at the operator check from a
+/// hosted-lane seat of the same key. For an approval that does not exist the
+/// operator is told "not found"; the act's own checks are the resolver's and
+/// are tested there.
+#[tokio::test]
+async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let operator = test_state::operator_launch_context(&state);
+    let own = test_state::live_surface_presentation_as(
+        &state,
+        operator.clone(),
+        "surface:ryeos/ui/lens",
+        None,
+        None,
+    )
+    .await
+    .expect("the operator's own seat on lens");
+    let hosted = test_state::live_surface_presentation_as(
+        &state,
+        operator.clone(),
+        "surface:ryeos/ui/lens",
+        Some(operator.fingerprint.clone()),
+        None,
+    )
+    .await
+    .expect("a hosted-lane seat of the operator's key");
+    let state = Arc::new(state);
+    let own_answer = decline(&state, &own).await;
+    assert!(
+        !own_answer.contains("refused") && !own_answer.contains("operator required"),
+        "the operator's own Decline reaches the resolver: {own_answer}"
+    );
+    let hosted_answer = decline(&state, &hosted).await;
+    assert!(
+        hosted_answer.contains("refused"),
+        "a hosted-lane seat's Decline is refused: {hosted_answer}"
+    );
 }
