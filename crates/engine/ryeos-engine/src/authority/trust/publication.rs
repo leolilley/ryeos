@@ -365,6 +365,15 @@ impl PublicationRecord {
         Ok(format!("{OPERATOR_DOMAIN}\n{}", self.body_hash()?))
     }
 
+    /// The signing domain and the payload a signer that holds the key
+    /// elsewhere is handed; the domain's framing (`"<domain>\n" ++ payload`)
+    /// gives [`Self::operator_signing_text`].
+    pub fn operator_signing_domain_and_payload(
+        &self,
+    ) -> Result<(&'static str, Vec<u8>), PublicationRefusal> {
+        Ok((OPERATOR_DOMAIN, self.body_hash()?.into_bytes()))
+    }
+
     /// Sign with the operator's own key; the signature is base64.
     pub fn sign_operator(&self, key: &SigningKey) -> Result<String, PublicationRefusal> {
         let signature = key.sign(self.operator_signing_text()?.as_bytes());

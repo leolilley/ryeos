@@ -4,7 +4,8 @@
 //! A request is a canonical JSON body signed with Ed25519, in the same family
 //! as the capacity re-issuance and re-anchor documents: the document is
 //! `{ "body": …, "signature": "ed25519:<base64>" }` and the signature covers
-//! the canonical JSON of `body`. A request's digest is the SHA-256 of that
+//! the canonical JSON of `body`, framed by the request's signing domain (see
+//! [`RequestBody::signing_domain`]). A request's digest is the SHA-256 of that
 //! canonical body, so re-encoding the document cannot change its identity.
 
 use std::collections::BTreeMap;
@@ -224,9 +225,50 @@ pub struct SignedRequest {
     pub signature: String,
 }
 
+/// The signing domain of a request that changes no authority.
+pub const REQUEST_DOMAIN: &str = "ryeos-offline-operation-request-v1";
+/// The signing domain of a request for an authority-bearing operation. An
+/// operation this build does not know counts as authority-bearing.
+pub const AUTHORITY_REQUEST_DOMAIN: &str = "ryeos-offline-operation-authority-request-v1";
+
+/// The bytes signed for `payload` under `domain`: the domain, a newline, the
+/// payload.
+pub fn domain_framed(domain: &str, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(domain.len() + 1 + payload.len());
+    bytes.extend_from_slice(domain.as_bytes());
+    bytes.push(b'\n');
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+impl RequestBody {
+    /// The domain this request is signed under: the authority domain when its
+    /// operation is authority-bearing or unknown, the plain domain otherwise.
+    /// A signer that asks for a password again before authority-bearing acts
+    /// keys that decision on this domain.
+    pub fn signing_domain(&self) -> &'static str {
+        match super::table::lookup(&self.operation) {
+            Some(spec) if !spec.authority_bearing => REQUEST_DOMAIN,
+            _ => AUTHORITY_REQUEST_DOMAIN,
+        }
+    }
+}
+
 impl SignedRequest {
     pub fn sign(body: RequestBody, key: &SigningKey) -> Result<Self> {
-        let signature = key.sign(&canonical_bytes(&body)?);
+        Self::sign_with(body, |domain, payload| {
+            Ok(key.sign(&domain_framed(domain, payload)))
+        })
+    }
+
+    /// Sign through `sign`, which is handed the request's domain and the
+    /// canonical body and returns the signature over the domain-framed bytes.
+    /// A key held by an agent signs this way without leaving the agent.
+    pub fn sign_with(
+        body: RequestBody,
+        sign: impl FnOnce(&str, &[u8]) -> Result<Signature>,
+    ) -> Result<Self> {
+        let signature = sign(body.signing_domain(), &canonical_bytes(&body)?)?;
         Ok(Self {
             body,
             signature: encode_signature(&signature),
@@ -262,7 +304,7 @@ impl SignedRequest {
     pub fn verify_signature(&self, key: &VerifyingKey) -> Result<()> {
         lillux::crypto::verify_ed25519(
             key,
-            &canonical_bytes(&self.body)?,
+            &domain_framed(self.body.signing_domain(), &canonical_bytes(&self.body)?),
             &decode_signature(&self.signature)?,
         )
         .context("request signature does not verify")
@@ -611,6 +653,36 @@ mod tests {
         let mut request = SignedRequest::sign(body(), &key).unwrap();
         request.body.operation = "node.reset.authorization".to_owned();
         assert!(request.verify_signature(&key.verifying_key()).is_err());
+    }
+
+    #[test]
+    fn a_request_is_signed_under_its_operations_authority_domain() {
+        for spec in super::super::table::operations() {
+            let mut request = body();
+            request.operation = spec.id.to_owned();
+            let expected = if spec.authority_bearing {
+                AUTHORITY_REQUEST_DOMAIN
+            } else {
+                REQUEST_DOMAIN
+            };
+            assert_eq!(request.signing_domain(), expected, "{}", spec.id);
+        }
+        let mut unknown = body();
+        unknown.operation = "not.an.operation".to_owned();
+        assert_eq!(unknown.signing_domain(), AUTHORITY_REQUEST_DOMAIN);
+    }
+
+    #[test]
+    fn the_signature_covers_the_domain_and_a_bare_body_signature_does_not_verify() {
+        let key = lillux::crypto::generate_signing_key();
+        let request = SignedRequest::sign(body(), &key).unwrap();
+        request.verify_signature(&key.verifying_key()).unwrap();
+        let bare = key.sign(&canonical_bytes(&request.body).unwrap());
+        let forged = SignedRequest {
+            body: request.body.clone(),
+            signature: encode_signature(&bare),
+        };
+        assert!(forged.verify_signature(&key.verifying_key()).is_err());
     }
 
     #[test]

@@ -435,6 +435,17 @@ impl EndorsementBody {
         Ok(lillux::sha256_hex(self.signing_string()?.as_bytes()))
     }
 
+    /// The signing domain and the payload a signer that holds the key
+    /// elsewhere is handed; the domain's framing (the hex digest of
+    /// `"<domain>\n" ++ payload`, as text) gives [`Self::signing_bytes`].
+    pub fn signing_domain_and_payload(
+        &self,
+    ) -> Result<(&'static str, Vec<u8>), EndorsementRefusal> {
+        let body = serde_json::to_string(self)
+            .map_err(|error| EndorsementRefusal::Malformed(format!("serialize body: {error}")))?;
+        Ok((SIGNING_DOMAIN, body.into_bytes()))
+    }
+
     /// The bytes the endorser signs: the digest as text.
     pub fn signing_bytes(&self) -> Result<Vec<u8>, EndorsementRefusal> {
         Ok(self.digest()?.into_bytes())

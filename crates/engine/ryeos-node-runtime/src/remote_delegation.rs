@@ -175,6 +175,14 @@ impl DelegationBody {
         Ok(format!("{SIGNING_DOMAIN}\n{body}"))
     }
 
+    /// The signing domain and the payload a signer that holds the key elsewhere
+    /// is handed; the domain's framing (the hex digest of
+    /// `"<domain>\n" ++ payload`, as text) gives [`Self::signing_bytes`].
+    pub fn signing_domain_and_payload(&self) -> Result<(&'static str, Vec<u8>)> {
+        let body = serde_json::to_string(self).context("serialize delegation body")?;
+        Ok((SIGNING_DOMAIN, body.into_bytes()))
+    }
+
     /// The bytes the delegator signs: the hex digest of the signing string.
     pub fn signing_bytes(&self) -> Result<Vec<u8>> {
         Ok(self.digest()?.into_bytes())

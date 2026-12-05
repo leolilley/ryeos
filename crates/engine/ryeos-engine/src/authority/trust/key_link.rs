@@ -121,6 +121,16 @@ impl KeyLinkBody {
         Ok(format!("{SIGNING_DOMAIN}\n{body}"))
     }
 
+    /// The signing domain and the payload that, framed by the domain's rule
+    /// (the digest of `"<domain>\n" ++ payload`, as text), give
+    /// [`Self::signing_bytes`]. A signer that holds the key elsewhere is handed
+    /// these two and builds the signed bytes itself.
+    pub fn signing_domain_and_payload(&self) -> Result<(&'static str, Vec<u8>), KeyLinkRefusal> {
+        let body = serde_json::to_string(self)
+            .map_err(|error| KeyLinkRefusal::Malformed(format!("serialize body: {error}")))?;
+        Ok((SIGNING_DOMAIN, body.into_bytes()))
+    }
+
     /// The link id: the digest of the body. It names the file and the tombstone.
     pub fn id(&self) -> Result<String, KeyLinkRefusal> {
         Ok(lillux::sha256_hex(self.signing_string()?.as_bytes()))
@@ -221,6 +231,18 @@ fn check_signature(
 /// prints. The linking key and the added key each sign the same body id.
 pub fn sign_link_side(body: &KeyLinkBody, key: &SigningKey) -> Result<String, KeyLinkRefusal> {
     let signature = key.sign(&body.signing_bytes()?);
+    Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
+}
+
+/// [`sign_link_side`] for a key held elsewhere: `sign` is handed the domain
+/// and the payload and returns the signature over the bytes they frame.
+pub fn sign_link_side_with<E: std::fmt::Display>(
+    body: &KeyLinkBody,
+    sign: impl FnOnce(&str, &[u8]) -> Result<Signature, E>,
+) -> Result<String, KeyLinkRefusal> {
+    let (domain, payload) = body.signing_domain_and_payload()?;
+    let signature = sign(domain, &payload)
+        .map_err(|error| KeyLinkRefusal::Malformed(format!("sign the link: {error}")))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
 }
 

@@ -22,7 +22,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use lillux::crypto::SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::grant_use_ledger::{
     Claim, GrantUseError, claim_use, complete_use, grant_uses_dir,
@@ -1559,7 +1558,7 @@ pub struct LocalApplied {
 pub fn apply_local(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &dyn super::sign::RequestSigner,
     draft: LocalDraft,
 ) -> Result<LocalApplied> {
     apply_local_with_options(app_root, host, operator, draft, &ApplyOptions::default())
@@ -1568,7 +1567,7 @@ pub fn apply_local(
 pub fn apply_local_with_options(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &dyn super::sign::RequestSigner,
     draft: LocalDraft,
     options: &ApplyOptions,
 ) -> Result<LocalApplied> {
@@ -1641,11 +1640,11 @@ pub fn apply_local_with_options(
         .into_values()
         .map(|bytes| (lillux::sha256_hex(&bytes), bytes))
         .collect();
-    let request = SignedRequest::sign(
+    let request = SignedRequest::sign_with(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.verifying_key()),
+            signer_fingerprint: operator.fingerprint(),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: draft.operation,
@@ -1656,7 +1655,7 @@ pub fn apply_local_with_options(
             issued_at: lillux::time::iso8601_from_unix_secs(now),
             not_after: lillux::time::iso8601_from_unix_secs(now + DEFAULT_REQUEST_LIFETIME_SECS),
         },
-        operator,
+        |domain, payload| operator.sign_request_bytes(domain, payload),
     )?;
     let digest = request.digest()?;
     let candidate = Candidate {

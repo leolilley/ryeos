@@ -21,6 +21,36 @@ use super::contract::{
 use super::facts::MANDATORY_FACTS;
 use super::table::lookup;
 
+/// A key that signs offline-operation requests by domain. A key held in this
+/// process signs directly; a key held by an agent signs through it. The key is
+/// never handed over.
+pub trait RequestSigner {
+    /// The signing key's fingerprint (sha256 hex of the raw public key).
+    fn fingerprint(&self) -> String;
+
+    /// Sign `payload` under `domain` and return the signature over the
+    /// domain-framed bytes.
+    fn sign_request_bytes(&self, domain: &str, payload: &[u8])
+    -> Result<lillux::crypto::Signature>;
+}
+
+impl RequestSigner for SigningKey {
+    fn fingerprint(&self) -> String {
+        lillux::signature::compute_fingerprint(&self.verifying_key())
+    }
+
+    fn sign_request_bytes(
+        &self,
+        domain: &str,
+        payload: &[u8],
+    ) -> Result<lillux::crypto::Signature> {
+        Ok(lillux::crypto::Signer::sign(
+            self,
+            &super::contract::domain_framed(domain, payload),
+        ))
+    }
+}
+
 /// The grant a remote operator signs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSigner {
@@ -79,6 +109,38 @@ pub fn sign_request_now(draft: SignDraft, key: &SigningKey) -> Result<Delivery> 
 
 /// Sign `draft` as of `now_secs`, Unix seconds.
 pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result<Delivery> {
+    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    sign_request_via(draft, &fingerprint, now_secs, |domain, payload| {
+        Ok(lillux::crypto::Signer::sign(
+            key,
+            &super::contract::domain_framed(domain, payload),
+        ))
+    })
+}
+
+/// [`sign_request_now`] for a signer that holds its key elsewhere: it names
+/// the key by `signer_fingerprint` and signs the request's domain and
+/// canonical body through `sign`.
+pub fn sign_request_now_via(
+    draft: SignDraft,
+    signer_fingerprint: &str,
+    sign: impl FnOnce(&str, &[u8]) -> Result<lillux::crypto::Signature>,
+) -> Result<Delivery> {
+    sign_request_via(
+        draft,
+        signer_fingerprint,
+        lillux::time::unix_secs_now(),
+        sign,
+    )
+}
+
+/// Sign `draft` as of `now_secs` through `sign`.
+pub fn sign_request_via(
+    draft: SignDraft,
+    signer_fingerprint: &str,
+    now_secs: u64,
+    sign: impl FnOnce(&str, &[u8]) -> Result<lillux::crypto::Signature>,
+) -> Result<Delivery> {
     let lifetime = match draft.lifetime_minutes {
         None => DEFAULT_REQUEST_LIFETIME_SECS,
         Some(minutes) => u64::from(minutes) * 60,
@@ -128,7 +190,7 @@ pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result
     let body = RequestBody {
         schema: REQUEST_SCHEMA.to_owned(),
         node_fingerprint: draft.node_fingerprint,
-        signer_fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
+        signer_fingerprint: signer_fingerprint.to_owned(),
         signer_grant_digest,
         signer_origin_site_id,
         operation: draft.operation,
@@ -141,7 +203,7 @@ pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result
     };
     body.validate_shape()?;
     (spec.validate_request)(&body)?;
-    let request = SignedRequest::sign(body, key)?;
+    let request = SignedRequest::sign_with(body, sign)?;
     // The document must fit what a node reads.
     request.to_bytes()?;
     Ok(Delivery {
