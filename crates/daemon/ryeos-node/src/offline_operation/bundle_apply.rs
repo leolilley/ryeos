@@ -374,7 +374,7 @@ fn open_area(app_root: &Path) -> Result<Option<StagingArea>> {
 }
 
 fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Result<Value> {
-    let verifying = ctx.node.signing_key().verifying_key();
+    let verifying = ctx.node.signing_key().public_key();
     let area = open_area(ctx.app_root)?;
 
     // A rerun of a request that was already refused (the node died after the
@@ -567,7 +567,7 @@ fn check_plan(
     area: Option<&StagingArea>,
     installed: &BTreeSet<String>,
 ) -> Result<Vec<PlannedStage>> {
-    let verifying = ctx.node.signing_key().verifying_key();
+    let verifying = ctx.node.signing_key().public_key();
     let mut planned = Vec::with_capacity(arguments.bundles.len());
     for stage in &arguments.bundles {
         let read = match area {

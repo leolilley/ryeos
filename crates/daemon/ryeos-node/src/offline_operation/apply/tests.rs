@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ use crate::offline_operation::host::BareHost;
 struct Fixture {
     root: tempfile::TempDir,
     node: NodeIdentity,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     store: Store,
 }
 
@@ -50,8 +50,8 @@ fn fixture() -> Fixture {
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
 fn stamp(offset_secs: i64) -> String {
@@ -165,15 +165,15 @@ impl Fixture {
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
-    ) -> (SigningKey, String) {
-        let key = lillux::crypto::generate_signing_key();
+    ) -> (Ed25519SigningKey, String) {
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let digest = self.write_grant(&key, scopes, site, wildcard);
         (key, digest)
     }
 
     fn write_grant(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
@@ -182,12 +182,12 @@ impl Fixture {
     }
 
     fn local_wildcard_grant(&self) {
-        self.local_wildcard_grant_for(&lillux::crypto::generate_signing_key());
+        self.local_wildcard_grant_for(&lillux::crypto::Ed25519SigningKey::generate());
     }
 
-    fn local_wildcard_grant_for(&self, key: &SigningKey) {
+    fn local_wildcard_grant_for(&self, key: &Ed25519SigningKey) {
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         reconcile_authorized_key_toml_scopes(
             &authorized_keys_dir(self.path()),
             &fingerprint(key),
@@ -208,14 +208,14 @@ impl Fixture {
 
     fn try_write_grant(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
     ) -> anyhow::Result<String> {
         let fp = fingerprint(key);
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
         let directory = authorized_keys_dir(self.path());
         reconcile_authorized_key_toml_scopes(
@@ -240,10 +240,10 @@ impl Fixture {
 
     /// A grant constrained for `node.key.link` to the key's own fingerprint,
     /// recorded as asked for by `issuer` (a bare fingerprint).
-    fn write_constrained_link_grant(&self, key: &SigningKey, issuer: &str) -> String {
+    fn write_constrained_link_grant(&self, key: &Ed25519SigningKey, issuer: &str) -> String {
         let fp = fingerprint(key);
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         let directory = authorized_keys_dir(self.path());
         let terms = ryeos_node_runtime::identity::GrantTerms {
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
@@ -279,7 +279,7 @@ impl Fixture {
 
     fn remote_body(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         grant_digest: &str,
         site: &str,
         operation: &str,
@@ -429,7 +429,7 @@ fn a_request_for_another_node_is_refused() {
 #[test]
 fn an_unknown_signer_is_refused() {
     let fx = fixture();
-    let stranger = lillux::crypto::generate_signing_key();
+    let stranger = lillux::crypto::Ed25519SigningKey::generate();
     let mut body = fx.restart_body();
     body.signer_fingerprint = fingerprint(&stranger);
     fx.drop_request(&SignedRequest::sign(body, &stranger).unwrap());
@@ -450,7 +450,7 @@ fn a_forged_signature_is_refused() {
 #[test]
 fn a_signature_by_another_key_under_the_operators_name_is_refused() {
     let fx = fixture();
-    let forger = lillux::crypto::generate_signing_key();
+    let forger = lillux::crypto::Ed25519SigningKey::generate();
     let request = SignedRequest::sign(fx.restart_body(), &forger).unwrap();
     fx.drop_request(&request);
     fx.run();
@@ -481,7 +481,7 @@ fn a_remote_principal_with_the_exact_scope_is_applied() {
 fn wildcard_grants_never_satisfy_an_offline_scope() {
     let fx = fixture();
     for scopes in [vec!["*"], vec!["ryeos.*"], vec!["ryeos.offline"]] {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let Ok(grant) = fx.try_write_grant(&key, &scopes, SITE, WildcardPolicy::AllowBootstrap)
         else {
             // A scope the grammar refuses cannot be granted at all.
@@ -508,7 +508,7 @@ fn a_grant_cannot_carry_a_wildcard_under_the_offline_prefix() {
         "ryeos.offline.node.*",
         "ryeos.offline.node.reset.*",
     ] {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         for wildcard in [WildcardPolicy::Reject, WildcardPolicy::AllowBootstrap] {
             let error = fx
                 .try_write_grant(&key, &[scope], SITE, wildcard)
@@ -603,9 +603,9 @@ fn a_request_naming_another_origin_site_is_refused() {
 #[test]
 fn a_remote_node_grant_may_not_sign() {
     let fx = fixture();
-    let key = lillux::crypto::generate_signing_key();
+    let key = lillux::crypto::Ed25519SigningKey::generate();
     let fp = fingerprint(&key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(fx.path()),
         &fp,
@@ -880,11 +880,11 @@ fn a_changed_fact_refuses_the_request() {
 
 /// A `node.trust.pin` body for `key`, pinned to the node's present facts, and
 /// the trust document it names as its `signer` input.
-fn trust_pin_body(fx: &Fixture, key: &SigningKey) -> (RequestBody, Vec<u8>) {
+fn trust_pin_body(fx: &Fixture, key: &Ed25519SigningKey) -> (RequestBody, Vec<u8>) {
     let document = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "stale-registry-test".to_owned(),
@@ -906,8 +906,8 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
     fx.node
         .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
         .unwrap();
-    let first = SigningKey::generate(&mut rand::rngs::OsRng);
-    let second = SigningKey::generate(&mut rand::rngs::OsRng);
+    let first = Ed25519SigningKey::generate();
+    let second = Ed25519SigningKey::generate();
     let before = fx.facts()[FACT_TRUST_REGISTRY].clone();
 
     let (body, document) = trust_pin_body(&fx, &first);
@@ -941,7 +941,7 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
 // ── A stopped signer's grants ────────────────────────────────────────────
 
 /// Pin `key` in the trust registry through `node.trust.pin`.
-fn pin_signer(fx: &Fixture, key: &SigningKey) {
+fn pin_signer(fx: &Fixture, key: &Ed25519SigningKey) {
     let (body, document) = trust_pin_body(fx, key);
     fx.drop_input(&document);
     fx.drop_request(&fx.sign(body));
@@ -949,9 +949,9 @@ fn pin_signer(fx: &Fixture, key: &SigningKey) {
 }
 
 /// A grant for `key` recorded as granted by `granter` (a bare fingerprint).
-fn write_grant_granted_by(fx: &Fixture, key: &SigningKey, granter: &str) -> String {
+fn write_grant_granted_by(fx: &Fixture, key: &Ed25519SigningKey, granter: &str) -> String {
     let fp = fingerprint(key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     let directory = authorized_keys_dir(fx.path());
     reconcile_authorized_key_toml_scopes(
         &directory,
@@ -1018,8 +1018,8 @@ fn signer_status(fx: &Fixture, key_fp: &str) -> ryeos_engine::trust::SignerStatu
 #[test]
 fn trust_revoke_revokes_the_signers_grants() {
     let fx = fixture();
-    let signer = lillux::crypto::generate_signing_key();
-    let delegate = lillux::crypto::generate_signing_key();
+    let signer = lillux::crypto::Ed25519SigningKey::generate();
+    let delegate = lillux::crypto::Ed25519SigningKey::generate();
     let signer_fp = fingerprint(&signer);
     let delegate_fp = fingerprint(&delegate);
     pin_signer(&fx, &signer);
@@ -1056,7 +1056,7 @@ fn trust_revoke_revokes_the_signers_grants() {
 #[test]
 fn trust_revoke_of_a_signer_with_no_grant_ends_nothing() {
     let fx = fixture();
-    let signer = lillux::crypto::generate_signing_key();
+    let signer = lillux::crypto::Ed25519SigningKey::generate();
     let signer_fp = fingerprint(&signer);
     pin_signer(&fx, &signer);
 
@@ -1075,8 +1075,8 @@ fn trust_revoke_of_a_signer_with_no_grant_ends_nothing() {
 #[test]
 fn trust_retire_ends_own_grant_and_keeps_delegates() {
     let fx = fixture();
-    let signer = lillux::crypto::generate_signing_key();
-    let delegate = lillux::crypto::generate_signing_key();
+    let signer = lillux::crypto::Ed25519SigningKey::generate();
+    let delegate = lillux::crypto::Ed25519SigningKey::generate();
     let signer_fp = fingerprint(&signer);
     let delegate_fp = fingerprint(&delegate);
     pin_signer(&fx, &signer);
@@ -1158,7 +1158,7 @@ fn trust_revoke_rerun_after_grants_ended_converges() {
     // grants are tombstoned, the signer is still active. The rerun ends
     // nothing more and writes the event.
     let fx = fixture();
-    let signer = lillux::crypto::generate_signing_key();
+    let signer = lillux::crypto::Ed25519SigningKey::generate();
     let signer_fp = fingerprint(&signer);
     pin_signer(&fx, &signer);
     let signer_grant = fx.write_grant(&signer, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
@@ -1193,7 +1193,7 @@ fn trust_revoke_rerun_after_grants_ended_converges() {
 #[test]
 fn trust_revoke_of_an_unknown_signer_ends_no_grant() {
     let fx = fixture();
-    let stranger = lillux::crypto::generate_signing_key();
+    let stranger = lillux::crypto::Ed25519SigningKey::generate();
     let stranger_fp = fingerprint(&stranger);
     fx.write_grant(&stranger, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
 
@@ -1989,7 +1989,7 @@ fn a_refused_request_leaves_an_input_another_still_names() {
 #[test]
 fn an_unreadable_grant_leaves_a_signed_request_waiting_until_it_is_stuck() {
     let fx = fixture();
-    let key = lillux::crypto::generate_signing_key();
+    let key = lillux::crypto::Ed25519SigningKey::generate();
     let fp = fingerprint(&key);
     let directory = authorized_keys_dir(fx.path());
     std::fs::create_dir_all(&directory).unwrap();
@@ -2018,9 +2018,9 @@ fn an_unreadable_grant_leaves_a_signed_request_waiting_until_it_is_stuck() {
 
 // ── Hosted wiring: grants, remote pins and bundle replacement ────────────
 
-fn grant_arguments(key: &SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
+fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
     json!({
-        "public_key": base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        "public_key": base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
         "scopes": scopes,
         "label": "origin node",
         "class": class,
@@ -2083,7 +2083,7 @@ fn grant_failed(report: &ApplyReport) -> bool {
 #[test]
 fn authorize_client_operation_bounds_the_lifetime_and_records_who_asked() {
     let fx = fixture();
-    let peer = lillux::crypto::generate_signing_key();
+    let peer = lillux::crypto::Ed25519SigningKey::generate();
     let scopes = ["ryeos.execute.service.external-content/product-offer"];
     let request = fx.sign(fx.body(
         "node.authorize-client",
@@ -2123,7 +2123,7 @@ fn authorize_client_operation_bounds_the_lifetime_and_records_who_asked() {
 #[test]
 fn authorize_client_operation_refuses_a_lifetime_above_the_class_maximum() {
     let fx = fixture();
-    let peer = lillux::crypto::generate_signing_key();
+    let peer = lillux::crypto::Ed25519SigningKey::generate();
     let mut arguments = grant_arguments(
         &peer,
         &["ryeos.execute.service.objects/get"],
@@ -2162,7 +2162,7 @@ fn authorize_client_operation_refuses_the_operator_fingerprint() {
 #[test]
 fn authorize_client_operation_reconciles_one_grant() {
     let fx = fixture();
-    let peer = lillux::crypto::generate_signing_key();
+    let peer = lillux::crypto::Ed25519SigningKey::generate();
     let scopes = ["ryeos.execute.service.external-content/product-offer"];
     let report = apply_grant(&fx, grant_arguments(&peer, &scopes, "remote_node", false));
     assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
@@ -2184,7 +2184,7 @@ fn authorize_client_operation_reconciles_one_grant() {
 #[test]
 fn authorize_client_operation_merges_scopes() {
     let fx = fixture();
-    let peer = lillux::crypto::generate_signing_key();
+    let peer = lillux::crypto::Ed25519SigningKey::generate();
     let first = "ryeos.execute.service.external-content/product-offer";
     let second = "ryeos.execute.service.objects/stage-chunk";
     apply_grant(
@@ -2211,7 +2211,7 @@ fn authorize_client_operation_merges_scopes() {
 fn authorize_client_operation_never_grants_offline_or_wildcard_scopes() {
     for scope in ["ryeos.offline.node.allow-restart", "ryeos.execute.*"] {
         let fx = fixture();
-        let peer = lillux::crypto::generate_signing_key();
+        let peer = lillux::crypto::Ed25519SigningKey::generate();
         apply_grant(&fx, grant_arguments(&peer, &[scope], "remote_node", false));
         assert_eq!(
             fx.only_refusal(),
@@ -2220,7 +2220,7 @@ fn authorize_client_operation_never_grants_offline_or_wildcard_scopes() {
         );
     }
     let fx = fixture();
-    let peer = lillux::crypto::generate_signing_key();
+    let peer = lillux::crypto::Ed25519SigningKey::generate();
     apply_grant(
         &fx,
         grant_arguments(
@@ -2239,7 +2239,7 @@ fn undelegated_operation_refused_for_remote_signer() {
         (
             "node.authorize-client",
             grant_arguments(
-                &lillux::crypto::generate_signing_key(),
+                &lillux::crypto::Ed25519SigningKey::generate(),
                 &["ryeos.execute.service.objects/get"],
                 "remote_node",
                 false,
@@ -2495,8 +2495,8 @@ fn a_grant_made_for_one_node_is_refused_by_another() {
 #[test]
 fn a_constrained_link_grant_not_issued_by_the_operators_side_is_refused() {
     let fx = fixture();
-    let key = lillux::crypto::generate_signing_key();
-    let stranger = lillux::crypto::generate_signing_key();
+    let key = lillux::crypto::Ed25519SigningKey::generate();
+    let stranger = lillux::crypto::Ed25519SigningKey::generate();
     // The grant is well formed and bound to the key's own fingerprint, but
     // it was asked for by a key that does not speak for the operator's owner.
     let digest = fx.write_constrained_link_grant(&key, &fingerprint(&stranger));
@@ -2510,7 +2510,7 @@ fn a_constrained_link_grant_not_issued_by_the_operators_side_is_refused() {
 fn no_grant_path_links_a_key_without_the_operators_own_signature_or_a_constraint() {
     let fx = fixture();
     // A key with no grant at all, signing as itself.
-    let stranger = lillux::crypto::generate_signing_key();
+    let stranger = lillux::crypto::Ed25519SigningKey::generate();
     let mut body = fx.body("node.key.link", json!({}));
     body.signer_fingerprint = fingerprint(&stranger);
     let refusal = check_at(&fx, &SignedRequest::sign(body, &stranger).unwrap()).unwrap_err();
@@ -2535,15 +2535,15 @@ mod principal_pins {
 
     use super::*;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
     /// A record rooted at `key(1)` that adds each of `added`, in order.
     fn record_adding(added: &[u8]) -> PrincipalRecord {
         let root = key(1);
-        let keys: Vec<SigningKey> = added.iter().map(|byte| key(*byte)).collect();
-        let events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = keys
+        let keys: Vec<Ed25519SigningKey> = added.iter().map(|byte| key(*byte)).collect();
+        let events: Vec<(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)> = keys
             .iter()
             .map(|subject| (PrincipalEventKind::AddKey, &root, subject))
             .collect();
@@ -2712,7 +2712,7 @@ mod principal_pins {
         assert_eq!(added[0]["subject"], format!("fp:{}", fingerprint(&k2)));
         assert_eq!(added[1]["kind"], "add_key");
         assert_eq!(added[1]["seq"], 3);
-        let state_of = |key: &SigningKey| {
+        let state_of = |key: &Ed25519SigningKey| {
             let fp = format!("fp:{}", fingerprint(key));
             result["keys"]
                 .as_array()
@@ -3064,7 +3064,7 @@ mod apply_staged {
         // The stage is gone and the registration set changed.
         assert!(
             area(&fx)
-                .list(&fx.node.signing_key().verifying_key())
+                .list(&fx.node.signing_key().public_key())
                 .unwrap()
                 .is_empty()
         );
@@ -3097,9 +3097,7 @@ mod apply_staged {
         assert!(fx.inbox_names().is_empty());
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
         // The stage stays, and now shows its refusal to an operator.
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].refusal.as_ref().map(|marker| marker.code),
@@ -3224,9 +3222,7 @@ mod apply_staged {
         assert_eq!(result["code"], "admission_refused");
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
         assert_eq!(
-            area(&fx)
-                .list(&fx.node.signing_key().verifying_key())
-                .unwrap()[0]
+            area(&fx).list(&fx.node.signing_key().public_key()).unwrap()[0]
                 .refusal
                 .as_ref()
                 .map(|marker| marker.code),
@@ -3475,7 +3471,7 @@ mod apply_staged {
 
     fn stages_left(fx: &Fixture) -> usize {
         area(fx)
-            .list(&fx.node.signing_key().verifying_key())
+            .list(&fx.node.signing_key().public_key())
             .unwrap()
             .len()
     }
@@ -3696,9 +3692,7 @@ mod apply_staged {
         assert_eq!(result["code"], "bundle_set_mismatch");
         assert_eq!(result["marker_written"], false);
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 2);
         assert!(listed.iter().all(|stage| stage.refusal.is_none()));
     }
@@ -3759,9 +3753,7 @@ mod apply_staged {
             ["base".to_owned()]
         );
         // The applied stage is gone and the refused one stays.
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].record.bundle_name, "site");
     }

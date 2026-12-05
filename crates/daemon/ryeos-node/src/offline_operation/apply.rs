@@ -22,7 +22,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::grant_use_ledger::{
     Claim, GrantUseError, claim_use, complete_use, grant_uses_dir,
@@ -224,7 +224,7 @@ impl ApplyReport {
 pub fn verify_ledger_with_key(
     app_root: &Path,
     node_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<u64> {
     let store = Store::for_app_root(app_root);
     let tip = crate::signed_chain::Chain::<SignedReceipt>::reader(
@@ -1559,7 +1559,7 @@ pub struct LocalApplied {
 pub fn apply_local(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     draft: LocalDraft,
 ) -> Result<LocalApplied> {
     apply_local_with_options(app_root, host, operator, draft, &ApplyOptions::default())
@@ -1568,7 +1568,7 @@ pub fn apply_local(
 pub fn apply_local_with_options(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     draft: LocalDraft,
     options: &ApplyOptions,
 ) -> Result<LocalApplied> {
@@ -1645,7 +1645,7 @@ pub fn apply_local_with_options(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.verifying_key()),
+            signer_fingerprint: operator.fingerprint().to_hex(),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: draft.operation,

@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -48,7 +48,7 @@ pub trait ChainEntry: Serialize + DeserializeOwned + Sized {
     /// `previous`.
     fn digest(&self) -> Result<String>;
     /// Verify the signature (and any shape rule) of this entry.
-    fn verify(&self, key: &VerifyingKey) -> Result<()>;
+    fn verify(&self, key: &PublicKey) -> Result<()>;
 }
 
 /// What a verified walk of the retained chain found, independent of what the
@@ -72,7 +72,7 @@ pub struct Chain<'a, E: ChainEntry> {
     dir: PathBuf,
     /// The node the chain belongs to, and the key its entries verify under.
     fingerprint: &'a str,
-    key: &'a VerifyingKey,
+    key: &'a PublicKey,
     /// The node identity that signs new entries; absent on a reader that holds
     /// only the public key.
     signer: Option<&'a NodeIdentity>,
@@ -97,7 +97,7 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
     /// A chain that can be read and verified, never written, with only the
     /// node's fingerprint and public key: a backup verified away from its
     /// node reads its ledger this way.
-    pub fn reader(dir: PathBuf, fingerprint: &'a str, key: &'a VerifyingKey) -> Self {
+    pub fn reader(dir: PathBuf, fingerprint: &'a str, key: &'a PublicKey) -> Self {
         Self {
             dir,
             fingerprint,

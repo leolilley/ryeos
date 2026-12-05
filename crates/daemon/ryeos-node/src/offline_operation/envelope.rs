@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::{
     AuthorizedKeyPrincipalClass, NodeIdentity, OfflineConstraint, VerifiedAuthorizedKeyGrant,
@@ -42,7 +42,7 @@ pub fn authorized_keys_dir(app_root: &Path) -> PathBuf {
 /// public operator records: the node never holds the operator's private key.
 /// `Ok(None)` when the node has no operator genesis yet; an error when the
 /// records are there and do not verify.
-pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, VerifyingKey)>> {
+pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, PublicKey)>> {
     let genesis = RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
     if lillux::inspect_optional_entry_no_follow(&genesis)?.is_none() {
         return Ok(None);
@@ -50,7 +50,7 @@ pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, Verifyi
     let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)?;
     Ok(Some((
         operator.fingerprint().to_owned(),
-        *operator.verifying_key(),
+        operator.verifying_key().clone(),
     )))
 }
 

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -73,12 +73,12 @@ impl Delivery {
 }
 
 /// Sign `draft` as of the current wall clock.
-pub fn sign_request_now(draft: SignDraft, key: &SigningKey) -> Result<Delivery> {
+pub fn sign_request_now(draft: SignDraft, key: &Ed25519SigningKey) -> Result<Delivery> {
     sign_request(draft, key, lillux::time::unix_secs_now())
 }
 
 /// Sign `draft` as of `now_secs`, Unix seconds.
-pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result<Delivery> {
+pub fn sign_request(draft: SignDraft, key: &Ed25519SigningKey, now_secs: u64) -> Result<Delivery> {
     let lifetime = match draft.lifetime_minutes {
         None => DEFAULT_REQUEST_LIFETIME_SECS,
         Some(minutes) => u64::from(minutes) * 60,
@@ -128,7 +128,7 @@ pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result
     let body = RequestBody {
         schema: REQUEST_SCHEMA.to_owned(),
         node_fingerprint: draft.node_fingerprint,
-        signer_fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
+        signer_fingerprint: key.fingerprint().to_hex(),
         signer_grant_digest,
         signer_origin_site_id,
         operation: draft.operation,
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn the_default_lifetime_is_one_hour() {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let delivery = sign_request(draft(), &key, NOW).unwrap();
         let body = &delivery.request.body;
         assert_eq!(body.issued_at().unwrap().unix_secs(), NOW);
@@ -188,13 +188,13 @@ mod tests {
         );
         delivery
             .request
-            .verify_signature(&key.verifying_key())
+            .verify_signature(&key.public_key())
             .unwrap();
     }
 
     #[test]
     fn a_lifetime_may_reach_a_day_and_no_further() {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let mut day = draft();
         day.lifetime_minutes = Some(24 * 60);
         sign_request(day, &key, NOW).unwrap();
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn the_pins_must_be_exactly_the_facts_the_operation_names() {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let mut missing = draft();
         missing.pins.remove("ledger_head");
         assert!(sign_request(missing, &key, NOW).is_err());
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn an_unknown_operation_or_slot_is_not_signed() {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let mut unknown = draft();
         unknown.operation = "node.does-not-exist".to_owned();
         assert!(sign_request(unknown, &key, NOW).is_err());
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_remote_signer_names_its_grant_and_site() {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let mut remote = draft();
         remote.remote = Some(RemoteSigner {
             grant_digest: "d".repeat(64),
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_delivery_round_trips_through_json() {
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let delivery = sign_request(draft(), &key, NOW).unwrap();
         let text = serde_json::to_string(&delivery).unwrap();
         let again: Delivery = serde_json::from_str(&text).unwrap();

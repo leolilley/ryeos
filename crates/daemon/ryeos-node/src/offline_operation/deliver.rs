@@ -461,7 +461,7 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 
@@ -477,7 +477,7 @@ mod tests {
     struct Fixture {
         root: tempfile::TempDir,
         node: NodeIdentity,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
     }
 
     fn fixture() -> Fixture {
@@ -501,8 +501,8 @@ mod tests {
         }
     }
 
-    fn fingerprint(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint(key: &Ed25519SigningKey) -> String {
+        key.fingerprint().to_hex()
     }
 
     fn stamp(offset_secs: i64) -> String {
@@ -556,10 +556,15 @@ mod tests {
             )
         }
 
-        fn grant(&self, key: &SigningKey, scopes: &[&str], wildcard: WildcardPolicy) -> String {
+        fn grant(
+            &self,
+            key: &Ed25519SigningKey,
+            scopes: &[&str],
+            wildcard: WildcardPolicy,
+        ) -> String {
             let fp = fingerprint(key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(self.path());
             reconcile_authorized_key_toml_scopes(
@@ -714,10 +719,10 @@ mod tests {
         // sits at the grant writer, before any request is delivered.
         let fx = fixture();
         for scopes in [vec!["*"], vec!["ryeos.*"]] {
-            let key = lillux::crypto::generate_signing_key();
+            let key = lillux::crypto::Ed25519SigningKey::generate();
             let fp = fingerprint(&key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(fx.path());
             let error = reconcile_authorized_key_toml_scopes(
@@ -763,7 +768,7 @@ mod tests {
     #[test]
     fn a_remote_principal_with_the_exact_scope_is_queued() {
         let fx = fixture();
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let grant = fx.grant(&key, &[RESTART_SCOPE], WildcardPolicy::Reject);
         let mut body = fx.body();
         body.signer_fingerprint = fingerprint(&key);
@@ -871,7 +876,7 @@ mod tests {
         assert_eq!(local["signer"]["local_operator"], true);
         assert!(local["signer"].get("grant_digest").is_none());
 
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let grant = fx.grant(&key, &[RESTART_SCOPE], WildcardPolicy::Reject);
         let remote = signer_report(fx.path(), &fx.node, &fingerprint(&key));
         assert_eq!(remote["local_operator"], false);
@@ -879,7 +884,7 @@ mod tests {
         assert_eq!(remote["origin_site_id"], SITE);
         assert_eq!(remote["principal_class"], "remote_principal");
 
-        let stranger = fingerprint(&lillux::crypto::generate_signing_key());
+        let stranger = fingerprint(&lillux::crypto::Ed25519SigningKey::generate());
         let ungranted = signer_report(fx.path(), &fx.node, &stranger);
         assert_eq!(ungranted["fingerprint"], stranger.as_str());
         assert!(ungranted["grant_digest"].is_null());

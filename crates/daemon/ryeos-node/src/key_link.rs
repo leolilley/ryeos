@@ -294,7 +294,7 @@ pub fn unlink_keys(
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{
         KeyLinkBody, PrincipalEventKind, PrincipalRecord, SignerRecord, SignerRole, SignerScope,
         SignerStatus, TrustEvent, TrustEventKind, load_principal_pins, write_principal_pin,
@@ -302,15 +302,12 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
-        format!(
-            "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
-        )
+    fn fp(key: &Ed25519SigningKey) -> String {
+        format!("fp:{}", key.fingerprint().to_hex())
     }
 
     struct Rig {
@@ -324,9 +321,9 @@ mod tests {
         Rig { app_root, node }
     }
 
-    fn operator_record(key: &SigningKey, status: SignerStatus) -> SignerRecord {
+    fn operator_record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "operator",
             SignerRole::Operator,
             SignerScope::operator_default(),
@@ -335,21 +332,21 @@ mod tests {
     }
 
     fn store(rig: &Rig, records: Vec<SignerRecord>, chain: &[TrustEvent]) -> TrustStore {
-        TrustStore::from_registry(*rig.node.verifying_key(), records)
+        TrustStore::from_registry(rig.node.verifying_key().clone(), records)
             .unwrap()
             .with_succession_chain(chain)
     }
 
     fn link_body(
         trust: &TrustStore,
-        by: &SigningKey,
-        added: &SigningKey,
+        by: &Ed25519SigningKey,
+        added: &Ed25519SigningKey,
         created: u64,
         lifetime: u64,
         nonce: u8,
     ) -> KeyLinkBody {
-        let encode = |key: &SigningKey| {
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        let encode = |key: &Ed25519SigningKey| {
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         };
         KeyLinkBody {
             schema: ryeos_engine::trust::KEY_LINK_SCHEMA.to_owned(),
@@ -367,8 +364,8 @@ mod tests {
 
     fn signed(
         trust: &TrustStore,
-        by: &SigningKey,
-        added: &SigningKey,
+        by: &Ed25519SigningKey,
+        added: &Ed25519SigningKey,
         lifetime: u64,
         nonce: u8,
     ) -> SignedKeyLink {
@@ -426,13 +423,17 @@ mod tests {
 
     /// A record rooted at `root` with events `(kind, signer, subject)`.
     fn principal_record(
-        root: &SigningKey,
-        events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+        root: &Ed25519SigningKey,
+        events: &[(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)],
     ) -> PrincipalRecord {
         ryeos_engine::trust::principal_record_for_tests(root, events)
     }
 
-    fn store_with_record(rig: &Rig, operator: &SigningKey, record: &PrincipalRecord) -> TrustStore {
+    fn store_with_record(
+        rig: &Rig,
+        operator: &Ed25519SigningKey,
+        record: &PrincipalRecord,
+    ) -> TrustStore {
         write_principal_pin(
             rig.app_root.path(),
             rig.node.signing_key(),
@@ -571,18 +572,18 @@ mod tests {
             seq: 1,
             previous: None,
             kind: TrustEventKind::Succeeded,
-            signer: lillux::signature::compute_fingerprint(&successor.verifying_key()),
+            signer: successor.fingerprint().to_hex(),
             record_digest: String::new(),
             request_digest: String::new(),
             operator: String::new(),
-            predecessor: Some(lillux::signature::compute_fingerprint(&old.verifying_key())),
+            predecessor: Some(old.fingerprint().to_hex()),
         }];
         let trust = store(&rig, records, &chain);
         // The retired key owns nothing, so it cannot vouch.
         let mut body = link_body(&trust, &successor, &laptop, NOW, 86_400, 3);
         body.linked_by = fp(&old);
         body.linked_by_public =
-            base64::engine::general_purpose::STANDARD.encode(old.verifying_key().to_bytes());
+            base64::engine::general_purpose::STANDARD.encode(old.public_key().raw_bytes());
         let link = SignedKeyLink::sign(body, &old, &laptop).unwrap();
         assert!(link_key(rig.app_root.path(), &rig.node, &trust, link, NOW).is_err());
 
@@ -677,7 +678,7 @@ mod tests {
             vec![
                 operator_record(&operator, SignerStatus::Active),
                 SignerRecord::new(
-                    &authoring.verifying_key(),
+                    &authoring.public_key(),
                     "authoring",
                     SignerRole::Authoring,
                     SignerScope::authoring_default(),

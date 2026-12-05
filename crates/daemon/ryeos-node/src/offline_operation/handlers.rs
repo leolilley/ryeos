@@ -417,7 +417,7 @@ impl AuthorizeClientArguments {
         Ok(())
     }
 
-    fn verifying_key(&self) -> Result<lillux::crypto::VerifyingKey> {
+    fn verifying_key(&self) -> Result<lillux::crypto::PublicKey> {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
@@ -426,7 +426,8 @@ impl AuthorizeClientArguments {
             .as_slice()
             .try_into()
             .context("the public key is not 32 bytes (Ed25519)")?;
-        lillux::crypto::VerifyingKey::from_bytes(&bytes).context("the public key is not Ed25519")
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("the public key is not Ed25519")
     }
 }
 
@@ -1658,7 +1659,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: AuthorizeClientArguments = ctx.arguments()?;
     arguments.validate()?;
     let public_key = arguments.verifying_key()?;
-    let fingerprint = lillux::crypto::fingerprint(&public_key);
+    let fingerprint = public_key.fingerprint().to_hex();
     // The configured operator's grant never lapses and is managed by init and
     // the authorization reset; a delegated grant must not rewrite it.
     let operator =
@@ -2546,14 +2547,14 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
     let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .context("load the node trust registry")?;
     let own_fingerprint = ctx.node.principal_id();
-    let own_key = *ctx.node.verifying_key();
-    let signer_key = |signer: &str| -> Option<lillux::crypto::VerifyingKey> {
+    let own_key = ctx.node.verifying_key().clone();
+    let signer_key = |signer: &str| -> Option<lillux::crypto::PublicKey> {
         if signer == own_fingerprint {
-            return Some(own_key);
+            return Some(own_key.clone());
         }
         trust_store
             .get(signer.strip_prefix("fp:").unwrap_or(signer))
-            .map(|trusted| trusted.verifying_key)
+            .map(|trusted| trusted.verifying_key.clone())
     };
     let bootstrap = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: ctx.app_root,
@@ -2710,7 +2711,7 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
     std::fs::create_dir(&staging)?;
     let operator_key = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
-        operator.verifying_key().as_bytes(),
+        operator.verifying_key().raw_bytes(),
     );
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &staging,

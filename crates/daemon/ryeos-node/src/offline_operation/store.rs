@@ -651,7 +651,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = Store::for_app_root(root.path());
         store.create_layout().unwrap();
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let request = SignedRequest::sign(
             crate::offline_operation::contract::RequestBody {
                 schema: crate::offline_operation::contract::REQUEST_SCHEMA.to_owned(),
@@ -698,7 +698,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = Store::for_app_root(root.path());
         store.create_layout().unwrap();
-        let key = lillux::crypto::generate_signing_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let request = SignedRequest::sign(
             crate::offline_operation::contract::RequestBody {
                 schema: crate::offline_operation::contract::REQUEST_SCHEMA.to_owned(),

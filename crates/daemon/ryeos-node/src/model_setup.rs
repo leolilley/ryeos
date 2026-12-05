@@ -3,7 +3,6 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::DecodePrivateKey;
 use zeroize::Zeroizing;
 
 const MANAGED_MARKER: &str = "# ryeos:onboarding-managed-model-route:v1";
@@ -60,9 +59,9 @@ pub fn persist_default_model_route(
         lillux::read_regular_file_bounded_no_follow(&key_path, MAX_OPERATOR_KEY_BYTES)
             .with_context(|| format!("read operator key {}", key_path.display()))?,
     )?);
-    let signing_key = lillux::crypto::SigningKey::from_pkcs8_pem(pem.as_str())
+    let signing_key = lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(pem.as_str())
         .with_context(|| format!("parse operator key {}", key_path.display()))?;
-    let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+    let signer_fingerprint = signing_key.fingerprint().to_hex();
     let parent_path = path.parent().expect("model route has a parent");
     let parent = lillux::PinnedDirectory::open_or_create(parent_path)
         .with_context(|| format!("open model routing directory {}", parent_path.display()))?;
@@ -83,7 +82,7 @@ pub fn persist_default_model_route(
                 bail!("model routing exceeds {MAX_MODEL_ROUTE_BYTES} bytes");
             }
             let source = String::from_utf8(bytes)?;
-            verify_managed_route(&source, &signing_key.verifying_key(), &signer_fingerprint)
+            verify_managed_route(&source, &signing_key.public_key(), &signer_fingerprint)
                 .with_context(|| {
                     format!(
                         "refusing to replace unverified or operator-authored model routing at {}",
@@ -153,7 +152,7 @@ fn managed_route_body(provider_id: &str, routes: &[ManagedTierRoute]) -> String 
 
 fn verify_managed_route(
     source: &str,
-    verifying_key: &lillux::crypto::VerifyingKey,
+    verifying_key: &lillux::crypto::PublicKey,
     expected_fingerprint: &str,
 ) -> Result<()> {
     let mut lines = source.lines();
@@ -211,16 +210,13 @@ fn yaml_scalar(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
 
     fn app_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().expect("temporary app root");
         let root = temp.path().to_path_buf();
         let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
-        let key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-        let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
-        lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
+        lillux::crypto::create_signing_key(&key_path).expect("write key");
         (temp, root)
     }
 
@@ -274,8 +270,8 @@ mod tests {
         }
         verify_managed_route(
             &source,
-            &signing_key(&report.path).verifying_key(),
-            &lillux::crypto::fingerprint(&signing_key(&report.path).verifying_key()),
+            &signing_key(&report.path).public_key(),
+            &signing_key(&report.path).fingerprint().to_hex(),
         )
         .expect("signed managed route");
     }
@@ -310,7 +306,7 @@ mod tests {
         );
     }
 
-    fn signing_key(route_path: &std::path::Path) -> lillux::crypto::SigningKey {
+    fn signing_key(route_path: &std::path::Path) -> lillux::crypto::Ed25519SigningKey {
         // The route sits at <root>/.ryeos/config/ryeos-runtime/model_routing.yaml.
         let root = route_path
             .ancestors()
@@ -318,7 +314,7 @@ mod tests {
             .expect("app root above the route");
         let pem = fs::read_to_string(root.join(".ryeos/node/operator/signing/private_key.pem"))
             .expect("operator key");
-        lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("parse key")
+        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&pem).expect("parse key")
     }
 
     #[test]
