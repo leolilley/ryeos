@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:10:49Z:a8c157449aba87f98daf42c270574881b8581733b7469bffd614ade1b5401a4e:daDONzkU5dSLxmXTo92+eGb7emak1WQWPIhkAo80fvKl6d9epeT0tN8qL76xIzXHpWUeg8hJUVQ8lc29KZb6Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:25:47Z:cbb634b7a12c46494ecfdda316536fad131f35c5ee2f25766173a51bf2fb1f41:7ePTRWeXUj8QQCHXlKKgxuw6L6UdWko8n3ZbsA302rFBuOcUthKw3cvBY8KYCOpngQM9foGYGtNXEvYJl/3cBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, getting-started, isolation, recording, host-class, security]
@@ -151,18 +151,25 @@ What enforces rule 6 today, and the test that shows it:
   `recording_depth_unavailable`, and never downgraded: a worker whose entry is
   opaque, lesser or missing is refused by
   `an_opaque_lesser_or_missing_entry_is_refused_typed`, and a worker naming no
-  protocol or the runtime protocol beside its own by
-  `a_worker_naming_no_protocol_is_refused_typed` and
+  protocol by `a_worker_naming_no_protocol_is_refused_typed` (same file). A
+  worker that declares a depth for a protocol it does not name, such as the
+  runtime protocol beside its own, is refused with its own code,
+  `recording_depth_foreign_protocol`, by
   `a_worker_naming_the_runtime_protocol_is_refused_typed_even_beside_its_own`
-  (same file). The launch path ends such a row with that code and spawns and
-  attaches nothing:
+  (same file). A recovered launch ends such a row with the unavailable code and
+  spawns and attaches nothing:
   `a_recovered_direct_item_without_the_required_depth_ends_with_the_typed_code`
-  (`crates/engine/ryeos-executor/src/execution/runner.rs`), and
+  (`crates/engine/ryeos-executor/src/execution/runner.rs`). A
+  delegating runtime with no worker, or with two, is refused typed by
   `a_marker_with_no_worker_or_with_two_workers_is_refused_typed`
-  (`crates/engine/ryeos-executor/src/execution/launch_preparation.rs`).
+  (`crates/engine/ryeos-executor/src/execution/launch_preparation.rs`), which
+  shows the typed code and not that nothing spawns.
 - So a protocol declaring `captured` or `signalled` is refused the same way
   wherever no executor declares that depth for it, which is every shipped
-  bundle today (see above). No test names that case on its own yet.
+  bundle today (see above). The admission test
+  `a_depth_is_admitted_only_when_the_resolved_executor_declares_it_for_the_protocol`
+  (registry.rs) covers a depth no executor declares; no launch-level test names
+  `captured` or `signalled` on its own yet.
 - The record states declared against observed: the daemon counts the typed
   actions among a run's stored events when it settles, in
   `crates/daemon/ryeos-app/src/recording_observation.rs`, and writes the depth
@@ -176,13 +183,20 @@ What an operator can read before a launch: `ryeos bundle list` carries a
 `recording_depths` listing, and `ryeos node doctor` a `recording_depths` row,
 of the depths the installed runtimes and workers declare for the protocols they
 run under. It is worded "declared by installed items (not measured)": a list of
-declarations from signed installed items, read through the one reader of an
-item's `recording_depths`, never a measurement and never a guarantee. An
-operator sees which items declare each depth; any other caller sees the
-protocol, the depth and a count. An item whose declaration names a protocol it
-does not run under is listed as refused, typed, and contributes nothing. The
-signed node capability report does not list recording depths: it states what the
-host proves, and a declaration by an installed item is not that.
+declarations from installed items signed by a key the node trusts, read through
+the one reader of an item's `recording_depths`, never a measurement and never a
+guarantee. Only the node's operator receives it: the service's signed
+disclosure names no `recording_depths` pointer for any other caller, so a
+principal, a seat or a public caller gets none of it. The operator sees, for
+each depth and protocol, the installed items that declare it and how many they
+are (the number of distinct installed items declaring it). An item whose
+declaration names a protocol it does not run under contributes nothing to any
+entry or count, and the operator sees it listed as refused, typed
+(`recording_depth_foreign_protocol`); an item that does not verify as trusted
+installed content is counted, with the reason, as unverified, and also
+contributes nothing. The signed node capability report does not list recording
+depths: it states what the host proves, and a declaration by an installed item
+is not that.
 
 Not yet enforced: no client display of declared against observed is built (the
 thread read carries both on the settled record; a screen showing them is not),
