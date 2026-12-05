@@ -3769,7 +3769,11 @@ mod tests {
     fn authored_node_inspection_has_no_conversation_route_and_declares_exact_view_targets() {
         fn refs(value: &Value, queue: &mut Vec<String>) {
             match value {
-                Value::String(value) if value.starts_with("view:") => queue.push(value.clone()),
+                Value::String(value)
+                    if value.starts_with("view:") || value.starts_with("view_set:") =>
+                {
+                    queue.push(value.clone())
+                }
                 Value::Array(values) => values.iter().for_each(|value| refs(value, queue)),
                 Value::Object(values) => values.values().for_each(|value| refs(value, queue)),
                 _ => {}
@@ -3800,6 +3804,16 @@ mod tests {
         let mut actions = std::collections::BTreeSet::new();
         while let Some(view_ref) = queue.pop() {
             if !visited.insert(view_ref.clone()) {
+                continue;
+            }
+            // A view set's views are part of the Surface's closure.
+            if let Some(set) = view_ref.strip_prefix("view_set:") {
+                let set: Value = serde_yaml::from_str(
+                    &std::fs::read_to_string(root.join("view_sets").join(format!("{set}.yaml")))
+                        .unwrap(),
+                )
+                .unwrap();
+                refs(&set["root"], &mut queue);
                 continue;
             }
             let path = root
@@ -3833,6 +3847,15 @@ mod tests {
                         .unwrap()
                         .strip_prefix("service:")
                         .unwrap();
+                    // The Node Surface may decline an ask, never approve one:
+                    // every answer it can send is the literal false.
+                    if target == "worker-executions/resolve-approval" {
+                        assert_eq!(
+                            action["invoke"]["args"]["accept"],
+                            json!(false),
+                            "{view_ref}: a Node Surface answer is the literal false"
+                        );
+                    }
                     actions.insert(format!("ryeos.execute.service.{target}"));
                 }
             }

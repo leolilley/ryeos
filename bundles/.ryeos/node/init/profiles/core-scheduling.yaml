@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T11:55:21Z:956b49ad3910ecbf6b61ea33f695c3e13091ac764dc1207e58a6025cdface418:KCBlQ/XKja13PJsn04gHarMOqlzOppMQ3WbQTKGmYF/DhdLYk0guWjgTeNKGJyfyYvKq0oJWdfYnx2NddKoVDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T11:01:38Z:7422185af7bf1163088f6bb5ae94782bb4b5ca8a3b917101a78eca84104cede4:geeWrXOXAUE/e3Jp9u/XjLmbDvIz7T4wnanObAb1lohWLtWaLDMmCRyLq+eSV32Wpz6jf3JjuY14WlkgY9y5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -592,6 +592,8 @@ policies:
         max_result_bytes: 4096
         max_items: 4
       - target: service:worker-executions/approvals
+      - target: service:vault/list
+      - target: service:credential-profiles/list
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

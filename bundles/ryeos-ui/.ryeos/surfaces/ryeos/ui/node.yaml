@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T10:59:04Z:2e0bffe5b3ba1f96563d8d85e879415c04cf2fc07eff6c52f1804657b5018ef1:PlsTAnovuHqyboPNzTFZJS8gqbaLF0bvBBCHe30w++ab7kd3zm9x59G0+mcezc8oy3eu5J+wVffKZvx1BUk/Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T11:03:17Z:a8c778fe9f52aff89f2306a8d29cc2caba80e03d5ebea50db43e9811a02c3751:7TwdykxJoKIzYRzXiHseN0tLPCtk4+srlqD0/i8K88DgO5X2jvD1oamYzlVqkZI6sWOMjvJlLLAdwhKv3H+dCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-node
 title: Node
 version: "1.0.0"
@@ -32,6 +32,8 @@ capabilities:
   affordances:
     - ryeos.execute.service.projects/open
     - ryeos.execute.service.projects/add
+    # Decline only: the Node asks view's one answer is the literal false.
+    - ryeos.execute.service.worker-executions/resolve-approval
 
 tiling:
   mode: master_stack

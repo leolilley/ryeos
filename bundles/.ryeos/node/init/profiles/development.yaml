@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T11:55:21Z:07e964f6d371117d9e0ffc719e61919624e19be895b06101e0d11c3874aea040:Kxqum86x/e1NzPHEbSQdJgNrAMPuVP0JcQlQ897mGxIom8jjXsKq3NNHsSw8V8uatWLZrRS3059yHE6YBLKjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T11:01:38Z:1beb9a7fc4663c0c3bde67e819aa7a000da320a6c8b041db4bfb4e672200645d:+VXaOEWNjNA/gMC5Sbw09k4TKB5YoSqn15/EuLE76razSMIPJjIusi7SjjoIDnPv4xh6fCiYOJ1flS/oM0bLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -725,6 +725,8 @@ policies:
         max_result_bytes: 4096
         max_items: 4
       - target: service:worker-executions/approvals
+      - target: service:vault/list
+      - target: service:credential-profiles/list
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

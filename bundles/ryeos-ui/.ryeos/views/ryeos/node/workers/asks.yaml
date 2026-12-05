@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-05T10:59:04Z:faf5d38466e025a319853948b0cdc50a5b80cb51195009f6ce71388e73a7360d:3YKF0fZ+4d2zPcKJ7RsyEUQxIltmu9PIMlN6K0TPFGhAilIrMVBUYTqOJT7VX8cuj4Wwz9mFKW0qiThtkT/yCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T11:03:16Z:a18db73bf2f07d9047b375fcb034b21e8823115a4a703d8cde030e4cfd6bb85f:V99GrimUmAw5vlPWlR21Z8sysqWzveHejDhho9DhMa8dSwUwF37aG5xtxwnQ3ypKeQ8pCrNrs3AQ69IQ6JAqAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: node-worker-asks
 title: Asks
 version: "1.0.0"
 description: >-
-  The pending asks of the selected worker session. To answer one, open the
-  thread; what a worker may do is decided by where it runs.
+  The pending asks of the selected worker session. An ask can only be
+  declined here; to approve one, open the thread. What a worker may do is
+  decided by where it runs.
 
 widget: table
 sources:
@@ -32,6 +33,24 @@ projections:
     field: state
     map: { pending: warn }
     default: neutral
+
+affordances:
+  # Decline only: the answer is the literal false, never a placeholder.
+  # Approving is done from the thread.
+  - id: decline
+    label: Decline
+    producer: selection
+    visible_when: { field: state, equals: pending }
+    invoke:
+      plane: rye
+      ref: service:worker-executions/resolve-approval
+      args:
+        chain_root_id: "{record.chain_root_id}"
+        approval_id: "{record.approval_id}"
+        request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
+        accept: false
+      notice: Ask declined
 
 refresh:
   on_facet: selection
