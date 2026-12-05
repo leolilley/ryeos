@@ -75,6 +75,61 @@ fn install_root_does_not_leak_writable_paths() {
     );
 }
 
+/// Installed trees live in `.ryeos/bundle-store/<digest>`. No code, test
+/// support included, may build the retired `.ryeos/bundles/<name>` layout.
+#[test]
+fn nothing_builds_the_retired_installed_bundle_folder() {
+    let root = workspace_root();
+    let mut failures = Vec::new();
+    scan_dir(&root.join("crates"), &mut |path| {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == "crates/bin/daemon/tests/install_boundary_guard.rs" {
+            return;
+        }
+        let Ok(content) = fs::read_to_string(path) else {
+            return;
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            let literal = line.contains(".ryeos/bundles/") || line.ends_with(".ryeos/bundles\")")
+                || line.contains("\".ryeos/bundles\"");
+            let joined = line.contains(".join(\"bundles\")");
+            if !literal && !joined {
+                continue;
+            }
+            let start = idx.saturating_sub(4);
+            let window = lines[start..=idx].join("\n");
+            let describes_source = window.contains("workspace_root")
+                || window.contains("repo_root")
+                || window.contains("source_dir")
+                || window.contains("CARGO_MANIFEST_DIR")
+                || window.contains("\"refs\"")
+                || window.contains(".join(\"node\")")
+                || window.contains("node/bundles")
+                || window.contains("project")
+                || window.contains("published");
+            let names_install = window.contains("AI_DIR")
+                || window.contains(".ryeos")
+                || window.contains("app_root")
+                || window.contains("state_path");
+            if literal && !line.trim_start().starts_with("//") && !describes_source
+                || joined && names_install && !describes_source
+            {
+                failures.push(format!("{}:{}", rel, idx + 1));
+            }
+        }
+    });
+    assert!(
+        failures.is_empty(),
+        "the retired `.ryeos/bundles` install layout is still built at:\n{}",
+        failures.join("\n")
+    );
+}
+
 fn workspace_root() -> PathBuf {
     ryeos_engine::test_support::workspace_root()
 }

@@ -655,7 +655,7 @@ fn copy_member(app: &Path, cas: &lillux::CasStore, file: &ManifestFile, to: &Pat
 }
 
 fn find_bundle_member(app: &Path, name: &str, sha256: &str) -> Result<PathBuf> {
-    for bundle in std::fs::read_dir(app.join(".ryeos/bundles"))? {
+    for bundle in std::fs::read_dir(app.join(".ryeos/bundle-store"))? {
         let bin = bundle?.path().join(".ryeos/bin");
         let Ok(targets) = std::fs::read_dir(&bin) else {
             continue;
@@ -712,9 +712,16 @@ fn run_node(app: &Path, binding_id: &str, host: &Path) -> Result<LoopbackOutcome
         .context("runtime manifest has no owner profile")?;
 
     // The binding's requirement as its signed worker profile declares it.
-    let profile_document: serde_json::Value = serde_json::from_slice(&std::fs::read(app.join(
-        ".ryeos/bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json",
-    ))?)?;
+    let registration: serde_yaml::Value =
+        serde_yaml::from_slice(&std::fs::read(app.join(".ryeos/node/bundles/codex.yaml"))?)?;
+    let codex_root = PathBuf::from(
+        registration["path"]
+            .as_str()
+            .context("codex registration names no path")?,
+    );
+    let profile_document: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        codex_root.join(".ryeos/workers/codex/lib/hosted/external-authoring.profile.json"),
+    )?)?;
     let mut requirement: ExternalCandidateRequirement =
         serde_json::from_value(profile_document["external_candidate"].clone())?;
     let requirement_digest = requirement.qualification_requirement_digest()?;

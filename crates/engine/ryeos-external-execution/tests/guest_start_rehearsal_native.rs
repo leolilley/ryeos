@@ -113,7 +113,7 @@ struct NodeSelection {
 }
 
 fn find_bundle_member(app: &Path, name: &str, sha256: &str) -> Result<PathBuf> {
-    for bundle in std::fs::read_dir(app.join(".ryeos/bundles"))? {
+    for bundle in std::fs::read_dir(app.join(".ryeos/bundle-store"))? {
         let bin = bundle?.path().join(".ryeos/bin");
         let Ok(targets) = std::fs::read_dir(&bin) else {
             continue;
