@@ -162,12 +162,11 @@ Operator steps:
 
 The init completion record is now `ryeos/init-completion/v6`: it carries `previous_completion_digest` (null on a root), and a node that adds a bundle while running extends a chain of signed successor completions in `completion-chain/` beside the head record. A node whose head record is `ryeos/init-completion/v5` (written by `v0.6.0-rc.1`) is refused at start; v5 is never read or converted.
 
-Detector: fresh-install-only
+Detector: D3b (every rc.1 node's installed bundles differ from this release's bundle tree, so `ryeos node upgrade` plans the init that rewrites the completion)
 
 Operator steps:
-1. Stop the node: `ryeos stop --app-root <app>`.
-2. Reinstall the node as the 0.6.0 clean cut says: there is no upgrade command, and no stored completion carries over. The text this relies on: "nothing carries over ... and there is no upgrade command."
-3. Run `ryeos` to create the new node and its first v6 completion.
+1. Upgrade the node in place as "Upgrading an installed node from rc.1" says: `ryeos stop`, then its re-initialisation step (`ryeos init ... --replace-node-policy-generation`), which keeps identity, keys and state and writes a new root completion at `ryeos/init-completion/v6`. No separate step is needed for this cut.
+2. A node that is started with a v5 completion before that re-init is refused; run the re-init, then `ryeos start`.
 
 ### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION
 The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
