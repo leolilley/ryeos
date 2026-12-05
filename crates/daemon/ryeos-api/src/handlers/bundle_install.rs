@@ -1745,26 +1745,26 @@ mod tests {
             ("base", "config", None),
             ("pulled", "pulled-kind", Some(lane)),
         ] {
-            let bundle = root.path().join(".ryeos/bundles").join(name);
-            let schema_dir = bundle.join(".ryeos/node/engine/kinds").join(provided_kind);
-            std::fs::create_dir_all(&schema_dir).unwrap();
-            let schema = format!(
-                "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
-            );
-            std::fs::write(
-                schema_dir.join(format!("{provided_kind}.kind-schema.yaml")),
-                lillux::signature::sign_content(&schema, &publisher, "#", None),
-            )
-            .unwrap();
-            let manifest = format!(
-                "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
-            );
-            std::fs::write(
-                bundle.join(".ryeos/manifest.yaml"),
-                lillux::signature::sign_content(&manifest, &publisher, "#", None),
-            )
-            .unwrap();
-
+            let bundle = store_folder_from(root.path(), name, |bundle| {
+                let schema_dir = bundle.join(".ryeos/node/engine/kinds").join(provided_kind);
+                std::fs::create_dir_all(&schema_dir).unwrap();
+                let schema = format!(
+                    "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
+                );
+                std::fs::write(
+                    schema_dir.join(format!("{provided_kind}.kind-schema.yaml")),
+                    lillux::signature::sign_content(&schema, &publisher, "#", None),
+                )
+                .unwrap();
+                let manifest = format!(
+                    "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
+                );
+                std::fs::write(
+                    bundle.join(".ryeos/manifest.yaml"),
+                    lillux::signature::sign_content(&manifest, &publisher, "#", None),
+                )
+                .unwrap();
+            });
             let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
             if let Some(lane) = lane {
                 registration["lane"] = serde_json::to_value(lane).unwrap();
