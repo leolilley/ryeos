@@ -11,6 +11,7 @@ test-support = ["ryeos-engine/test-support", "ryeos-state/test-support"]
 
 [dependencies]
 anyhow.workspace = true
+sha2.workspace = true
 lillux.workspace = true
 lillux-sqlite.workspace = true
 ryeos-engine.workspace = true

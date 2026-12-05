@@ -1,0 +1,148 @@
+//! The content-addressed folders installed bundles live in.
+//!
+//! An installed bundle's tree sits in `<app>/.ryeos/bundle-store/<digest>/`,
+//! where `<digest>` is the tree's own digest ([`tree_digest`]). The node-signed
+//! registration names that folder, so a registration can only ever point a
+//! bundle name at the tree whose bytes carry that digest. A folder is never
+//! written after it is put in place; a replace writes a new folder and a new
+//! registration.
+
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::Result;
+use sha2::{Digest, Sha256};
+
+/// The folder under `.ryeos/` that holds every installed tree.
+pub const STORE_DIR: &str = "bundle-store";
+
+/// Stable refusal codes of a registration whose path is not a store folder.
+pub const PATH_OUTSIDE_STORE: &str = "bundle_registration_path_outside_store";
+pub const DIGEST_MISMATCH: &str = "bundle_store_digest_mismatch";
+
+/// A registration path the store refuses, with its stable code.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{code}: {message}")]
+pub struct StoreRefusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// `<app>/.ryeos/bundle-store`.
+pub fn store_root(app_root: &Path) -> PathBuf {
+    app_root.join(ryeos_engine::AI_DIR).join(STORE_DIR)
+}
+
+/// The folder a tree with this digest lives in.
+pub fn store_folder(app_root: &Path, digest: &str) -> PathBuf {
+    store_root(app_root).join(digest)
+}
+
+fn is_digest(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The digest a registered path names, when the path is exactly one folder
+/// directly under this node's store: no `..`, no other parent, a final
+/// component that is a lowercase sha-256 hex digest. Nothing is read from disk.
+pub fn digest_named_by(app_root: &Path, path: &Path) -> Result<String, StoreRefusal> {
+    let refuse = |why: &str| StoreRefusal {
+        code: PATH_OUTSIDE_STORE,
+        message: format!(
+            "registered path {} is not a folder of {}: {why}",
+            path.display(),
+            store_root(app_root).display()
+        ),
+    };
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        return Err(refuse("it holds a `.` or `..` component"));
+    }
+    if path.parent() != Some(store_root(app_root).as_path()) {
+        return Err(refuse("its parent is not the store"));
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| refuse("its final component is not text"))?;
+    if !is_digest(name) {
+        return Err(refuse("its final component is not a tree digest"));
+    }
+    Ok(name.to_owned())
+}
+
+/// Check a registered path and re-hash the folder it names: the folder must be
+/// a real directory (not a link) whose tree digest equals its own name. Run at
+/// every generation build, so a tree changed after install is refused.
+pub fn verify_registered_path(app_root: &Path, path: &Path) -> Result<String, StoreRefusal> {
+    let digest = digest_named_by(app_root, path)?;
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| StoreRefusal {
+        code: PATH_OUTSIDE_STORE,
+        message: format!("store folder {} cannot be read: {error}", path.display()),
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(StoreRefusal {
+            code: PATH_OUTSIDE_STORE,
+            message: format!("store folder {} is not a plain directory", path.display()),
+        });
+    }
+    let actual = tree_digest(path).map_err(|error| StoreRefusal {
+        code: DIGEST_MISMATCH,
+        message: format!(
+            "store folder {} cannot be hashed: {error:#}",
+            path.display()
+        ),
+    })?;
+    if actual != digest {
+        return Err(StoreRefusal {
+            code: DIGEST_MISMATCH,
+            message: format!(
+                "store folder {} is named {digest} but its tree hashes to {actual}",
+                path.display()
+            ),
+        });
+    }
+    Ok(digest)
+}
+
+/// The descriptor-safe identity of a bundle tree: every entry's relative path,
+/// mode and content (a link by its target), in name order.
+pub fn tree_digest(root: &Path) -> Result<String> {
+    let mut hasher = Sha256::new();
+    hash_tree_entry(root, Path::new(""), &mut hasher)?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn hash_tree_entry(path: &Path, relative: &Path, hasher: &mut Sha256) -> Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    hasher.update(relative.to_string_lossy().as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        hasher.update(metadata.permissions().mode().to_le_bytes());
+    }
+    if metadata.is_dir() {
+        hasher.update(b"d");
+        let mut entries = std::fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            hash_tree_entry(&entry.path(), &relative.join(entry.file_name()), hasher)?;
+        }
+    } else if metadata.is_file() {
+        hasher.update(b"f");
+        hasher.update(std::fs::read(path)?);
+    } else if metadata.file_type().is_symlink() {
+        hasher.update(b"l");
+        hasher.update(std::fs::read_link(path)?.to_string_lossy().as_bytes());
+    } else {
+        anyhow::bail!("unsupported bundle tree entry: {}", path.display());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
