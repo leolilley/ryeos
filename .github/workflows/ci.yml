@@ -3640,10 +3640,10 @@ jobs:
           # machine's root disk: the scratch volume the runner step mounts.
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
-          digest="$(sha256sum -- "$(command -v ryeos)")"
+          digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
-            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
+            --substrate-image-digest "$digest" --substrate-protocol 1
           setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
           if [ "$PLANT" = "wrong-log-owner" ]; then
             if out="$(timeout 120 "${setup[@]}" 2>&1)"; then

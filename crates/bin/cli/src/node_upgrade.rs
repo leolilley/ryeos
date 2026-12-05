@@ -39,6 +39,12 @@ pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
 /// Refusal code: `ryeos start` found a pending upgrade the operator must
 /// apply first.
 pub const CODE_UPGRADE_REQUIRED: &str = "node_upgrade_required";
+/// Refusal code: a check could not read what it needs, so no plan can be
+/// trusted until the cause is fixed.
+pub const CODE_CHECK_FAILED: &str = "node_upgrade_check_failed";
+
+/// Blocker kinds that mean a check itself failed, rather than a finding.
+const CHECK_FAILED_KINDS: &[&str] = &["runtime_epoch_unreadable"];
 
 /// The word printed where a value a step needs has not been supplied.
 const MISSING: &str = "MISSING";
@@ -814,6 +820,8 @@ async fn observe(
 pub(crate) struct Finding {
     pub(crate) title: String,
     pub(crate) reason: String,
+    /// A check failed to read what it needs; reported before any finding.
+    pub(crate) check_failed: bool,
 }
 
 impl Finding {
@@ -849,6 +857,17 @@ fn step_reason(plan: &Plan, step: &Step) -> String {
 /// The first node-changing step of the plan, else its first blocker; `None`
 /// when the plan only restarts the node or has nothing to do.
 pub(crate) fn first_upgrade_finding(plan: &Plan) -> Option<Finding> {
+    if let Some(blocker) = plan
+        .blockers
+        .iter()
+        .find(|blocker| CHECK_FAILED_KINDS.contains(&blocker.kind))
+    {
+        return Some(Finding {
+            title: blocker.kind.to_owned(),
+            reason: blocker.detail.clone(),
+            check_failed: true,
+        });
+    }
     if let Some(step) = plan
         .steps
         .iter()
@@ -857,11 +876,13 @@ pub(crate) fn first_upgrade_finding(plan: &Plan) -> Option<Finding> {
         return Some(Finding {
             title: step.title.clone(),
             reason: step_reason(plan, step),
+            check_failed: false,
         });
     }
     plan.blockers.first().map(|blocker| Finding {
         title: blocker.kind.to_owned(),
         reason: blocker.detail.clone(),
+        check_failed: false,
     })
 }
 
@@ -909,37 +930,33 @@ pub(crate) async fn pending_upgrade(
             if facts.running {
                 return Ok(None);
             }
-            substrate_is_not_a_start_gate(&mut facts);
         }
-        UpgradeCheck::Doctor => ignore_native_substrate_for_other_protocols(&mut facts),
+        UpgradeCheck::Doctor => {}
     }
+    ignore_native_substrate_for_other_protocols(&mut facts);
     Ok(first_upgrade_finding(&build_plan(&facts)))
 }
 
 /// Which caller asks for the pending upgrade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpgradeCheck {
-    /// `ryeos start`: only findings the daemon would itself refuse at start.
+    /// `ryeos start`: every finding, except that a running node is left to
+    /// the start path. The recorded substrate identity is signed into release
+    /// and bundle-set evidence as the running substrate, so a node whose
+    /// binaries no longer match it does not start until it is upgraded.
     Start,
     /// `ryeos node doctor`: every finding the dry run would plan.
     Doctor,
 }
 
-/// A recorded substrate identity that differs from the installed binaries
-/// does not stop a daemon from starting; it matters to bundle-set updates and
-/// releases, which check it themselves. Start therefore treats the substrate
-/// as unchanged; doctor and the dry run still report it.
-fn substrate_is_not_a_start_gate(facts: &mut Facts) {
-    facts.new_substrate_digest = Ok(match &facts.recorded_substrate {
-        Ok(recorded) => recorded.image_digest.clone(),
-        Err(_) => String::new(),
-    });
-}
-
 /// The refusal `ryeos start` gives a node with a pending upgrade.
 pub(crate) fn upgrade_required_refusal(app_root: &Path, finding: &Finding) -> Refusal {
     Refusal {
-        code: CODE_UPGRADE_REQUIRED,
+        code: if finding.check_failed {
+            CODE_CHECK_FAILED
+        } else {
+            CODE_UPGRADE_REQUIRED
+        },
         detail: format!(
             "{}; run `{}` to see the plan",
             finding.summary(),
@@ -1271,8 +1288,16 @@ fn apply_preconditions(plan: &Plan, flags: ApplyFlags) -> std::result::Result<()
 }
 
 fn blocked_refusal(plan: &Plan) -> Refusal {
+    let check_failed = plan
+        .blockers
+        .iter()
+        .any(|blocker| CHECK_FAILED_KINDS.contains(&blocker.kind));
     Refusal {
-        code: CODE_PLAN_BLOCKED,
+        code: if check_failed {
+            CODE_CHECK_FAILED
+        } else {
+            CODE_PLAN_BLOCKED
+        },
         detail: plan
             .blockers
             .iter()
@@ -1881,17 +1906,19 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_substrate_alone_does_not_stop_start() {
+    fn an_unreadable_epoch_is_a_failed_check_reported_first() {
         let mut facts = settled();
         facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
-        substrate_is_not_a_start_gate(&mut facts);
-        assert_eq!(first_upgrade_finding(&build_plan(&facts)), None);
-
-        let mut unreadable = settled();
-        unreadable.recorded_substrate = Err("no record".to_owned());
-        unreadable.new_substrate_digest = Err("no binaries".to_owned());
-        substrate_is_not_a_start_gate(&mut unreadable);
-        assert_eq!(first_upgrade_finding(&build_plan(&unreadable)), None);
+        facts.stored_epoch = Err("short header".to_owned());
+        let plan = build_plan(&facts);
+        let finding = first_upgrade_finding(&plan).expect("a failed check is reported");
+        assert!(finding.check_failed);
+        assert_eq!(finding.title, "runtime_epoch_unreadable");
+        assert_eq!(
+            upgrade_required_refusal(Path::new("/srv/node"), &finding).code,
+            CODE_CHECK_FAILED
+        );
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
     }
 
     fn kinds_of(steps: &[Step]) -> Vec<&'static str> {
