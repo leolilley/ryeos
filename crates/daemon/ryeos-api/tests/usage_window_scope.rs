@@ -74,10 +74,14 @@ async fn a_member_asking_for_node_is_refused_with_a_typed_code() {
     )
     .await
     .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("node_scope_requires_operator"),
-        "{error:#}"
-    );
+    match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+        Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+            assert_eq!(code, "node_scope_requires_operator");
+            assert_eq!(*status, 403);
+            assert_eq!(body["code"], "node_scope_requires_operator");
+        }
+        other => panic!("expected the structured refusal, got {other:?} ({error:#})"),
+    }
 }
 
 #[tokio::test]

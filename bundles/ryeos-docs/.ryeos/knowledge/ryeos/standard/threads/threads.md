@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T15:51:47Z:5003fac72e2a07ee4475a2812cef42d78be5aa6cd9165903129d42b6741dd5c2:mcAMFyjfesDPJuxSHg8Rd51T2TGFd3aRm8cZG7Mdxn+FJXXW97PaZLM/br5iEm9vxvTLCk21R+j7GGY08vvjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T15:52:30Z:8a36c525e01633a53f2c6b3ff1d04cf64e76180ec8aca69ac69a9e34b443df80:gk3nzdGSlaHI4pKGXWCWbLDnxnAAUja0K5CxoovLrmezGWf0RCSDKUTR+7goTxnB+pqcvzmUugSIxEpa53PcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -123,7 +123,9 @@ A thread counts by the instant its latest usage settled (`settled_at`):
 `attribution: "thread_settled_in_window"`. A thread settled exactly at
 `window_start` is in; one settled exactly at `window_end` is out. A thread's
 whole usage lands in the window it settled in; a run that spans a boundary is
-not split. A continued thread's usage is counted once, under its successor.
+not split. Continuation lineage is resolved by the same query base as
+`threads.usage.summary` (one effective-usage definition), so a continued
+thread is not counted twice.
 
 | Field | Meaning |
 |---|---|
