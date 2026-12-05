@@ -303,6 +303,13 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py check
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-sccache-or-plain.sh
 
+      - name: The official claims generator matches the publisher trust file
+        # The self-test plants fixture trees; check compares the generated
+        # claims with this repository's PUBLISHER_TRUST.toml.
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/maintainer/lib/test-official-claims.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/maintainer/lib/official-claims.py check --root .
+
       - name: The node-proof workflow stays dispatch-only, read-only and logs-only
         run: |
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-node-proof-workflow-check.py
