@@ -134,7 +134,7 @@ impl ResourceTariffDocument {
     }
 
     pub fn billable_milliseconds(&self, observed_nanoseconds: u64) -> Result<u64, String> {
-        self.validate()?;
+        self.validate().map_err(|error| format!("{error:#}"))?;
         let milliseconds = observed_nanoseconds
             .checked_add(999_999)
             .ok_or_else(|| "resource duration rounding overflow".to_string())?
