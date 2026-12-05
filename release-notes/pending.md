@@ -88,6 +88,23 @@ Operator steps:
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
 
+### version crates/engine/ryeos-engine/src/authority/trust/publication.rs::PUBLICATION_SCHEMA
+Publication records are `ryeos.publication/v2`. A record names its root from a closed set (`bundle_export`, `catalog_channel_pointer`, `qualified_product`), which every reader refuses when it does not handle it, and carries the publisher's public key, which must hash to the signer. The signed publication index names each entry's root kind. A `ryeos.publication/v1` record is refused, never read: one v1 document in a node's publication store makes the whole store refuse to load, so nothing on that node is served until it is cleared.
+
+Operator steps:
+1. Only on a node that has published with `ryeos publish`; others need nothing. Stop the node: `ryeos stop --app-root <app>`.
+2. Move its publication store aside: `<app>/.ryeos/state/publications` (the whole directory, including `retired/`). Keep it until the new publications are served, then delete it.
+3. Start the node: `ryeos start --app-root <app>`.
+4. Publish each bundle again: `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>`. Pullers re-pin nothing: the publisher key is the same.
+
+### version crates/engine/ryeos-engine/src/authority/trust/catalog_channel_pointer.rs::CATALOG_CHANNEL_POINTER_SCHEMA
+A new signed document, `ryeos.catalog-channel-pointer/v1`, names a catalog channel's current exact coordinate; `ryeos pull <set>@<channel>` resolves through it. Its schema is inside the signed bytes, it is checked with strict Ed25519 verification, and its sequence and `not_after` are checked with a per-channel high-water mark.
+
+Operator steps:
+- None: a new signed format; nothing on an existing node holds it.
+
+Also in this change: an offline `node.trust.pin` request now carries a required `expected_fingerprint` (`ryeos trust pin --key <file> --publisher <fp>`). A pin request written by an older CLI is refused; write it again with this release's CLI. Offline requests are not stored state, so there is no node step.
+
 ### node-policy profile release-authority.yaml
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
