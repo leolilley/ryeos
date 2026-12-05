@@ -986,7 +986,10 @@ mod tests {
         let fields = &AccountingResetRefusal::find(&error).unwrap().fields;
         assert_eq!(fields["recorded"], receipt.ledger_sha256);
         assert_ne!(fields["found"], fields["recorded"]);
-        assert_eq!(std::fs::read(fixture.path(ACCOUNTING_DB_FILENAME)).unwrap(), other);
+        assert_eq!(
+            std::fs::read(fixture.path(ACCOUNTING_DB_FILENAME)).unwrap(),
+            other
+        );
     }
 
     #[test]
@@ -996,7 +999,10 @@ mod tests {
         std::fs::remove_file(fixture.path(ACCOUNTING_DB_FILENAME)).unwrap();
         let _held =
             lillux::ExclusiveFileLock::acquire(&fixture.path(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
-        assert_eq!(code(&fixture.reset(8, &consent).unwrap_err()), "ledger_in_use");
+        assert_eq!(
+            code(&fixture.reset(8, &consent).unwrap_err()),
+            "ledger_in_use"
+        );
     }
 
     #[test]
