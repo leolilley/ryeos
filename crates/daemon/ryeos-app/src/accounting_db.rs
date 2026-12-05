@@ -59,12 +59,12 @@ use ryeos_state::sqlite_schema;
 use crate::accounting_anchor::{AccountingAnchor, AnchorAgreement, genesis_chain_digest};
 
 /// RYAC = 0x5259_4143 ("RY" + "AC" for accounting).
-const ACCOUNTING_APP_ID: i32 = 0x5259_4143;
-const ACCOUNTING_SCHEMA_VERSION: i32 = 8;
+pub const ACCOUNTING_APP_ID: i32 = 0x5259_4143;
+pub const ACCOUNTING_SCHEMA_VERSION: i32 = 8;
 pub const ACCOUNTING_DB_FILENAME: &str = "accounting.sqlite3";
-pub(crate) const ACCOUNTING_INITIALIZED_FILENAME: &str = "accounting.initialized";
+pub const ACCOUNTING_INITIALIZED_FILENAME: &str = "accounting.initialized";
 const ACCOUNTING_INITIALIZED_CONTENT: &[u8] = b"ryeos-accounting-v1\n";
-const CREDENTIAL_BINDING_KEY_FILENAME: &str = "accounting.credential-binding-key";
+pub const CREDENTIAL_BINDING_KEY_FILENAME: &str = "accounting.credential-binding-key";
 /// Domain label separating slot-value digests from launch credential bindings.
 const CREDENTIAL_SLOT_VALUE_DOMAIN: &str = "ryeos.credential.slot_value.v1";
 const CREDENTIAL_BINDING_KEY_LEN: usize = 32;
@@ -11768,8 +11768,10 @@ fn assert_current_against(
 }
 
 /// Earlier accounting schema versions are not supported. A ledger at one of
-/// them is refused, and hard admission stays fail-closed until the old ledger
-/// is removed and the node starts with a fresh one.
+/// them is refused with the typed [`crate::accounting_version::LedgerVersionUnsupported`],
+/// which names `ryeos node reset accounting-ledger`; hard admission stays
+/// fail-closed until that reset has removed the old ledger and the node starts
+/// with a fresh one.
 fn refuse_earlier_accounting_schema(conn: &Connection, path: &Path) -> Result<()> {
     let application_id: i32 = conn
         .query_row("PRAGMA application_id", [], |row| row.get(0))
@@ -11778,11 +11780,13 @@ fn refuse_earlier_accounting_schema(conn: &Connection, path: &Path) -> Result<()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if application_id == ACCOUNTING_APP_ID && (1..ACCOUNTING_SCHEMA_VERSION).contains(&version) {
-        bail!(
-            "accounting schema v{version} in {} is an unsupported earlier version; hard \
-             admission stays fail-closed until the old ledger is removed",
-            path.display()
-        );
+        return Err(anyhow::Error::new(
+            crate::accounting_version::LedgerVersionUnsupported::new(
+                version,
+                ACCOUNTING_SCHEMA_VERSION,
+            ),
+        )
+        .context(format!("accounting ledger {}", path.display())));
     }
     Ok(())
 }
@@ -11792,11 +11796,13 @@ fn assert_current_version(conn: &Connection, path: &Path) -> Result<()> {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if version != ACCOUNTING_SCHEMA_VERSION {
-        bail!(
-            "accounting schema version mismatch in {}: stored={version}, \
-             expected={ACCOUNTING_SCHEMA_VERSION}",
-            path.display()
-        );
+        return Err(anyhow::Error::new(
+            crate::accounting_version::LedgerVersionUnsupported::new(
+                version,
+                ACCOUNTING_SCHEMA_VERSION,
+            ),
+        )
+        .context(format!("accounting ledger {}", path.display())));
     }
     Ok(())
 }
