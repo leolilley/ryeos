@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-05T21:21:01Z:7fdfded690b4d06362b5a76d5ccfcac740ce01fcb29ba2b67be91dc774793789:sBciw6u81J7JvARPrx3B1sJFPpVfyTVn7hYfoj6mxqhBCVq5S0aBBDKGz/aSzRw8uAHSJe4jLH30c0vnRVv7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, execution-object, custody, handoff, money]
