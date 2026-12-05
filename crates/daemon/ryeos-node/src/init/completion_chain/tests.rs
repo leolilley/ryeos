@@ -630,10 +630,51 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
     assert_eq!(chain.unpublished, vec![second.digest.clone()]);
     set_aside_unpublished(disk.onboarding(), &chain).unwrap();
     assert!(
-        directory
-            .join(format!("unpublished-{}", link_file_name(2, &second.digest)))
+        disk.onboarding()
+            .join(UNPUBLISHED_DIRECTORY)
+            .join(link_file_name(2, &second.digest))
             .is_file()
     );
+    assert!(!directory.join(link_file_name(2, &second.digest)).exists());
+
+    // The next boot reads the same chain with nothing left to set aside.
+    let again = read_chain(
+        disk.onboarding(),
+        &disk.head_bytes(),
+        &verifier(&k, &node, &operator),
+        &|_| Ok(Receipt::Dropped),
+    )
+    .unwrap();
+    assert_eq!(again.head().digest, first.digest);
+    assert!(again.unpublished.is_empty());
+
+    // A successor written after the set-aside takes the next sequence and
+    // reads back contiguous, with the stray not in the way.
+    let third = successor(
+        &k,
+        &first,
+        &registrations(&[("core", 'a'), ("docs", 'e')]),
+        "docs",
+        Shape::good(),
+    );
+    write_successor(disk.onboarding(), &disk.head(), &first, &third).unwrap();
+    assert!(directory.join(link_file_name(2, &third.digest)).is_file());
+    let after = read_chain(
+        disk.onboarding(),
+        &disk.head_bytes(),
+        &verifier(&k, &node, &operator),
+        &|request: &str| {
+            let named = [&first, &third]
+                .into_iter()
+                .find(|link| link.request.as_ref().unwrap().digest().unwrap() == request)
+                .map(|link| link.digest.clone())
+                .unwrap_or_default();
+            Ok(Receipt::Names(named))
+        },
+    )
+    .unwrap();
+    assert_eq!(after.links.len(), 3);
+    assert_eq!(after.head().digest, third.digest);
 }
 
 #[test]

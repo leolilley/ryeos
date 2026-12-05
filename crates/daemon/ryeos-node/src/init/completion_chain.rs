@@ -52,6 +52,11 @@ const CHAIN_DIRECTORY: &str = "completion-chain";
 /// Where the links of a chain that a later root ended are set aside.
 const ENDED_DIRECTORY: &str = "completion-chain-ended";
 
+/// Where link files that were written but never published are set aside. A
+/// sibling of the chain directory: the chain directory holds only link files,
+/// and the boot read refuses any other name in it.
+const UNPUBLISHED_DIRECTORY: &str = "completion-chain-unpublished";
+
 /// A link file is `<sequence>-<digest>.json`: the root is sequence 0.
 const MAX_LINKS: u64 = 4096;
 
@@ -581,11 +586,23 @@ pub(super) fn write_successor(
     }
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("create {}", directory.display()))?;
-    let sequence = std::fs::read_dir(&directory)?.count() as u64;
-    if sequence == 0 {
-        write_link_file(&directory, 0, pinned)?;
+    // The next link follows the highest sequence in the link names, not the
+    // number of entries.
+    let mut highest: Option<u64> = None;
+    for entry in std::fs::read_dir(&directory)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if let Some((sequence, _)) = parse_link_file_name(&name) {
+            highest = Some(highest.map_or(sequence, |held| held.max(sequence)));
+        }
     }
-    write_link_file(&directory, sequence.max(1), successor)?;
+    let sequence = match highest {
+        Some(held) => held + 1,
+        None => {
+            write_link_file(&directory, 0, pinned)?;
+            1
+        }
+    };
+    write_link_file(&directory, sequence, successor)?;
     lillux::atomic_write(head_path, &successor.bytes)
         .map_err(|error| anyhow::anyhow!("write init completion {}: {error}", head_path.display()))
 }
@@ -679,20 +696,23 @@ pub(super) fn verify_head_chain(
 /// The key of a live apply receipt's result that names the successor's digest.
 pub(crate) const RECEIPT_SUCCESSOR_KEY: &str = "successor_completion_digest";
 
-/// A link file beyond the head was never published: move it aside under an
-/// `unpublished-` name so a later writer's sequence is not blocked by it.
+/// A link file beyond the head was never published: move it to the sibling
+/// `completion-chain-unpublished/` so the chain directory holds only links and
+/// a later writer's next sequence follows the head.
 fn set_aside_unpublished(onboarding: &Path, chain: &Chain) -> Result<()> {
     if chain.unpublished.is_empty() {
         return Ok(());
     }
     let directory = chain_directory(onboarding);
+    let aside = onboarding.join(UNPUBLISHED_DIRECTORY);
     for entry in std::fs::read_dir(&directory)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some((_, digest)) = parse_link_file_name(&name)
             && chain.unpublished.iter().any(|stray| stray == digest)
         {
-            std::fs::rename(entry.path(), directory.join(format!("unpublished-{name}")))?;
+            std::fs::create_dir_all(&aside)?;
+            std::fs::rename(entry.path(), aside.join(&name))?;
         }
     }
     Ok(())

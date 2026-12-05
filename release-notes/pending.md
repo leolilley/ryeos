@@ -154,6 +154,17 @@ A worker may declare `recording_depths`, the depth it provides for each session 
 Operator steps:
 - If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
 
+### version crates/daemon/ryeos-node/src/init.rs::INIT_COMPLETION_SCHEMA
+
+The init completion record is now `ryeos/init-completion/v6`: it carries `previous_completion_digest` (null on a root), and a node that adds a bundle while running extends a chain of signed successor completions in `completion-chain/` beside the head record. A node whose head record is `ryeos/init-completion/v5` (written by `v0.6.0-rc.1`) is refused at start; v5 is never read or converted.
+
+Detector: fresh-install-only
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Reinstall the node as the 0.6.0 clean cut says: there is no upgrade command, and no stored completion carries over. The text this relies on: "nothing carries over ... and there is no upgrade command."
+3. Run `ryeos` to create the new node and its first v6 completion.
+
 ### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION
 The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
 
