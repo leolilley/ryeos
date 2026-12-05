@@ -382,6 +382,9 @@ fn run_sign_prepared_batch(
     let source_authority = lillux::PinnedDirectory::open(source_root)?
         .ok_or_else(|| anyhow!("project source root is unavailable"))?;
     let _source_lock = source_authority.lock_exclusive()?;
+    if let Some(approved) = approved {
+        refuse_unconsented_targets(item_refs, project_path, source, kinds, approved)?;
+    }
     let mut report = BatchReport::default();
     let mut pending_source_units = Vec::new();
     let batch_mode = item_refs.len() > 1;
@@ -428,6 +431,31 @@ fn run_sign_prepared_batch(
 
 /// The item a sign argument names now: its parsed target and the files it
 /// resolves to, sorted. A glob expands here; nothing is signed.
+/// Before an enumerated invocation's first signature: every file its refs now
+/// resolve to must be one the consent named. A file that appeared after the
+/// prompt refuses the run instead of being signed or silently left out.
+fn refuse_unconsented_targets(
+    item_refs: &[String],
+    project_path: Option<&Path>,
+    source: SignSource,
+    kinds: &KindRegistry,
+    approved: &std::collections::BTreeSet<PathBuf>,
+) -> Result<()> {
+    for item_ref in item_refs {
+        let Ok((_, files)) = resolve_sign_targets(item_ref, project_path, source, kinds) else {
+            continue;
+        };
+        if let Some(extra) = files.iter().find(|file| !approved.contains(*file)) {
+            bail!(
+                "item_signing_tree_changed: `{item_ref}` now resolves to {}, which the \
+                 signing consent did not name; nothing was signed, run the command again",
+                extra.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn resolve_sign_targets(
     item_ref: &str,
     project_path: Option<&Path>,
@@ -2524,6 +2552,46 @@ printf '%s\n' fixture
         assert_eq!(
             std::fs::read_to_string(notes.join("late.yaml")).unwrap(),
             "title: late\n"
+        );
+    }
+
+    #[test]
+    fn a_file_created_after_the_consent_refuses_the_batch_before_any_signature() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path();
+        let notes = project.join(".ryeos/knowledge/notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("a.yaml"), "title: a\n").unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let engine = live_bundle_engine(&key);
+        let refs = vec!["knowledge:notes/*".to_owned()];
+        let enumerated =
+            enumerate_with(&engine.kinds, &refs, project, SignSource::Project).unwrap();
+        refuse_unconsented_targets(
+            &refs,
+            Some(project),
+            SignSource::Project,
+            &engine.kinds,
+            &enumerated.files,
+        )
+        .unwrap();
+
+        std::fs::write(notes.join("late.yaml"), "title: late\n").unwrap();
+        let refused = refuse_unconsented_targets(
+            &refs,
+            Some(project),
+            SignSource::Project,
+            &engine.kinds,
+            &enumerated.files,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("item_signing_tree_changed"),
+            "{refused:#}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(notes.join("a.yaml")).unwrap(),
+            "title: a\n"
         );
     }
 
