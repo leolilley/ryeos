@@ -126,9 +126,11 @@ async fn a_member_reaches_the_tabs_and_is_refused_what_only_the_operator_may_rea
     );
     let (_id, ctx, producer, coordinate) = test_state::live_surface_presentation_as(
         &state,
-        HandlerContext::new(member, vec!["*".into()], true),
+        HandlerContext::new(member.clone(), vec!["*".into()], true),
         NODE,
-        None,
+        // A member's seat is the hosted lane: the local lane is the configured
+        // operator's alone.
+        Some(member),
         None,
     )
     .await
