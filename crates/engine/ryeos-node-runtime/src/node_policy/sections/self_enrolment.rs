@@ -486,6 +486,10 @@ impl NodePolicySection for SelfEnrolmentPolicySection {
         SECTION_NAME
     }
 
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[CURRENT_SCHEMA]
+    }
+
     fn parse(
         &self,
         _context: &NodePolicyContext,
