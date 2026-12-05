@@ -91,8 +91,8 @@ Operator steps:
 ### version crates/engine/ryeos-engine/src/authority/trust/publication.rs::PUBLICATION_SCHEMA
 Publication records are `ryeos.publication/v2`. A record names its root from a closed set (`bundle_export`, `catalog_channel_pointer`, `qualified_product`), which every reader refuses when it does not handle it, and carries the publisher's public key, which must hash to the signer. The signed publication index names each entry's root kind. A `ryeos.publication/v1` record is refused, never read: one v1 document in a node's publication store makes the whole store refuse to load, so nothing on that node is served until it is cleared.
 
-Operator steps (only on a node that has published with `ryeos publish`):
-1. Stop the node: `ryeos stop --app-root <app>`.
+Operator steps:
+1. Only on a node that has published with `ryeos publish`; others need nothing. Stop the node: `ryeos stop --app-root <app>`.
 2. Move its publication store aside: `<app>/.ryeos/state/publications` (the whole directory, including `retired/`). Keep it until the new publications are served, then delete it.
 3. Start the node: `ryeos start --app-root <app>`.
 4. Publish each bundle again: `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>`. Pullers re-pin nothing: the publisher key is the same.
