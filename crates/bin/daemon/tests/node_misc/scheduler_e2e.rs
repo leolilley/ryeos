@@ -242,6 +242,97 @@ async fn scheduler_pause_and_resume() {
     assert_eq!(result["enabled"], true);
 }
 
+// ── Run now ───────────────────────────────────────────────────────────────
+
+async fn listed_run_now_schedule(h: &DaemonHarness) -> Value {
+    let (status, body) = exec(h, "service:scheduler/list", json!({})).await;
+    let result = unwrap_result(status, &body, "scheduler.list");
+    result["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|schedule| schedule["schedule_id"] == "run-now-test")
+        .cloned()
+        .expect("schedule listed")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduler_run_now_fires_by_hand_and_leaves_the_schedule_alone() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start daemon");
+    exec(
+        &h,
+        "service:scheduler/register",
+        json!({
+            "schedule_id": "run-now-test",
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "interval",
+            "expression": "3600",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "fire_once_now",
+            "overlap_policy": "allow",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+        }),
+    )
+    .await;
+    let before = listed_run_now_schedule(&h).await;
+    assert_eq!(before["manual_fires"], 0);
+
+    // A paused schedule is refused with its typed code and claims nothing.
+    exec(
+        &h,
+        "service:scheduler/pause",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/run_now",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    assert!(!status.is_success(), "a paused schedule must be refused");
+    assert!(body.to_string().contains("schedule_paused"), "body={body}");
+    exec(
+        &h,
+        "service:scheduler/resume",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/run_now",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    let fired = unwrap_result(status, &body, "scheduler.run_now");
+    assert_eq!(fired["trigger_reason"], "manual");
+    let fire_id = fired["fire_id"].as_str().unwrap().to_owned();
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/show_fires",
+        json!({"schedule_id": "run-now-test"}),
+    )
+    .await;
+    let history = unwrap_result(status, &body, "scheduler.show_fires");
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["fires"][0]["fire_id"], fire_id.as_str());
+    assert_eq!(history["fires"][0]["trigger_reason"], "manual");
+
+    // The schedule's own boundaries are where they were.
+    let after = listed_run_now_schedule(&h).await;
+    assert_eq!(after["manual_fires"], 1);
+    assert_eq!(after["total_fires"], 1);
+    assert_eq!(after["next_fire_at"], before["next_fire_at"]);
+    assert_eq!(after["last_scheduled_at"], before["last_scheduled_at"]);
+}
+
 // ── Show Fires (empty for new schedule) ──────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]
