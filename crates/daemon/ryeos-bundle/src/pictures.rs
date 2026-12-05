@@ -830,7 +830,7 @@ pub fn verify_bundle_pictures(
         |fingerprint| {
             trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )

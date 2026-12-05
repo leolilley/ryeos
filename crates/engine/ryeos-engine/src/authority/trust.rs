@@ -2999,7 +2999,7 @@ mod tests {
             fingerprint: compute_fingerprint(key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
             ),
             label: "test".to_string(),
             scope: SignerScope::publisher_default(),
