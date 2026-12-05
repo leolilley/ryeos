@@ -191,7 +191,7 @@ pub fn run_sign_batch(
         &authoring.node_trust_store,
         &authoring.node_trust_store,
         &configured_ignore,
-        &authoring.signing_key,
+        authoring.signing_key,
     )
 }
 

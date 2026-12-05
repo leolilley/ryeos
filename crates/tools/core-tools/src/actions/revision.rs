@@ -89,7 +89,7 @@ pub fn run_item_remove(
     let authoring = super::sign::load_offline_authoring(app_root, signing_key)?;
     remove_item(
         &authoring.kinds,
-        &authoring.signing_key,
+        authoring.signing_key,
         item_ref,
         project_path,
     )

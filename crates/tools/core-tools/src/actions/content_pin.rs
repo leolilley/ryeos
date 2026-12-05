@@ -280,7 +280,7 @@ fn run_content_pin_prepared(
     } else {
         lillux::signature::try_sign_content_with_options(
             &edited_body,
-            &signing_key,
+            signing_key,
             &envelope.prefix,
             envelope.suffix.as_deref(),
             envelope.after_shebang,

@@ -876,7 +876,7 @@ fn an_admitted_guest_is_journalled_released_and_launched() {
         .state_store
         .admit_external_ready_and_author_release(
             PLACEMENT,
-            &owner,
+            owner,
             lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(60)),
         )
         .unwrap()
@@ -1033,7 +1033,7 @@ fn a_release_authored_before_the_reports_exchange_strands_nothing() {
         .state_store
         .admit_external_ready_and_author_release(
             PLACEMENT,
-            &owner,
+            owner,
             lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(60)),
         )
         .unwrap()

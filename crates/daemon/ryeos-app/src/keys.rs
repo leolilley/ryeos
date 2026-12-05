@@ -51,7 +51,7 @@ pub(crate) fn raw_key(bytes: &[u8], refusal: &str) -> anyhow::Result<PublicKey> 
 /// A node's own key, refused unless the node role admits its algorithm.
 pub(crate) fn from_trusted(key: &PublicKey) -> anyhow::Result<PublicKey> {
     lillux::crypto::require_role(key, role::NODE)
-        .map(PublicKey::clone)
+        .cloned()
         .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
 }
 

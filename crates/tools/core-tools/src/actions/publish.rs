@@ -162,14 +162,14 @@ fn run_publish_in_place(
     // ── Phase 1: bootstrap-sign kind schemas + parser + handler descriptors ──
     // Idempotent: skips files already validly signed by the current key.
     let (bootstrap_validated, bootstrap_signed) =
-        bootstrap_sign_kinds_and_parsers(bundle_source, &opts.signing_key)?;
+        bootstrap_sign_kinds_and_parsers(bundle_source, opts.signing_key)?;
 
     // ── Phase 2: rebuild the closed executor manifest ──
     // Declarative bundles publish the same signed closure with an empty
     // SourceManifest. Installation and resolution therefore have one closed
     // bundle contract instead of a special "no binaries" dialect.
     let rebuild_report = Some(
-        build_bundle::rebuild_bundle_manifest_in_place(bundle_source, &opts.signing_key)
+        build_bundle::rebuild_bundle_manifest_in_place(bundle_source, opts.signing_key)
             .context("rebuild-manifest phase failed")?,
     );
     let binary_rebuild_skipped = false;
@@ -182,18 +182,15 @@ fn run_publish_in_place(
     // predecessor. Sign the deterministic candidate manifest with the current
     // author before validating those source units; the surrounding staged
     // transaction keeps this identity private until every later phase passes.
-    let (manifest_generated, manifest_changed) = generate_and_sign_manifest_in_place(
-        bundle_source,
-        effective_bundle_name,
-        &opts.signing_key,
-    )
-    .context("manifest generation phase failed")?;
+    let (manifest_generated, manifest_changed) =
+        generate_and_sign_manifest_in_place(bundle_source, effective_bundle_name, opts.signing_key)
+            .context("manifest generation phase failed")?;
 
     // ── Phase 4: sign every other signable item ──
     let mut sign_report = sign_bundle::sign_bundle_items_with_trust_in_place(
         bundle_source,
         registry_roots,
-        &opts.signing_key,
+        opts.signing_key,
         opts.base_trust_store.as_ref(),
     )
     .context("sign-items phase failed")?;
@@ -287,7 +284,7 @@ fn run_publish_in_place(
     // Suppressed on a partial publish: a trust doc is a clean-release artifact
     // and must not be emitted when items were skipped.
     let (publisher_trust_doc, publisher_trust_doc_changed) = if opts.emit_trust_doc && !partial {
-        let result = write_publisher_trust_doc(bundle_source, &opts.signing_key, &opts.owner)?;
+        let result = write_publisher_trust_doc(bundle_source, opts.signing_key, &opts.owner)?;
         (Some(result.0), result.1)
     } else {
         if opts.emit_trust_doc && partial {
