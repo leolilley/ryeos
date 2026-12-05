@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use base64::Engine;
-use lillux::crypto::Signature;
 use serde_json::Value;
 
 use ryeos_api::registry::ServiceDescriptor;
@@ -443,10 +442,8 @@ fn verify_thread_meta_document(
     let signature_bytes = base64::engine::general_purpose::STANDARD
         .decode(&header.signature_b64)
         .map_err(|_| "audit_record_signature_invalid")?;
-    let signature =
-        Signature::from_slice(&signature_bytes).map_err(|_| "audit_record_signature_invalid")?;
     identity
-        .verify_hash(&header.content_hash, &signature)
+        .verify_hash(&header.content_hash, &signature_bytes)
         .map_err(|_| "audit_record_signature_invalid")?;
     serde_json::from_str::<Value>(&body).map_err(|_| "audit_record_corrupt")
 }

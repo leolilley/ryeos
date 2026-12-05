@@ -179,6 +179,20 @@ pub fn may_receive_node_secrets(
     trust_store: &ryeos_engine::trust::TrustStore,
     key: &str,
 ) -> bool {
+    is_operator_key_or_active_operator_signer(app_root, trust_store, key)
+}
+
+/// Whether `key` (`fp:<hex>`) is the node's configured operator key or a key
+/// this node's signer registry holds as an active `Operator`-role signer. A
+/// retired or revoked signer is not, and neither is a key that reaches the
+/// operator's principal only by a key link or a pinned record: a link carries
+/// ownership, not authority, and a linked device key acts only on its own
+/// grant. A failure to load the operator identity is never the operator.
+pub fn is_operator_key_or_active_operator_signer(
+    app_root: &std::path::Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    key: &str,
+) -> bool {
     if ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
         .is_ok_and(|operator| operator.is_key(key))
     {

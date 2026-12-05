@@ -117,6 +117,8 @@ metadata:
 serves: pin_fake_kind
 binary_ref: {binary_ref}
 abi_version: "v3"
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/runtime", depth: structured }}
 required_caps:
   - runtime.execute
 launch_contract:

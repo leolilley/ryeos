@@ -17,7 +17,7 @@
 //! without an attestation, or with one that does not verify, is refused.
 
 use base64::Engine;
-use lillux::crypto::{Signature, Signer, Verifier, VerifyingKey};
+use lillux::crypto::{Signer, VerifyingKey};
 use serde_json::Value;
 
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -150,17 +150,16 @@ pub fn verify(
             "attestation result_digest does not match the returned result".into(),
         ));
     }
-    let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(field("signature")?)
-        .map_err(|_| ResultAttestationError::Invalid("signature is not base64".into()))?;
-    let signature = Signature::from_slice(&signature_bytes)
-        .map_err(|_| ResultAttestationError::Invalid("signature is malformed".into()))?;
+    let signature = field("signature")?;
     let hash = statement_hash(signer, request_digest, item_ref, &actual_result)?;
-    pinned_key.verify(hash.as_bytes(), &signature).map_err(|_| {
-        ResultAttestationError::Invalid(
-            "signature does not verify under the pinned remote key".into(),
-        )
-    })
+    crate::signature_check::verify_ed25519_base64(pinned_key, hash.as_bytes(), signature).map_err(
+        |refusal| {
+            ResultAttestationError::Invalid(refusal.text(
+                "signature is not base64",
+                "signature does not verify under the pinned remote key",
+            ))
+        },
+    )
 }
 
 #[cfg(test)]

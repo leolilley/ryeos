@@ -105,6 +105,63 @@ pub fn retained_session_descriptor(
     Ok(descriptor)
 }
 
+/// A retained launch whose protocol requires a recording depth that its
+/// retained executor declarations no longer provide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedRecordingDepthRefusal {
+    pub reason: String,
+}
+
+impl std::fmt::Display for RetainedRecordingDepthRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for RetainedRecordingDepthRefusal {}
+
+/// Re-judge the recording depth a retained protocol requires against the
+/// executor declarations the admitted direct closure retained, with no
+/// registry lookup. Opaque needs no declaration; any other depth must be
+/// declared for exactly this protocol. A retained depth name outside the
+/// closed vocabulary, or a closure that is not direct, is a refusal.
+pub fn admit_retained_recording_depth(
+    protocol_ref: &str,
+    descriptor: &ryeos_engine::protocols::ProtocolDescriptor,
+    closure: &ryeos_state::objects::AdmittedExecutionClosure,
+) -> std::result::Result<(), RetainedRecordingDepthRefusal> {
+    let refuse = |reason: String| RetainedRecordingDepthRefusal { reason };
+    let ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+        recording_depths, ..
+    } = closure
+    else {
+        return Err(refuse(
+            "the retained closure is not a direct closure and carries no recording depths"
+                .to_owned(),
+        ));
+    };
+    let mut declarations = Vec::with_capacity(recording_depths.len());
+    for retained in recording_depths {
+        let depth: ryeos_engine::protocol_vocabulary::RecordingDepth = serde_json::from_value(
+            serde_json::Value::String(retained.depth.clone()),
+        )
+        .map_err(|_| {
+            refuse(format!(
+                "the retained recording depth `{}` for `{}` is not a known depth",
+                retained.depth, retained.protocol
+            ))
+        })?;
+        declarations.push(
+            ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration {
+                protocol: retained.protocol.clone(),
+                depth,
+            },
+        );
+    }
+    ryeos_engine::protocols::admit_recording_depth(protocol_ref, descriptor, &declarations)
+        .map_err(|error| refuse(error.to_string()))
+}
+
 fn verify_and_decode_retained_protocol_document(
     document: &str,
     expected_content_hash: &str,
@@ -2919,6 +2976,117 @@ mod tests {
         );
     }
 
+    fn depth_descriptor(depth: &str) -> ryeos_engine::protocols::ProtocolDescriptor {
+        serde_yaml::from_str(&format!(
+            r#"
+kind: protocol
+name: depth_fixture
+category: ryeos/core
+abi_version: v1
+stdin: {{ shape: opaque }}
+stdout: {{ shape: opaque_bytes, mode: terminal }}
+env_injections: []
+capabilities:
+  allows_pushed_head: false
+  allows_target_site: false
+  allows_detached: false
+lifecycle: {{ mode: managed }}
+callback_channel: none
+recording_depth: {depth}
+"#
+        ))
+        .unwrap()
+    }
+
+    fn closure_retaining(
+        depths: &[(&str, &str)],
+    ) -> ryeos_state::objects::AdmittedExecutionClosure {
+        ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan: serde_json::json!({}),
+            protocol_descriptor_document: String::new(),
+            command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
+            admitted_project_root: None,
+            recording_depths: depths
+                .iter()
+                .map(
+                    |(protocol, depth)| ryeos_state::objects::AdmittedRecordingDepth {
+                        protocol: (*protocol).to_owned(),
+                        depth: (*depth).to_owned(),
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_retained_closure_rejudges_the_recording_depth_without_a_registry() {
+        let reference = "protocol:ryeos/core/depth_fixture";
+        // Opaque is the floor and needs no declaration.
+        admit_retained_recording_depth(
+            reference,
+            &depth_descriptor("opaque"),
+            &closure_retaining(&[]),
+        )
+        .unwrap();
+        for depth in ["captured", "signalled", "structured"] {
+            let descriptor = depth_descriptor(depth);
+            // Missing, another protocol's, and another depth's declarations
+            // do not cover the required depth.
+            for retained in [
+                closure_retaining(&[]),
+                closure_retaining(&[("protocol:ryeos/core/other", depth)]),
+                closure_retaining(&[(
+                    reference,
+                    if depth == "captured" {
+                        "structured"
+                    } else {
+                        "captured"
+                    },
+                )]),
+            ] {
+                let refusal =
+                    admit_retained_recording_depth(reference, &descriptor, &retained).unwrap_err();
+                assert!(refusal.reason.contains(depth), "{refusal}");
+            }
+            admit_retained_recording_depth(
+                reference,
+                &descriptor,
+                &closure_retaining(&[(reference, depth)]),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_retained_depth_name_outside_the_vocabulary_is_refused() {
+        let reference = "protocol:ryeos/core/depth_fixture";
+        let refusal = admit_retained_recording_depth(
+            reference,
+            &depth_descriptor("opaque"),
+            &closure_retaining(&[(reference, "verbose")]),
+        )
+        .unwrap_err();
+        assert!(refusal.reason.contains("not a known depth"), "{refusal}");
+    }
+
+    #[test]
+    fn a_non_direct_closure_carries_no_recording_depths_to_judge() {
+        let managed = ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
+            prepared_runtime_launch: serde_json::json!({}),
+            runtime_descriptor_document: String::new(),
+            protocol_descriptor_document: String::new(),
+            executor_blob_hash: "a".repeat(64),
+        };
+        assert!(
+            admit_retained_recording_depth(
+                "protocol:ryeos/core/depth_fixture",
+                &depth_descriptor("opaque"),
+                &managed,
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn retained_protocol_without_cleanup_authority_is_refused() {
         let exclusive = r#"
@@ -2935,6 +3103,7 @@ capabilities:
   allows_detached: false
 lifecycle: { mode: managed }
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: exclusive_session
   workspace_authority: runtime_workspace
@@ -2981,6 +3150,7 @@ capabilities:
   allows_detached: false
 lifecycle: { mode: managed }
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: exclusive_session
   cleanup_authority: local_process_scope

@@ -909,6 +909,16 @@ pub fn build_registered_engine_for_roots(
         None,
         execution_policy,
     )?;
+    if let Some(project_root) = project_root {
+        // A caller may read config through roots that never add the node's own,
+        // so a project at the node-config directory is refused here too.
+        engine.launch_config_roots(&engine.resolution_roots(
+            Some(project_root.to_path_buf()),
+            ryeos_engine::contracts::LogicalProject::Absent(
+                ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+            ),
+        ))?;
+    }
     guard
         .ensure_registered_generation_current()
         .context("verify retained bundle generation after engine construction")?;
