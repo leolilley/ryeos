@@ -166,7 +166,7 @@ async fn start() -> World {
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            link_to_operator_owner(state_path, fixture, &p2_plant)
+            add_to_operator_record(state_path, fixture, &p2_plant)
         };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await.expect(
         "start a daemon with the workflow bundles, a second key of the operator's record and another principal",
