@@ -970,7 +970,7 @@ fn add_scope_capabilities(
         absent.clone(),
         lillux::process_control::enclosing_memory_protection(),
     );
-    add_job_controls(view, isolation, &host, provider);
+    add_job_controls(view, isolation, &host);
     add_scope_limits(
         view,
         &isolation.process_scope_resource_limits,
@@ -1090,8 +1090,10 @@ fn add_job_controls(
     view: &mut HostCapabilities,
     isolation: &ryeos_engine::isolation::IsolationInspection,
     host: &ryeos_engine::isolation::GuaranteeHost,
-    provider: &str,
 ) {
+    // The isolation backend's facts decide this, not the scope provider's,
+    // so a node without process scopes still names who proved it.
+    let provider = ryeos_engine::isolation::ISOLATION_PROVIDER;
     match isolation.job_controls_gap() {
         None => view.provide(
             JOB_CONTROLS_ISOLATED,
