@@ -910,6 +910,34 @@ pub async fn launch_item_with(
     ref_bindings: Value,
     parameters: Value,
 ) -> anyhow::Result<String> {
+    launch_item_with_policy(
+        bind,
+        user,
+        node,
+        project,
+        item_ref,
+        ref_bindings,
+        parameters,
+        json!(ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Accepted
+        )),
+    )
+    .await
+}
+
+/// Launch any item with an explicit execution policy (which must answer
+/// `Accepted`).
+#[allow(clippy::too_many_arguments)]
+pub async fn launch_item_with_policy(
+    bind: SocketAddr,
+    user: &SigningKey,
+    node: &SigningKey,
+    project: &str,
+    item_ref: &str,
+    ref_bindings: Value,
+    parameters: Value,
+    execution_policy: Value,
+) -> anyhow::Result<String> {
     let path = "/execute/launch";
     let body = json!({
         "item_ref": item_ref,
@@ -917,9 +945,7 @@ pub async fn launch_item_with(
         "ref_bindings": ref_bindings,
         "project_path": project,
         "parameters": parameters,
-        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
-            ryeos_app::execution_policy::ExecutionResponse::Accepted
-        ),
+        "execution_policy": execution_policy,
     });
     let bytes = serde_json::to_vec(&body)?;
     let mut request = reqwest::Client::new()
