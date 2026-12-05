@@ -133,6 +133,17 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
     );
     let device =
         test_state::live_surface_presentation_as(&state, other, ASSISTANT, None, None).await;
+    // A remote principal's key (a link from another node) asking for the local
+    // lane the same way.
+    let remote = HandlerContext::new_with_authority(
+        format!("fp:{}", "6c".repeat(32)),
+        operator.scopes.clone(),
+        true,
+        Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some("site:elsewhere".to_owned()),
+    );
+    let remote_mint =
+        test_state::live_surface_presentation_as(&state, remote, ASSISTANT, None, None).await;
 
     assert!(
         operator_seat_field(&state, &own.0),
@@ -156,16 +167,20 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
         Some("service_refused"),
         "a hosted-lane seat minted with the operator's key is refused: {hosted_answer}"
     );
-    if let Ok(device) = device {
+    // A key that is not the configured operator never gets an operator seat:
+    // asking for the local lane (no hosted principal) is refused at the mint,
+    // so no session exists to carry the field (ruling 1.250 item 7 (l)).
+    for (who, minted) in [
+        ("another local key", device),
+        ("a remote principal", remote_mint),
+    ] {
+        let refusal = match minted {
+            Ok(seat) => panic!("{who} was given a local-lane seat: session {}", seat.0),
+            Err(error) => format!("{error:#}"),
+        };
         assert!(
-            !operator_seat_field(&state, &device.0),
-            "another key's seat never"
-        );
-        let device_answer = approvals(&state, &device).await;
-        assert_eq!(
-            answer_code(&device_answer),
-            Some("service_refused"),
-            "another key's seat is refused: {device_answer}"
+            refusal.contains("configured local operator required"),
+            "{who}'s local-lane mint is refused: {refusal}"
         );
     }
 }
