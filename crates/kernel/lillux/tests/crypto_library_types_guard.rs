@@ -22,6 +22,13 @@
 //      through `ryeos_state::refs::insert_node_key`, which refuses a key whose
 //      algorithm the node role does not admit; the map's own file is the one
 //      place that may insert.
+//   f. in production text only: every call of a function that lets a signing
+//      key's secret out of its type (`to_pkcs8_pem`,
+//      `to_pkcs8_der_for_loopback_tls`, `supervisor_journal_seed_base64`,
+//      `same_signing_key`) or builds a key from raw seed bytes (`from_seed`)
+//      must be on the pinned list below, by file and enclosing function, with
+//      its reason. A call not on the list is refused; a listed entry whose call
+//      is gone is reported stale. Lillux's own definitions are out of scope.
 //
 // The production text of a file is what the shared `rust_source_text` helper
 // returns: the file with its `#[cfg(test)]` items blanked.
@@ -85,6 +92,192 @@ const TAG_PREFIX_CALLS: &[&str] = &[
 
 /// The file that defines the state trust store and its checked insert.
 const TRUST_STORE_HELPER_FILE: &str = "crates/state/ryeos-state/src/refs.rs";
+
+/// One pinned secret exit: a call of `symbol` inside function `function` of
+/// `path`, and why that call may exist. A function that calls the symbol
+/// twice is listed twice.
+struct SecretExit {
+    path: &'static str,
+    function: &'static str,
+    symbol: &'static str,
+    reason: &'static str,
+}
+
+/// The symbols that take a signing key's secret out of its type or build one
+/// from raw seed bytes.
+const SECRET_EXIT_SYMBOLS: &[&str] = &[
+    "to_pkcs8_pem",
+    "to_pkcs8_der_for_loopback_tls",
+    "supervisor_journal_seed_base64",
+    "same_signing_key",
+    "from_seed",
+];
+
+/// Every production call of a secret-exit symbol outside Lillux.
+const PINNED_SECRET_EXITS: &[SecretExit] = &[
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/catalog_policy_fixture.rs",
+        function: "catalog_policy_entry",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/catalog_policy_fixture.rs",
+        function: "catalog_policy_entry",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
+        function: "publisher_signing_key",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
+        function: "node_signing_key",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
+        function: "user_signing_key",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
+        function: "authoring_signing_key",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
+        function: "write_pem_signing_key",
+        symbol: "to_pkcs8_pem",
+        reason: "writes a fixture node's signing key as PEM into its test app root, the file a real node's key store would hold; test-support feature only",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/membership_test_support.rs",
+        function: "register_member_key",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        function: "test_fixture",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        function: "composed_test_fixture_with_settings_and_timeout",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/persistent_session_admission/factory_controls.rs",
+        function: "populate_fixture",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/state_store/external_test_fixtures.rs",
+        function: "external_fixture_launch_metadata",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/state_store/external_test_fixtures.rs",
+        function: "external_fixture_launch_metadata",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/vault/external_channel.rs",
+        function: "decode",
+        symbol: "from_seed",
+        reason: "the vault's external-channel document stores the channel owner's signing seed; decoding it rebuilds the owner key, whose seed is the document's own secret field, held zeroizing",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-app/src/vault/external_channel.rs",
+        function: "test_fixture",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-node/src/init.rs",
+        function: "load_or_create_key_locked",
+        symbol: "to_pkcs8_pem",
+        reason: "the node key store's writer: a newly generated node or publisher key is written as 0600 PEM under the app root",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-node/src/init.rs",
+        function: "load_or_create_operator_key",
+        symbol: "from_seed",
+        reason: "the operator key is derived from an HKDF over fresh OS randomness and the contribution digest, so the seed is a derivation output, never stored",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-node/src/init.rs",
+        function: "load_or_create_operator_key",
+        symbol: "to_pkcs8_pem",
+        reason: "the operator key store's writer: the derived operator key is written as 0600 PEM under the app root",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-node/src/native_capacity/account/persistence_controls.rs",
+        function: "operator_reissue_anchor_opens_only_with_its_present_verified_document",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-node/src/native_capacity/account/persistence_controls.rs",
+        function: "operator_reissue_anchor_opens_only_with_its_present_verified_document",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-ui/src/test_support.rs",
+        function: "test_member_key",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/daemon/ryeos-ui/src/test_support.rs",
+        function: "admitted_member",
+        symbol: "from_seed",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/state/ryeos-state/src/external_execution/supervisor_journal.rs",
+        function: "create_with_capture",
+        symbol: "supervisor_journal_seed_base64",
+        reason: "the supervisor journal stores its signing key's seed (supervisor_signing_seed_base64) so a recovered journal re-opens with the same key; the text is zeroizing",
+    },
+    SecretExit {
+        path: "crates/state/ryeos-state/src/external_execution/supervisor_journal.rs",
+        function: "load_content",
+        symbol: "from_seed",
+        reason: "decodes the journal's stored seed back into the supervisor signing key, checking it still names the recorded public key",
+    },
+    SecretExit {
+        path: "crates/state/ryeos-state/src/external_execution/supervisor_journal.rs",
+        function: "validate",
+        symbol: "same_signing_key",
+        reason: "recovery check that the signing key the database retains is the exact secret the journal was opened with, compared in constant time",
+    },
+    SecretExit {
+        path: "crates/state/ryeos-state/src/signer.rs",
+        function: "new",
+        symbol: "from_seed",
+        reason: "TestSigner's fixed-seed key; the type is compiled only under cfg(test) or the test-support feature",
+    },
+    SecretExit {
+        path: "crates/tools/guest-wire-verifier/src/loopback_tls.rs",
+        function: "generate",
+        symbol: "to_pkcs8_der_for_loopback_tls",
+        reason: "the loopback TLS leaf key as PKCS#8 DER for rustls, the only caller of that export; the buffer is zeroizing",
+    },
+];
 
 const SKIPPED_DIRS: &[&str] = &["target", ".git", ".worktrees", ".tmp", "node_modules"];
 
@@ -265,12 +458,96 @@ fn trust_store_insert_findings(path: &str, production: &str) -> Vec<String> {
     findings
 }
 
+/// The name of the function whose text contains `offset`: the nearest
+/// preceding `fn name`, or `?` when none precedes.
+fn enclosing_function(text: &str, offset: usize) -> String {
+    let head = &text[..offset];
+    let mut best = None;
+    for (at, _) in head.match_indices("fn ") {
+        if at != 0 && is_identifier_byte(head.as_bytes()[at - 1]) {
+            continue;
+        }
+        let name: String = head[at + 3..]
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            best = Some(name);
+        }
+    }
+    best.unwrap_or_else(|| "?".to_string())
+}
+
+/// Every call of a secret-exit symbol in `production`, as (function, symbol,
+/// line). A symbol counts as a call only when a `(` follows it, except
+/// `from_seed`, which must be followed by `(` and preceded by `::` or `.`.
+fn secret_exit_calls(production: &str) -> Vec<(String, &'static str, usize)> {
+    let mut calls = Vec::new();
+    for symbol in SECRET_EXIT_SYMBOLS {
+        for offset in word_starts(production, symbol) {
+            let after = production.as_bytes().get(offset + symbol.len()).copied();
+            let called = after == Some(b'(')
+                || (after == Some(b':') && production[offset + symbol.len()..].starts_with("::<"));
+            if !called {
+                continue;
+            }
+            if *symbol == "from_seed" {
+                let before = &production[..offset];
+                if !(before.ends_with("::") || before.ends_with('.')) {
+                    continue;
+                }
+            }
+            calls.push((
+                enclosing_function(production, offset),
+                *symbol,
+                line_at(production, offset),
+            ));
+        }
+    }
+    calls
+}
+
+/// Rule f: the calls found in one file's production text against the pinned
+/// exits for that file. A call with no pin is refused; a pin with no call is
+/// stale.
+fn secret_exit_findings(path: &str, production: &str, pinned: &[SecretExit]) -> Vec<String> {
+    if in_lillux(path) {
+        return Vec::new();
+    }
+    let mut unmatched: Vec<&SecretExit> = pinned.iter().filter(|exit| exit.path == path).collect();
+    let mut findings = Vec::new();
+    for (function, symbol, line) in secret_exit_calls(production) {
+        let slot = unmatched
+            .iter()
+            .position(|exit| exit.function == function && exit.symbol == symbol);
+        match slot {
+            Some(index) => {
+                unmatched.remove(index);
+            }
+            None => findings.push(format!(
+                "{path}:{line}: calls {symbol} in fn {function}, which is not a pinned secret \
+                 exit; a signing key's secret leaves its type only at a pinned call (add it to \
+                 PINNED_SECRET_EXITS with its reason only if it must exist)"
+            )),
+        }
+    }
+    for exit in unmatched {
+        findings.push(format!(
+            "{path}: pinned secret exit {} in fn {} is stale (no such call remains): {}",
+            exit.symbol, exit.function, exit.reason
+        ));
+    }
+    findings
+}
+
 fn production_findings(path: &str, production: &str) -> Vec<String> {
     if in_lillux(path) {
         return Vec::new();
     }
     let mut findings = library_name_findings(path, production);
     findings.extend(trust_store_insert_findings(path, production));
+    findings.extend(secret_exit_findings(path, production, PINNED_SECRET_EXITS));
     for call in TAG_PREFIX_CALLS {
         for (offset, _) in production.match_indices(*call) {
             findings.push(format!(
@@ -710,7 +987,7 @@ fn plant_a_library_constructor_in_production_text_is_refused() {
         );
     }
     // The opaque types' own constructors share the suffix and are not refused.
-    let opaque = "fn f() {\n    let _ = Ed25519SigningKey::from_seed(&s);\n    \
+    let opaque = "fn f() {\n    let _ = Ed25519SigningKey::generate();\n    \
                   let _ = KeySignature::from_bytes(&s);\n    let _ = PublicKey::from_raw(a, &b);\n}\n";
     assert!(rust_file_findings(SOURCE, opaque).is_empty());
 }
@@ -770,4 +1047,85 @@ fn plant_a_raw_trust_store_insert_in_production_text_is_refused() {
 fn a_raw_trust_store_insert_inside_a_test_module_is_not_refused() {
     let planted = "#[cfg(test)]\nmod tests {\n    fn t() {\n        let mut trust = TrustStore::new();\n        trust.insert(fp, key);\n    }\n}\n";
     assert!(rust_file_findings(SOURCE, planted).is_empty());
+}
+
+fn pinned(path: &'static str, function: &'static str, symbol: &'static str) -> SecretExit {
+    SecretExit {
+        path,
+        function,
+        symbol,
+        reason: "a planted pin",
+    }
+}
+
+#[test]
+fn plant_a_new_pkcs8_export_in_an_unlisted_file_is_refused() {
+    let planted = "pub fn save(key: &Key) {\n    let pem = key.to_pkcs8_pem().unwrap();\n}\n";
+    let findings = secret_exit_findings(SOURCE, planted, PINNED_SECRET_EXITS);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("calls to_pkcs8_pem in fn save") && f.contains("not a pinned")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn plant_the_loopback_der_export_from_another_file_is_refused() {
+    let planted = "fn leak(key: &Key) {\n    let der = key.to_pkcs8_der_for_loopback_tls();\n}\n";
+    let findings = secret_exit_findings(SOURCE, planted, PINNED_SECRET_EXITS);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("calls to_pkcs8_der_for_loopback_tls")),
+        "{findings:?}"
+    );
+    let pins = [pinned(SOURCE, "leak", "to_pkcs8_der_for_loopback_tls")];
+    assert!(secret_exit_findings(SOURCE, planted, &pins).is_empty());
+}
+
+#[test]
+fn plant_a_second_from_seed_in_a_pinned_file_is_refused() {
+    let one =
+        "fn derive(seed: &[u8; 32]) {\n    let key = Ed25519SigningKey::from_seed(seed);\n}\n";
+    let two = "fn derive(seed: &[u8; 32]) {\n    let key = Ed25519SigningKey::from_seed(seed);\n    let again = Ed25519SigningKey::from_seed(seed);\n}\n";
+    let other = "fn derive(seed: &[u8; 32]) {\n    let key = Ed25519SigningKey::from_seed(seed);\n}\nfn more(seed: &[u8; 32]) {\n    let key = Ed25519SigningKey::from_seed(seed);\n}\n";
+    let pins = [pinned(SOURCE, "derive", "from_seed")];
+    assert!(secret_exit_findings(SOURCE, one, &pins).is_empty());
+    assert_eq!(secret_exit_findings(SOURCE, two, &pins).len(), 1);
+    assert_eq!(secret_exit_findings(SOURCE, other, &pins).len(), 1);
+}
+
+#[test]
+fn plant_a_pin_whose_call_disappeared_is_reported_stale() {
+    let gone = "fn derive() {\n    let x = 1;\n}\n";
+    let pins = [pinned(SOURCE, "derive", "from_seed")];
+    let findings = secret_exit_findings(SOURCE, gone, &pins);
+    assert!(
+        findings.iter().any(|f| f.contains("is stale")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn secret_exits_inside_test_modules_and_lillux_are_not_refused() {
+    let planted = "#[cfg(test)]\nmod tests {\n    fn t() {\n        let k = Ed25519SigningKey::from_seed(&[1; 32]);\n        let p = k.to_pkcs8_pem();\n    }\n}\n";
+    assert!(rust_file_findings(SOURCE, planted).is_empty());
+    let in_lillux = "fn f() { let p = key.to_pkcs8_pem(); }\n";
+    assert!(secret_exit_findings("crates/kernel/lillux/src/x.rs", in_lillux, &[]).is_empty());
+}
+
+#[test]
+fn from_pkcs8_pem_and_other_from_seed_look_alikes_are_not_exits() {
+    let text = "fn f() {\n    let k = Ed25519SigningKey::from_pkcs8_pem(p);\n    let s = Rng::from_seed_rng(1);\n    let t = reseed(1);\n}\n";
+    assert!(secret_exit_findings(SOURCE, text, &[]).is_empty());
+}
+
+#[test]
+fn every_pinned_secret_exit_names_a_known_symbol_and_a_reason() {
+    for exit in PINNED_SECRET_EXITS {
+        assert!(SECRET_EXIT_SYMBOLS.contains(&exit.symbol), "{}", exit.path);
+        assert!(!exit.reason.is_empty(), "{}", exit.path);
+        assert!(!in_lillux(exit.path), "{}", exit.path);
+    }
 }
