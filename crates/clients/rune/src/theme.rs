@@ -10,7 +10,7 @@ use rune::tok::{Family, TextStyle};
 
 use ryeos_client_base::layout_table::{LAYOUT, TypeStep};
 use ryeos_client_base::theme_preference::{ThemeCatalogue, ThemeEntry, ThemePalette};
-use ryeos_client_base::ui::view_model::RyeOsTone;
+use ryeos_client_base::ui::view_model::RyeosTone;
 
 fn hex(value: &str) -> Color {
     rune::color::hex(value).expect("palette entries are valid hex")
@@ -128,6 +128,17 @@ pub const GROUND_BLUR: f32 = 10.0;
 pub const GROUND_WASH_TOP: f32 = 0.45;
 pub const GROUND_WASH_BOTTOM: f32 = 0.90;
 
+/// The hero ground a page view set draws: the picture sharp and large at
+/// [`HERO_OPACITY`], the left third shaded with `bg` for the type (from
+/// [`HERO_SHADE_LEFT`] at the edge, through [`HERO_SHADE_THIRD`] at a third of
+/// the width, clear by [`HERO_SHADE_CLEAR`]), and a vignette of `bg` that
+/// reaches [`HERO_VIGNETTE`] at the corners.
+pub const HERO_OPACITY: f32 = 0.92;
+pub const HERO_SHADE_LEFT: f32 = 0.94;
+pub const HERO_SHADE_THIRD: f32 = 0.70;
+pub const HERO_SHADE_CLEAR: f32 = 0.62;
+pub const HERO_VIGNETTE: f32 = 0.88;
+
 /// `sheet.fill`: `bg` at this opacity over the picture.
 pub const SHEET_FILL: f32 = 0.58;
 /// `sheet.border`: `ink` at this opacity, 1 px.
@@ -232,13 +243,13 @@ impl Tokens {
     }
 
     /// The colour of a tone; no tone has none, and there is no fifth colour.
-    pub fn tone(&self, tone: RyeOsTone) -> Option<Color> {
+    pub fn tone(&self, tone: RyeosTone) -> Option<Color> {
         match tone {
-            RyeOsTone::Accent => Some(self.accent),
-            RyeOsTone::Good => Some(self.good),
-            RyeOsTone::Warn => Some(self.warn),
-            RyeOsTone::Danger => Some(self.danger),
-            RyeOsTone::Neutral => None,
+            RyeosTone::Accent => Some(self.accent),
+            RyeosTone::Good => Some(self.good),
+            RyeosTone::Warn => Some(self.warn),
+            RyeosTone::Danger => Some(self.danger),
+            RyeosTone::Neutral => None,
         }
     }
 }
@@ -336,23 +347,23 @@ impl Palette {
     }
 
     /// The ink a semantic tone takes; neutral keeps `fallback`.
-    pub fn tone(&self, tone: RyeOsTone, fallback: Color) -> Color {
+    pub fn tone(&self, tone: RyeosTone, fallback: Color) -> Color {
         match tone {
-            RyeOsTone::Good => self.green,
-            RyeOsTone::Warn => self.yellow,
-            RyeOsTone::Danger => self.red,
-            RyeOsTone::Accent => self.accent_bright,
-            RyeOsTone::Neutral => fallback,
+            RyeosTone::Good => self.green,
+            RyeosTone::Warn => self.yellow,
+            RyeosTone::Danger => self.red,
+            RyeosTone::Accent => self.accent_bright,
+            RyeosTone::Neutral => fallback,
         }
     }
 
     /// The left rule of a notice in a tone.
-    pub fn notice_rule(&self, tone: RyeOsTone) -> Color {
+    pub fn notice_rule(&self, tone: RyeosTone) -> Color {
         match tone {
-            RyeOsTone::Good => self.green,
-            RyeOsTone::Warn => self.yellow,
-            RyeOsTone::Danger => self.red,
-            RyeOsTone::Accent | RyeOsTone::Neutral => self.accent,
+            RyeosTone::Good => self.green,
+            RyeosTone::Warn => self.yellow,
+            RyeosTone::Danger => self.red,
+            RyeosTone::Accent | RyeosTone::Neutral => self.accent,
         }
     }
 }
@@ -452,7 +463,7 @@ mod tests {
         SystemThemes, THEME_CATALOGUE_CONTRACT, ThemeCatalogue, ThemeEntry, embedded_theme,
         embedded_theme_ids,
     };
-    use ryeos_client_base::ui::view_model::RyeOsTone;
+    use ryeos_client_base::ui::view_model::RyeosTone;
 
     /// The spec's six colours, by theme: bg, ink, accent, good, warn, danger.
     /// The theme items are the single source; this table pins that the items
@@ -531,19 +542,19 @@ mod tests {
     fn a_tone_takes_the_specs_colour_and_no_tone_takes_none() {
         for id in embedded_theme_ids() {
             let t = tokens(id);
-            assert_eq!(t.tone(RyeOsTone::Accent), Some(t.accent));
-            assert_eq!(t.tone(RyeOsTone::Good), Some(t.good));
-            assert_eq!(t.tone(RyeOsTone::Warn), Some(t.warn));
-            assert_eq!(t.tone(RyeOsTone::Danger), Some(t.danger));
-            assert_eq!(t.tone(RyeOsTone::Neutral), None);
+            assert_eq!(t.tone(RyeosTone::Accent), Some(t.accent));
+            assert_eq!(t.tone(RyeosTone::Good), Some(t.good));
+            assert_eq!(t.tone(RyeosTone::Warn), Some(t.warn));
+            assert_eq!(t.tone(RyeosTone::Danger), Some(t.danger));
+            assert_eq!(t.tone(RyeosTone::Neutral), None);
             // The shell palette's tones are the same colours.
             let p = Palette::of(t);
             let fallback = t.ink;
-            assert_eq!(p.tone(RyeOsTone::Good, fallback), t.good);
-            assert_eq!(p.tone(RyeOsTone::Warn, fallback), t.warn);
-            assert_eq!(p.tone(RyeOsTone::Danger, fallback), t.danger);
-            assert_eq!(p.tone(RyeOsTone::Accent, fallback), t.accent);
-            assert_eq!(p.tone(RyeOsTone::Neutral, fallback), fallback);
+            assert_eq!(p.tone(RyeosTone::Good, fallback), t.good);
+            assert_eq!(p.tone(RyeosTone::Warn, fallback), t.warn);
+            assert_eq!(p.tone(RyeosTone::Danger, fallback), t.danger);
+            assert_eq!(p.tone(RyeosTone::Accent, fallback), t.accent);
+            assert_eq!(p.tone(RyeosTone::Neutral, fallback), fallback);
         }
     }
 

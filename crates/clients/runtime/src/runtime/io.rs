@@ -68,7 +68,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         self.live_task = Some(task);
     }
 
-    pub(super) fn restart_hints(&mut self, core: &RyeOsCore) {
+    pub(super) fn restart_hints(&mut self, core: &RyeosCore) {
         self.hints_task = None;
         if self.closing {
             return;
@@ -85,7 +85,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
 
     /// Follow the focused route: one tail per chain, reopened when the chain
     /// changes.
-    pub(super) fn sync_tail(&mut self, core: &RyeOsCore) {
+    pub(super) fn sync_tail(&mut self, core: &RyeosCore) {
         if self.closing {
             return;
         }
@@ -116,7 +116,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// Hand the writer the next unmirrored slice, at most one append in
     /// flight. A failed append fences this writer; it never creates
     /// replacement authority or marks an unknown append acknowledged.
-    pub(super) fn queue_seat_sync(&mut self, core: &RyeOsCore) {
+    pub(super) fn queue_seat_sync(&mut self, core: &RyeosCore) {
         if self.append_inflight || self.touch_inflight {
             return;
         }
@@ -219,7 +219,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         self.io_tasks.push(task);
     }
 
-    pub(super) fn maybe_start_reproof(&mut self, core: &RyeOsCore) {
+    pub(super) fn maybe_start_reproof(&mut self, core: &RyeosCore) {
         if !self.reproof_pending || self.reproof_task.is_some() || self.closing {
             return;
         }
@@ -294,7 +294,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// events or 512 KiB would pile up behind a stuck writer), mirrors them
     /// to the daemon, renews presence on its cadence, and starts a
     /// same-producer reproof when one is due.
-    pub fn after_mutation(&mut self, core: &RyeOsCore) {
+    pub fn after_mutation(&mut self, core: &RyeosCore) {
         self.io_tasks.retain(|task| !task.is_finished());
         if self.seat.is_none() {
             return;
@@ -315,7 +315,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     }
 
     /// Save the arrangement after an accepted edit, debounced.
-    fn persist_layout(&mut self, core: &RyeOsCore) {
+    fn persist_layout(&mut self, core: &RyeosCore) {
         let now = self.now_ms();
         let store = self.shared.platform.store();
         self.layout.observe(
@@ -331,8 +331,8 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// Nothing stored, or no scope yet, restores nothing.
     pub fn restore_layout_preferences(
         &mut self,
-        core: &mut RyeOsCore,
-    ) -> Result<Vec<RyeOsEffect>, RuntimeError> {
+        core: &mut RyeosCore,
+    ) -> Result<Vec<RyeosEffect>, RuntimeError> {
         let Ok(key) = core.layout_preference_key() else {
             return Ok(Vec::new());
         };

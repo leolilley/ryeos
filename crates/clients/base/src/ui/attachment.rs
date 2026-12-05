@@ -6,8 +6,8 @@
 //! shape and may mount a required subject as an explicit execution fence.
 
 use super::content::ViewBinding;
-use super::model::RyeOsCore;
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use super::model::RyeosCore;
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,10 +144,10 @@ pub(crate) fn participates_in_selection(binding: &ViewBinding) -> bool {
         })
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(crate) fn selection_attachment_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<SelectionAttachment> {
         self.mount_owner(instance)?;
         // A selection-independent View has no semantic follower. Replay may
@@ -180,7 +180,7 @@ impl RyeOsCore {
 
     pub(crate) fn followed_selection_view_set(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<ViewSetId> {
         match self.selection_attachment_for_instance(instance) {
             Some(SelectionAttachment::FollowViewSet { view_set_id }) => self
@@ -196,7 +196,7 @@ impl RyeOsCore {
     /// fallback and calls this repeatedly with progressively shorter keys.
     pub(crate) fn facet_value_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         logical_facet: &str,
     ) -> Option<Value> {
         self.mount_owner(instance)?;
@@ -248,7 +248,7 @@ impl RyeOsCore {
 
     pub(crate) fn unresolved_required_subject(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<(String, Vec<String>)> {
         match self.selection_attachments.get(instance) {
             Some(SelectionAttachment::RequiredSubject { input, facets }) => {
@@ -260,7 +260,7 @@ impl RyeOsCore {
 
     pub(crate) fn instance_has_unresolved_required_subject(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> bool {
         matches!(
             self.selection_attachments.get(instance),
@@ -290,7 +290,7 @@ impl RyeOsCore {
 
     pub(crate) fn bounded_pinned_subject(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         values: BTreeMap<String, Value>,
     ) -> Result<SelectionAttachment, String> {
         let byte_limit = self
@@ -306,7 +306,7 @@ impl RyeOsCore {
     /// payload, and remain bounded runtime state.
     pub(crate) fn capture_pinned_selection(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Result<SelectionAttachment, String> {
         if self.instance_has_unresolved_required_subject(instance) {
             return Err("required subject has not been supplied".into());
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(fingerprint.len(), 64);
     }
 
-    fn mounted_selection_view() -> (RyeOsCore, RyeOsViewInstanceKey) {
+    fn mounted_selection_view() -> (RyeosCore, RyeosViewInstanceKey) {
         // Pin capture is a mounted-subject test, not an insertion test. Admit
         // the exact selected View in the initial manifest before bootstrapping.
         let core = core(session_with_surface(serde_json::json!({
@@ -518,7 +518,7 @@ mod tests {
         let owner_set = first.active_view_set().unwrap().id;
         let sibling_set = second.active_view_set().unwrap().id;
         let instance =
-            RyeOsViewInstanceKey::surface_dialog(composition.id(), first.id(), "inspect").unwrap();
+            RyeosViewInstanceKey::surface_dialog(composition.id(), first.id(), "inspect").unwrap();
         assert!(
             core.view_set_for_instance(&instance).is_none(),
             "dialog must not invent a tab owner"

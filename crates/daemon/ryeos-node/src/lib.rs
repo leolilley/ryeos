@@ -49,7 +49,7 @@ pub use init::{
     InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner,
     POLICY_PROFILE_IDENTITY_SCHEMA_VERSION, PolicyProfileIdentity, ProspectiveInitCompletion,
     ProspectiveInitCompletionInput, ShippedNodeProfile, SubstrateIdentity,
-    SubstrateImageReplacement, discover_bundles, installed_bundle_names,
+    SubstrateImageReplacement, SuppliedOperatorKey, discover_bundles, installed_bundle_names,
     load_policy_profile_identity, load_recorded_substrate_identity, load_shipped_node_profile,
     load_substrate_identity_for_policy_reset, load_trusted_init_node_profile,
     load_verified_substrate_identity, name_policy_generation_cure,

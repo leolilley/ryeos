@@ -39,7 +39,6 @@ pub(crate) use account::cut_retirement::{
     CutStep, downgrade_to_pre_cut_for_test, retire_with_fault_for_test,
 };
 pub use account::cut_retirement::{NativeCapacityCutReport, retire_pre_cut_identity_records};
-pub(crate) use account::prepare_initial_capacity_binding;
 pub use account::reanchor::{
     CapacityPolicyAmendmentCheck, CapacityPolicyAmendmentEvidence, CapacityPolicyAmendmentReport,
     CapacityPolicyAmendmentRequest, CapacityReanchorEvidence, POLICY_AMENDMENT_EVIDENCE_LOG,
@@ -60,6 +59,7 @@ pub use account::repair::{
 pub(crate) use account::startup_seams;
 pub use account::torn::{CapacityCure, CapacityFile, CapacityRecordTorn, TornDefect};
 pub use account::{CapacityAccountSummary, inspect_capacity_account};
+pub(crate) use account::{FreshNodeIdentity, prepare_initial_capacity_binding};
 pub(crate) use account::{OperatorLineage, load_existing_capacity_binding};
 pub use factory::{
     LiveNativeFactory, LiveNativeFactoryFailure, LiveNativeProducerPreparationFailure,

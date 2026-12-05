@@ -236,7 +236,28 @@ RUN --mount=type=secret,id=publisher-key,required=true \
       --license /build/LICENSE \
       --archive "/contained-hook-out/ryeos-contained-oci-hook-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
 
-FROM compiled-publication AS published
+# The stages that run the built node (`ryeos init` for every profile) run on a
+# base at or above the glibc floor the node enforces, not on the compile
+# stage's bookworm: the compile stays there so the binaries' symbol needs stay
+# low, and the build checks that they stay at or below the floor. The packaging
+# stages take the compiled tree whole and hand back only the archives.
+FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS node-run-base
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
+        ca-certificates python3 python3-yaml libcap2 libssl3t64 && \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+
+FROM node-run-base AS bundle-packaging
+ARG VERSION
+ARG SOURCE_DATE_EPOCH
+COPY --from=compiled-publication /build/ /build/
 # Never bypass official signer admission for distributable release artifacts.
 # The packaging script runs the real `ryeos init` durable-root gate on its
 # verification app roots, and that gate refuses the build container's overlay
@@ -244,6 +265,7 @@ FROM compiled-publication AS published
 # the verification roots live on one; the script removes what it creates.
 RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,sharing=locked,from=dependency-build,source=/build/target-cache \
     --mount=type=cache,id=ryeos-release-verify-root,target=/verify-root,sharing=locked \
+    mkdir -p /out && \
     ./scripts/release/package-bundle-artifact.sh \
       --version "$VERSION" \
       --source /build/bundles \
@@ -251,6 +273,11 @@ RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,
       --source-date-epoch "$SOURCE_DATE_EPOCH" \
       --verify-root /verify-root \
       --ryeos-bin /build/target/release/ryeos
+
+# `published` stays the compiled publication, so every later stage that builds
+# on it still finds the toolchain and the tree; it gains the archive.
+FROM compiled-publication AS published
+COPY --from=bundle-packaging /out/ /out/
 
 FROM compiled-publication AS development-publication
 # Local qualification must not masquerade as official publication.
@@ -260,9 +287,13 @@ RUN python3 -c 'import tomllib; from pathlib import Path; actual=tomllib.loads(P
 # script and gates as `published`, under --rehearsal: the development
 # publisher only, the rehearsal archive name. No official stage or upload
 # names this stage.
-FROM development-publication AS rehearsal-published
+FROM node-run-base AS rehearsal-packaging
+ARG VERSION
+ARG SOURCE_DATE_EPOCH
+COPY --from=development-publication /build/ /build/
 RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,sharing=locked,from=dependency-build,source=/build/target-cache \
     --mount=type=cache,id=ryeos-release-verify-root,target=/verify-root,sharing=locked \
+    mkdir -p /rehearsal-out && \
     ./scripts/release/package-bundle-artifact.sh \
       --rehearsal \
       --version "$VERSION" \
@@ -271,6 +302,9 @@ RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,
       --source-date-epoch "$SOURCE_DATE_EPOCH" \
       --verify-root /verify-root \
       --ryeos-bin /build/target/release/ryeos
+
+FROM development-publication AS rehearsal-published
+COPY --from=rehearsal-packaging /rehearsal-out/ /rehearsal-out/
 
 # Every runtime image takes its binaries and bundles from the selected
 # publication. Only the distributable archives below name `published`, the one
@@ -569,6 +603,7 @@ RUN test -n "$VERSION" && \
     test -n "$SOURCE_DATE_EPOCH" && \
     test "$(/build/target/standard/ryeosd build-info --revision)" = "$VCS_REF" && \
     /build/target/standard/ryeos --version >/dev/null && \
+    bash -c 'source scripts/pkg/bundle-sets.sh && ryeos_assert_glibc_floor "$(ryeos_glibc_floor /build)" /build/bundles /build/target/standard/ryeosd /build/target/standard/ryeos' && \
     name="ryeos-node-${VERSION}-x86_64-unknown-linux-gnu" && \
     mkdir -p "/node-stage/$name/bin" /node-out && \
     install -m 0755 /build/target/standard/ryeosd "/node-stage/$name/bin/ryeosd" && \
@@ -580,11 +615,12 @@ RUN test -n "$VERSION" && \
     (cd /node-out && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
 
 # The archive is published for plain hosts, so prove it on the oldest base it
-# claims: a stock bookworm image with none of the build's development
-# libraries. The packaged binaries must start there (glibc 2.36 and the
-# runtime shared libraries a fresh host has), or the release fails here
-# instead of shipping an archive that cannot run.
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS node-binaries-verify
+# claims: a stock image at the node's glibc floor (the same base the node runs
+# on in the packaging stages) with none of the build's development libraries.
+# The packaged binaries must start there (the runtime shared libraries a fresh
+# host has), or the release fails here instead of shipping an archive that
+# cannot run.
+FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS node-binaries-verify
 ARG VERSION
 ARG VCS_REF=unknown
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -613,9 +649,12 @@ RUN set -e; \
         sleep $((attempt * 10)); \
     done; \
     apt-get install -y --no-install-recommends \
-        ca-certificates python3 python3-venv python3-pip tini && \
+        ca-certificates python3 python3-venv python3-pip tini=0.19.0-3+b8 && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
+# Node policy trusts this init by the digest of its bytes, so the image must
+# hold exactly the build whose digest the init profiles sign.
+RUN echo "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3  /usr/bin/tini" | sha256sum -c -
 RUN test -x /usr/bin/setpriv
 RUN test -x /usr/bin/python3
 COPY --from=node-runtime /usr/local/ /usr/local/
@@ -767,9 +806,12 @@ RUN set -e; \
         sleep $((attempt * 10)); \
     done; \
     apt-get install -y --no-install-recommends \
-        ca-certificates python3 tini && \
+        ca-certificates python3 tini=0.19.0-3+b8 && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
+# Node policy trusts this init by the digest of its bytes, so the image must
+# hold exactly the build whose digest the init profiles sign.
+RUN echo "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3  /usr/bin/tini" | sha256sum -c -
 RUN test -x /usr/bin/python3
 WORKDIR /app
 RUN groupadd --gid 10001 ryeos-controller && \
@@ -823,9 +865,12 @@ RUN set -e; \
         sleep $((attempt * 10)); \
     done; \
     apt-get install -y --no-install-recommends \
-        ca-certificates python3 tini && \
+        ca-certificates python3 tini=0.19.0-3+b8 && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
+# Node policy trusts this init by the digest of its bytes, so the image must
+# hold exactly the build whose digest the init profiles sign.
+RUN echo "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3  /usr/bin/tini" | sha256sum -c -
 RUN test -x /usr/bin/setpriv
 RUN test -x /usr/bin/python3
 WORKDIR /app
