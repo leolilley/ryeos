@@ -522,15 +522,13 @@ pub(crate) fn verify_self_certified_request(
                 .map(str::to_owned)
         })
         .and_then(|text| {
-            let encoded = text.strip_prefix("ed25519:")?.to_owned();
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .ok()?;
-            let array: [u8; 32] = bytes.try_into().ok()?;
-            VerifyingKey::from_bytes(&array).ok()
+            crate::signature_check::role_key(&text, lillux::crypto::role::AUTHORIZED_KEY).ok()
         })
         .ok_or_else(|| RequestAuthError::from("the request names no usable public key"))?;
-    if lillux::signature::compute_fingerprint(&public_key) != fingerprint {
+    let ed25519 = public_key
+        .as_ed25519()
+        .ok_or_else(|| RequestAuthError::from("the request names no usable public key"))?;
+    if lillux::signature::compute_fingerprint(ed25519) != fingerprint {
         return Err("the request's public key is not the key it is signed as".into());
     }
 
@@ -543,13 +541,8 @@ pub(crate) fn verify_self_certified_request(
         nonce,
         &audience,
     );
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| "invalid signature encoding".to_string())?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| "invalid signature".to_string())?;
-    public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| "invalid signature".to_string())?;
+    crate::signature_check::verify_base64(&public_key, content_hash.as_bytes(), signature)
+        .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     record_request_nonce(fingerprint, nonce)?;
     Ok(SelfCertifiedRequest {
