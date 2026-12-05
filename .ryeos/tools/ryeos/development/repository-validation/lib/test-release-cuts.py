@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T00:52:25Z:dc52609678a8bcf18077159e0d351e609267fcbe26ffc1807489bb4d6abda256:g8GyJFvjFsX5J4jymzfm/J+w/b93wk1MrXWJ4vIfDKrcNYAS68xjxP9x2KvCTPHG+P70N8BJyol76bf/FFSeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:38:27Z:a38a80efaba9cedd3b05f3159a1cd78c60575723e0d9005d31d427089fa79c91:3dBlkl7+WkVdmy/HJBTSWulfDVdpSaczjVFRPesgI0HcCLif6mOonNxsz89KWpQaghrc1MJBox+Kz1zviMAAAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -309,6 +309,90 @@ class ReleaseCuts(unittest.TestCase):
         self.assertIn("DEMO_SCHEMA_VERSION: entry (4->5)", from_rc.stdout)
         from_stable = self.repo.run("report", "0.6.0")
         self.assertIn("DEMO_SCHEMA_VERSION: entry (added 5)", from_stable.stdout)
+    SCOPED = "crates/demo/src/scoped.rs"
+
+    def scoped_id(self, key: str) -> str:
+        return f"version {self.SCOPED}::{key}"
+
+    def test_same_name_consts_in_different_impls_get_distinct_stable_ids(self):
+        self.repo.write(self.SCOPED, "impl Alpha { const FORMAT_VERSION: u32 = 1; }\n"
+                        "impl<T> Beta<T> { const FORMAT_VERSION: u32 = 1; }\n"
+                        "impl Codec for Gamma { const FORMAT_VERSION: u32 = 1; }\n"
+                        "mod outer { impl Inner { const FORMAT_VERSION: u32 = 1; } }\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl Alpha { const FORMAT_VERSION: u32 = 2; }\n"
+                        "impl<T> Beta<T> { const FORMAT_VERSION: u32 = 2; }\n"
+                        "impl Codec for Gamma { const FORMAT_VERSION: u32 = 2; }\n"
+                        "mod outer { impl Inner { const FORMAT_VERSION: u32 = 2; } }\n")
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        for key in ("Alpha::FORMAT_VERSION", "Beta::FORMAT_VERSION", "Gamma::FORMAT_VERSION", "outer::Inner::FORMAT_VERSION"):
+            self.assertIn(f"{self.scoped_id(key)}: NO ENTRY (1->2)", out)
+
+    def test_a_same_name_const_inserted_above_does_not_rename_the_existing_id(self):
+        self.repo.write(self.SCOPED, "impl Old { const FORMAT_VERSION: u32 = 1; }\n")
+        self.repo.commit("old", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl New { const FORMAT_VERSION: u32 = 7; }\n"
+                        "impl Old { const FORMAT_VERSION: u32 = 2; }\n")
+        self.repo.write("release-notes/pending.md", entry(self.scoped_id("Old::FORMAT_VERSION")))
+        self.repo.commit("insert New above Old, bump Old")
+        result = self.repo.run("report", "0.6.0-rc.2")
+        self.assertIn(f"{self.scoped_id('Old::FORMAT_VERSION')}: entry (1->2)", result.stdout)
+        self.assertIn(f"{self.scoped_id('New::FORMAT_VERSION')}: NO ENTRY (added 7)", result.stdout)
+        self.assertNotIn("stale entry", result.stdout)
+
+    def test_a_top_level_const_keeps_its_plain_id_beside_scoped_ones(self):
+        self.repo.write(self.SCOPED, "pub const FORMAT_VERSION: u32 = 1;\nimpl A { const FORMAT_VERSION: u32 = 1; }\n"
+                        "fn f() { const LOCAL_EPOCH: u32 = 1; }\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "pub const FORMAT_VERSION: u32 = 2;\nimpl A { const FORMAT_VERSION: u32 = 1; }\n"
+                        "fn f() { const LOCAL_EPOCH: u32 = 2; }\n")
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('FORMAT_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('f::LOCAL_EPOCH')}: NO ENTRY (1->2)", out)
+        self.assertNotIn("A::FORMAT_VERSION", out)
+
+    def test_two_same_name_consts_in_one_scope_are_a_fault(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl A { const FORMAT_VERSION: u32 = 1; }\nimpl A { const FORMAT_VERSION: u32 = 2; }\n")
+        self.repo.commit("duplicate")
+        for command in ("report", "check"):
+            result = self.repo.run(command, "0.6.0-rc.2")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(self.SCOPED, result.stderr)
+            self.assertIn("A::FORMAT_VERSION", result.stderr)
+            self.assertIn("no stable id", result.stderr)
+
+    def test_braces_in_strings_and_comments_do_not_break_the_scope(self):
+        self.repo.write(self.SCOPED, 'const OPEN: &str = "{";\n// impl Fake {\n/* impl Fake2 { */\n'
+                        "const RAW: &str = r#\"} impl Fake3 {\"#;\nconst BRACE: char = '{';\nconst QUOTE: char = '\"';\n"
+                        "fn lifetimes<'a>(x: &'a str) -> &'a str { x }\n"
+                        "impl Real { const FORMAT_VERSION: u32 = 1; }\npub const TOP_EPOCH: u32 = 1;\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, self.repo.path.joinpath(self.SCOPED).read_text().replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('Real::FORMAT_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('TOP_EPOCH')}: NO ENTRY (1->2)", out)
+        self.assertNotIn("Fake", out)
+
+    def test_cfg_predicates_requiring_test_are_stripped_and_others_kept(self):
+        def module(cfg: str, name: str) -> str:
+            return f"#[cfg({cfg})]\nmod {name} {{ const {name.upper()}_SCHEMA_VERSION: u32 = 1; }}\n"
+        body = (module("test", "plain") + module('all(test, target_os = "linux")', "first")
+                + module('all(target_os = "linux", test)', "last")
+                + module("any(test, feature = \"x\")", "either") + module("not(test)", "outside"))
+        self.repo.write(self.SCOPED, body)
+        self.repo.commit("mods", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, body.replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('either::EITHER_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('outside::OUTSIDE_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        for name in ("PLAIN", "FIRST", "LAST"):
+            self.assertNotIn(name, out)
+
 
     def test_stale_entry_is_reported_not_refused(self):
         self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))

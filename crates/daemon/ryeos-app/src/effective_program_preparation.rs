@@ -184,6 +184,32 @@ pub fn capture_and_validate_with_hook_snapshots(
     Ok((resolution, validation))
 }
 
+/// A hook whose action the launch parser refuses. It is an authoring fault in
+/// the launched content, so the dispatch layer reports it as a typed
+/// configuration refusal, never as an internal error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookActionInvalid {
+    pub layer: String,
+    pub hook_id: String,
+    pub detail: String,
+}
+
+impl HookActionInvalid {
+    pub const CODE: &'static str = "hook_action_invalid";
+}
+
+impl std::fmt::Display for HookActionInvalid {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} hook `{}` has an invalid action: {}",
+            self.layer, self.hook_id, self.detail
+        )
+    }
+}
+
+impl std::error::Error for HookActionInvalid {}
+
 /// Compile and validate the exact admitted plan before any callback token,
 /// capsule, or runtime process exists. This deliberately reuses the runtime's
 /// single compiler and hook-action parser; admission does not maintain a
@@ -197,12 +223,12 @@ pub fn validate_captured_hook_plan_pre_spawn(
     for (layer, body) in plan.iter_layers() {
         for hook in &body.hooks {
             let action = ryeos_runtime::callback::parse_hook_action(hook.action.clone()).map_err(
-                |error| {
-                    anyhow::anyhow!(
-                        "{} hook `{}` has an invalid action: {error}",
-                        layer.as_str(),
-                        hook.id
-                    )
+                |detail| {
+                    anyhow::Error::new(HookActionInvalid {
+                        layer: layer.as_str().to_owned(),
+                        hook_id: hook.id.clone(),
+                        detail,
+                    })
                 },
             )?;
             if action.thread != "inline" {

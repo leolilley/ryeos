@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:27Z:42fe721270050add2d7f28f063dd13bfe6d394640718ea58fced36d777b6336f:kh+SPoxngFSyu4A65IINI+DjPBeS3oFCymUSvYB2rCOH3sWStWKnnlYYsImyqBu1RNhIiidVkkWTOJhFZ83sAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:14:40Z:2934563e7cf56eb4650c2568f838c64d220d6137a5dce9b190814ad8d6041991:aTbToxgLzaF06TR7329Qr1OYwunAWrtSZysAKK5c4V8hsOIKUN9QfP+IQOeNxUt4ePDBRmqSHqSlk/R2mhY+Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Example long-running directive that self-continues at the context boundary and seeds the successor with a summary hook."
 version: "1.0.0"
@@ -21,6 +21,7 @@ hooks:
     result: control
     action:
       item_id: directive:ryeos/examples/summarize_continuation
+      ref_bindings: {}
       thread: inline
       params:
         reason: ${event.reason}

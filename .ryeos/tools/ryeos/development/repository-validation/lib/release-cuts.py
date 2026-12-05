@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T00:52:25Z:d4984a97c904c2dbffccffb25178609cb45572a0e382322e976f69cedf7396a0:WjlLgfQDYMGWvQlaHz9FAPVPQcJ2zI9Ebw0xA3MIV7m1MYmmPXXxsF3EMKRAzQ4Rm5+AbmeJhBT2yjoFbMTFCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:38:27Z:00517e11e51593a6f47ba481627b5ab53cf29f5d0cc55f5c8499c50a97411a5c:4bpYOx8J0U+zgIHSfBTJvbR5xFldx9y0fSCtuuCvirDnkKTtgfAWGoSMiOQyLcGuuBVlawWgC4Y5rtjG3+x5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -15,11 +15,18 @@ stable or rc tag below it, and with no version the newest release tag. Only
 vX.Y.Z and vX.Y.Z-rc.N are releases; the version being released is never its
 own start. Cut ids:
 
-- `version <file>::<NAME>[#n]`, printed with its values over the range
+- `version <file>::<KEY>`, printed with its values over the range
   (`<old>-><new>`, `added <v>` or `removed <v>`), which are not part of the id:
   a Rust constant in a non-test source under crates/ whose name ends in
   VERSION, EPOCH or SCHEMA and whose value is an integer, or a string ending in
-  a version marker (/vN, .vN, -vN). This covers the runtime epoch
+  a version marker (/vN, .vN, -vN). KEY is NAME for a top-level constant and
+  `<Scope>::NAME` inside named scopes, nested scopes joined (`outer::Foo::NAME`):
+  the innermost enclosing `impl <Type>` (the type's last path segment, generics
+  stripped: `impl<T> Foo<T>` and `impl Trait for Foo` give Foo), `mod <name>`,
+  `trait <Name>` or `fn <name>`, found by scanning braces outside comments and
+  string and char literals. Never an ordinal, so inserting a same-name constant
+  elsewhere does not rename an existing id. Two cut constants with one KEY in a
+  file have no stable id: report and check fail naming the file and KEY. This covers the runtime epoch
   (RUNTIME_OPERATOR_SCHEMA_EPOCH) and every schema and format version. A shape
   change with no constant change is not detected.
 - `kind-schema <bundle>/<kind>`: a change under bundles/*/.ryeos/node/engine/kinds/.
@@ -116,21 +123,173 @@ def start_tag(to: str, version: str | None) -> str:
 
 # ----------------------------------------------------------------- cut readers
 
-def strip_test_code(text: str) -> str:
-    """Remove `#[cfg(test)] mod name { ... }` blocks."""
-    out, i = [], 0
-    pattern = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+RAW_STRING = re.compile(r'b?r(#*)"')
+CFG_ATTR = re.compile(r"#\[cfg\(")
+MOD_HEAD = re.compile(r"\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+SCOPE_KEYWORD = re.compile(r"\b(impl|mod|trait|fn)\b")
+
+
+def blank(out: list[str], start: int, end: int) -> None:
+    for k in range(start, end):
+        if out[k] != "\n":
+            out[k] = " "
+
+
+def mask_literals(text: str) -> str:
+    """Same-length copy of Rust source with comments blanked and string and char
+    literal contents blanked (quotes kept), so braces and keywords inside them
+    are invisible to the scope scan."""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(out, i, j)
+            i = j
+        elif text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            blank(out, i, j)
+            i = j
+        elif c in "rb" and not (i and (text[i - 1].isalnum() or text[i - 1] == "_")) and RAW_STRING.match(text, i):
+            match = RAW_STRING.match(text, i)
+            close = '"' + match.group(1)
+            j = text.find(close, match.end())
+            j = n if j < 0 else j
+            blank(out, match.end(), j)
+            i = j + len(close)
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            blank(out, i + 1, min(j, n))
+            i = j + 1
+        elif c == "'":
+            if i + 1 < n and text[i + 1] == "\\":
+                j = text.find("'", i + 3)
+                j = n if j < 0 else j
+                blank(out, i + 1, j)
+                i = j + 1
+            elif i + 2 < n and text[i + 2] == "'":
+                blank(out, i + 1, i + 2)
+                i += 3
+            else:
+                i += 1  # a lifetime
+        else:
+            i += 1
+    return "".join(out)
+
+
+def split_args(text: str) -> list[str]:
+    args, depth, cur = [], 0, []
+    for ch in text:
+        if ch == "," and not depth:
+            args.append("".join(cur))
+            cur = []
+            continue
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        cur.append(ch)
+    args.append("".join(cur))
+    return [a.strip() for a in args if a.strip()]
+
+
+def requires_test(predicate: str) -> bool:
+    """Whether a cfg predicate holds only when `test` is set: `test`, an `all(...)`
+    with such a member; never `any(...)` (it can hold without test) or `not(...)`."""
+    predicate = predicate.strip()
+    if predicate == "test":
+        return True
+    call = re.fullmatch(r"(all|any|not)\s*\((.*)\)", predicate, re.S)
+    if not call:
+        return False
+    args = split_args(call.group(2))
+    if call.group(1) == "all":
+        return any(requires_test(a) for a in args)
+    if call.group(1) == "any":
+        return bool(args) and all(requires_test(a) for a in args)
+    return False
+
+
+def strip_test_code(masked: str) -> str:
+    """Blank (same length) every `#[cfg(<predicate requiring test>)] mod name { ... }`
+    block of masked source."""
+    out, i = list(masked), 0
     while True:
-        match = pattern.search(text, i)
+        match = CFG_ATTR.search(masked, i)
         if not match:
-            out.append(text[i:])
             return "".join(out)
-        out.append(text[i:match.start()])
         depth, j = 1, match.end()
-        while j < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[j], 0)
+        while j < len(masked) and depth:
+            depth += {"(": 1, ")": -1}.get(masked[j], 0)
             j += 1
-        i = j
+        module = MOD_HEAD.match(masked, j)
+        if not module or not requires_test(masked[match.end():j - 1]):
+            i = match.end()
+            continue
+        depth, k = 1, module.end()
+        while k < len(masked) and depth:
+            depth += {"{": 1, "}": -1}.get(masked[k], 0)
+            k += 1
+        blank(out, match.start(), k)
+        i = k
+
+
+def strip_generics(text: str) -> str:
+    depth, out = 0, []
+    for ch in text:
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and depth:
+            depth -= 1
+        elif not depth:
+            out.append(ch)
+    return "".join(out)
+
+
+def impl_type(header: str) -> str | None:
+    """The implemented type's last path segment: `impl<T> Foo<T>` and
+    `impl Trait for Foo` both give Foo."""
+    rest = header[SCOPE_KEYWORD.search(header).end():].lstrip()
+    if rest.startswith("<"):
+        depth = 0
+        for k, ch in enumerate(rest):
+            depth += {"<": 1, ">": -1}.get(ch, 0)
+            if not depth:
+                rest = rest[k + 1:]
+                break
+    rest = re.split(r"\bwhere\b", rest)[0]
+    depth, k = 0, 0
+    while k < len(rest):
+        if rest[k] == "<":
+            depth += 1
+        elif rest[k] == ">":
+            depth = max(0, depth - 1)
+        elif not depth and re.match(r"\bfor\b", rest[k:]) and (k == 0 or not rest[k - 1].isalnum()):
+            rest = rest[k + 3:]
+            break
+        k += 1
+    rest = strip_generics(rest).replace("&", " ")
+    words = [w for w in re.split(r"\s+", rest.strip()) if w not in ("dyn", "mut", "")]
+    return words[-1].split("::")[-1] if words else None
+
+
+def scope_name(header: str) -> str | None:
+    """The named scope an opening brace starts, from the text since the previous
+    `;`, `{` or `}`; None for any other block (if, match, closure, struct body)."""
+    keyword = SCOPE_KEYWORD.search(header)
+    if not keyword:
+        return None
+    if keyword.group(1) == "impl":
+        return impl_type(header)
+    named = re.match(r"\s+(\w+)", header[keyword.end():])
+    return named.group(1) if named else None
 
 
 def is_test_source(path: str) -> bool:
@@ -140,21 +299,43 @@ def is_test_source(path: str) -> bool:
             or name == "tests.rs" or name.endswith("_tests.rs") or name.endswith("_test.rs"))
 
 
-def cut_constants(text: str | None) -> dict[str, str]:
+def cut_constants(text: str | None, path: str = "<source>") -> dict[str, str]:
+    """Cut constants of one non-test source, keyed `NAME` at the top level or
+    `Scope::NAME` inside named scopes. Two cut constants with one key are a fault."""
     found: dict[str, str] = {}
     if text is None:
         return found
-    seen: dict[str, int] = {}
-    for match in CONST.finditer(strip_test_code(text)):
-        name, value = match.group(1), " ".join(match.group(2).split())
+    masked = strip_test_code(mask_literals(text))
+    stack: list[str | None] = []
+    pos = header_start = nesting = 0
+    for match in CONST.finditer(masked):
+        for k in range(pos, match.start()):
+            ch = masked[k]
+            if ch in "([":
+                nesting += 1
+            elif ch in ")]":
+                nesting = max(0, nesting - 1)
+            elif ch == "{":
+                stack.append(scope_name(masked[header_start:k]))
+                header_start, nesting = k + 1, 0
+            elif ch == "}":
+                if stack:
+                    stack.pop()
+                header_start, nesting = k + 1, 0
+            elif ch == ";" and not nesting:
+                header_start = k + 1
+        pos = match.start()
+        name, value = match.group(1), " ".join(text[match.start(2):match.end(2)].split())
         if not CUT_NAME.search(name):
             continue
         integer = INTEGER.match(value)
         string = VERSIONED_STRING.match(value)
         if not integer and not string:
             continue
-        seen[name] = seen.get(name, 0) + 1
-        key = name if seen[name] == 1 else f"{name}#{seen[name]}"
+        key = "::".join([s for s in stack if s] + [name])
+        if key in found:
+            raise SystemExit(f"error: {path}: two cut constants share the id `{key}`; no stable id exists for them. "
+                             "Rename one, or move one into a differently named impl, mod, trait or fn")
         found[key] = integer.group(1).replace("_", "") if integer else string.group(1)
     return found
 
@@ -187,7 +368,7 @@ def cuts(start: str, to: str) -> dict[str, list[str]]:
         old = None if status == "A" else show(start, path)
         new = None if status == "D" else show(to, path)
         if path.startswith("crates/") and path.endswith(".rs") and not is_test_source(path):
-            before, after = cut_constants(old), cut_constants(new)
+            before, after = cut_constants(old, path), cut_constants(new, path)
             for name in sorted(set(before) | set(after)):
                 if before.get(name) == after.get(name):
                     continue

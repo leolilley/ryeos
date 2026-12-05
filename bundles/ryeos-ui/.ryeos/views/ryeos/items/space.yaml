@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:46Z:3fa87cf8339647c5a00162a4a6afd5d776ae828cdbecd9a0ae27c0f1fbd1b304:zroEMZAjUOBB3Icn/4LR/HXyo8NsuAuqMZtbqnR42VgEIfuE+DpHNRYuppn2wRW1oMgGFUVcb/hXfjMI4TpHBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:e65ed0dcbfa8f73dc0356f819415643dfde9c1b769584d1fb56328068f06bd34:Ns0q4lJwS3ZSviCXzkdO1Y16RG7QYAOcCdK0wvW40krjLT79osb3gCxlW01w9mz/dt//XBrVDZQNGDHkpnFMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: items-space
 title: Item Space
 version: "1.0.0"
@@ -7,10 +7,10 @@ description: Content visible to the admitted attachment, including its project o
 widget: table
 sources:
   default:
-    ref: service:ui/ryeos-ui/items/list
+    ref: service:items/list
     params:
       limit: 500
-    collection: items
+    collection: rows
     coverage: coverage
 projections:
   columns:
@@ -18,7 +18,7 @@ projections:
       field: canonical_ref
       role: ref
     - label: kind
-      field: item_kind
+      field: kind
       role: kind
     - label: space
       field: space

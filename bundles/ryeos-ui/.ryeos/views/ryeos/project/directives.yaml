@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:47Z:0d687f406b87185081eb075563268bdb2b5121b360969a02da1f24864f816dac:Nm91qvEaFt/BdhqjSzuuycqmcPQtQGZ2tlYwUAk4dmDpDeqXXf2w4EBmhVtv6jIox5zbZk2WiLhWWuzsbBfyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:9c839b2d75580ec478cd0a419a938b41dd697d93cd2f69b6c57dba89f8610e62:esRZ7eiD//mvoA0iGSNYLza1L7gto9k5AFHyohdKyd+wP4d8qcyqU47ZpazQw7XtMZJwVRaRxSQWEwafXX9+Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: project-directives
 title: Directives
 version: "1.0.0"
@@ -7,18 +7,17 @@ description: Signed directives visible from the active project; selecting one se
 widget: table
 sources:
   default:
-    ref: service:ui/ryeos-ui/items/list
+    ref: service:items/list
     params:
       kind: directive
       limit: 500
-      project_path: "@session:project_root"
-    collection: items
+    collection: rows
     coverage: coverage
     requires_project: true
 projections:
   columns:
     - label: name
-      field: title
+      field: name.text
     - label: item
       field: canonical_ref
       role: ref
