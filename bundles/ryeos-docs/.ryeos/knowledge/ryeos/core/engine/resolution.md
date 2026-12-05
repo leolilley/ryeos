@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:8bb5ae149349fea4bf71b710d938d6335fa59c58013e7257f255ac4ad7deec8b:0j1m7C4G2kBlS2MK/Ou9Rv9F7h7BytzSlMum7Da+35+Dq6nYQlzUMn/aNiqoR3V72t+N+0dm5T3IkFjKibUpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:17:39Z:cd0203e90a85b1e52726df784f52a53a8a4579b225c72a9aed21cef7319049a3:fUOm6HDRFR0jPlZ2755Iq+t8mcBfN6ZJjTCNN3V+OTK/YLhrqFFZrkTlfMMu+exVqks1JQKqeOYgj2mnJK+sAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, resolution, canonical-refs, spaces, bundles]
@@ -17,7 +17,7 @@ Canonical refs have the form `kind:path/to/item`. The `kind` selects a kind sche
 
 Examples:
 
-- `tool:ryeos/core/sign` → `tools/ryeos/core/sign.yaml`
+- `tool:ryeos/core/fetch` → `tools/ryeos/core/fetch.yaml`
 - `parser:ryeos/core/yaml/yaml` → `parsers/ryeos/core/yaml/yaml.yaml`
 - `service:threads/list` → `services/threads/list.yaml`
 

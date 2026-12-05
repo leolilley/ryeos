@@ -125,7 +125,6 @@ const OPERATOR_ONLY: &[&str] = &[
     "bundle/publish",
     "bundle/pull",
     "bundle/remove",
-    "bundle/sign",
     "bundle/smoke",
     "bundle/stage-clear",
     "bundle/verify",
