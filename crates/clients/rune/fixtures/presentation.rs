@@ -81,6 +81,8 @@ pub const SCENES: &[&str] = &[
     "project",
     "project-review",
     "project-launcher",
+    "node-workers",
+    "node-secrets",
     "tabs",
     "chips",
     "switcher-right",
@@ -104,6 +106,10 @@ fn scene_text(name: &str) -> Option<&'static str> {
         "states" => include_str!("scenes/states.json"),
         "project" => include_str!("scenes/project.json"),
         "project-review" => include_str!("scenes/project-review.json"),
+        // The Node Surface's Workers and Secrets tabs (look study
+        // workers.png and vault.png).
+        "node-workers" => include_str!("scenes/node-workers.json"),
+        "node-secrets" => include_str!("scenes/node-secrets.json"),
         "project-launcher" => include_str!("scenes/project-launcher.json"),
         "tabs" => include_str!("scenes/tabs.json"),
         "chips" => include_str!("scenes/chips.json"),
@@ -134,6 +140,14 @@ fn bundle_text(path: &str) -> Option<&'static str> {
         "views/ryeos/schedules/list.yaml" => ai!("views/ryeos/schedules/list.yaml"),
         "views/ryeos/surfaces/list.yaml" => ai!("views/ryeos/surfaces/list.yaml"),
         "surfaces/ryeos/ui/project.yaml" => ai!("surfaces/ryeos/ui/project.yaml"),
+        "surfaces/ryeos/ui/node.yaml" => ai!("surfaces/ryeos/ui/node.yaml"),
+        "views/ryeos/node/workers/sessions.yaml" => ai!("views/ryeos/node/workers/sessions.yaml"),
+        "views/ryeos/node/workers/asks.yaml" => ai!("views/ryeos/node/workers/asks.yaml"),
+        "views/ryeos/node/workers/not-yet.yaml" => ai!("views/ryeos/node/workers/not-yet.yaml"),
+        "views/ryeos/node/credential-profiles.yaml" => {
+            ai!("views/ryeos/node/credential-profiles.yaml")
+        }
+        "views/ryeos/node/secrets.yaml" => ai!("views/ryeos/node/secrets.yaml"),
         _ => return None,
     })
 }

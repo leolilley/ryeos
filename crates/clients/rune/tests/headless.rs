@@ -1333,3 +1333,26 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
         );
     }
 }
+
+#[test]
+fn the_node_surface_shows_its_workers_and_secrets_tabs_and_names_what_is_not_shown_yet() {
+    let rt = shell("node-workers", (1600.0, 1000.0));
+    let vm = model(&rt);
+    let titles: Vec<&str> = vm
+        .presentation
+        .chrome
+        .top_bar
+        .tabs
+        .iter()
+        .map(|tab| tab.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Workers", "Secrets"]);
+    // The line naming what the node does not report yet is static view data:
+    // it is drawn with no source behind it.
+    let drawn = format!("{vm:?}");
+    assert!(drawn.contains("NOT SHOWN YET"), "the not-yet line is drawn");
+    assert!(
+        drawn.contains("arrive with W-70"),
+        "it names the producer row"
+    );
+}
