@@ -1830,11 +1830,48 @@ else:
 
     /// Tests exercise the public entry point with the snapshot loaded
     /// the same way `dispatcher::run` does.
+    /// A registered bundle path must be a store folder. The fixture builds its
+    /// trees under `.ryeos/bundles/<id>` and edits them after registering, so
+    /// the store copy is made here, once the trees are final: each registration
+    /// that names a built tree is rewritten to the tree's store folder.
+    fn seal_registrations(app_root: &std::path::Path) {
+        let registrations = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
+        let built_root = app_root.join(ryeos_engine::AI_DIR).join("bundles");
+        let node_key = lillux::crypto::load_signing_key(
+            &app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .unwrap();
+        for entry in std::fs::read_dir(&registrations).unwrap() {
+            let file = entry.unwrap().path();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let body = lillux::signature::strip_signature_lines(&text);
+            let value: serde_yaml::Value = serde_yaml::from_str(&body).unwrap();
+            let Some(path) = value.get("path").and_then(serde_yaml::Value::as_str) else {
+                continue;
+            };
+            if !Path::new(path).starts_with(&built_root) {
+                continue;
+            }
+            let folder =
+                ryeos_node_runtime::bundle_store::copy_into_store(app_root, Path::new(path))
+                    .unwrap();
+            let body = body.replacen(path, &folder.display().to_string(), 1);
+            std::fs::write(
+                &file,
+                lillux::signature::sign_content(&body, &node_key, "#", None),
+            )
+            .unwrap();
+        }
+    }
+
     fn try_offline_dispatch_for_test(
         argv: &[String],
         app_root: &std::path::Path,
         project_path: &str,
     ) -> Result<Option<OfflineDispatchOutcome>, CliError> {
+        seal_registrations(app_root);
         let snapshot =
             crate::node_descriptors::load_verified_snapshot(app_root).map_err(local_err)?;
         tokio::runtime::Runtime::new()
@@ -1855,6 +1892,7 @@ else:
             commands: Vec::new(),
             source: crate::help_source::HelpSource::BuiltinOnly,
         };
+        seal_registrations(&fixture.system);
         let node = crate::help::SelectedNode {
             app_root: &fixture.system,
             project_path: ".",
@@ -1972,6 +2010,7 @@ else:
     #[test]
     fn a_registered_engine_refuses_a_project_at_the_node_config_directory() {
         let fixture = Fixture::new();
+        seal_registrations(&fixture.system);
         let roots: Vec<PathBuf> = crate::node_descriptors::load_verified_snapshot(&fixture.system)
             .unwrap()
             .bundles

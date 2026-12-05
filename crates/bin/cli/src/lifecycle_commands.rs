@@ -7726,13 +7726,15 @@ mod tests {
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
         }
-        let bundle = root.path().join(".ryeos/bundles/core");
-        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        let built = root.path().join(".ryeos/bundle-built/core");
+        std::fs::create_dir_all(built.join(".ryeos")).unwrap();
+        let bundle = built.clone();
         std::fs::write(
             bundle.join(".ryeos/manifest.yaml"),
             lillux::signature::sign_content("name: core\n", bundle_signer, "#", None),
         )
         .unwrap();
+        let bundle = ryeos_node_runtime::bundle_store::adopt_tree(root.path(), &bundle).unwrap();
         let node_key = lillux::crypto::load_signing_key(
             &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
