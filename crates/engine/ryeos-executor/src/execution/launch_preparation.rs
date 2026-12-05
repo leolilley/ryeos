@@ -1652,7 +1652,7 @@ fn prepare_runtime_launch_inputs(
         // admits for the binding's own kind.
         let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
             &request.engine.kinds,
-            request.node_policy,
+            request.node_policy.map(|policy| &**policy),
             &canonical.kind,
             &declaration.allowed_trust,
         )?;
