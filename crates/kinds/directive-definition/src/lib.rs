@@ -4627,9 +4627,7 @@ profiles:
     fn a_profile_tariff_unit_is_checked_against_the_reported_cost_unit() {
         let provider = load(
             "",
-            concat!(
-                "    spend_authority:\n      billing_principal: p\n      credential_authority_generation: g\n      pricing_contract_subject: s\n      tariff:\n        schema_version: 2\n        unit: eur\n        pricing_generation: t\n        input_per_million: \"1\"\n        output_per_million: \"2\"\n        covered_dimensions: [input_tokens, output_tokens]\n"
-            ),
+            "    spend_authority:\n      billing_principal: p\n      credential_authority_generation: g\n      pricing_contract_subject: s\n      tariff:\n        schema_version: 2\n        unit: eur\n        pricing_generation: t\n        input_per_million: \"1\"\n        output_per_million: \"2\"\n        covered_dimensions: [input_tokens, output_tokens]\n",
             &reported_in("usd"),
         );
         let error = provider.validate("").unwrap_err().to_string();
