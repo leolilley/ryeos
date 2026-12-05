@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T07:59:28Z:d800cd14a5448fae774d8caf1da6dc7218d5f23e1c8dd238e62f4dc07ccec7f4:gqnmP2Ky6XFdDfJAufYb4Zl7l5M20VRZm7wEULK++SPuapmN/jm2P7uPABG3N/J293pdgNpwG27CqaONxh8/AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T00:52:25Z:d4984a97c904c2dbffccffb25178609cb45572a0e382322e976f69cedf7396a0:WjlLgfQDYMGWvQlaHz9FAPVPQcJ2zI9Ebw0xA3MIV7m1MYmmPXXxsF3EMKRAzQ4Rm5+AbmeJhBT2yjoFbMTFCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -15,7 +15,8 @@ stable or rc tag below it, and with no version the newest release tag. Only
 vX.Y.Z and vX.Y.Z-rc.N are releases; the version being released is never its
 own start. Cut ids:
 
-- `version <file>::<NAME>[#n] <old>-><new>` (or `added <v>` / `removed <v>`):
+- `version <file>::<NAME>[#n]`, printed with its values over the range
+  (`<old>-><new>`, `added <v>` or `removed <v>`), which are not part of the id:
   a Rust constant in a non-test source under crates/ whose name ends in
   VERSION, EPOCH or SCHEMA and whose value is an integer, or a string ending in
   a version marker (/vN, .vN, -vN). This covers the runtime epoch
@@ -172,8 +173,13 @@ def signed_hash(text: str | None) -> str | None:
     return None
 
 
+CHANGES: dict[str, str] = {}  # version cut id -> its old->new values over the range, for the report
+
+
 def cuts(start: str, to: str) -> dict[str, list[str]]:
-    """Cut id -> the changed paths behind it."""
+    """Cut id -> the changed paths behind it. A version cut's id names the constant
+    only; its values over the range go to CHANGES, so an entry written for one
+    bump still matches when the range starts elsewhere or holds several bumps."""
     found: dict[str, list[str]] = {}
     raw = git("diff", "--name-status", "-z", "--no-renames", start, to).split("\0")
     changes = [(raw[i], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
@@ -191,7 +197,9 @@ def cuts(start: str, to: str) -> dict[str, list[str]]:
                     change = f"removed {before[name]}"
                 else:
                     change = f"{before[name]}->{after[name]}"
-                found.setdefault(f"version {path}::{name} {change}", []).append(path)
+                cut = f"version {path}::{name}"
+                CHANGES[cut] = change
+                found.setdefault(cut, []).append(path)
         for pattern, label in ((KINDS, "kind-schema"), (PROFILES, "node-policy profile"),
                                (SECTIONS, "node-policy section")):
             match = pattern.search(path)
@@ -254,6 +262,10 @@ def entries(files: dict[str, str]) -> dict[str, bool]:
     return found
 
 
+def detail(cut: str) -> str:
+    return f" ({CHANGES[cut]})" if cut in CHANGES else ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=("report", "check"))
@@ -282,10 +294,10 @@ def main() -> int:
     missing = []
     for cut in sorted(found):
         if clean_cut and not have.get(cut):
-            print(f"  {cut}: covered by {CLEAN_CUT}")
+            print(f"  {cut}: covered by {CLEAN_CUT}{detail(cut)}")
             continue
         state = "entry" if have.get(cut) else ("entry has no operator steps" if cut in have else "NO ENTRY")
-        print(f"  {cut}: {state}")
+        print(f"  {cut}: {state}{detail(cut)}")
         if not have.get(cut):
             missing.append(cut)
     if not found:
