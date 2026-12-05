@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-15T06:50:32Z:dcfa9a8eacd41003f45680e4dca8d6aed12dcbbb5756712a5e1d62eaaa54d2bf:Ew29WGzxpJfrv4A0vp/DFfYPJjGeVEliCmG2hPsU9LoQHYzQL5bGArmUvxYc9zIu/xnTf87I9NC0/2VoZEDCDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T04:26:15Z:c0e4ebafe3a94f1f543a5458d17425a3bc395f45cc2ec74fe59ed87a05ece741:T38zZAFqba1+5ZQ+779DI6yLZYQX7MWwgFHj4MNcA4mmgd3W20/1dfGd2g8wGl0KHlmUTgBe+acAaqOyvW8TCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, host-access, node-policy, operator]
@@ -187,7 +187,7 @@ Every refusal is a launch-policy error (HTTP 403) with a stable code:
 
 ## Existing nodes
 
-The `host_access` section, the lane field and isolation policy version 11 are
+The `host_access` section, the lane field and isolation policy version 12 are
 a policy schema cut. With the node stopped:
 
 ```bash
@@ -195,8 +195,8 @@ ryeos node reset policy-generation --node-profile <profile> --host-class <class>
   --reset-section isolation --reset-section host_access --confirm
 ```
 
-`host_access` arrives from the profile, empty. A version-10 `isolation` body
-no longer validates, so it is taken from the profile too; an operator who had
-applied their own isolation policy re-applies it in the version-11 shape
+`host_access` arrives from the profile, empty. A version-10 or version-11 `isolation`
+body no longer validates, so it is taken from the profile too; an operator who had
+applied their own isolation policy re-applies it in the version-12 shape
 afterwards with `ryeos node policy-apply isolation <file>`. Nothing changes
 silently.

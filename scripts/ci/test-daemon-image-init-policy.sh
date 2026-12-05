@@ -136,7 +136,7 @@ for image in "${daemon_images[@]}"; do
         END { printf "%s", stage }
     ' <<<"$instructions")"
 
-    if ! grep -Eqi '^run .*apt-get .*install .*tini([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
+    if ! grep -Eqi '^run .*apt-get .*install .*tini(=[^[:space:]]+)?([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
         echo "$image final stage does not install tini" >&2
         exit 1
     fi
@@ -182,10 +182,10 @@ release_runtime_base() {
 }
 for stage in "${release_daemon_stages[@]}"; do
     final_stage="$(dockerfile_stage_instructions "$root/Dockerfile.release" "$stage")"
-    if ! grep -Eqi '^run .*apt-get .*install .*tini([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
+    if ! grep -Eqi '^run .*apt-get .*install .*tini(=[^[:space:]]+)?([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
         # The named final stages inherit the separately asserted runtime base.
         runtime_stage="$(dockerfile_stage_instructions "$root/Dockerfile.release" "$(release_runtime_base "$stage")")"
-        grep -Eqi '^run .*apt-get .*install .*tini([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$runtime_stage" || {
+        grep -Eqi '^run .*apt-get .*install .*tini(=[^[:space:]]+)?([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$runtime_stage" || {
             echo "Dockerfile.release target $stage does not inherit an installed tini" >&2
             exit 1
         }
