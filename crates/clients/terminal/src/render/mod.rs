@@ -1027,6 +1027,115 @@ max_seat_append_bytes:64*1024,
         }
     }
 
+    /// A two-tile set side by side, the left tile focused, drawn as `page`
+    /// or tiled.
+    fn two_tile_vm(presentation: ViewSetPresentation) -> RyeOsViewModel {
+        use ryeos_client_base::ui::view_model::{
+            RyeOsTextLineVm, RyeOsTextPositionVm, RyeOsTone, RyeOsViewSetVm,
+        };
+        let id =
+            ryeos_client_base::ids::PresentationId::try_new("11111111-1111-4111-8111-111111111111")
+                .unwrap();
+        let tile = |mount: &str, title: &str, focused: bool, line: &str| RyeOsLayoutNodeVm::Tile {
+            group_id: mount.into(),
+            group_label: None,
+            tabs: Vec::new(),
+            instance_key: ryeos_client_base::ids::RyeOsViewInstanceKey::shared_dialog(&id, mount)
+                .unwrap(),
+            tile_id: mount.into(),
+            current: focused,
+            focused,
+            maximized: false,
+            title: title.into(),
+            attachment_label: None,
+            heading: None,
+            supplement: None,
+            intents: Vec::new(),
+            view: Box::new(RyeOsViewVm::Text {
+                title: title.into(),
+                lines: vec![RyeOsTextLineVm {
+                    text: line.into(),
+                    tone: RyeOsTone::Neutral,
+                }],
+                position: RyeOsTextPositionVm { x: 0.0, y: 0.0 },
+            }),
+            chrome_hidden: false,
+            background_transparent: false,
+            input: None,
+            authorship: None,
+        };
+        let mut vm = build_view_model(&empty_center_core());
+        vm.presentation.chrome.border = "sharp".into();
+        vm.view_set = Some(RyeOsViewSetVm {
+            view_set_id: ryeos_client_base::ids::ViewSetId::new(7),
+            layout_guard: "guard".into(),
+            split_min_ratio: 0.1,
+            split_max_ratio: 0.9,
+            root: Some(RyeOsLayoutNodeVm::Split {
+                axis: RyeOsSplitAxisVm::Horizontal,
+                ratio: 0.5,
+                first: Box::new(tile("left", "Projects", true, "ryeos")),
+                second: Box::new(tile("right", "Activity", false, "a running thread")),
+            }),
+            focused_tile: "left".into(),
+            center_is_empty: false,
+            tile_count: 2,
+            lens_trail: Vec::new(),
+            lens_label: None,
+            presentation,
+            scroll: false,
+            sequence: None,
+        });
+        vm
+    }
+
+    #[test]
+    fn a_page_stacks_its_tiles_without_borders_and_marks_the_focused_one() {
+        // Any box-drawing character.
+        let boxed = |c: char| ('\u{2500}'..='\u{257F}').contains(&c);
+        for (width, height) in [(100, 30), (80, 24)] {
+            let page = surface_text(&build_surface(
+                &two_tile_vm(ViewSetPresentation::Page),
+                width,
+                height,
+            ));
+            let lines: Vec<&str> = page.lines().collect();
+            let at = |needle: &str| {
+                lines
+                    .iter()
+                    .position(|line| line.contains(needle))
+                    .unwrap_or_else(|| panic!("{width}x{height}: no {needle:?} in\n{page}"))
+            };
+            // The focused tile's title carries the mark; the other does not.
+            let focused = at("> Projects");
+            let other = at("Activity");
+            assert!(!lines[other].contains("> Activity"), "{width}x{height}");
+            // Stacked: the second tile starts below the first, not beside it.
+            assert!(other > focused, "{width}x{height}: tiles stack\n{page}");
+            // No tile border anywhere between the two titles and the last tile line.
+            for line in &lines[focused..=other] {
+                assert!(
+                    !line.chars().any(boxed),
+                    "{width}x{height}: a page draws no border: {line:?}"
+                );
+            }
+            // The same set tiled keeps its borders and its side-by-side tiles.
+            let tiled = surface_text(&build_surface(
+                &two_tile_vm(ViewSetPresentation::Tiled),
+                width,
+                height,
+            ));
+            assert!(tiled.chars().any(boxed), "tiled keeps borders");
+            assert!(!tiled.contains("> Projects"), "tiled marks focus by colour");
+            assert!(
+                tiled
+                    .lines()
+                    .any(|line| line.contains("Projects") && line.contains("Activity")),
+                "tiled draws the two tiles side by side\n{tiled}"
+            );
+        }
+    }
+
     fn launcher_vm(places: bool) -> RyeOsViewModel {
         use ryeos_client_base::ui::view_model::RyeOsDialogVm;
         let mut vm = build_view_model(&empty_center_core());
