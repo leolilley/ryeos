@@ -152,6 +152,48 @@ fn a_record_signed_by_a_non_operator_or_with_a_bad_signature_is_refused() {
 }
 
 #[test]
+fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_one_text() {
+    use base64::Engine as _;
+    let node = Node::new();
+    let record = node.record('3', NOW + DAY);
+    let standard = record.sign_operator(&node.operator).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&standard)
+        .unwrap();
+    for other in [
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(&bytes),
+    ] {
+        assert_ne!(other, standard);
+        let refused = publish_record(
+            node.root.path(),
+            &node.node,
+            &node.trust(),
+            &fp(&node.operator),
+            record.clone(),
+            other,
+            90,
+            NOW,
+        );
+        assert!(
+            matches!(refused, Err(PublicationRefusal::Malformed(_))),
+            "{refused:?}"
+        );
+    }
+    publish_record(
+        node.root.path(),
+        &node.node,
+        &node.trust(),
+        &fp(&node.operator),
+        record,
+        standard,
+        90,
+        NOW,
+    )
+    .unwrap();
+}
+
+#[test]
 fn not_after_must_be_future_and_within_the_node_and_code_maximum() {
     let node = Node::new();
     assert_eq!(

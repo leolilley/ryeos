@@ -136,10 +136,11 @@ impl BundlePublicationPolicy {
                 &catalog.qualification_signer_fingerprint,
                 "qualification signer fingerprint",
             )?;
-            let qualification_key =
-                lillux::crypto::VerifyingKey::from_bytes(&catalog.qualification_signer_public_key)?;
-            if lillux::crypto::fingerprint(&qualification_key)
-                != catalog.qualification_signer_fingerprint
+            let qualification_key = lillux::crypto::PublicKey::from_raw(
+                lillux::crypto::KeyAlgorithm::Ed25519,
+                &catalog.qualification_signer_public_key,
+            )?;
+            if qualification_key.fingerprint().to_hex() != catalog.qualification_signer_fingerprint
             {
                 bail!("qualification signer key and fingerprint disagree");
             }
@@ -147,11 +148,12 @@ impl BundlePublicationPolicy {
                 &catalog.substrate_build_signer_fingerprint,
                 "substrate build signer fingerprint",
             )?;
-            let substrate_build_key = lillux::crypto::VerifyingKey::from_bytes(
+            let substrate_build_key = lillux::crypto::PublicKey::from_raw(
+                lillux::crypto::KeyAlgorithm::Ed25519,
                 &catalog.substrate_build_signer_public_key,
             )?;
             anyhow::ensure!(
-                lillux::crypto::fingerprint(&substrate_build_key)
+                substrate_build_key.fingerprint().to_hex()
                     == catalog.substrate_build_signer_fingerprint,
                 "substrate build signer key and fingerprint disagree"
             );
@@ -293,6 +295,10 @@ impl BundlePublicationPolicy {
 pub struct BundlePublicationPolicySection;
 
 impl NodePolicySection for BundlePublicationPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[2]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

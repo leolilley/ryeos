@@ -425,17 +425,53 @@ impl LaunchOwnerCoordinate {
 /// PID/group absence and diagnostic text do not establish that proof.
 pub(crate) trait ReleaseTestimony {
     fn cleanup_is_settled(&self) -> bool;
+    /// Lillux's own statement that the released target never executed.
+    fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted>;
 }
 
 impl ReleaseTestimony for lillux::exec::AttachmentReleaseError {
     fn cleanup_is_settled(&self) -> bool {
         lillux::exec::AttachmentReleaseError::cleanup_is_settled(self)
     }
+    fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        lillux::exec::AttachmentReleaseError::target_not_executed(self)
+    }
 }
 
 impl ReleaseTestimony for ryeos_app::thread_lifecycle::ItemReleaseError {
     fn cleanup_is_settled(&self) -> bool {
         ryeos_app::thread_lifecycle::ItemReleaseError::cleanup_is_settled(self)
+    }
+    fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        ryeos_app::thread_lifecycle::ItemReleaseError::target_not_executed(self)
+    }
+}
+
+/// A settled release failure whose target Lillux never executed. It rides the
+/// launch failure's error as a context, so the owner records engine_error with
+/// step `spawn` and keeps `reason` in the operator's diagnostics record. Its
+/// display names no node text.
+#[derive(Debug)]
+pub(crate) struct TargetNotExecutedAtRelease {
+    pub reason: String,
+}
+
+impl std::fmt::Display for TargetNotExecutedAtRelease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the released target was not executed")
+    }
+}
+
+impl LaunchFailure {
+    /// The operator-side reason when this settled failure is a release whose
+    /// target Lillux never executed; `None` for every other failure.
+    pub(crate) fn target_not_executed_reason(&self) -> Option<&str> {
+        if self.is_unsettled() || self.stage != LaunchStage::Release {
+            return None;
+        }
+        self.error
+            .downcast_ref::<TargetNotExecutedAtRelease>()
+            .map(|not_executed| not_executed.reason.as_str())
     }
 }
 
@@ -1036,11 +1072,25 @@ where
         );
     }
     match settle() {
-        Ok(()) => LaunchFailure::aborted(
-            LaunchStage::Release,
-            anyhow::Error::new(error).context("release subprocess after durable attachment"),
-            settle_stop(),
-        ),
+        Ok(()) => {
+            let not_executed =
+                error
+                    .target_not_executed()
+                    .map(|statement| TargetNotExecutedAtRelease {
+                        reason: format!(
+                            "the released target was not executed: stage={} errno={} {}",
+                            statement.stage.as_str(),
+                            statement.errno,
+                            statement.diagnostic
+                        ),
+                    });
+            let mut error =
+                anyhow::Error::new(error).context("release subprocess after durable attachment");
+            if let Some(not_executed) = not_executed {
+                error = error.context(not_executed);
+            }
+            LaunchFailure::aborted(LaunchStage::Release, error, settle_stop())
+        }
         Err(settlement) => LaunchFailure::unsettled(
             coord,
             identity,
@@ -1117,6 +1167,9 @@ mod release_failure_controls {
         fn cleanup_is_settled(&self) -> bool {
             self.settled
         }
+        fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+            self.result.target_not_executed.as_ref()?.as_ref().ok()
+        }
     }
 
     fn fixture(settled: bool) -> ReleaseFixture {
@@ -1133,6 +1186,7 @@ mod release_failure_controls {
                 timed_out: false,
                 launcher_refusal: None,
                 aborted_before_attachment: None,
+                target_not_executed: None,
                 output_limit_exceeded: None,
                 stdout_truncated: false,
                 stderr_truncated: false,
@@ -1232,6 +1286,63 @@ mod release_failure_controls {
             PhysicalDisposition::Aborted { stop_settled: true }
         ));
         assert!(!is_unsettled_launch_cleanup(&anyhow::Error::new(failure)));
+    }
+
+    fn not_executed_fixture(settled: bool) -> ReleaseFixture {
+        let mut fixture = fixture(settled);
+        fixture.result.stderr =
+            "Failed to spawn: No such file or directory (os error 2) /node/private/x".into();
+        fixture.result.target_not_executed = Some(Ok(lillux::TargetNotExecuted {
+            stage: lillux::LinuxSandboxLaunchStage::Exec,
+            errno: 2,
+            diagnostic: "No such file or directory (os error 2)".into(),
+        }));
+        fixture
+    }
+
+    #[test]
+    fn settled_release_of_a_target_never_executed_carries_the_operator_reason_only() {
+        let failure = release_failure(
+            &coord(),
+            &identity(),
+            not_executed_fixture(true),
+            || Ok(()),
+            || Ok(false),
+        );
+        let reason = failure
+            .target_not_executed_reason()
+            .expect("a settled not-executed release is classified");
+        assert!(reason.contains("stage=exec errno=2"), "{reason}");
+        // The typed marker's own display names no node text.
+        let marker = failure
+            .error
+            .downcast_ref::<TargetNotExecutedAtRelease>()
+            .expect("the marker rides the error");
+        let shown = marker.to_string();
+        for word in ["No such file", "os error", "/node/private"] {
+            assert!(!shown.contains(word), "{shown}");
+        }
+    }
+
+    #[test]
+    fn unsettled_or_ordinary_release_failures_are_not_classified_not_executed() {
+        let unsettled = release_failure(
+            &coord(),
+            &identity(),
+            not_executed_fixture(false),
+            || Ok(()),
+            || Ok(false),
+        );
+        assert!(unsettled.is_unsettled());
+        assert!(unsettled.target_not_executed_reason().is_none());
+        let ordinary = release_failure(
+            &coord(),
+            &identity(),
+            fixture(true),
+            || Ok(()),
+            || Ok(false),
+        );
+        assert!(ordinary.target_not_executed_reason().is_none());
     }
 
     #[test]

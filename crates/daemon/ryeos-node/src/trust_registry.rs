@@ -43,6 +43,8 @@ pub enum TrustChangeError {
     SuccessionInvalid { reason: String },
     AuthoringScopeRetired { fingerprint: String },
     SuccessionFromPublicKey { fingerprint: String },
+    SuccessionOldKeyNotActive { fingerprint: String },
+    SuccessionReplacementNotNew { fingerprint: String },
 }
 
 impl std::fmt::Display for TrustChangeError {
@@ -96,6 +98,18 @@ impl std::fmt::Display for TrustChangeError {
                  it. Pin the intended key directly with `ryeos trust pin` and retire or revoke \
                  {fingerprint}"
             ),
+            TrustChangeError::SuccessionOldKeyNotActive { fingerprint } => write!(
+                f,
+                "trust_succession_old_key_not_active: signer {fingerprint} is not active, so it \
+                 cannot be succeeded: a key is succeeded at most once, and a retired key \
+                 already has its holdings recorded. Pin the intended key directly with \
+                 `ryeos trust pin`"
+            ),
+            TrustChangeError::SuccessionReplacementNotNew { fingerprint } => write!(
+                f,
+                "trust_succession_replacement_not_new: signer {fingerprint} is already retired, \
+                 so it cannot be the replacement. Name a key the registry has not retired"
+            ),
         }
     }
 }
@@ -114,6 +128,12 @@ impl TrustChangeError {
             TrustChangeError::SuccessionInvalid { .. } => "trust_succession_invalid",
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
+            TrustChangeError::SuccessionOldKeyNotActive { .. } => {
+                "trust_succession_old_key_not_active"
+            }
+            TrustChangeError::SuccessionReplacementNotNew { .. } => {
+                "trust_succession_replacement_not_new"
+            }
         }
     }
 }
@@ -420,6 +440,12 @@ fn plan(
                 }
                 .into());
             }
+            if old.status != SignerStatus::Active {
+                return Err(TrustChangeError::SuccessionOldKeyNotActive {
+                    fingerprint: old.fingerprint.clone(),
+                }
+                .into());
+            }
             let parsed = SuccessionStatement::parse_and_verify(statement, old)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_key = parsed
@@ -452,18 +478,51 @@ fn plan(
                 Some(existing) if existing.status == SignerStatus::Revoked => {
                     return Err(revoked(existing));
                 }
+                Some(existing) if existing.status == SignerStatus::Retired => {
+                    return Err(TrustChangeError::SuccessionReplacementNotNew {
+                        fingerprint: existing.fingerprint.clone(),
+                    }
+                    .into());
+                }
                 Some(_) => {}
             }
-            if old.status == SignerStatus::Active {
-                steps.push(Step {
-                    predecessor: None,
-                    kind: TrustEventKind::Retired,
-                    record: replaced(old, None, Some(SignerStatus::Retired)),
-                });
-            }
+            steps.push(Step {
+                predecessor: None,
+                kind: TrustEventKind::Retired,
+                record: replaced(old, None, Some(SignerStatus::Retired)),
+            });
             Ok(steps)
         }
     }
+}
+
+/// Whether `change` is a succession the registry already recorded: the old
+/// key is retired and the chain holds the `succeeded` event that admitted
+/// the statement's new key from it. Applying the same statement again then
+/// writes nothing, so an offline operation converges on rerun; a different
+/// successor for the same old key is not this case and is refused.
+fn succession_already_recorded(view: &RegistryView, change: &Change) -> bool {
+    let Change::Succeed {
+        old_fingerprint,
+        statement,
+    } = change
+    else {
+        return false;
+    };
+    let Some(old) = find(&view.records, old_fingerprint) else {
+        return false;
+    };
+    if old.status != SignerStatus::Retired {
+        return false;
+    }
+    let Ok(parsed) = SuccessionStatement::parse_and_verify(statement, old) else {
+        return false;
+    };
+    view.chain.iter().any(|event| {
+        event.kind == TrustEventKind::Succeeded
+            && event.signer == parsed.new_fingerprint
+            && event.predecessor.as_deref() == Some(old_fingerprint.as_str())
+    })
 }
 
 /// Apply one change under the node state lock.
@@ -478,7 +537,11 @@ pub fn apply_change(
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
     refuse_known_public_pin_on_mixed_node(app_root, change)?;
     let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
-    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
+    let steps = if succession_already_recorded(&view, change) {
+        Vec::new()
+    } else {
+        plan(change, &view.records, &node_fingerprint, &pins)?
+    };
     write_steps(app_root, actor, view, steps)
 }
 
@@ -520,7 +583,11 @@ pub fn apply_change_with<T>(
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
     refuse_known_public_pin_on_mixed_node(app_root, change)?;
     let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
-    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
+    let steps = if succession_already_recorded(&view, change) {
+        Vec::new()
+    } else {
+        plan(change, &view.records, &node_fingerprint, &pins)?
+    };
     let effect = before_write()?;
     Ok((write_steps(app_root, actor, view, steps)?, effect))
 }
@@ -1549,6 +1616,334 @@ composed_value_contract:
                 .join(format!("{new_fp}.yaml"))
                 .exists(),
             "only the retired key gets a holdings record"
+        );
+    }
+
+    fn event_files(root: &Path) -> usize {
+        std::fs::read_dir(events_dir(root)).map_or(0, |entries| entries.count())
+    }
+
+    fn signed_succession(old: &SigningKey, new: &SigningKey) -> String {
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        SuccessionStatement::new(&old_fp, &new.verifying_key(), "2026-12-01T00:00:00Z")
+            .render_signed(old)
+            .unwrap()
+    }
+
+    fn succeed(old: &SigningKey, statement: String) -> Change {
+        Change::Succeed {
+            old_fingerprint: ryeos_engine::trust::compute_fingerprint(&old.verifying_key()),
+            statement,
+        }
+    }
+
+    /// Assert `change` is refused with `code` and wrote no event and no record.
+    fn assert_refused_writing_nothing(
+        root: &Path,
+        l: &StateLock,
+        node: &SigningKey,
+        change: &Change,
+        code: &str,
+    ) {
+        let events = event_files(root);
+        let digest = current_digest(root).unwrap();
+        let error = apply_change(root, l, &actor(node, "refused"), change).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains(code), "expected {code}, got {text}");
+        assert_eq!(event_files(root), events, "a refusal writes no event");
+        assert_eq!(
+            current_digest(root).unwrap(),
+            digest,
+            "a refusal writes no record"
+        );
+    }
+
+    #[test]
+    fn a_second_succession_of_the_same_old_key_is_refused() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[41; 32]);
+        let b = SigningKey::from_bytes(&[42; 32]);
+        let c = SigningKey::from_bytes(&[43; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        // Both statements are signed while A is still active.
+        let to_b = signed_succession(&a, &b);
+        let to_c = signed_succession(&a, &c);
+        apply_change(root.path(), &l, &actor(&node, "a-to-b"), &succeed(&a, to_b)).unwrap();
+
+        let c_fp = ryeos_engine::trust::compute_fingerprint(&c.verifying_key());
+        assert_refused_writing_nothing(
+            root.path(),
+            &l,
+            &node,
+            &succeed(&a, to_c),
+            "trust_succession_old_key_not_active",
+        );
+        assert!(
+            TrustStore::load_node_registry(root.path())
+                .unwrap()
+                .signer(&c_fp)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rerunning_the_same_succession_converges_and_writes_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[56; 32]);
+        let b = SigningKey::from_bytes(&[57; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        let statement = signed_succession(&a, &b);
+        let first = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "a-to-b"),
+            &succeed(&a, statement.clone()),
+        )
+        .unwrap();
+        assert_eq!(first.events_written, 2);
+        let events = event_files(root.path());
+        let digest = current_digest(root.path()).unwrap();
+
+        let again = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "a-to-b-again"),
+            &succeed(&a, statement),
+        )
+        .unwrap();
+        assert_eq!(again.events_written, 0);
+        assert_eq!(event_files(root.path()), events);
+        assert_eq!(current_digest(root.path()).unwrap(), digest);
+    }
+
+    #[test]
+    fn a_replacement_already_retired_is_refused_writing_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[58; 32]);
+        let b = SigningKey::from_bytes(&[59; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &b);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "retire-b"),
+            &Change::Retire {
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.verifying_key()),
+            },
+        )
+        .unwrap();
+        assert_refused_writing_nothing(
+            root.path(),
+            &l,
+            &node,
+            &succeed(&a, signed_succession(&a, &b)),
+            "trust_succession_replacement_not_new",
+        );
+    }
+
+    #[test]
+    fn a_retired_old_key_is_not_succeeded() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[44; 32]);
+        let b = SigningKey::from_bytes(&[45; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        let statement = signed_succession(&a, &b);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "retire"),
+            &Change::Retire {
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&a.verifying_key()),
+            },
+        )
+        .unwrap();
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "succeed"),
+            &succeed(&a, statement),
+        )
+        .unwrap_err();
+        let refusal = error.downcast_ref::<TrustChangeError>().unwrap();
+        assert_eq!(refusal.code(), "trust_succession_old_key_not_active");
+    }
+
+    #[test]
+    fn succession_carries_the_old_records_role_scope_and_label() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[46; 32]);
+        let b = SigningKey::from_bytes(&[47; 32]);
+        let scope = SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["tool".into(), "knowledge".into()],
+            projects: Vec::new(),
+        };
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "pin"),
+            &Change::Pin {
+                key: a.verifying_key(),
+                label: "acme".into(),
+                role: SignerRole::Publisher,
+                scope: scope.clone(),
+            },
+        )
+        .unwrap();
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "succeed"),
+            &succeed(&a, signed_succession(&a, &b)),
+        )
+        .unwrap();
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        let b_fp = ryeos_engine::trust::compute_fingerprint(&b.verifying_key());
+        let a_fp = ryeos_engine::trust::compute_fingerprint(&a.verifying_key());
+        let new = store.signer(&b_fp).unwrap();
+        assert_eq!(new.role, SignerRole::Publisher);
+        assert_eq!(new.scope, scope);
+        assert_eq!(new.label, "acme");
+        assert_eq!(new.status, SignerStatus::Active);
+        assert_eq!(store.signer(&a_fp).unwrap().status, SignerStatus::Retired);
+    }
+
+    #[test]
+    fn an_unsigned_forged_or_edited_statement_is_refused_writing_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[48; 32]);
+        let b = SigningKey::from_bytes(&[49; 32]);
+        let forger = SigningKey::from_bytes(&[50; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        let a_fp = ryeos_engine::trust::compute_fingerprint(&a.verifying_key());
+        let statement = SuccessionStatement::new(&a_fp, &b.verifying_key(), "2026-12-01T00:00:00Z");
+
+        let unsigned = serde_yaml::to_string(&statement).unwrap();
+        let forged = statement.render_signed(&forger).unwrap();
+        let signed = statement.render_signed(&a).unwrap();
+        let edited = signed.replacen("issued_at: ", "issued_at: 9", 1);
+        assert_ne!(edited, signed);
+        for (what, text) in [
+            ("unsigned", unsigned),
+            ("forged", forged),
+            ("edited", edited),
+        ] {
+            let events = event_files(root.path());
+            let error =
+                apply_change(root.path(), &l, &actor(&node, what), &succeed(&a, text)).unwrap_err();
+            let refusal = error
+                .downcast_ref::<TrustChangeError>()
+                .unwrap_or_else(|| panic!("{what}: {error:#}"));
+            assert_eq!(refusal.code(), "trust_succession_invalid", "{what}");
+            assert_eq!(event_files(root.path()), events, "{what} wrote an event");
+        }
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(
+            store
+                .signer(&ryeos_engine::trust::compute_fingerprint(
+                    &b.verifying_key()
+                ))
+                .is_none()
+        );
+        assert_eq!(store.signer(&a_fp).unwrap().status, SignerStatus::Active);
+    }
+
+    #[test]
+    fn a_statement_from_a_revoked_key_is_refused_writing_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[51; 32]);
+        let b = SigningKey::from_bytes(&[52; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        let statement = signed_succession(&a, &b);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "revoke"),
+            &Change::Revoke {
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&a.verifying_key()),
+            },
+        )
+        .unwrap();
+        assert_refused_writing_nothing(
+            root.path(),
+            &l,
+            &node,
+            &succeed(&a, statement),
+            "trust_signer_revoked",
+        );
+    }
+
+    #[test]
+    fn a_replacement_already_pinned_as_revoked_is_refused_writing_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[53; 32]);
+        let b = SigningKey::from_bytes(&[54; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &b);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "revoke-b"),
+            &Change::Revoke {
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.verifying_key()),
+            },
+        )
+        .unwrap();
+        assert_refused_writing_nothing(
+            root.path(),
+            &l,
+            &node,
+            &succeed(&a, signed_succession(&a, &b)),
+            "trust_signer_revoked",
+        );
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert_eq!(
+            store
+                .signer(&ryeos_engine::trust::compute_fingerprint(
+                    &a.verifying_key()
+                ))
+                .unwrap()
+                .status,
+            SignerStatus::Active
+        );
+    }
+
+    #[test]
+    fn a_succession_from_a_known_public_key_writes_nothing() {
+        let (root, node) = node_setup();
+        std::fs::create_dir_all(root.path().join(".ryeos/node/bundles")).unwrap();
+        let l = lock(root.path());
+        let public = ryeos_engine::test_support::dev_publisher_verifying_key();
+        let public_fp = ryeos_engine::trust::compute_fingerprint(&public);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "pin"),
+            &Change::Pin {
+                key: public,
+                label: "dev-publisher".into(),
+                role: SignerRole::Publisher,
+                scope: SignerScope::publisher_default(),
+            },
+        )
+        .unwrap();
+        assert_refused_writing_nothing(
+            root.path(),
+            &l,
+            &node,
+            &Change::Succeed {
+                old_fingerprint: public_fp,
+                statement: String::new(),
+            },
+            "trust_succession_from_public_key",
         );
     }
 
