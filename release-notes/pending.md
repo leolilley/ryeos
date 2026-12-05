@@ -52,7 +52,7 @@ Operator steps:
 
 ### version crates/kernel/lillux/src/host_service/mod.rs::HOST_SERVICE_LAUNCH_SCHEMA_VERSION added 2
 
-The host service's launch record now carries the daemon's `oom_score_adj`, written as root before the daemon starts. A service set up by an earlier release is refused (its launch record is not current) until it is set up again. This is the same adoption as the host-service binding's schema 5: one retire and setup covers both.
+The host service's launch record now carries the daemon's `oom_score_adj`, written as root before the daemon starts. A service set up by an earlier release is refused (its launch record is not current) until it is set up again. This is the same adoption as the host-service binding's schema 5: one retire and setup covers both. Every node that ran host setup takes these steps for this release, even if its binding is otherwise current: replacing only the daemon is not enough, because the launch record itself changed.
 
 Operator steps:
 1. Stop the node: `ryeos stop --app-root <app>`.
