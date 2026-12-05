@@ -19,6 +19,8 @@
 
 use ryeosd::test_support as common;
 
+use crate::project_push;
+
 use std::path::Path;
 use std::time::Duration;
 
