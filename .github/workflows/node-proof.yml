@@ -319,7 +319,12 @@ jobs:
       - name: "Page 3: initialise the node, as written"
         run: |
           . "$PAGE_LOG/page.sh"
-          page init "ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local"
+          cmd="$(cat <<'PAGE'
+          digest="$({ printf 'ryeos/native-substrate/v1\n'; for b in ryeosd ryeos; do printf '%s %s\n' "$b" "$(sha256sum /usr/local/bin/$b | cut -d' ' -f1)"; done; } | sha256sum | cut -d' ' -f1)"
+          ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local --substrate-image-digest "sha256:$digest" --substrate-protocol 1
+          PAGE
+          )"
+          page init "$cmd"
 
       - name: "DEVIATION: relax unprivileged user namespaces, only if init was refused for them"
         id: userns
@@ -351,7 +356,12 @@ jobs:
         if: ${{ steps.userns.outputs.applied == 'true' || steps.volume.outputs.applied == 'true' }}
         run: |
           . "$PAGE_LOG/page.sh"
-          page init-again "ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local"
+          cmd="$(cat <<'PAGE'
+          digest="$({ printf 'ryeos/native-substrate/v1\n'; for b in ryeosd ryeos; do printf '%s %s\n' "$b" "$(sha256sum /usr/local/bin/$b | cut -d' ' -f1)"; done; } | sha256sum | cut -d' ' -f1)"
+          ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local --substrate-image-digest "sha256:$digest" --substrate-protocol 1
+          PAGE
+          )"
+          page init-again "$cmd"
 
       - name: "Page 4: host setup"
         run: |
