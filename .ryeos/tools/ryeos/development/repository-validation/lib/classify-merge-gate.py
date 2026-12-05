@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T02:17:03Z:b5fcb865204d6a4b023e6ad9ca95670d4e874a209681b3859578aff92f4db3f6:k1BZTTdGsz9D0Ehc7RHTVGg3TW8Jxb4QMwzVI+22XHFdN5hQ/PEertmjtGHcrVjrSVoCef6YEvYjHbhHCnDlBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:39:55Z:59714a4f8f0934eb6cd4f3ba8b5340e213f93f7ef1aa0d8b12b9d4c63b3fd6a2:QMDvVPKEMkxddzpNYXZd3aGuqUyTn8feQvQSrlwEseUM7RIn86NylIOoPa65q+zlIjTRFieP4OyJhyJ7ccNeDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -41,13 +41,24 @@ listed in `e2e_uncovered=<json>`, which the workflow prints as warnings.
                    ref; must it be gated again? Run with HEAD at the re-merged
                    tip. Prints `regate=true` or `regate=false`, then `#
                    delta-since:` lines naming each finding and the case that
-                   applied. It answers `false` only when HEAD differs from
-                   OLD solely by automatic merges of the base ref, the base
-                   ref's new commits leave the gate's own wiring and the
-                   dependency set alone, and what they touch shares no package,
-                   daemon e2e test, full-CI suite or bundle refresh with what
-                   the branch's own diff selects. Any doubt, fault or
-                   unreadable ref answers `true`; the exit code is 0 either way
+                   applied. OLD must be a full 40-hex commit id (a symbolic
+                   name or short id answers `true`). It answers `false` only
+                   when every commit since OLD is an automatic two-parent merge
+                   that keeps OLD on its first-parent line (the same tree in
+                   either parent order), and the base ref's new commits: leave
+                   the gate's own wiring (workflow, composite actions, lint and
+                   deny config, CI scripts, static test discovery, Dockerfiles,
+                   the dependency set) alone; leave the workspace source guard
+                   tests alone whenever the branch changes Rust; share no
+                   package, no workspace dependency path in either direction,
+                   no daemon e2e test, no full-CI suite and no bundle refresh
+                   with what the branch's own diff selects. A side whose
+                   selection is empty, or a branch with no changed paths,
+                   answers `true`; the one allowance is a base-ref delta of
+                   documentation files only (.md or .txt outside crates,
+                   bundles and .ryeos), which carries the earlier gate. Any
+                   doubt, fault or unreadable ref answers `true`; the exit
+                   code is 0 either way
 
   --base-ref REF   the ref the branch will merge into (default origin/next)
   --root DIR       repository to classify (default: this checkout)
@@ -1239,13 +1250,56 @@ GATE_WIRING_FILES = (
     BUNDLE_SETS,
     "Cargo.toml",
     "Cargo.lock",
+    "Cargo.lock.freeze",
+    "clippy.toml",
+    "deny.toml",
+    ".gitleaks.toml",
+    ".ryeos/PUBLISHER_TRUST.toml",
 )
 GATE_WIRING_PREFIXES = (
+    ".github/actions/",
     ".ryeos/tools/ryeos/development/repository-validation/",
     ".ryeos/tools/ryeos/development/runner-host/",
+    ".ryeos/tools/ryeos/development/dev-host/",
+    ".ryeos/tools/ryeos/development/browser-assets-production/",
+    ".ryeos/tools/ryeos/development/release-rollover/",
+    ".ryeos/config/development/",
     "rust-toolchain",
     ".cargo/",
+    "scripts/",
+    "deploy/install/",
+    # The static job's unittest discovery runs everything under tests/.
+    "tests/",
 )
+# Files the workspace source guards read besides the Rust sources under
+# crates/ and tests/.
+GUARD_INPUT_FILES = ("crates/daemon/ryeos-app/src/seat_authority.rs",)
+FULL_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def is_gate_wiring(path: str) -> bool:
+    """Whether a path is part of how the merge gate itself runs."""
+    return (
+        path in GATE_WIRING_FILES
+        or path.startswith(GATE_WIRING_PREFIXES)
+        or path.rsplit("/", 1)[-1].startswith("Dockerfile")
+    )
+
+
+def guard_files(root: str, paths: list[str]) -> list[str]:
+    """The paths the workspace source guards are made of or read besides crates/ Rust."""
+    members = workspace_packages(Path(root).resolve())
+    directories = [f"{members[package]}/tests/" for package, _ in SOURCE_GUARD_TESTS if package in members]
+    return sorted(p for p in paths if p.startswith(tuple(directories)) or p in GUARD_INPUT_FILES)
+
+
+def git_ok(root: str, *args: str) -> bool:
+    return subprocess.run(["git", "-C", root, *args], capture_output=True).returncode == 0
+
+
+def automatic_tree(root: str, first: str, second: str) -> str:
+    made = subprocess.run(["git", "-C", root, "merge-tree", "--write-tree", first, second], capture_output=True, text=True)
+    return made.stdout.split("\n", 1)[0].strip() if made.returncode == 0 else ""
 
 
 def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], str]:
@@ -1255,7 +1309,8 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
     `base_ref`. Returns (regate, finding lines, case). It answers False only
     when HEAD differs from `old` by nothing but automatic merges of the base
     ref and the new base commits touch none of what the branch's own diff
-    selects. Every doubt returns True.
+    selects, directly or through a workspace dependency. Every doubt returns
+    True.
     """
     found: list[str] = []
 
@@ -1263,10 +1318,15 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
         found.append(reason)
         return True, found, f"re-gate: {reason}"
 
-    if not old or old.startswith("-") or not base_ref or base_ref.startswith("-"):
-        return again("unusable old tip or base ref")
+    if not base_ref or base_ref.startswith("-"):
+        return again("unusable base ref")
+    if not FULL_COMMIT_ID.fullmatch(old or ""):
+        return again("old tip must be a full commit id")
+    verified = subprocess.run(["git", "-C", root, "rev-parse", "--verify", f"{old}^{{commit}}"], capture_output=True, text=True)
+    if verified.returncode != 0 or verified.stdout.strip() != old:
+        return again("old tip is not a commit")
     short = old[:10]
-    if subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", old, "HEAD"], capture_output=True).returncode != 0:
+    if not git_ok(root, "merge-base", "--is-ancestor", old, "HEAD"):
         return again("old tip is not an ancestor")
     own = git(root, "rev-list", f"{old}..HEAD", "--not", base_ref).decode().split()
     loose = []
@@ -1277,23 +1337,29 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
             continue
         if len(parents) > 2:
             return again(f"merge {commit[:10]} has more than two parents")
-        made = subprocess.run(
-            ["git", "-C", root, "merge-tree", "--write-tree", parents[0], parents[1]], capture_output=True, text=True
-        )
-        automatic = made.stdout.split("\n", 1)[0].strip() if made.returncode == 0 else ""
+        if not git_ok(root, "merge-base", "--is-ancestor", old, parents[0]):
+            return again(f"merge {commit[:10]} does not keep the old tip on its first-parent line")
         actual = git(root, "rev-parse", f"{commit}^{{tree}}").decode().strip()
-        if not automatic or automatic != actual:
+        forward = automatic_tree(root, parents[0], parents[1])
+        reverse = automatic_tree(root, parents[1], parents[0])
+        if not forward or forward != actual or reverse != actual:
             return again(f"merge {commit[:10]} differs from the automatic merge")
     if loose:
         return again(f"branch commits since the old tip: {' '.join(loose)}")
+    mode, paths, reason, bundles_changed, _ = classify(root, base_ref)
+    if not paths:
+        return again(f"the branch has no changed paths ({reason})")
     out = git(root, "diff", "--name-only", "--no-renames", "-z", old, "HEAD")
     delta = sorted(name for name in out.decode().split("\0") if name)
     if not delta:
         return False, found, f"no re-gate: no paths changed since {short}"
     for path in delta:
-        if path in GATE_WIRING_FILES or path.startswith(GATE_WIRING_PREFIXES):
+        if is_gate_wiring(path):
             return again(f"next changed the gate's own wiring or the dependency set: {path}")
-    mode, paths, reason, bundles_changed, _ = classify(root, base_ref)
+    if all(
+        p.endswith(DOC_SUFFIXES) and not p.startswith(("crates/", "bundles/", ".ryeos/")) for p in delta
+    ):
+        return False, found, f"no re-gate: next's commits since {short} change documentation only"
     branch_base = git(root, "merge-base", "HEAD", base_ref).decode().strip()
     branch = selection(root, base_ref, paths, mode, "wide", reason, base=branch_base)
     since = selection(root, base_ref, delta, "full", "wide", "", base=old)
@@ -1303,6 +1369,7 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
         return again("e2e selection failed on one side")
     if "ERROR" in branch["suite_values"].values() or "ERROR" in since["suite_values"].values():
         return again("full-CI suite selection failed on one side")
+    since_bundles = bundles_reason(root, delta) is not None
     # The source guards run on any Rust change, so a package that is only
     # there to carry them would intersect on every pair of Rust changes.
     branch_packages = {p["package"] for p in branch["packages"]} - branch["guard_only"]
@@ -1310,12 +1377,36 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
         # The UI-only gate tests these crates in its own job.
         branch_packages |= set(UI_GATE_PACKAGES)
     since_packages = {p["package"] for p in since["packages"]} - since["guard_only"]
+    branch_suites = [n for n in FULL_CI_SUITES if branch["suite_values"][n] == "true"]
+    since_suites = [n for n in FULL_CI_SUITES if since["suite_values"][n] == "true"]
+    for side, empty in (
+        ("the branch", not (branch["packages"] or branch["e2e_names"] or branch_suites or bundles_changed)),
+        (f"next since {short}", not (since["packages"] or since["e2e_names"] or since_suites or since_bundles)),
+    ):
+        if empty:
+            return again(f"the selection of {side} is empty although its paths changed")
     shared_packages = sorted(branch_packages & since_packages)
     shared_e2e = sorted(set(branch["e2e_names"]) & set(since["e2e_names"]))
-    shared_suites = [n for n in FULL_CI_SUITES if branch["suite_values"][n] == "true" and since["suite_values"][n] == "true"]
-    since_bundles = bundles_reason(root, delta) is not None
+    shared_suites = [n for n in branch_suites if n in since_suites]
+    edges = workspace_edges(Path(root).resolve(), READER_DEPENDENCY_KINDS)
+    linked = []
+    for mine in sorted(branch_packages):
+        for theirs in sorted((package_closure(edges, mine) & since_packages) - {mine}):
+            linked.append(f"{mine} (branch) depends on {theirs} (next)")
+    for theirs in sorted(since_packages):
+        for mine in sorted((package_closure(edges, theirs) & branch_packages) - {theirs}):
+            linked.append(f"{theirs} (next) depends on {mine} (branch)")
+    guards_next = guard_files(root, delta)
+    guards_branch = guard_files(root, paths)
+    rust_branch = any(p.startswith("crates/") and p.endswith(".rs") for p in paths)
+    rust_next = any(p.startswith("crates/") and p.endswith(".rs") for p in delta)
+    if guards_next and rust_branch:
+        found.append(f"next changed a source guard test ({guards_next[0]}) and the branch changes crates Rust")
+    if guards_branch and rust_next:
+        found.append(f"the branch changed a source guard test ({guards_branch[0]}) and next changes crates Rust")
     if shared_packages:
         found.append(f"packages in both selections: {', '.join(shared_packages)}")
+    found.extend(linked)
     if shared_e2e:
         found.append(f"e2e tests in both selections: {', '.join(shared_e2e)}")
     if shared_suites:
