@@ -105,6 +105,16 @@ Operator steps:
 
 Also in this change: an offline `node.trust.pin` request now carries a required `expected_fingerprint` (`ryeos trust pin --key <file> --publisher <fp>`). A pin request written by an older CLI is refused; write it again with this release's CLI. Offline requests are not stored state, so there is no node step.
 
+### version crates/engine/ryeos-engine/src/authority/trust/registry.rs::SIGNER_RECORD_SCHEMA
+Signer records are `ryeos/trust-signer/v3`. A publisher pin's scope gains `namespaces` (the bundle-id first segments that publisher may supply, no wildcard), and each segment can be claimed by one publisher only; a claim outlives retirement and revocation. A `ryeos/trust-signer/v2` record is refused with `trust_record_schema_unsupported`: the node still starts, only that signer is unusable (its bundles stop verifying and it admits nothing), and `ryeos node doctor` names the record under `signer_records_refused`. The new `ryeos trust release-namespace <fp> --segment <segment>` is the only act that ends a claim.
+
+Operator steps:
+1. Only on a node that pinned signers under an earlier build; others need nothing. See the refused records: `ryeos node doctor --app-root <app>` and read `signer_records_refused`.
+2. Stop the node: `ryeos stop --app-root <app>`.
+3. For each refused record, delete its file, `<app>/.ryeos/node/trust/signers/<fingerprint>.yaml`.
+4. Re-pin each publisher with the namespaces it supplies: `ryeos trust pin --from <PUBLISHER_TRUST.toml> --publisher fp:<fingerprint> --role publisher --namespace <segment> --app-root <app>` (repeat `--namespace`; add `--runtime-authority <segment>:<kind>` only for kinds you allow). Pin the other roles again the same way without `--namespace`.
+5. Start the node: `ryeos start --app-root <app>`.
+
 ### node-policy profile release-authority.yaml
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
