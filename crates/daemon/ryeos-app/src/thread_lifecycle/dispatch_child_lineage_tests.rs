@@ -275,9 +275,17 @@ fn a_cross_chain_spawned_edge_whose_child_claims_an_upstream_is_refused() {
         .create_thread_for_test(&thread_record("T-parent"))
         .unwrap();
     store.mark_thread_running("T-parent", None).unwrap();
-    // A fresh root of its own chain that nevertheless names an upstream.
+    // A member of another chain, with an upstream inside that chain: the edge
+    // from T-parent claims it is a cross-chain child, which a fresh root
+    // would be, and a root cannot carry an upstream at all.
+    store
+        .create_thread_for_test(&thread_record("T-other"))
+        .unwrap();
+    store.mark_thread_running("T-other", None).unwrap();
     let mut child = thread_record("T-child");
-    child.upstream_thread_id = Some("T-parent".to_string());
+    child.chain_root_id = "T-other".to_string();
+    child.upstream_thread_id = Some("T-other".to_string());
+    child.captured_history_policy = None;
     store.create_thread_for_test(&child).unwrap();
     // The parent's signed spawn event exists, so only the child's own signed
     // lineage can be what refuses the edge.
@@ -285,7 +293,7 @@ fn a_cross_chain_spawned_edge_whose_child_claims_an_upstream_is_refused() {
 
     let error = store
         .verify_execution_tree_edges(&[tree_edge(
-            "T-parent", "T-parent", "T-child", "T-child", "spawned",
+            "T-parent", "T-parent", "T-child", "T-other", "spawned",
         )])
         .expect_err("a cross-chain child with an upstream contradicts its edge");
     assert!(
