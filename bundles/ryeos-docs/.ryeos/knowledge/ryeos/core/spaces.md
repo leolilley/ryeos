@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T22:16:50Z:f5b99cb244eb4f762d54021b4cec9517b5952bb611f297ea72e2e79efce3eead:1p7nZDemfgR7Obq2ZrDCZFYQe2ZYu4f7Slukt5uqnV9gXdvSvE7jeMl/Bj0O0MxqXzh20YhIpPQXfWpW8FCgCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:28:39Z:44e3458b6c83d15d3a5fe59e3bca1053806c43a6712feeaed3d622fc4f206711:sNn4O7Y2r1TJrvgvrssWzUid5sOmX8Hx2jbNqX5h7frAB+6KfttMKPm451Bx+lKROEsdrXN1P9aUgRTqFKmlDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, spaces, resolution, bundles]
@@ -74,7 +74,7 @@ verified during install. System space items are **immutable** — you
 cannot edit them directly. To customize, copy to project space first:
 
 ```
-ryeos fetch tool:ryeos/core/sign --to project
+ryeos fetch tool:ryeos/core/fetch --to project
 ```
 
 The copied item lives in project space and shadows the system
@@ -127,11 +127,11 @@ an overwrite path.
 
 ## Resolution Order
 
-For a canonical ref like `tool:ryeos/core/sign`:
+For a canonical ref like `tool:ryeos/core/fetch`:
 
 ```
-1. <project>/.ryeos/tools/ryeos/core/sign.{py,yaml,js,ts,...}
-2. <bundle>/.../.ryeos/tools/ryeos/core/sign.{py,yaml,js,ts,...}  (for each installed bundle)
+1. <project>/.ryeos/tools/ryeos/core/fetch.{py,yaml,js,ts,...}
+2. <bundle>/.../.ryeos/tools/ryeos/core/fetch.{py,yaml,js,ts,...}  (for each installed bundle)
 ```
 
 If a project-level item exists, it **shadows** the system version.

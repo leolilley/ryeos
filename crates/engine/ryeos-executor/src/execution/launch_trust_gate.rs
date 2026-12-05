@@ -13,8 +13,8 @@ use ryeos_engine::contracts::ItemSpace;
 use ryeos_engine::kind_registry::KindRegistry;
 use ryeos_engine::kind_registry::launch_trust::{EffectiveLaunchTrust, trust_class_name};
 use ryeos_engine::resolution::TrustClass;
-use ryeos_node_runtime::node_policy::NodePolicySnapshot;
-use ryeos_node_runtime::node_policy::sections::launch_trust::NodeLaunchTrustPolicy;
+use ryeos_node_runtime::launch_trust_admit::AdmitEnd;
+use ryeos_node_runtime::node_policy::{NodePolicySnapshot, OperatorLaunchTrust};
 
 use crate::dispatch_error::DispatchError;
 
@@ -56,10 +56,46 @@ pub(crate) fn effective_launch_trust(
     kind: &str,
     declared: Option<&[TrustClass]>,
 ) -> Result<EffectiveLaunchTrust, DispatchError> {
+    effective_launch_trust_with_end(kinds, node_policy, kind, declared)
+        .map(|(effective, _ended)| effective)
+}
+
+/// [`effective_launch_trust`], also returning why the operator's admission
+/// for `kind` no longer applies when it has ended.
+fn effective_launch_trust_with_end(
+    kinds: &KindRegistry,
+    node_policy: &NodePolicySnapshot,
+    kind: &str,
+    declared: Option<&[TrustClass]>,
+) -> Result<(EffectiveLaunchTrust, Option<AdmitEnd>), DispatchError> {
     let policy = kind_launch_trust(kinds, kind)?;
-    let operator = operator_policy(node_policy)?;
+    let operator = operator_launch_trust(node_policy, kind)?;
     let declared = declared.unwrap_or(&policy.allowed_trust);
-    Ok(policy.effective(declared, operator.admitted_for(kind)))
+    Ok((
+        policy.effective(declared, &operator.admitted),
+        operator.ended,
+    ))
+}
+
+/// The classes a ref binding of `kind` may carry: what the runtime declares for
+/// it, widened by the node's launch_trust admission when the binding's own kind
+/// declares launch_trust. A kind that declares none has nothing for an
+/// operator to admit, so its binding keeps the declared classes.
+pub(crate) fn binding_allowed_trust(
+    kinds: &KindRegistry,
+    node_policy: Option<&NodePolicySnapshot>,
+    kind: &str,
+    declared: &[TrustClass],
+) -> Result<Vec<TrustClass>, DispatchError> {
+    let declares_launch_trust = kinds
+        .get(kind)
+        .is_some_and(|schema| schema.launch_trust.is_some());
+    match node_policy {
+        Some(node_policy) if declares_launch_trust => {
+            Ok(effective_launch_trust(kinds, node_policy, kind, Some(declared))?.admitted)
+        }
+        _ => Ok(declared.to_vec()),
+    }
 }
 
 /// Refuse `subject` unless its space and trust class are admitted for its
@@ -84,11 +120,19 @@ pub(crate) fn enforce_launch_trust(
             binding: None,
         });
     }
-    let effective = effective_launch_trust(kinds, node_policy, subject.kind, declared)?;
+    let (effective, ended) =
+        effective_launch_trust_with_end(kinds, node_policy, subject.kind, declared)?;
     if effective.admits(subject.class) {
         return Ok(());
     }
-    Err(trust_refusal(&subject, &effective))
+    let mut refusal = trust_refusal(&subject, &effective);
+    if let (Some(ended), DispatchError::LaunchPolicyForbidden { message, .. }) =
+        (ended, &mut refusal)
+    {
+        message.push_str("; ");
+        message.push_str(&ended.to_string());
+    }
+    Err(refusal)
 }
 
 /// The refusal for a subject whose class is not admitted. Unsigned work keeps
@@ -269,11 +313,12 @@ fn kind_launch_trust<'k>(
         })
 }
 
-fn operator_policy(
+fn operator_launch_trust(
     node_policy: &NodePolicySnapshot,
-) -> Result<&NodeLaunchTrustPolicy, DispatchError> {
+    kind: &str,
+) -> Result<OperatorLaunchTrust, DispatchError> {
     node_policy
-        .require::<NodeLaunchTrustPolicy>()
+        .operator_launch_trust(kind)
         .map_err(|error| DispatchError::Internal(error.context("node launch_trust policy")))
 }
 
@@ -289,6 +334,7 @@ fn space_name(space: ItemSpace) -> &'static str {
 mod tests {
     use super::*;
     use ryeos_engine::kind_registry::launch_trust::LaunchTrustPolicy;
+    use ryeos_node_runtime::node_policy::sections::launch_trust::NodeLaunchTrustPolicy;
     use std::sync::Arc;
 
     fn tool_policy() -> LaunchTrustPolicy {
@@ -346,13 +392,10 @@ mod tests {
         let snapshot = NodePolicySnapshot::from_test_records(vec![Arc::new(
             NodeLaunchTrustPolicy::admitting(&[("tool", &[TrustClass::UntrustedProject])]),
         )]);
-        let operator = operator_policy(&snapshot).unwrap();
-        assert_eq!(
-            operator.admitted_for("tool"),
-            [TrustClass::UntrustedProject]
-        );
-        let effective =
-            tool_policy().effective(&tool_policy().allowed_trust, operator.admitted_for("tool"));
+        let operator = operator_launch_trust(&snapshot, "tool").unwrap();
+        assert_eq!(operator.admitted, [TrustClass::UntrustedProject]);
+        assert_eq!(operator.ended, None);
+        let effective = tool_policy().effective(&tool_policy().allowed_trust, &operator.admitted);
         assert!(effective.admits(TrustClass::UntrustedProject));
         assert!(!effective.admits(TrustClass::Unsigned));
     }
@@ -629,7 +672,7 @@ composed_value_contract:
     fn a_snapshot_without_the_section_fails_closed() {
         let snapshot = NodePolicySnapshot::from_test_records(Vec::new());
         assert!(matches!(
-            operator_policy(&snapshot),
+            operator_launch_trust(&snapshot, "tool"),
             Err(DispatchError::Internal(_))
         ));
     }
@@ -723,6 +766,60 @@ composed_value_contract:
             "knowledge:notes/root",
             "knowledge",
         )
+    }
+
+    /// A kind that declares no launch_trust, as `config` does.
+    const CONFIG_KIND_SCHEMA: &str = "location:
+  directory: config
+effective_trust:
+  include_references: false
+resolution: []
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required: {}
+";
+
+    #[test]
+    fn a_binding_of_a_kind_with_no_launch_trust_keeps_its_declared_classes() {
+        let declared = [TrustClass::TrustedBundle];
+        let admit = || {
+            NodePolicySnapshot::from_test_records(vec![Arc::new(NodeLaunchTrustPolicy::admitting(
+                &[
+                    ("knowledge", &[TrustClass::UntrustedProject]),
+                    ("config", &[TrustClass::UntrustedProject]),
+                ],
+            ))])
+        };
+
+        let (_config_root, config_kinds) = kinds_with("config", CONFIG_KIND_SCHEMA);
+        let config =
+            binding_allowed_trust(&config_kinds, Some(&admit()), "config", &declared).unwrap();
+        assert_eq!(config, declared, "config declares no launch_trust");
+
+        let (_knowledge_root, knowledge_kinds) = kinds_with("knowledge", KNOWLEDGE_KIND_SCHEMA);
+        let knowledge =
+            binding_allowed_trust(&knowledge_kinds, Some(&admit()), "knowledge", &declared)
+                .unwrap();
+        assert!(
+            knowledge.contains(&TrustClass::UntrustedProject),
+            "the operator's admission widens a kind that declares launch_trust: {knowledge:?}"
+        );
+        let unadmitted = binding_allowed_trust(
+            &knowledge_kinds,
+            Some(&NodePolicySnapshot::from_test_records(vec![Arc::new(
+                no_admissions(),
+            )])),
+            "knowledge",
+            &declared,
+        )
+        .unwrap();
+        assert!(!unadmitted.contains(&TrustClass::UntrustedProject));
     }
 
     fn no_admissions() -> NodeLaunchTrustPolicy {

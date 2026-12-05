@@ -4,13 +4,13 @@
 //! records must be regenerated against the exact mounted binding before their
 //! canonical Rust intent can be activated.
 
-use super::view_model::{RyeOsLaunchRowVm, RyeOsRowVm, RyeOsTone, RyeOsViewVm};
+use super::view_model::{RyeosLaunchRowVm, RyeosRowVm, RyeosTone, RyeosViewVm};
 use super::{
     content::ViewBinding,
-    event::{RyeOsRenameTarget, RyeOsUiIntent},
-    model::RyeOsCore,
+    event::{RyeosRenameTarget, RyeosUiIntent},
+    model::RyeosCore,
 };
-use crate::ids::RyeOsViewInstanceKey;
+use crate::ids::RyeosViewInstanceKey;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ struct Candidate {
     label: String,
     hint: String,
     enabled: bool,
-    intent: Option<RyeOsUiIntent>,
+    intent: Option<RyeosUiIntent>,
     launch: Option<CandidateLaunch>,
 }
 
@@ -50,7 +50,7 @@ fn candidate(
     label: String,
     hint: String,
     enabled: bool,
-    intent: Option<RyeOsUiIntent>,
+    intent: Option<RyeosUiIntent>,
 ) -> Option<Candidate> {
     candidate_listed(label, hint, enabled, intent, None)
 }
@@ -60,7 +60,7 @@ fn command_candidate(
     label: String,
     hint: String,
     enabled: bool,
-    intent: Option<RyeOsUiIntent>,
+    intent: Option<RyeosUiIntent>,
 ) -> Option<Candidate> {
     candidate_listed(
         label,
@@ -81,7 +81,7 @@ fn candidate_listed(
     label: String,
     hint: String,
     enabled: bool,
-    intent: Option<RyeOsUiIntent>,
+    intent: Option<RyeosUiIntent>,
     launch: Option<CandidateLaunch>,
 ) -> Option<Candidate> {
     let id = super::seat_digest::seat_payload_digest(&serde_json::json!({
@@ -132,42 +132,42 @@ fn needs_reason(missing: &[String]) -> String {
 }
 
 fn global_or_exact_command(
-    intent: &RyeOsUiIntent,
+    intent: &RyeosUiIntent,
     has_destination: bool,
     has_surface_origin: bool,
 ) -> bool {
     match intent {
-        RyeOsUiIntent::ToggleTopStatusBar
-        | RyeOsUiIntent::ToggleBottomStatusBar
-        | RyeOsUiIntent::OpenDialog { .. }
-        | RyeOsUiIntent::OpenNewPresentationDocument
-        | RyeOsUiIntent::SelectSurface { .. }
-        | RyeOsUiIntent::CloseSurface { .. }
-        | RyeOsUiIntent::RenameSurface { .. }
-        | RyeOsUiIntent::BeginRename {
-            target: RyeOsRenameTarget::Surface { .. },
+        RyeosUiIntent::ToggleTopStatusBar
+        | RyeosUiIntent::ToggleBottomStatusBar
+        | RyeosUiIntent::OpenDialog { .. }
+        | RyeosUiIntent::OpenNewPresentationDocument
+        | RyeosUiIntent::SelectSurface { .. }
+        | RyeosUiIntent::CloseSurface { .. }
+        | RyeosUiIntent::RenameSurface { .. }
+        | RyeosUiIntent::BeginRename {
+            target: RyeosRenameTarget::Surface { .. },
         }
-        | RyeOsUiIntent::ReleaseBindingAttachment { .. } => true,
-        RyeOsUiIntent::BeginRename {
-            target: RyeOsRenameTarget::ViewSet { .. },
+        | RyeosUiIntent::ReleaseBindingAttachment { .. } => true,
+        RyeosUiIntent::BeginRename {
+            target: RyeosRenameTarget::ViewSet { .. },
         }
-        | RyeOsUiIntent::NewViewSet
-        | RyeOsUiIntent::DuplicateViewSet { .. }
-        | RyeOsUiIntent::CloseViewSet { .. } => has_destination,
-        RyeOsUiIntent::InvokeAffordance { .. }
-        | RyeOsUiIntent::InspectItem { .. }
-        | RyeOsUiIntent::InspectThread { .. }
-        | RyeOsUiIntent::InspectSummary { .. }
-        | RyeOsUiIntent::ReadFile { .. }
-        | RyeOsUiIntent::PinViewSelection { .. }
-        | RyeOsUiIntent::SupplyRequiredSubject { .. }
-        | RyeOsUiIntent::OpenPinnedViewAlongside { .. }
-        | RyeOsUiIntent::FollowViewSetSelection { .. }
-        | RyeOsUiIntent::MoveTileToViewSet { .. }
-        | RyeOsUiIntent::MoveTileToSurfaceViewSet { .. }
-        | RyeOsUiIntent::PromoteTileToMaster { .. }
-        | RyeOsUiIntent::MoveTileBeside { .. }
-        | RyeOsUiIntent::MoveTileToGroup { .. } => has_destination && has_surface_origin,
+        | RyeosUiIntent::NewViewSet
+        | RyeosUiIntent::DuplicateViewSet { .. }
+        | RyeosUiIntent::CloseViewSet { .. } => has_destination,
+        RyeosUiIntent::InvokeAffordance { .. }
+        | RyeosUiIntent::InspectItem { .. }
+        | RyeosUiIntent::InspectThread { .. }
+        | RyeosUiIntent::InspectSummary { .. }
+        | RyeosUiIntent::ReadFile { .. }
+        | RyeosUiIntent::PinViewSelection { .. }
+        | RyeosUiIntent::SupplyRequiredSubject { .. }
+        | RyeosUiIntent::OpenPinnedViewAlongside { .. }
+        | RyeosUiIntent::FollowViewSetSelection { .. }
+        | RyeosUiIntent::MoveTileToViewSet { .. }
+        | RyeosUiIntent::MoveTileToSurfaceViewSet { .. }
+        | RyeosUiIntent::PromoteTileToMaster { .. }
+        | RyeosUiIntent::MoveTileBeside { .. }
+        | RyeosUiIntent::MoveTileToGroup { .. } => has_destination && has_surface_origin,
         // Commands dependent on the latest input route/focus are not safe
         // substitutes for an exactly captured operation.
         _ => false,
@@ -185,19 +185,19 @@ fn acts_on_selection(record: &Candidate) -> bool {
         && matches!(
             record.intent,
             Some(
-                RyeOsUiIntent::InvokeAffordance { .. }
-                    | RyeOsUiIntent::InspectItem { .. }
-                    | RyeOsUiIntent::InspectThread { .. }
-                    | RyeOsUiIntent::InspectSummary { .. }
-                    | RyeOsUiIntent::ReadFile { .. }
-                    | RyeOsUiIntent::PinViewSelection { .. }
-                    | RyeOsUiIntent::OpenPinnedViewAlongside { .. }
-                    | RyeOsUiIntent::FollowViewSetSelection { .. }
-                    | RyeOsUiIntent::MoveTileToViewSet { .. }
-                    | RyeOsUiIntent::MoveTileToSurfaceViewSet { .. }
-                    | RyeOsUiIntent::PromoteTileToMaster { .. }
-                    | RyeOsUiIntent::MoveTileBeside { .. }
-                    | RyeOsUiIntent::MoveTileToGroup { .. }
+                RyeosUiIntent::InvokeAffordance { .. }
+                    | RyeosUiIntent::InspectItem { .. }
+                    | RyeosUiIntent::InspectThread { .. }
+                    | RyeosUiIntent::InspectSummary { .. }
+                    | RyeosUiIntent::ReadFile { .. }
+                    | RyeosUiIntent::PinViewSelection { .. }
+                    | RyeosUiIntent::OpenPinnedViewAlongside { .. }
+                    | RyeosUiIntent::FollowViewSetSelection { .. }
+                    | RyeosUiIntent::MoveTileToViewSet { .. }
+                    | RyeosUiIntent::MoveTileToSurfaceViewSet { .. }
+                    | RyeosUiIntent::PromoteTileToMaster { .. }
+                    | RyeosUiIntent::MoveTileBeside { .. }
+                    | RyeosUiIntent::MoveTileToGroup { .. }
             )
         )
 }
@@ -206,9 +206,9 @@ fn acts_on_selection(record: &Candidate) -> bool {
 /// selected row would project it again. Keep global commands available while
 /// failing closed on contextual commands for that focus.
 fn command_focus<'a>(
-    core: &RyeOsCore,
-    focused: Option<&'a RyeOsViewInstanceKey>,
-) -> Option<&'a RyeOsViewInstanceKey> {
+    core: &RyeosCore,
+    focused: Option<&'a RyeosViewInstanceKey>,
+) -> Option<&'a RyeosViewInstanceKey> {
     focused.filter(|instance| {
         core.mounted_view_ref(instance)
             .and_then(|view_ref| core.binding_for_instance(instance, view_ref))
@@ -217,8 +217,8 @@ fn command_focus<'a>(
 }
 
 fn candidates(
-    core: &RyeOsCore,
-    instance: &RyeOsViewInstanceKey,
+    core: &RyeosCore,
+    instance: &RyeosViewInstanceKey,
     binding: &ViewBinding,
 ) -> Option<(Vec<Candidate>, String)> {
     let composition = core.presentation.as_ref()?;
@@ -348,10 +348,10 @@ fn candidates(
                             binding_digest: descriptor.binding_digest.clone(),
                         };
                         let write = core.composition_write_available();
-                        let open_here = RyeOsUiIntent::OpenView {
+                        let open_here = RyeosUiIntent::OpenView {
                             view: crate::view_set::ViewSpec::bound(view_ref.clone()),
                         };
-                        let new_tab = RyeOsUiIntent::OpenViewInNewTab {
+                        let new_tab = RyeosUiIntent::OpenViewInNewTab {
                             surface_instance_id: destination.surface_instance_id.clone(),
                             view_set_id: destination.view_set_id,
                             binding: coordinate.clone(),
@@ -359,7 +359,7 @@ fn candidates(
                         };
                         let new_surface =
                             composed_opener.as_ref().map(|(dialog_id, dialog_binding)| {
-                                RyeOsUiIntent::OpenCompositionInNewSurface {
+                                RyeosUiIntent::OpenCompositionInNewSurface {
                                     surface_instance_id: destination.surface_instance_id.clone(),
                                     view_set_id: destination.view_set_id,
                                     binding: coordinate.clone(),
@@ -400,7 +400,7 @@ fn candidates(
                         let intent = if !usable {
                             None
                         } else if write {
-                            Some(RyeOsUiIntent::StageLauncherView {
+                            Some(RyeosUiIntent::StageLauncherView {
                                 instance_key: instance.clone(),
                                 view_ref: view_ref.clone(),
                             })
@@ -455,7 +455,7 @@ fn candidates(
                                     "Current Surface · New presentation".into(),
                                     "Prepare all tabs with fresh subjects, then open an explicit independent link".into(),
                                     core.composition_write_available(),
-                                    Some(RyeOsUiIntent::OpenSurfaceInNewPresentation {surface_instance_id:surface.id().clone(),binding:surface.binding().clone(),dialog_id:dialog_id.clone(),dialog_binding:dialog_binding.clone()}),
+                                    Some(RyeosUiIntent::OpenSurfaceInNewPresentation {surface_instance_id:surface.id().clone(),binding:surface.binding().clone(),dialog_id:dialog_id.clone(),dialog_binding:dialog_binding.clone()}),
                                 )?);
                         }
                     }
@@ -463,7 +463,7 @@ fn candidates(
                         "Current tab · New Surface".into(),
                         "Reuse this layout without live pins, drafts or execution state".into(),
                         core.composition_write_available(),
-                        Some(RyeOsUiIntent::OpenCompositionInNewSurface {
+                        Some(RyeosUiIntent::OpenCompositionInNewSurface {
                             surface_instance_id: destination.surface_instance_id.clone(),
                             view_set_id: destination.view_set_id,
                             binding: super::binding::UiBindingAttachmentCoordinate {
@@ -509,7 +509,7 @@ fn candidates(
                     dialog.title().to_owned(),
                     "Open admitted presentation dialog".into(),
                     true,
-                    Some(RyeOsUiIntent::OpenDialog {
+                    Some(RyeosUiIntent::OpenDialog {
                         dialog_id: id.clone(),
                     }),
                 )?);
@@ -559,11 +559,11 @@ fn candidates(
 }
 
 pub(crate) fn activate(
-    core: &RyeOsCore,
-    instance: &RyeOsViewInstanceKey,
+    core: &RyeosCore,
+    instance: &RyeosViewInstanceKey,
     record_id: &str,
     guard: &str,
-) -> Option<RyeOsUiIntent> {
+) -> Option<RyeosUiIntent> {
     let view_ref = core.mounted_view_ref(instance)?;
     let binding = core.binding_for_instance(instance, view_ref)?;
     let (records, current) = candidates(core, instance, binding)?;
@@ -577,10 +577,10 @@ pub(crate) fn activate(
 }
 
 pub(crate) fn project(
-    core: &RyeOsCore,
-    instance: &RyeOsViewInstanceKey,
+    core: &RyeosCore,
+    instance: &RyeosViewInstanceKey,
     binding: &ViewBinding,
-) -> RyeOsViewVm {
+) -> RyeosViewVm {
     let title = binding
         .title
         .clone()
@@ -594,7 +594,7 @@ pub(crate) fn project(
         return session_details(core, instance, title);
     }
     let Some((records, guard)) = candidates(core, instance, binding) else {
-        return RyeOsViewVm::Placeholder {
+        return RyeosViewVm::Placeholder {
             title,
             message: "The captured presentation context is no longer available.".into(),
         };
@@ -615,7 +615,7 @@ pub(crate) fn project(
                 // A launcher record: its own title and description, the group
                 // it is listed under, and, when it cannot be chosen, the
                 // reason in place of any prefix.
-                Some(launch) => RyeOsRowVm {
+                Some(launch) => RyeosRowVm {
                     id: record.id.clone(),
                     cursor: index,
                     glyph: None,
@@ -624,18 +624,18 @@ pub(crate) fn project(
                     meta: launch.meta,
                     kind: (!enabled).then(|| "unavailable".to_string()),
                     intent: record.intent.filter(|_| enabled).map(|_| {
-                        RyeOsUiIntent::ActivateLocalProjection {
+                        RyeosUiIntent::ActivateLocalProjection {
                             instance_key: instance.clone(),
                             record_id: record.id,
                             projection_guard: guard.clone(),
                         }
                     }),
-                    tone: RyeOsTone::Neutral,
+                    tone: RyeosTone::Neutral,
                     selected,
                     expandable: false,
                     expanded: false,
                     detail: Vec::new(),
-                    launch: Some(RyeOsLaunchRowVm {
+                    launch: Some(RyeosLaunchRowVm {
                         group: launch.group,
                         reason: launch.reason,
                         place: launch.place,
@@ -644,7 +644,7 @@ pub(crate) fn project(
                     changed_at_ms: None,
                     changed_tone: None,
                 },
-                None => RyeOsRowVm {
+                None => RyeosRowVm {
                     id: record.id.clone(),
                     cursor: index,
                     glyph: (!enabled).then(|| "×".to_string()),
@@ -657,13 +657,13 @@ pub(crate) fn project(
                     meta: None,
                     kind: (!enabled).then(|| "unavailable".to_string()),
                     intent: record.intent.filter(|_| enabled).map(|_| {
-                        RyeOsUiIntent::ActivateLocalProjection {
+                        RyeosUiIntent::ActivateLocalProjection {
                             instance_key: instance.clone(),
                             record_id: record.id,
                             projection_guard: guard.clone(),
                         }
                     }),
-                    tone: RyeOsTone::Neutral,
+                    tone: RyeosTone::Neutral,
                     selected,
                     expandable: false,
                     expanded: false,
@@ -675,7 +675,7 @@ pub(crate) fn project(
             }
         })
         .collect();
-    RyeOsViewVm::Rows {
+    RyeosViewVm::Rows {
         title,
         source_status: None,
         columns: Vec::new(),
@@ -686,14 +686,14 @@ pub(crate) fn project(
     }
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     /// The row and intent of the first record of the launcher's current
     /// projection that `matches`.
     fn launcher_find(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         matches: impl Fn(&Candidate) -> bool,
-    ) -> Option<(usize, Option<RyeOsUiIntent>)> {
+    ) -> Option<(usize, Option<RyeosUiIntent>)> {
         let view_ref = self.mounted_view_ref(instance)?;
         let binding = self.binding_for_instance(instance, view_ref)?;
         let (records, _) = candidates(self, instance, binding)?;
@@ -704,7 +704,7 @@ impl RyeOsCore {
             .map(|(row, record)| (row, record.intent))
     }
 
-    fn set_launcher_cursor(&mut self, instance: &RyeOsViewInstanceKey, row: usize) {
+    fn set_launcher_cursor(&mut self, instance: &RyeosViewInstanceKey, row: usize) {
         if let Some(crate::view_set::ViewLocalState::GenericList { cursor, .. }) =
             self.mounted_local_state_mut(instance)
         {
@@ -715,9 +715,9 @@ impl RyeOsCore {
     /// Reveal where `view_ref` can land and put the point on the first place.
     pub(crate) fn stage_launcher_view(
         &mut self,
-        instance: RyeOsViewInstanceKey,
+        instance: RyeosViewInstanceKey,
         view_ref: String,
-    ) -> Vec<super::RyeOsEffect> {
+    ) -> Vec<super::RyeosEffect> {
         let open = self.presentation.as_ref().is_some_and(|presentation| {
             presentation
                 .dialogs()
@@ -747,7 +747,7 @@ impl RyeOsCore {
     }
 
     /// Take the staged place whose key is `key`, if the node admits it.
-    pub(crate) fn choose_launcher_place(&mut self, key: char) -> Vec<super::RyeOsEffect> {
+    pub(crate) fn choose_launcher_place(&mut self, key: char) -> Vec<super::RyeosEffect> {
         let Some((instance, _)) = self.launcher_stage.clone() else {
             return Vec::new();
         };
@@ -771,7 +771,7 @@ impl RyeOsCore {
 
     /// Close the second stage of the launcher dialog `instance`, putting the
     /// point back on the view it was opened from. False when none was open.
-    pub(crate) fn leave_launcher_stage(&mut self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub(crate) fn leave_launcher_stage(&mut self, instance: &RyeosViewInstanceKey) -> bool {
         let Some((_, view_ref)) = self
             .launcher_stage
             .take_if(|(stage_instance, _)| stage_instance == instance)
@@ -781,7 +781,7 @@ impl RyeOsCore {
         let row = self.launcher_find(instance, |record| {
             matches!(
                 &record.intent,
-                Some(RyeOsUiIntent::StageLauncherView { view_ref: staged, .. })
+                Some(RyeosUiIntent::StageLauncherView { view_ref: staged, .. })
                     if *staged == view_ref
             )
         });
@@ -796,10 +796,10 @@ impl RyeOsCore {
 /// Inspect retained presentation metadata, not credentials or inferred node
 /// identity. The serving node's identity is supplied by its own status source.
 fn session_details(
-    core: &RyeOsCore,
-    instance: &RyeOsViewInstanceKey,
+    core: &RyeosCore,
+    instance: &RyeosViewInstanceKey,
     title: String,
-) -> RyeOsViewVm {
+) -> RyeosViewVm {
     let context = (|| {
         let presentation = core.presentation.as_ref()?;
         let mount = presentation.mount(instance)?;
@@ -817,7 +817,7 @@ fn session_details(
         Some((presentation, attachment, root, session))
     })();
     let Some((presentation, attachment, root, session)) = context else {
-        return RyeOsViewVm::Placeholder {
+        return RyeosViewVm::Placeholder {
             title,
             message: "Authenticated presentation details are unavailable.".into(),
         };
@@ -846,7 +846,7 @@ fn session_details(
     let rows = details
         .into_iter()
         .enumerate()
-        .map(|(cursor, (field, value))| RyeOsRowVm {
+        .map(|(cursor, (field, value))| RyeosRowVm {
             id: format!("session-detail:{cursor}"),
             cursor,
             glyph: None,
@@ -855,11 +855,11 @@ fn session_details(
             meta: None,
             kind: Some("detail".into()),
             intent: None,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             selected: false,
             expandable: false,
             expanded: false,
-            detail: vec![super::view_model::RyeOsRowDetailVm {
+            detail: vec![super::view_model::RyeosRowDetailVm {
                 field: field.into(),
                 value,
                 tone: None,
@@ -869,7 +869,7 @@ fn session_details(
             changed_tone: None,
         })
         .collect();
-    RyeOsViewVm::Rows {
+    RyeosViewVm::Rows {
         title,
         source_status: None,
         columns: Vec::new(),
@@ -885,14 +885,14 @@ mod tests {
     use super::*;
     use crate::ui::reducer::test_support;
 
-    fn fixture(shared_only: bool) -> (RyeOsCore, RyeOsViewInstanceKey) {
+    fn fixture(shared_only: bool) -> (RyeosCore, RyeosViewInstanceKey) {
         fixture_with_surfaces(shared_only, false)
     }
 
     fn fixture_with_surfaces(
         shared_only: bool,
         second_surface: bool,
-    ) -> (RyeOsCore, RyeOsViewInstanceKey) {
+    ) -> (RyeosCore, RyeosViewInstanceKey) {
         fixture_with_projection(shared_only, second_surface, "launcher")
     }
 
@@ -900,7 +900,7 @@ mod tests {
         shared_only: bool,
         second_surface: bool,
         projection: &str,
-    ) -> (RyeOsCore, RyeOsViewInstanceKey) {
+    ) -> (RyeosCore, RyeosViewInstanceKey) {
         let mut session = if shared_only {
             test_support::shared_session()
         } else {
@@ -972,7 +972,7 @@ mod tests {
         let binding = core
             .binding_for_instance(&key, "view:ryeos/launcher")
             .unwrap();
-        let RyeOsViewVm::Rows { rows, .. } = project(&core, &key, binding) else {
+        let RyeosViewVm::Rows { rows, .. } = project(&core, &key, binding) else {
             panic!("ordinary session details must render");
         };
         assert!(
@@ -1004,7 +1004,7 @@ mod tests {
             .binding_for_instance(&key, "view:ryeos/launcher")
             .unwrap()
             .clone();
-        let RyeOsViewVm::Rows { rows, .. } = project(&core, &key, &binding) else {
+        let RyeosViewVm::Rows { rows, .. } = project(&core, &key, &binding) else {
             panic!("ordinary session details must render");
         };
         assert!(rows.iter().any(|row| {
@@ -1015,7 +1015,7 @@ mod tests {
         let _ = core.close_dialog(&key);
         assert!(matches!(
             project(&core, &key, &binding),
-            RyeOsViewVm::Placeholder { .. }
+            RyeosViewVm::Placeholder { .. }
         ));
     }
 
@@ -1035,12 +1035,12 @@ mod tests {
         retained.descriptor.binding_generation += 1;
         assert!(matches!(
             project(&core, &key, &binding),
-            RyeOsViewVm::Placeholder { .. }
+            RyeosViewVm::Placeholder { .. }
         ));
         core.binding_attachments.remove(&id);
         assert!(matches!(
             project(&core, &key, &binding),
-            RyeOsViewVm::Placeholder { .. }
+            RyeosViewVm::Placeholder { .. }
         ));
     }
 
@@ -1054,7 +1054,7 @@ mod tests {
         assert!(
             !before
                 .iter()
-                .any(|record| matches!(record.intent, Some(RyeOsUiIntent::CloseSurface { .. })))
+                .any(|record| matches!(record.intent, Some(RyeosUiIntent::CloseSurface { .. })))
         );
 
         core.presentation_producer_ready(
@@ -1160,7 +1160,7 @@ mod tests {
             .find(|record| {
                 matches!(
                     record.intent.as_ref(),
-                    Some(RyeOsUiIntent::SupplyRequiredSubject { instance_key, source_view_set_id })
+                    Some(RyeosUiIntent::SupplyRequiredSubject { instance_key, source_view_set_id })
                         if instance_key == &origin && *source_view_set_id == source_set
                 )
             })
@@ -1180,7 +1180,7 @@ mod tests {
         let (records, guard) = candidates(&core, &key, binding).unwrap();
         let chosen = records
             .iter()
-            .find(|row| matches!(&row.intent, Some(RyeOsUiIntent::StageLauncherView { .. })))
+            .find(|row| matches!(&row.intent, Some(RyeosUiIntent::StageLauncherView { .. })))
             .expect("admitted library View is chosen before its place");
         let Some(intent) = activate(&core, &key, &chosen.id, &guard) else {
             panic!("the chosen View activates");
@@ -1193,9 +1193,9 @@ mod tests {
         let (records, guard) = candidates(&core, &key, binding).unwrap();
         let row = records
             .iter()
-            .find(|row| matches!(&row.intent, Some(RyeOsUiIntent::OpenViewInNewTab { .. })))
+            .find(|row| matches!(&row.intent, Some(RyeosUiIntent::OpenViewInNewTab { .. })))
             .expect("the staged View offers a new-tab place");
-        let Some(RyeOsUiIntent::OpenViewInNewTab {
+        let Some(RyeosUiIntent::OpenViewInNewTab {
             surface_instance_id,
             view_set_id,
             binding,
@@ -1295,14 +1295,14 @@ mod tests {
         assert!(!records.is_empty());
         assert!(records.iter().any(|record| matches!(
             &record.intent,
-            Some(RyeOsUiIntent::OpenNewPresentationDocument)
+            Some(RyeosUiIntent::OpenNewPresentationDocument)
         )));
         assert!(records.iter().all(|record| !matches!(
             record.intent,
             Some(
-                RyeOsUiIntent::OpenView { .. }
-                    | RyeOsUiIntent::NewViewSet
-                    | RyeOsUiIntent::SubmitThreadCommand { .. }
+                RyeosUiIntent::OpenView { .. }
+                    | RyeosUiIntent::NewViewSet
+                    | RyeosUiIntent::SubmitThreadCommand { .. }
             )
         )));
     }
@@ -1357,7 +1357,7 @@ mod tests {
             .expect("ordinary projects dialog remains reachable with no Surface");
         assert_eq!(
             activate(&core, &key, &row.id, &guard),
-            Some(RyeOsUiIntent::OpenDialog {
+            Some(RyeosUiIntent::OpenDialog {
                 dialog_id: "projects".into()
             })
         );
@@ -1416,7 +1416,7 @@ mod tests {
             legacy.focused_input = origin.filter(|_| origin_visible).cloned();
             let fallback = core.focused_view_instance_key_without_input_focus();
             let focused = origin.filter(|_| origin_visible).or(fallback.as_ref());
-            let exact = |items: Vec<super::super::view_model::RyeOsCommandChoice>| {
+            let exact = |items: Vec<super::super::view_model::RyeosCommandChoice>| {
                 items
                     .into_iter()
                     .filter(|item| {
@@ -1451,7 +1451,7 @@ mod tests {
             .find(|record| {
                 matches!(
                     record.intent,
-                    Some(RyeOsUiIntent::OpenView { .. } | RyeOsUiIntent::StageLauncherView { .. })
+                    Some(RyeosUiIntent::OpenView { .. } | RyeosUiIntent::StageLauncherView { .. })
                 )
             })
             .unwrap();
@@ -1485,14 +1485,14 @@ mod tests {
         );
         assert!(!records.iter().any(|record| matches!(
             record.intent,
-            Some(RyeOsUiIntent::OpenView { .. } | RyeOsUiIntent::StageLauncherView { .. })
+            Some(RyeosUiIntent::OpenView { .. } | RyeosUiIntent::StageLauncherView { .. })
         )));
-        let RyeOsViewVm::Rows { .. } = project(&core, &key, binding) else {
+        let RyeosViewVm::Rows { .. } = project(&core, &key, binding) else {
             panic!("shared launcher should remain an ordinary visible View");
         };
         assert!(records.iter().all(|record| {
             activate(&core, &key, &record.id, &guard)
-                .is_none_or(|intent| !matches!(intent, RyeOsUiIntent::OpenView { .. }))
+                .is_none_or(|intent| !matches!(intent, RyeosUiIntent::OpenView { .. }))
         }));
     }
 
@@ -1502,7 +1502,7 @@ mod tests {
         let binding = core
             .binding_for_instance(&key, "view:ryeos/launcher")
             .unwrap();
-        let RyeOsViewVm::Rows { rows, .. } = project(&core, &key, binding) else {
+        let RyeosViewVm::Rows { rows, .. } = project(&core, &key, binding) else {
             panic!("launcher must remain an ordinary rows View")
         };
         let close = rows
@@ -1557,7 +1557,7 @@ mod tests {
         let address = core.input_address_for(buffer).unwrap();
         let effects = core.dispatch_addressed_input(
             address.clone(),
-            super::super::event::RyeOsInputAction::SetText {
+            super::super::event::RyeosInputAction::SetText {
                 text: "a query which matches no actual admitted row".into(),
                 cursor: 0,
             },
@@ -1568,12 +1568,12 @@ mod tests {
             .unwrap();
         assert!(matches!(
             project(&core, &key, binding),
-            RyeOsViewVm::Rows { total_rows: 0, .. }
+            RyeosViewVm::Rows { total_rows: 0, .. }
         ));
         assert!(
             core.dispatch_addressed_input(
                 address,
-                super::super::event::RyeOsInputAction::NavigateSelection { delta: 1 }
+                super::super::event::RyeosInputAction::NavigateSelection { delta: 1 }
             )
             .is_empty()
         );
@@ -1582,7 +1582,7 @@ mod tests {
     fn library_core(
         library: serde_json::Value,
         views: serde_json::Value,
-    ) -> (RyeOsCore, RyeOsViewInstanceKey) {
+    ) -> (RyeosCore, RyeosViewInstanceKey) {
         let mut session = test_support::session_with_surface(serde_json::json!({
             "name":"library", "tiles":["view:test/home"], "library":library, "views":views
         }));
@@ -1608,7 +1608,7 @@ mod tests {
         (core, key)
     }
 
-    fn three_views() -> (RyeOsCore, RyeOsViewInstanceKey) {
+    fn three_views() -> (RyeosCore, RyeosViewInstanceKey) {
         library_core(
             serde_json::json!([{"group":"Workbench","views":[
                 "view:test/needs","view:test/beta","view:test/home"
@@ -1626,17 +1626,17 @@ mod tests {
         )
     }
 
-    fn launcher_rows(core: &RyeOsCore, key: &RyeOsViewInstanceKey) -> Vec<RyeOsRowVm> {
+    fn launcher_rows(core: &RyeosCore, key: &RyeosViewInstanceKey) -> Vec<RyeosRowVm> {
         let binding = core
             .binding_for_instance(key, "view:ryeos/launcher")
             .unwrap();
-        let RyeOsViewVm::Rows { rows, .. } = project(core, key, binding) else {
+        let RyeosViewVm::Rows { rows, .. } = project(core, key, binding) else {
             panic!("the launcher is a rows View");
         };
         rows
     }
 
-    fn view_rows(rows: &[RyeOsRowVm]) -> Vec<&RyeOsRowVm> {
+    fn view_rows(rows: &[RyeosRowVm]) -> Vec<&RyeosRowVm> {
         rows.iter()
             .filter(|row| {
                 row.launch
@@ -1646,7 +1646,7 @@ mod tests {
             .collect()
     }
 
-    fn set_query(core: &mut RyeOsCore, key: &RyeOsViewInstanceKey, text: &str) {
+    fn set_query(core: &mut RyeosCore, key: &RyeosViewInstanceKey, text: &str) {
         let binding = core
             .binding_for_instance(key, "view:ryeos/launcher")
             .unwrap();
@@ -1657,14 +1657,14 @@ mod tests {
         let address = core.input_address_for(buffer).unwrap();
         core.dispatch_addressed_input(
             address,
-            super::super::event::RyeOsInputAction::SetText {
+            super::super::event::RyeosInputAction::SetText {
                 text: text.into(),
                 cursor: 0,
             },
         );
     }
 
-    fn choose_view(core: &mut RyeOsCore, key: &RyeOsViewInstanceKey, title: &str) {
+    fn choose_view(core: &mut RyeosCore, key: &RyeosViewInstanceKey, title: &str) {
         let intent = launcher_rows(core, key)
             .into_iter()
             .find(|row| row.primary == title)
@@ -1719,7 +1719,7 @@ mod tests {
     #[test]
     fn the_launcher_filters_by_title_description_and_group() {
         let (mut core, key) = three_views();
-        let titles = |core: &RyeOsCore| {
+        let titles = |core: &RyeosCore| {
             let rows = launcher_rows(core, &key);
             view_rows(&rows)
                 .iter()
@@ -1776,7 +1776,7 @@ mod tests {
             .iter()
             .find(|record| record.label == "Beta")
             .unwrap();
-        assert!(matches!(beta.intent, Some(RyeOsUiIntent::OpenView { .. })));
+        assert!(matches!(beta.intent, Some(RyeosUiIntent::OpenView { .. })));
         choose_view(&mut core, &key, "Beta");
         assert!(!core.launcher_places_open());
     }
@@ -1797,13 +1797,13 @@ mod tests {
         let (mut core, key) = three_views();
         choose_view(&mut core, &key, "Beta");
         assert!(core.launcher_places_open());
-        core.apply_key_command(super::super::keymap::RyeOsKeyCommand::CloseFocusedDialog);
+        core.apply_key_command(super::super::keymap::RyeosKeyCommand::CloseFocusedDialog);
         assert!(!core.launcher_places_open());
         assert!(core.presentation.as_ref().unwrap().dialogs()["launcher"].is_open());
         let rows = launcher_rows(&core, &key);
         let selected = rows.iter().find(|row| row.selected).unwrap();
         assert_eq!(selected.primary, "Beta", "the point returns to the view");
-        core.apply_key_command(super::super::keymap::RyeOsKeyCommand::CloseFocusedDialog);
+        core.apply_key_command(super::super::keymap::RyeosKeyCommand::CloseFocusedDialog);
         assert!(!core.presentation.as_ref().unwrap().dialogs()["launcher"].is_open());
     }
 
@@ -1822,19 +1822,19 @@ mod tests {
             );
         }
         let view_set_id = core.active_view_set().unwrap().id;
-        core.dispatch_intent(RyeOsUiIntent::BeginRename {
-            target: RyeOsRenameTarget::ViewSet { view_set_id },
+        core.dispatch_intent(RyeosUiIntent::BeginRename {
+            target: RyeosRenameTarget::ViewSet { view_set_id },
         });
         let request = crate::ui::view_model::build_view_model(&core)
             .rename
             .expect("a rename was requested");
-        assert_eq!(request.target, RyeOsRenameTarget::ViewSet { view_set_id });
+        assert_eq!(request.target, RyeosRenameTarget::ViewSet { view_set_id });
         assert!(
             !core.presentation.as_ref().unwrap().dialogs()["launcher"].is_open(),
             "the launcher leaves the editor clear"
         );
-        core.dispatch(super::super::RyeOsEvent::Ui {
-            event: super::super::RyeOsUiEvent::ResolveRename { title: None },
+        core.dispatch(super::super::RyeosEvent::Ui {
+            event: super::super::RyeosUiEvent::ResolveRename { title: None },
         });
         assert!(
             crate::ui::view_model::build_view_model(&core)

@@ -1368,6 +1368,18 @@ pub fn node_isolation_mode(state_path: &Path) -> Result<String> {
 /// Derive the fixture isolation member for a node started directly by this
 /// harness.
 ///
+/// Name this host's enclosure init, by the digest of its bytes, as the one
+/// init the fixture policy trusts.
+fn trust_host_enclosure_init(isolation: &mut serde_json::Value) -> Result<()> {
+    let init = super::process_scopes::ENCLOSURE_INIT;
+    let bytes = fs::read(init).with_context(|| format!("read the enclosure init {init}"))?;
+    let trusted = isolation
+        .pointer_mut("/policy/enclosure_inits")
+        .context("isolation policy has no enclosure_inits list")?;
+    *trusted = serde_json::json!([{ "name": "tini", "sha256": lillux::sha256_hex(&bytes) }]);
+    Ok(())
+}
+
 /// A direct `ryeosd` child has no protected host-runtime association: no host
 /// service or external controller delegates a writable cgroup subtree to it,
 /// so no per-scope capability (`limits:scope`, `recovery:scope`,
@@ -1391,9 +1403,11 @@ pub fn node_isolation_mode(state_path: &Path) -> Result<String> {
 fn direct_host_isolation(isolation: &mut serde_json::Value) -> Result<()> {
     // The real process-scope mode starts the node under a protected
     // host-runtime binding that can qualify the per-scope contract, so the
-    // authored member is kept as it is.
+    // authored floor is kept as it is. Only the trusted init changes: the
+    // authored digest is the shipped image's tini, and the enclosure here
+    // runs this host's.
     if super::process_scopes::required() {
-        return Ok(());
+        return trust_host_enclosure_init(isolation);
     }
     let class = fixture_host_class_of_policy(isolation)?;
     let policy = isolation

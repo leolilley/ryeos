@@ -3,10 +3,10 @@
 //! the list, the filter, the stage and the keys; this only draws them.
 
 use rune::{El, ScrollSpec, col, el, row, text};
-use ryeos_client_base::ids::RyeOsViewInstanceKey;
+use ryeos_client_base::ids::RyeosViewInstanceKey;
 use ryeos_client_base::layout_table::LAYOUT;
-use ryeos_client_base::ui::RyeOsUiEvent;
-use ryeos_client_base::ui::view_model::{RyeOsDialogVm, RyeOsRowVm, RyeOsViewVm};
+use ryeos_client_base::ui::RyeosUiEvent;
+use ryeos_client_base::ui::view_model::{RyeosDialogVm, RyeosRowVm, RyeosViewVm};
 
 use crate::theme::{self, Tokens};
 use crate::{App, Local};
@@ -41,28 +41,28 @@ const DIMMED: f32 = LAYOUT.px.launcher.dimmed;
 /// The group every record that is not a view is listed under.
 const COMMANDS: &str = "Commands";
 
-fn is_place(row: &RyeOsRowVm) -> bool {
+fn is_place(row: &RyeosRowVm) -> bool {
     row.launch.as_ref().is_some_and(|launch| launch.place)
 }
 
-fn is_command(row: &RyeOsRowVm) -> bool {
+fn is_command(row: &RyeosRowVm) -> bool {
     row.launch
         .as_ref()
         .is_some_and(|launch| !launch.place && launch.group == COMMANDS)
 }
 
-fn is_view(row: &RyeOsRowVm) -> bool {
+fn is_view(row: &RyeosRowVm) -> bool {
     row.launch
         .as_ref()
         .is_some_and(|launch| !launch.place && launch.group != COMMANDS)
 }
 
 /// The launcher's layer: the scrim and the sheet. Pressing the scrim closes it.
-pub(crate) fn layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
+pub(crate) fn layer(dialog: &RyeosDialogVm, local: &Local) -> El {
     let t = Tokens::get();
     let close = dialog.instance_key.clone();
-    let rows: &[RyeOsRowVm] = match &dialog.view {
-        RyeOsViewVm::Rows { rows, .. } => rows,
+    let rows: &[RyeosRowVm] = match &dialog.view {
+        RyeosViewVm::Rows { rows, .. } => rows,
         _ => &[],
     };
     let places = rows.iter().filter(|row| is_place(row)).collect::<Vec<_>>();
@@ -99,7 +99,7 @@ pub(crate) fn layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
         .py(if local.narrow() { 8.0 } else { 18.0 })
         .fill(t.bg_at(theme::SCRIM_FILL))
         .modal(true, move |app: &mut App| {
-            app.ui(RyeOsUiEvent::DismissDialog {
+            app.ui(RyeosUiEvent::DismissDialog {
                 instance_key: close.clone(),
             });
         })
@@ -107,7 +107,7 @@ pub(crate) fn layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
 }
 
 /// The find line: the query at 19, and at the right how many views match.
-fn find_line(dialog: &RyeOsDialogVm, local: &Local, places: bool, listed: usize) -> El {
+fn find_line(dialog: &RyeosDialogVm, local: &Local, places: bool, listed: usize) -> El {
     let t = Tokens::get();
     let mut line = row().w_full().h(FIND_HEIGHT).px(24.0).gap(2.0).center_y();
     match &dialog.input {
@@ -132,7 +132,7 @@ fn find_line(dialog: &RyeOsDialogVm, local: &Local, places: bool, listed: usize)
 }
 
 /// The scrolling list: a label for each group, then its rows.
-fn list(dialog: &RyeOsDialogVm, rows: &[RyeOsRowVm]) -> El {
+fn list(dialog: &RyeosDialogVm, rows: &[RyeosRowVm]) -> El {
     let t = Tokens::get();
     let mut body = col()
         .key(format!("launcher:{:?}", dialog.instance_key))
@@ -146,7 +146,7 @@ fn list(dialog: &RyeOsDialogVm, rows: &[RyeOsRowVm]) -> El {
             stick_bottom: false,
         });
     // Rows come grouped; each run of one group follows its label.
-    let mut groups: Vec<(&str, Vec<&RyeOsRowVm>)> = Vec::new();
+    let mut groups: Vec<(&str, Vec<&RyeosRowVm>)> = Vec::new();
     for item in rows.iter().filter(|row| !is_place(row)) {
         let this = item
             .launch
@@ -184,7 +184,7 @@ fn list(dialog: &RyeOsDialogVm, rows: &[RyeOsRowVm]) -> El {
 
 /// One view: its title, its description and, when it cannot be chosen, the
 /// reason beneath that, and at the right the widget it shows.
-fn view_row(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm) -> El {
+fn view_row(instance: &RyeosViewInstanceKey, item: &RyeosRowVm) -> El {
     let t = Tokens::get();
     let unavailable = item.kind.as_deref() == Some("unavailable");
     let reason = item
@@ -255,7 +255,7 @@ fn view_row(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm) -> El {
     let choose = instance.clone();
     let item_id = item.id.clone();
     line.hover(t.ink_at(0.05)).on_press(move |app: &mut App| {
-        app.ui(RyeOsUiEvent::ChooseViewItem {
+        app.ui(RyeosUiEvent::ChooseViewItem {
             instance_key: choose.clone(),
             item_id: item_id.clone(),
             activate: true,
@@ -265,7 +265,7 @@ fn view_row(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm) -> El {
 
 /// Where the chosen view can land: one bordered choice each, the first
 /// chosen, its key in a cap at the right.
-fn places_block(dialog: &RyeOsDialogVm, places: &[&RyeOsRowVm]) -> El {
+fn places_block(dialog: &RyeosDialogVm, places: &[&RyeosRowVm]) -> El {
     let t = Tokens::get();
     let mut choices = row().w_full().px(24.0).pb(16.0).gap(10.0);
     for place in places {
@@ -299,7 +299,7 @@ fn places_block(dialog: &RyeOsDialogVm, places: &[&RyeOsRowVm]) -> El {
                     place.meta.as_deref().unwrap_or_default(),
                 ))
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::ChooseViewItem {
+                    app.ui(RyeosUiEvent::ChooseViewItem {
                         instance_key: instance.clone(),
                         item_id: item_id.clone(),
                         activate: true,
@@ -357,7 +357,7 @@ const THUMB_HEIGHT: f32 = LAYOUT.px.launcher.thumb_height;
 
 /// The footer: the keys, then the view's own note at the right. The Esc cap
 /// closes the sheet.
-fn footer(note: Option<&str>, instance: &RyeOsViewInstanceKey) -> El {
+fn footer(note: Option<&str>, instance: &RyeosViewInstanceKey) -> El {
     let t = Tokens::get();
     let word = |what: &'static str| text(what).font(theme::TYPE_MICRO).color(t.ink_at(0.45));
     let close = instance.clone();
@@ -385,7 +385,7 @@ fn footer(note: Option<&str>, instance: &RyeOsViewInstanceKey) -> El {
                 .child(crate::marks::key_chip("Esc"))
                 .child(word("cancel"))
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::CloseDialog {
+                    app.ui(RyeosUiEvent::CloseDialog {
                         instance_key: close.clone(),
                     });
                 }),

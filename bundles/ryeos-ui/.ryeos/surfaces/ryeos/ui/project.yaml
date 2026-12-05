@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:22:50Z:c733bc37175582a623cab8afe57fd61405962dcd26b4643845fe1631cf6bfe4e:k7JRV0+KRBKqIdjrOH1cMaBFOS5lkjUGQBhhFZgCzZma/hYEBSgSVflTGSVeLEsT7RvmEgUVx+ZZoQs2MqM+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:7c43b23a458379359e3c1f65cfd1b3bfba346c301dd071eb57c63a21abd5f626:1RZPr+E5/H2EQK+w6A/Uaia3JI/oN+TmqSZdYcBKhv1G05bpz7Q8609qWTyR+w4iQNsPe33ULlEMJ4h362oqBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-project
 title: Project
 version: "1.0.0"
@@ -7,6 +7,7 @@ description: Active project explorer for files, signed items, and related execut
 capabilities:
   sources:
     - ryeos.execute.service.items/effective
+    - ryeos.execute.service.items/list
     - ryeos.execute.service.node/status
     - ryeos.execute.service.scheduler/list
     - ryeos.execute.service.threads/list
@@ -15,7 +16,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/files/read
     - ryeos.execute.service.ui/ryeos-ui/files/tree
     - ryeos.execute.service.ui/ryeos-ui/item/inspect
-    - ryeos.execute.service.ui/ryeos-ui/items/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
   affordances:
     - ryeos.execute.service.commands/dispatch

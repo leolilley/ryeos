@@ -288,16 +288,21 @@ fn tamper_reason(error: &ryeos_engine::trust::TrustError) -> &str {
 
 fn decode_node_key(input: &str) -> Result<VerifyingKey> {
     use crate::signature_check::KeyRefusal;
-    let key = crate::signature_check::tagged_ed25519(input, "remote node").map_err(|refusal| {
-        match refusal {
-            KeyRefusal::NotAdmitted(detail) => {
-                anyhow::anyhow!("must start with ed25519: {detail}")
+    let key = crate::signature_check::role_key(input, lillux::crypto::role::REMOTE_NODE).map_err(
+        |refusal| match refusal {
+            KeyRefusal::NotAdmitted(typed) => anyhow::Error::new(
+                crate::signature_check::not_admitted_refusal("node.public_key", &typed),
+            ),
+            KeyRefusal::Untagged(detail) => {
+                anyhow::anyhow!(
+                    "node.public_key must be a tagged <algorithm>:<base64> key: {detail}"
+                )
             }
             KeyRefusal::Base64 => anyhow::anyhow!("invalid base64 ed25519 public key"),
             KeyRefusal::Length => anyhow::anyhow!("ed25519 public key must be 32 bytes"),
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid ed25519 public key: {detail}"),
-        }
-    })?;
+        },
+    )?;
     key.as_ed25519()
         .copied()
         .ok_or_else(|| anyhow::anyhow!("must start with ed25519:"))

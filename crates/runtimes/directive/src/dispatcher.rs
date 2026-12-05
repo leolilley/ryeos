@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use ryeos_engine::runtime::config_schema::{ParamCheck, ParamFault, check_caller_params};
 use serde_json::Value;
 
 use crate::adapter::parse_tool_arguments;
@@ -32,6 +35,7 @@ fn classify_dispatch(canonical_ref: &str) -> DispatchKind {
 pub struct Dispatcher {
     tools: Vec<ToolSchema>,
     effective_caps: Vec<String>,
+    argument_schemas: HashMap<String, Value>,
 }
 
 impl Dispatcher {
@@ -39,6 +43,32 @@ impl Dispatcher {
         Self {
             tools,
             effective_caps,
+            argument_schemas: HashMap::new(),
+        }
+    }
+
+    /// The `config_schema` per tool name that calls are checked against
+    /// before dispatch; a tool without one is dispatched unchecked.
+    pub fn with_argument_schemas(mut self, argument_schemas: HashMap<String, Value>) -> Self {
+        self.argument_schemas = argument_schemas;
+        self
+    }
+
+    /// The ways a call's arguments miss its tool's `config_schema`, judged by
+    /// launch's own coercion and validation. Empty when the call fits, when
+    /// the tool has no checked schema, or when the arguments do not parse
+    /// (dispatch refuses those itself).
+    pub fn argument_faults(&self, tool_name: &str, raw_args: &str) -> Vec<ParamFault> {
+        let Some(schema) = self.argument_schemas.get(tool_name) else {
+            return Vec::new();
+        };
+        let Ok(arguments) = parse_tool_arguments(raw_args) else {
+            return Vec::new();
+        };
+        match check_caller_params(schema, &arguments) {
+            Ok(ParamCheck::Faults(faults)) => faults,
+            // A schema that does not compile is launch's to refuse, typed.
+            Ok(ParamCheck::Fits(_)) | Err(_) => Vec::new(),
         }
     }
 
@@ -119,6 +149,74 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_is_checked_only_against_its_tools_argument_schema() {
+        let tool = |name: &str| ToolSchema {
+            name: name.to_string(),
+            item_id: format!("tool:project/{name}"),
+            description: None,
+            input_schema: None,
+        };
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"count": {"type": "integer"}},
+            "required": ["count"]
+        });
+        let dispatcher = Dispatcher::new(
+            vec![tool("checked"), tool("loose")],
+            vec!["ryeos.execute.tool.*".to_string()],
+        )
+        .with_argument_schemas(HashMap::from([("checked".to_string(), schema)]));
+
+        let faults = dispatcher.argument_faults("checked", r#"{"count": "many"}"#);
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0].path, "/count");
+        // Launch coerces "2"; the check accepts what launch would run.
+        assert!(
+            dispatcher
+                .argument_faults("checked", r#"{"count": "2"}"#)
+                .is_empty()
+        );
+        assert!(
+            dispatcher
+                .argument_faults("checked", r#"{"count": 2}"#)
+                .is_empty()
+        );
+        assert!(
+            dispatcher
+                .argument_faults("loose", r#"{"count": "many"}"#)
+                .is_empty()
+        );
+        // A stringified object is not repaired on the way in: the check sees
+        // a string where the schema wants an object and refuses the call.
+        let nested = Dispatcher::new(
+            vec![tool("nested")],
+            vec!["ryeos.execute.tool.*".to_string()],
+        )
+        .with_argument_schemas(HashMap::from([(
+            "nested".to_string(),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "options": { "type": "object" } },
+                "required": ["options"]
+            }),
+        )]));
+        let faults = nested.argument_faults("nested", r#"{"options": "{\"a\": 1}"}"#);
+        assert_eq!(faults.len(), 1, "{faults:?}");
+        assert_eq!(faults[0].path, "/options");
+        assert!(
+            nested
+                .argument_faults("nested", r#"{"options": {"a": 1}}"#)
+                .is_empty()
+        );
+        // Unparseable arguments are the malformed-call path's to refuse.
+        assert!(
+            dispatcher
+                .argument_faults("checked", "{not json")
+                .is_empty()
+        );
+    }
     use ryeos_tracing::test as trace_test;
 
     fn make_dispatcher(caps: Vec<String>) -> Dispatcher {

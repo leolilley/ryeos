@@ -989,18 +989,21 @@ pub fn validate_url(url: &str) -> Result<()> {
 
 pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
     use crate::signature_check::KeyRefusal;
-    let key = crate::signature_check::tagged_ed25519(input, "remote node").map_err(|refusal| {
-        match refusal {
-            KeyRefusal::NotAdmitted(detail) => {
-                anyhow::anyhow!("signing_key must start with ed25519: {detail}")
+    let key = crate::signature_check::role_key(input, lillux::crypto::role::REMOTE_NODE).map_err(
+        |refusal| match refusal {
+            KeyRefusal::NotAdmitted(typed) => anyhow::Error::new(
+                crate::signature_check::not_admitted_refusal("signing_key", &typed),
+            ),
+            KeyRefusal::Untagged(detail) => {
+                anyhow::anyhow!("signing_key must be a tagged <algorithm>:<base64> key: {detail}")
             }
             KeyRefusal::Base64 => anyhow::anyhow!("failed to decode signing_key"),
             KeyRefusal::Length => {
                 anyhow::anyhow!("signing_key must contain 32 raw Ed25519 public key bytes")
             }
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid signing_key: {detail}"),
-        }
-    })?;
+        },
+    )?;
     key.as_ed25519()
         .copied()
         .ok_or_else(|| anyhow::anyhow!("signing_key must start with ed25519:"))

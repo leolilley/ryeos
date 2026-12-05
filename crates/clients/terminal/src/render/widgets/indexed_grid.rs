@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::text_surface::TextSurface;
-use ryeos_client_base::ui::field::RyeOsIndexedGridVm;
+use ryeos_client_base::ui::field::RyeosIndexedGridVm;
 
 use super::super::text::truncate;
 use super::super::theme::{style_fg, style_muted, style_selected};
@@ -13,7 +13,7 @@ pub fn draw_indexed_grid(
     surface: &mut TextSurface,
     rect: Rect,
     title: &str,
-    grid: &RyeOsIndexedGridVm,
+    grid: &RyeosIndexedGridVm,
 ) {
     if rect.w == 0 || rect.h == 0 {
         return;

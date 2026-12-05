@@ -5,7 +5,7 @@
 //! [`RuntimeError::UnreadableResponse`]; the mutation may have been applied),
 //! and local refusals that never reached the network.
 
-use ryeos_client_base::ui::RyeOsUiError;
+use ryeos_client_base::ui::RyeosUiError;
 
 /// Which start check refused a seat that was already claimed and is left open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +105,11 @@ impl RuntimeError {
     }
 
     /// The presentation-layer error for an effect that failed with this error.
-    pub fn to_ui_error(&self) -> RyeOsUiError {
+    pub fn to_ui_error(&self) -> RyeosUiError {
         if self.is_unknown_delivery() {
-            RyeOsUiError::outcome_unknown("platform_effect_failed", self.to_string())
+            RyeosUiError::outcome_unknown("platform_effect_failed", self.to_string())
         } else {
-            RyeOsUiError::definite("platform_effect_failed", self.to_string())
+            RyeosUiError::definite("platform_effect_failed", self.to_string())
         }
     }
 }

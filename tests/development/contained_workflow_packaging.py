@@ -22,7 +22,8 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
     def test_local_dev_publication_does_not_bypass_official_artifact_gate(self):
         release = (ROOT / "Dockerfile.release").read_text()
         self.assertIn("ARG CONTAINED_PUBLICATION_STAGE=published", release)
-        self.assertIn("package-bundle-artifact.sh", docker_stage(release, "published"))
+        self.assertIn("package-bundle-artifact.sh", docker_stage(release, "bundle-packaging"))
+        self.assertIn("--from=bundle-packaging", docker_stage(release, "published"))
         self.assertNotIn("package-bundle-artifact.sh", docker_stage(release, "compiled-publication"))
         self.assertIn("PUBLISHER_DEV_TRUST.toml", docker_stage(release, "development-publication"))
         self.assertIn("--from=published", docker_stage(release, "bundle-artifact"))
@@ -35,6 +36,38 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         dev = (ROOT / "docker-bake.contained-dev.hcl").read_text()
         self.assertIn('CONTAINED_PUBLICATION_STAGE = "development-publication"', dev)
         self.assertNotIn("type=registry", dev)
+
+    def test_stages_that_run_the_node_do_not_sit_on_bookworm(self):
+        """Every stage that runs `ryeos init`, the profile checks or the packaged
+        node binaries has a FROM chain that ends above bookworm's glibc."""
+        release = (ROOT / "Dockerfile.release").read_text()
+        defaults = dict(re.findall(r"(?m)^ARG (\w+)=(\S+)$", release))
+        froms = {
+            m.group(2): m.group(1)
+            for m in re.finditer(r"(?m)^FROM (\S+) AS (\S+)$", release)
+        }
+        runners = ("package-bundle-artifact.sh", "ryeos init", "--ryeos-bin", "/verify/")
+        checked = []
+        for name in froms:
+            body = "\n".join(
+                l for l in docker_stage(release, name).splitlines()
+                if not l.lstrip().startswith("#")
+            )
+            if not any(r in body for r in runners):
+                continue
+            ref, seen = froms[name], {name}
+            while True:
+                ref = re.sub(r"\$\{(\w+)\}", lambda m: defaults[m.group(1)], ref)
+                if ref not in froms:
+                    break
+                self.assertNotIn(ref, seen)
+                seen.add(ref)
+                ref = froms[ref]
+            self.assertNotIn("bookworm", ref, f"stage {name} runs the node on {ref}")
+            self.assertIn("trixie", ref, f"stage {name} runs the node on {ref}")
+            checked.append(name)
+        for required in ("bundle-packaging", "rehearsal-packaging", "node-binaries-verify"):
+            self.assertIn(required, checked)
 
     def test_general_hosted_image_and_entrypoint_are_not_repurposed(self):
         general = (ROOT / "Dockerfile.hosted-workflow").read_text()
@@ -81,7 +114,7 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertRegex(profile, r"(?m)^\s+mode: enforce$")
         self.assertIn("implementation: linux-lillux", profile)
         self.assertIn("proc_filesystem: pid_namespace_nested", profile)
-        self.assertIn("version: 11", profile)
+        self.assertIn("version: 12", profile)
         self.assertIn("trusted_process_group_sessions: false", profile)
         self.assertNotIn("trusted_process_group_sessions: true", profile)
         self.assertNotIn("mode: unconfigured", profile)
@@ -93,6 +126,20 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertIn('target "contained-oci-hook-artifact"', bake)
         publish = (ROOT / ".github/workflows/publish-ryeosd.yml").read_text()
         self.assertNotIn("ryeos-contained-workflow", publish)
+
+    def test_release_workflow_carries_no_local_inference(self):
+        forbidden = (
+            "local-inference",
+            "local_inference",
+            "LOCAL_INFERENCE",
+            "qwen3",
+            "verify-local-inference-release",
+        )
+        path = ROOT / ".github/workflows/publish-ryeosd.yml"
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            for needle in forbidden:
+                if needle in line:
+                    self.fail(f"{path.name}:{number}: {needle!r} in: {line.strip()}")
 
     def test_hook_is_a_locked_workspace_product(self):
         workspace = (ROOT / "Cargo.toml").read_text()
