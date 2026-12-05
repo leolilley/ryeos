@@ -97,8 +97,6 @@ pub fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn hmac_sha256_hex_matches_rfc_4231_test_case_2() {
         assert_eq!(

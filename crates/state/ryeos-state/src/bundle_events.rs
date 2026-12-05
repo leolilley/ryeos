@@ -182,7 +182,7 @@ impl BundleEventCursor {
             .context("failed to decode bundle event cursor signature")?;
         let canonical = self.canonical_unsigned()?;
         crate::keys::verify_bytes(
-            &verifying_key,
+            verifying_key,
             canonical.as_bytes(),
             &signature_bytes,
             "bundle event cursor signature verification failed",
