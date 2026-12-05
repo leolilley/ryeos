@@ -128,6 +128,17 @@ pub const GROUND_BLUR: f32 = 10.0;
 pub const GROUND_WASH_TOP: f32 = 0.45;
 pub const GROUND_WASH_BOTTOM: f32 = 0.90;
 
+/// The hero ground a page view set draws: the picture sharp and large at
+/// [`HERO_OPACITY`], the left third shaded with `bg` for the type (from
+/// [`HERO_SHADE_LEFT`] at the edge, through [`HERO_SHADE_THIRD`] at a third of
+/// the width, clear by [`HERO_SHADE_CLEAR`]), and a vignette of `bg` that
+/// reaches [`HERO_VIGNETTE`] at the corners.
+pub const HERO_OPACITY: f32 = 0.92;
+pub const HERO_SHADE_LEFT: f32 = 0.94;
+pub const HERO_SHADE_THIRD: f32 = 0.70;
+pub const HERO_SHADE_CLEAR: f32 = 0.62;
+pub const HERO_VIGNETTE: f32 = 0.88;
+
 /// `sheet.fill`: `bg` at this opacity over the picture.
 pub const SHEET_FILL: f32 = 0.58;
 /// `sheet.border`: `ink` at this opacity, 1 px.
