@@ -621,8 +621,10 @@ async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims()
 
     let result = receipt_result(&b, &request_digest);
     assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "admission_refused", "{result:#}");
+    let detail = result["detail"].as_str().unwrap_or_default();
     assert!(
-        result.to_string().contains("bundle_namespace_not_claimed"),
+        detail.contains("bundle_namespace_not_claimed"),
         "{result:#}"
     );
     nothing_was_installed(&b);

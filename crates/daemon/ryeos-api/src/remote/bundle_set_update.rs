@@ -439,6 +439,7 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
                 ryeos_app::bundle_publication::tree::materialize_bundle_tree(
                     &manifest, &cas, &tree,
                 )?;
+                admit_member_under_pin(&tree, &entry.bundle_name, &lane_trust)?;
                 let registration_path = prep_root.join(format!("{}.yaml", entry.bundle_name));
                 let live_target = app_root
                     .join(ryeos_engine::AI_DIR)
@@ -554,6 +555,89 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
             }
         }
         Ok(())
+    }
+}
+
+/// A set member's signed manifest must verify, and the publisher that signed
+/// it must hold a pin that claims the member's namespace and admits the
+/// runtime authority it declares, exactly as at every other install path.
+/// Runs on the materialized tree, before anything is prepared for install.
+fn admit_member_under_pin(
+    tree: &Path,
+    bundle_name: &str,
+    trust: &ryeos_engine::trust::TrustStore,
+) -> anyhow::Result<()> {
+    let verified = ryeos_bundle::manifest::load_verified_manifest(
+        &tree.join(ryeos_engine::AI_DIR),
+        bundle_name,
+        trust,
+    )
+    .with_context(|| format!("verify the signed manifest of set member `{bundle_name}`"))?;
+    ryeos_bundle::manifest::admit_manifest_under_pin(
+        trust,
+        &verified.signer_fingerprint,
+        &verified.manifest,
+    )
+}
+
+#[cfg(test)]
+mod member_admission_tests {
+    use super::*;
+
+    fn node_key() -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[7; 32])
+    }
+
+    fn publisher_key() -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[9; 32])
+    }
+
+    fn trust_claiming(namespaces: &[&str]) -> ryeos_engine::trust::TrustStore {
+        let mut record = ryeos_engine::trust::SignerRecord::new(
+            &publisher_key().verifying_key(),
+            "member-publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default()
+                .with_publisher_claims(namespaces, &[]),
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        ryeos_engine::trust::TrustStore::from_registry(node_key().verifying_key(), vec![record])
+            .unwrap()
+    }
+
+    fn member_tree(root: &Path, name: &str) -> std::path::PathBuf {
+        let tree = root.join("member.tree");
+        let ai = tree.join(ryeos_engine::AI_DIR);
+        std::fs::create_dir_all(&ai).unwrap();
+        let body =
+            format!("name: {name}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\n");
+        std::fs::write(
+            ai.join("manifest.yaml"),
+            lillux::signature::sign_content(&body, &publisher_key(), "#", None),
+        )
+        .unwrap();
+        tree
+    }
+
+    #[test]
+    fn a_set_member_outside_its_publishers_namespaces_is_refused_typed() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = member_tree(root.path(), "demo");
+        let before = std::fs::read(tree.join(ryeos_engine::AI_DIR).join("manifest.yaml")).unwrap();
+
+        let error = admit_member_under_pin(&tree, "demo", &trust_claiming(&["other"])).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("bundle_namespace_not_claimed"),
+            "{error:#}"
+        );
+        // The refusal touched nothing: the app root was never given.
+        assert_eq!(
+            std::fs::read(tree.join(ryeos_engine::AI_DIR).join("manifest.yaml")).unwrap(),
+            before
+        );
+
+        admit_member_under_pin(&tree, "demo", &trust_claiming(&["demo"])).unwrap();
     }
 }
 
