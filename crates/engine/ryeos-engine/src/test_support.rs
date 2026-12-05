@@ -357,9 +357,9 @@ mod skip_hook_tests {
         }
     }
 
-    fn forced(decision: LiveBundleSkip) -> bool {
+    fn forced(decision: LiveBundleSkip, reached_the_body: &mut bool) {
         crate::__skip_without_live_bundles_with!(decision);
-        true
+        *reached_the_body = true;
     }
 
     fn forced_value(decision: LiveBundleSkip) -> Result<u8, ()> {
@@ -369,8 +369,11 @@ mod skip_hook_tests {
 
     #[test]
     fn macro_returns_early_only_on_skip() {
-        assert!(!forced(LiveBundleSkip::Skip));
-        assert!(forced(LiveBundleSkip::Run));
+        let mut reached = false;
+        forced(LiveBundleSkip::Skip, &mut reached);
+        assert!(!reached);
+        forced(LiveBundleSkip::Run, &mut reached);
+        assert!(reached);
         assert_eq!(forced_value(LiveBundleSkip::Skip), Ok(1));
         assert_eq!(forced_value(LiveBundleSkip::Run), Ok(2));
     }
