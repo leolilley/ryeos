@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-24T08:05:55Z:dae9a40a8b228a0e20664f34f83bb2ab70f162341d08080dc4ab759720e67731:I6Z88Cv42ulW9hVXAlMYpmlz780UF8w056RYjy2yNqCaHPg1WpmtK9cXkPTN+BZ/VnYeqe5vgMTZJsz0KyrOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:50Z:d51ef891cb8bd2d4477afa4dddfb57879dc4237b27e2c42a3d00a35ff18b2e6f:d+5S4aviikuBSF6uwyqn5SPVDvtq/27ia+ZImRE22AU2TSEjdoePHKFSzq9k1bOCtNJwyyDTORv+1g92ohLBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/bundle-release
 name: core-seed-qualify
 version: "1.0.0"
@@ -11,7 +11,7 @@ network_authority: isolated
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_core_seed_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
   - id: subject
-    relationship_ref: config:bundle-release/core-seed-capture-products
+    relationship_ref: config:release-execution/core-seed-capture-products
     relationship: signed_core_seed_to_qualifier_input
     kind: tree
     mount_root: execution_runtime

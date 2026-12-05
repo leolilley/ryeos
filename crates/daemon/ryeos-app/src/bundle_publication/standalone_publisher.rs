@@ -1093,7 +1093,8 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         );
         anyhow::ensure!(
             accepted.producer_ref == "graph:ryeos/bundle-release/substrate-build"
-                && evidence.recipe_ref == "config:bundle-release/substrate-build-products"
+                && evidence.recipe_ref
+                    == ryeos_bundle::release_execution_recipe_ref!("substrate-build-products")
                 && evidence.root_producer.canonical_ref == accepted.producer_ref
                 && evidence.root_producer.producer_project_snapshot_hash
                     == accepted.producer_project_snapshot_hash
