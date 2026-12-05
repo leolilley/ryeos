@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T23:43:59Z:50ee82f1eab15d5504b76c7c7f1a76bf8f9f00ecff998f54d9bb4ac9d79b1e98:Rb1cL3xPw6Cq1poCf7Qv0rMN15KBDpeGPNwjQl9lZ5eCbtICH68KgSRbNNun9nQYfXrj2l6rNrVLyhwyZ42bCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:40:56Z:60f6788277d9b71e8d736f6f27bdebe14a17b2470eda63aeb76b8a7855a103a3:fmqrKXkdjLltBL87G7i9am78g5SV5UW9/YlofeqMkaQx/UsbLZpJA6IM3WwDs8PZJYt1aF8/Q8OS285dsXpIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -18,6 +18,15 @@ A job that runs on a dry run must not name the release environment. A publishing
 is meant to run without the environment is listed in EXEMPT below with a one-line
 reason, printed on every run.
 
+The check also refuses any read of a release secret (RELEASE_SECRETS, today
+RYEOS_PUBLISHER_KEY) outside `environment: release`: in a job's step env,
+`with:`, `run:`, job env or container, in an EXEMPT job (exemption never covers
+the key), in a workflow-level `env:` (inherited by every job), and by a job that
+calls a reusable workflow with `secrets: inherit` or maps a release secret (a
+called workflow cannot be put behind the environment by its caller). It cannot
+see GitHub's secret store: that the key lives only in the release environment is
+confirmed read-only by the Coordinator, not by this check.
+
   release-environment-check.py check       check .github/workflows/*.yml
   release-environment-check.py self-test   planted faults refused, the tree passes
 """
@@ -35,18 +44,100 @@ ENVIRONMENT = "release"
 # (workflow file, job) -> why it publishes without the release environment.
 EXEMPT: dict[tuple[str, str], str] = {
     ("build-controller-from-release.yml", "build"): "no publisher key; builds only from a release that already published (the Coordinator, 2 Dec)",
+    ("qualify-composition-images.yml", "build"): "dev key only, no release secret; outputs are dev-signed candidates, never promotable to an official release (ruling 1.185)",
 }
+# Secrets that live only in the release environment: no job may read one
+# without naming that environment, and none may sit in a workflow-level env.
+RELEASE_SECRETS = {"RYEOS_PUBLISHER_KEY"}
 WRITE = {"contents", "packages", "id-token", "attestations"}
 # Secret name prefixes that confer no publishing authority, with why. A job
 # reading only these (and GITHUB_TOKEN) is not publishing on that account.
 NON_PUBLISHING_SECRETS = {
     "SCCACHE_R2_": "compile-cache credentials; where they may be read is held by runner-host/lib/sccache-scope.py",
 }
-SECRET = re.compile(r"secrets\.([A-Za-z0-9_]+)")
+# GitHub reads context and secret names case-insensitively, so names are
+# matched without case and compared upper-cased.
+# Whitespace may sit between `secrets` and the `.` or `[` that names one.
+SECRET = re.compile(r"\bsecrets\s*\.\s*([A-Za-z0-9_]+)|\bsecrets\s*\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]", re.IGNORECASE)
+# The secrets context read whole (toJSON(secrets)) or by a computed name
+# (secrets[format(...)]): every secret the job can see, none of them named.
+WHOLE_SECRETS = re.compile(r"\bsecrets\b(?!\s*\.\s*[A-Za-z0-9_]|\s*\[\s*['\"][A-Za-z0-9_]+['\"]\s*\])", re.IGNORECASE)
+
+
+def expressions(text: str) -> list[str]:
+    """The bodies of `${{ ... }}` in text. A `}}` inside a single-quoted literal
+    (quotes doubled to escape) does not end the expression; an unclosed one runs
+    to the end of the text."""
+    found, i = [], 0
+    while (start := text.find("${{", i)) != -1:
+        j, quoted = start + 3, False
+        while j < len(text):
+            if quoted:
+                if text[j] == "'":
+                    if text[j + 1 : j + 2] == "'":
+                        j += 1
+                    else:
+                        quoted = False
+            elif text[j] == "'":
+                quoted = True
+            elif text.startswith("}}", j):
+                break
+            j += 1
+        found.append(text[start + 3 : j])
+        i = j + 2
+    return found
+
+
+def strings(node) -> list[str]:
+    """Every string in a parsed YAML node, keys and values, as written (no re-quoting)."""
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for k, v in node.items() for s in strings(k) + strings(v)]
+    if isinstance(node, list):
+        return [s for item in node for s in strings(item)]
+    return []
+
+
+def text_of(node) -> str:
+    return "\n".join(strings(node))
+
+
+def secret_names(node) -> set[str]:
+    return {(a or b).upper() for a, b in SECRET.findall(text_of(node))}
+
+
+def whole_secrets(node) -> bool:
+    """True when an expression (`${{ }}` or an `if:` value) reads the secrets context whole or by a computed name."""
+    exprs = [e for s in strings(node) for e in expressions(s)]
+    if isinstance(node, dict) and isinstance(node.get("if"), str):
+        exprs.append(node["if"])
+    return any(WHOLE_SECRETS.search(e) for e in exprs)
+
 # A compile cache can be poisoned by any of its writers, so nothing released is
 # built through it: a gated or exempt job must not read its credentials, use its
 # action or set its wrapper.
-COMPILE_CACHE = re.compile(r"secrets\.SCCACHE_|sccache-or-plain|RUSTC_WRAPPER:\s*[\"']?sccache", re.IGNORECASE)
+COMPILE_CACHE_TEXT = re.compile(r"sccache-or-plain|RUSTC_WRAPPER\s*[:=]\s*[\"']?sccache", re.IGNORECASE)
+
+
+def env_sets_sccache(node) -> bool:
+    """True when any mapping under node sets RUSTC_WRAPPER to sccache."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(k, str) and k.upper() == "RUSTC_WRAPPER" and "sccache" in str(v).lower():
+                return True
+            if env_sets_sccache(v):
+                return True
+    if isinstance(node, list):
+        return any(env_sets_sccache(item) for item in node)
+    return False
+
+
+def uses_compile_cache(job) -> bool:
+    """The job reads the cache's credentials, uses its action or sets its wrapper."""
+    if any(n.startswith("SCCACHE_") for n in secret_names(job)):
+        return True
+    return bool(COMPILE_CACHE_TEXT.search(text_of(job))) or env_sets_sccache(job)
 
 
 def guarded(condition) -> bool:
@@ -78,7 +169,7 @@ def publishing(job: dict, workflow_perms) -> list[str]:
         reasons += [f"{k}: write" for k, v in perms.items() if k in WRITE and v == "write"]
     elif perms == "write-all":
         reasons.append("write-all")
-    names = set(SECRET.findall(yaml.safe_dump(job, sort_keys=False)))
+    names = secret_names(job)
     reasons += [
         f"secrets.{n}" for n in sorted(names - {"GITHUB_TOKEN"})
         if not any(n.startswith(prefix) for prefix in NON_PUBLISHING_SECRETS)
@@ -95,6 +186,10 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
         doc = yaml.safe_load(text) or {}
         workflow_perms = doc.get("permissions")
         dry_run_mode = has_dry_run(doc, text)
+        if whole_secrets(doc.get("env") or {}):
+            found.append(f"{path.name} reads the secrets context whole or by a computed name in a workflow-level env:")
+        for n in sorted(secret_names(doc.get("env") or {}) & RELEASE_SECRETS):
+            found.append(f"{path.name} reads secrets.{n} in a workflow-level env: (inherited by every job, outside environment: {ENVIRONMENT})")
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
@@ -104,7 +199,18 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
             why = publishing(job, workflow_perms)
             where = f"{path.name} job {name}"
             key = (path.name, name)
-            uses_cache = bool(COMPILE_CACHE.search(yaml.safe_dump(job, sort_keys=False)))
+            if whole_secrets(job) or any(whole_secrets(step) for step in job.get("steps") or [] if isinstance(step, dict)):
+                found.append(f"{where} reads the secrets context whole or by a computed name (toJSON(secrets), secrets[<expression>]): name each secret it needs")
+            for n in sorted(secret_names(job) & RELEASE_SECRETS):
+                if env_name != ENVIRONMENT:
+                    found.append(f"{where} reads secrets.{n} without environment: {ENVIRONMENT}")
+            if "uses" in job:
+                passed = job.get("secrets")
+                if passed == "inherit":
+                    found.append(f"{where} calls a reusable workflow with secrets: inherit (a called workflow cannot be put behind environment: {ENVIRONMENT})")
+                elif isinstance(passed, dict) and secret_names(passed) & RELEASE_SECRETS:
+                    found.append(f"{where} maps a release secret in secrets: to a reusable workflow (a called workflow cannot be put behind environment: {ENVIRONMENT})")
+            uses_cache = uses_compile_cache(job) or env_sets_sccache(doc.get("env") or {})
             if uses_cache and (env_name == ENVIRONMENT or key in EXEMPT):
                 found.append(f"{where} is a release job (gated or exempt) but uses the compile cache")
             if why and key in EXEMPT:
@@ -171,12 +277,51 @@ def self_test(root: Path) -> int:
             "name: p\non: workflow_dispatch\njobs:\n  rehearse:\n    if: ${{ inputs.dry_run }}\n    environment: release\n"
             "    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", "runs on a dry run"),
     }
+    leak = "name: p\non: workflow_dispatch\n{top}jobs:\n  sign:\n{job}"
+    steps = "    runs-on: ubuntu-latest\n    steps:\n      - {step}\n"
+    key = "${{ secrets.RYEOS_PUBLISHER_KEY }}"
+    reads = "reads secrets.RYEOS_PUBLISHER_KEY without environment: release"
+    plants.update({
+        "a release secret in a step env": (leak.format(top="", job=steps.format(step=f"env:\n          K: {key}\n        run: echo")), reads),
+        "a release secret in a with: input": (leak.format(top="", job=steps.format(step=f"uses: ./.github/actions/x\n        with:\n          k: {key}")), reads),
+        "a release secret in a run: line": (leak.format(top="", job=steps.format(step=f"run: echo {key}")), reads),
+        "a release secret in a job-level env": (leak.format(top="", job=f"    env:\n      K: {key}\n" + steps.format(step="run: echo")), reads),
+        "a release secret in a workflow-level env (inherited)": (leak.format(top=f"env:\n  K: {key}\n", job=steps.format(step="run: echo")), "in a workflow-level env:"),
+        "secrets: inherit to a reusable workflow": (leak.format(top="", job="    uses: ./.github/workflows/x.yml\n    secrets: inherit\n"), "secrets: inherit"),
+        "a release secret mapped into a reusable workflow": (leak.format(top="", job=f"    uses: ./.github/workflows/x.yml\n    secrets:\n      k: {key}\n"), "maps a release secret in secrets:"),
+        "an exempt-listed job reading a release secret": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(step=f"env:\n          K: {key}\n        run: echo")), reads),
+        "a release secret by index inside a multiline run: block": (leak.format(top="", job=steps.format(
+            step="run: |\n          echo \"${{ secrets['RYEOS_PUBLISHER_KEY'] }}\" > k\n          echo done")), reads),
+        "a release secret named in lower case": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets.ryeos_publisher_key }}")), reads),
+        "a release secret in mixed case by index, in an exempt-listed job": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(
+            step="run: |\n          echo \"${{ Secrets['Ryeos_Publisher_Key'] }}\"\n          echo done")), reads),
+        "the secrets context whole in a step env": (leak.format(top="", job=steps.format(step="env:\n          ALL: ${{ toJSON(secrets) }}\n        run: echo")), "whole or by a computed name"),
+        "a secret by a computed name": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets[format('{0}_KEY', 'RYEOS_PUBLISHER')] }}")), "whole or by a computed name"),
+        "the secrets context whole in a step if:": (leak.format(top="", job=steps.format(step="if: contains(toJSON(secrets), 'x')\n        run: echo")), "whole or by a computed name"),
+        "a release secret with whitespace before the dot": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets .RYEOS_PUBLISHER_KEY }}")), reads),
+        "a release secret with whitespace before the index, in an exempt-listed job": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(
+            step="run: echo ${{ secrets  [ 'RYEOS_PUBLISHER_KEY' ] }}")), reads),
+        "the secrets context whole after a quoted }} in the same expression": (leak.format(top="", job=steps.format(
+            step="run: echo ${{ format('{0}}}', 'x') && toJSON(secrets) }}")), "whole or by a computed name"),
+        "a release job reading a compile-cache secret by index in a multiline run:": (
+            job.format(env="    environment: release\n").replace(
+                "      - run: echo\n",
+                "      - run: |\n          echo \"${{ secrets['SCCACHE_R2_KEY'] }}\"\n          echo done\n"),
+            "uses the compile cache"),
+        "a release job with RUSTC_WRAPPER=sccache in its env": (
+            job.format(env="    environment: release\n    env:\n      rustc_wrapper: sccache\n"), "uses the compile cache"),
+        "a release job under a workflow-level RUSTC_WRAPPER=sccache": (
+            job.format(env="    environment: release\n").replace("jobs:\n", "env:\n  RUSTC_WRAPPER: sccache\njobs:\n", 1), "uses the compile cache"),
+        "the secrets context whole in a workflow-level env": (leak.format(top="env:\n  ALL: ${{ toJSON(secrets) }}\n", job=steps.format(step="run: echo")), "whole or by a computed name in a workflow-level env"),
+    })
     for label, (text, expect) in plants.items():
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             for p in source.glob("*.y*ml"):
                 shutil.copyfile(p, work / p.name)
             target = "qualify-planted.yml" if label == "a publishing job outside publish-* names" else "publish-planted.yml"
+            if label.startswith("an exempt-listed") or "exempt-listed job" in label:
+                target = "build-controller-from-release.yml"
             (work / target).write_text(text)
             got = faults(work)[0]
             assert any(expect in f for f in got), f"self-test: {label}: not refused ({got})"

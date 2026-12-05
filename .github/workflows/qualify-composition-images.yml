@@ -1,10 +1,12 @@
 name: Build composition image candidates
 
 # Builds every composition image in the bake file's `composition` group from
-# the checked-out commit, signed with the development
-# publisher key, and pushes candidate tags to GHCR. Candidates are deployed by
-# the digests printed below, never by tag. Nothing here promotes an image to an
-# official release: the development publication refuses the official owner.
+# the checked-out commit, signed with the development publisher key only, and
+# pushes candidate tags to GHCR. Its outputs are dev-signed candidates, labelled
+# dev-signed, never promotable to an official release: the development
+# publication refuses the official owner. It is dispatched from work branches
+# and reads no release secret. Candidates are deployed by the digests printed
+# below, never by tag.
 on:
   workflow_dispatch:
     inputs:
@@ -33,8 +35,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Signs with the publisher key: names environment: release for its secrets; no reviewer or approval.
-    environment: release
+    # Dev key only (the committed .dev-keys pem): no release environment, no release
+    # secret. Outputs are dev-signed candidates, never promotable to an official release.
     permissions:
       contents: read
       packages: write

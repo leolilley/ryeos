@@ -1,5 +1,7 @@
 name: Publish RyeOS release artifacts
 
+# Outputs are official: built from the tag push through the release environment
+# (dry runs use the dev key and never name the environment).
 # Triggered by project release tags. Publishes signed GHCR images plus the
 # officially signed bundle archive consumed by native packages.
 # Qualification belongs to CI and deliberately does not gate this workflow.
@@ -144,6 +146,29 @@ jobs:
         run: |
           python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
             check --to "$SOURCE_SHA" --version "$VERSION"
+
+      # A tree that ships an official publisher-claims document must carry one
+      # that verifies under the official key compiled into the node, so no tag
+      # ships a tree whose node init would abort. Rehearsals run it too.
+      - name: The official publisher claims document verifies under the official key
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/official-claims-check.py check --root .
+      # The release page body is the tagged tree's release notes, never
+      # GitHub's generated notes. A rehearsal shows the body here, and a tree
+      # with nothing to publish fails the job.
+      - name: Release notes body
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            notes-body --to "$SOURCE_SHA" --version "$VERSION" > "$RUNNER_TEMP/release-body.md"
+          {
+            echo "## Release body (as it will be published)"
+            echo
+            cat "$RUNNER_TEMP/release-body.md"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The real release. It never runs in a rehearsal, and it is the only job that
   # names the official publisher key: a job that is not scheduled is never sent
@@ -718,6 +743,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.qualify.outputs.version }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
           PRERELEASE: ${{ needs.qualify.outputs.prerelease }}
           ARCHIVE_EXISTS: ${{ needs.publish.outputs.bundle_assets_archive_exists }}
           CHECKSUM_EXISTS: ${{ needs.publish.outputs.bundle_assets_checksum_exists }}
@@ -737,10 +763,12 @@ jobs:
             if [[ "$PRERELEASE" == true ]]; then
               PRERELEASE_FLAG=(--prerelease)
             fi
+            python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+              notes-body --to "$SOURCE_SHA" --version "$VERSION" > "$RUNNER_TEMP/release-body.md"
             gh release create "$TAG" \
               --verify-tag \
-              --title "RyeOS ${VERSION}" \
-              --generate-notes \
+              --title "ryeos ${VERSION}" \
+              --notes-file "$RUNNER_TEMP/release-body.md" \
               "${PRERELEASE_FLAG[@]}"
           fi
           # Archive-first publication keeps interrupted upload recovery safe.

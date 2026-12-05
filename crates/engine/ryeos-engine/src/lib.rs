@@ -21,6 +21,7 @@ pub mod history_policy;
 pub mod hooks;
 pub mod identity;
 pub mod installed_recording_depths;
+pub mod item_display_name;
 pub mod item_resolution;
 pub mod launch;
 pub mod lifecycle;
