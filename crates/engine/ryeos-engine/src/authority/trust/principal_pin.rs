@@ -58,7 +58,8 @@ use super::{
 pub const PRINCIPAL_PIN_SCHEMA: &str = "ryeos/principal-pin/v2";
 /// Domain separator of the pin id.
 const SIGNING_DOMAIN: &str = "ryeos-principal-pin-v1";
-const STORE_SCHEMA_VERSION: u32 = 2;
+/// Version of the pin store layout: pins and tombstones carry it.
+pub const STORE_SCHEMA_VERSION: u32 = 2;
 /// The store version whose pins named the head as bare hex.
 const RETIRED_STORE: u32 = 1;
 /// Directory of pinned records below `<app_root>/.ryeos/node/trust`.

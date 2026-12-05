@@ -21,7 +21,7 @@ new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
 policy generation was built from a profile whose shipped content changed), `D5`
 (native substrate identity of the installed binaries differs), `D6` (runtime
 operator schema epoch), `D7` (the publication store holds a document of an
-older schema), joined with `, `; or `fresh-install-only`; or
+older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store or calibration platform evidence, is at a schema this build refuses), joined with `, `; or `fresh-install-only`; or
 `none: <reason>` when the cut needs nothing on an existing node. A release that
 crosses a minor or major version as a clean cut (every node reinstalls fresh)
 may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
@@ -106,6 +106,7 @@ Operator steps:
 
 Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
 
+Detector: D8
 Operator steps:
 1. Stop the node: `ryeos stop --app-root <app>`.
 2. Move the pinned records aside: `<app>/.ryeos/node/trust/principals/`.
@@ -115,6 +116,7 @@ Operator steps:
 
 The node's principal pins now record the pinned record's head as `sha256:<hex>` (`ryeos/principal-pin/v2`, store version 2). A pin written by an earlier release is refused with `principal_pin_schema_retired`, and `ryeos trust principal pin --expect-head` takes the tagged head only (a bare head is refused with `principal_head_untagged`). Principal records themselves are re-issued in the same release (the principal-event v2 entry above), so every pin is made again anyway.
 
+Detector: D8
 Operator steps:
 1. Stop the node: `ryeos stop --app-root <app>`.
 2. Move the pins aside: `<app>/.ryeos/node/trust/principals/`.
@@ -124,6 +126,7 @@ Operator steps:
 
 The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a version 1 pin or tombstone is refused with `principal_pin_schema_retired`.
 
+Detector: D8
 Operator steps:
 1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
 
@@ -246,14 +249,14 @@ Operator steps:
 - None: the re-signed files under `bundles/.ryeos` are node init profiles; each profile change carries its own `node-policy profile <file>` entry with its steps.
 
 ### version crates/daemon/ryeos-api/src/handlers/bundle_release.rs::PLATFORM_EVIDENCE_SCHEMA
-Detector: none: no stored state holds the old evidence schema; a qualification is checked as it is calibrated
+Detector: D8
 Operator steps:
-- None: release calibration now accepts the development-platform evidence the platform verifier has emitted since September (`ryeos.development_platform_evidence.v2`); no stored state holds the old value, and a qualification is checked as it is calibrated.
+- Release calibration now accepts only the development-platform evidence the platform verifier has emitted since September (`ryeos.development_platform_evidence.v2`). A release-authority node stores that evidence in its calibration policy and re-reads it at every substrate and core-seed build, which refuse older evidence. If `ryeos node upgrade` (D8) reports pre-v2 platform evidence, run release calibration again on that node (the `ryeos/bundle-release/authority-calibrate` graph). A node that is not a release authority does nothing.
 
 ### version crates/daemon/ryeos-api/src/handlers/bundle_release.rs::PLATFORM_EVIDENCE_SCHEMA_VERSION
-Detector: none: the version that goes with PLATFORM_EVIDENCE_SCHEMA; nothing is stored under it
+Detector: D8
 Operator steps:
-- None: the evidence schema version (2) that goes with `PLATFORM_EVIDENCE_SCHEMA`; nothing to do on a node.
+- The evidence schema version (2) that goes with `PLATFORM_EVIDENCE_SCHEMA`: the same check and the same step. If `ryeos node upgrade` (D8) reports pre-v2 platform evidence, run release calibration again on the release-authority node; other nodes do nothing.
 
 ### node-policy section accounting.rs
 

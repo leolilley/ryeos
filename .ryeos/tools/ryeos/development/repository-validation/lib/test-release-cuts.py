@@ -137,6 +137,9 @@ class ReleaseCuts(unittest.TestCase):
     def test_a_multi_token_detector_line_is_accepted(self):
         self.assert_passes(self.planted_epoch_entry("Detector: D3, D3b\n"))
 
+    def test_the_stored_record_detector_is_accepted(self):
+        self.assert_passes(self.planted_epoch_entry("Detector: D8\n"))
+
     def test_clean_cut_without_a_detector_is_refused(self):
         self.bump_epoch()
         self.repo.commit("epoch", tag="v0.6.0-rc.1")

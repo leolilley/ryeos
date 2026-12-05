@@ -62,6 +62,7 @@ const CHECK_FAILED_KINDS: &[&str] = &[
     "policy_generation_unreadable",
     "bundle_check_failed",
     "source_kinds_unreadable",
+    "stored_record_check_failed",
 ];
 
 /// The longest value text a plan note carries for one section value.
@@ -136,6 +137,35 @@ pub struct Facts {
     pub current_epoch: u32,
     /// A restart-inhibition record is present (or unreadable).
     pub restart_inhibited: bool,
+    /// The node-stored records whose schema this build refuses, or why a
+    /// store could not be read well enough to tell.
+    pub stored_records: Observed<Vec<StoredRecordFinding>>,
+}
+
+/// One node-stored record this build refuses for its schema. Nothing in the
+/// plan can rewrite it, so the operator cures it by the step named here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoredRecordFinding {
+    /// What the record is: `principal pin`, `principal-pin store`,
+    /// `principal record` or `calibration platform evidence`.
+    pub record_kind: &'static str,
+    /// The file that holds it.
+    pub file: String,
+    /// The schema identity found there.
+    pub found: String,
+    /// The schema identity this build reads.
+    pub expected: String,
+    /// What the operator does about it.
+    pub cure: String,
+}
+
+impl StoredRecordFinding {
+    fn describe(&self) -> String {
+        format!(
+            "{} {} is at schema {}, this build reads {}; {}",
+            self.record_kind, self.file, self.found, self.expected, self.cure
+        )
+    }
 }
 
 /// Policy sections the operator named to keep (carry the installed policy) or
@@ -1092,6 +1122,32 @@ pub fn build_plan(facts: &Facts) -> Plan {
         }
     }
 
+    // Stored record schemas: records no step rewrites, so each is a blocker
+    // the operator cures by hand.
+    match &facts.stored_records {
+        Err(reason) => {
+            findings.push(format!("stored records: unreadable ({reason})"));
+            blockers.push(Blocker {
+                kind: "stored_record_check_failed",
+                detail: format!(
+                    "a node-stored record could not be read well enough to tell its schema: {reason}"
+                ),
+            });
+        }
+        Ok(refused) if refused.is_empty() => {
+            findings.push("stored records: current".to_owned());
+        }
+        Ok(refused) => {
+            for record in refused {
+                findings.push(format!("stored records: {}", record.describe()));
+                blockers.push(Blocker {
+                    kind: "stored_record_schema_refused",
+                    detail: record.describe(),
+                });
+            }
+        }
+    }
+
     // Restart inhibition: only worth clearing when something else changes.
     if facts.restart_inhibited {
         findings.push("restart inhibition: recorded".to_owned());
@@ -1191,6 +1247,10 @@ pub fn build_plan(facts: &Facts) -> Plan {
         "new_substrate_digest": facts.new_substrate_digest.as_ref().ok(),
         "stored_epoch": facts.stored_epoch.as_ref().ok().cloned().flatten(),
         "current_epoch": facts.current_epoch,
+        "stored_records": match &facts.stored_records {
+            Ok(refused) => json!(refused),
+            Err(error) => json!({ "unobserved": error }),
+        },
         "bundle_identities": match &facts.bundle_drift {
             Ok(drift) => json!(
                 drift
@@ -2068,6 +2128,227 @@ fn detect_restart_inhibited(app_root: &Path) -> bool {
     )
 }
 
+const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals directory aside, start the node, re-issue each principal record with this release and pin it again with `ryeos trust principal pin`, passing the head as `sha256:<hex>`";
+
+/// D8: node-stored records whose schema this build refuses. Each reader peeks
+/// only the schema identity of what it reads, never the document as content,
+/// and reads no more than the store's own bounds allow without following a
+/// link. An absent store has no finding; a record whose schema cannot be told
+/// is an unobserved check.
+fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let mut found = detect_principal_store(app_root)?;
+    found.extend(detect_calibration_evidence(app_root)?);
+    Ok(found)
+}
+
+/// Parse one stored document far enough to read its fields: a node-signed
+/// document has its signature line removed first, and nothing is verified.
+fn peek_document(bytes: &[u8]) -> std::result::Result<serde_json::Value, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8".to_owned())?;
+    let body = lillux::signature::strip_signature_lines_with_envelope(text, "#", None);
+    serde_json::from_str(&body).map_err(|error| format!("is not JSON ({error})"))
+}
+
+/// Reader 1: a pin's `schema`. `Ok(Some(found))` is a refused schema.
+fn peek_pin_schema(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
+    let found = document
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "has no `schema` text".to_owned())?;
+    Ok((found != ryeos_engine::trust::PRINCIPAL_PIN_SCHEMA).then(|| found.to_owned()))
+}
+
+/// Reader 2: a tombstone's store version.
+fn peek_store_version(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
+    let found = document
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "has no `schema_version` number".to_owned())?;
+    Ok((found != u64::from(ryeos_engine::trust::STORE_SCHEMA_VERSION)).then(|| found.to_string()))
+}
+
+/// Reader 3: the `schema` of each event of a principal record; the first
+/// refused one is reported.
+fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
+    let events = document
+        .get("events")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "has no `events` list".to_owned())?;
+    let mut refused = None;
+    for event in events {
+        let found = event
+            .get("body")
+            .and_then(|body| body.get("schema"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "has an event with no `body.schema` text".to_owned())?;
+        if found != ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA && refused.is_none() {
+            refused = Some(found.to_owned());
+        }
+    }
+    Ok(refused)
+}
+
+/// Readers 1 to 3 over `<app>/.ryeos/node/trust/principals/`: the store's own
+/// path and bounds (document count, document size, aggregate size, traversal
+/// entries), walked with the no-follow bounded walk.
+fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    use ryeos_engine::trust::{
+        MAX_TRUST_DIRECTORY_BYTES, MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS,
+        MAX_TRUST_TRAVERSAL_ENTRIES, PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_REVOKED_DIR,
+        PRINCIPAL_PIN_SCHEMA, STORE_SCHEMA_VERSION,
+    };
+    let root = ryeos_engine::trust::principal_pins_dir(app_root);
+    let cure = format!(
+        "{PRINCIPAL_RECORD_CURE_PINS} (directory {})",
+        root.display()
+    );
+    let mut found = Vec::new();
+    let mut documents = 0_usize;
+    let mut total = 0_u64;
+    lillux::visit_regular_files_no_follow_bounded(
+        &root,
+        lillux::DirectoryTraversalBudget::new(MAX_TRUST_TRAVERSAL_ENTRIES, 1),
+        |_, _| Ok(false),
+        |relative, file| {
+            let name = relative
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or_default();
+            let top_level = relative.components().count() == 1;
+            let tombstone = !top_level
+                && relative
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(std::ffi::OsStr::to_str)
+                    == Some(PRINCIPAL_PIN_REVOKED_DIR)
+                && name.ends_with(".json");
+            let record = top_level && name.ends_with(".record.json");
+            let pin = top_level && name.ends_with(".pin.json");
+            if !(tombstone || record || pin) {
+                return Ok(());
+            }
+            documents += 1;
+            if documents > MAX_TRUST_DOCUMENTS {
+                anyhow::bail!("the principal-pin store exceeds {MAX_TRUST_DOCUMENTS} documents");
+            }
+            let bytes = lillux::read_open_regular_file_bounded(file, MAX_TRUST_DOCUMENT_BYTES)?;
+            total = total.saturating_add(bytes.len() as u64);
+            if total > MAX_TRUST_DIRECTORY_BYTES {
+                anyhow::bail!(
+                    "the principal-pin store exceeds {MAX_TRUST_DIRECTORY_BYTES} aggregate bytes"
+                );
+            }
+            let path = root.join(relative);
+            let peeked = peek_document(&bytes)
+                .map_err(|reason| anyhow::anyhow!("{} {reason}", path.display()))?;
+            let (record_kind, refused, expected) = if tombstone {
+                (
+                    "principal-pin store",
+                    peek_store_version(&peeked),
+                    STORE_SCHEMA_VERSION.to_string(),
+                )
+            } else if pin {
+                (
+                    "principal pin",
+                    peek_pin_schema(&peeked),
+                    PRINCIPAL_PIN_SCHEMA.to_owned(),
+                )
+            } else {
+                (
+                    "principal record",
+                    peek_record_schema(&peeked),
+                    PRINCIPAL_EVENT_SCHEMA.to_owned(),
+                )
+            };
+            let refused =
+                refused.map_err(|reason| anyhow::anyhow!("{} {reason}", path.display()))?;
+            if let Some(found_schema) = refused {
+                found.push(StoredRecordFinding {
+                    record_kind,
+                    file: path.display().to_string(),
+                    found: found_schema,
+                    expected,
+                    cure: cure.clone(),
+                });
+            }
+            Ok(())
+        },
+    )
+    .map_err(|error| format!("{}: {error:#}", root.display()))?;
+    found.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(found)
+}
+
+/// Reader 4 over the `bundle_publication` policy section body: the platform
+/// qualification evidence each catalog's calibration retains. `file` names
+/// the section file for the finding.
+fn platform_evidence_findings(
+    file: &Path,
+    section: &serde_json::Value,
+) -> Observed<Vec<StoredRecordFinding>> {
+    let schema_expected = ryeos_api::handlers::bundle_release::PLATFORM_EVIDENCE_SCHEMA;
+    let version_expected = ryeos_api::handlers::bundle_release::PLATFORM_EVIDENCE_SCHEMA_VERSION;
+    let damaged = |reason: &str| format!("{} {reason}", file.display());
+    let catalogs = section
+        .get("catalogs")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| damaged("has no `catalogs` list"))?;
+    let mut found = Vec::new();
+    for catalog in catalogs {
+        let evidence = catalog
+            .get("calibration_execution_environment")
+            .and_then(|environment| environment.get("platform"))
+            .and_then(|platform| platform.get("qualification_probe_evidence"))
+            .filter(|evidence| evidence.is_object())
+            .ok_or_else(|| damaged("has a catalog with no platform qualification evidence"))?;
+        let schema = evidence
+            .get("schema")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| damaged("has platform evidence with no `schema` text"))?;
+        let version = evidence
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| damaged("has platform evidence with no `schema_version` number"))?;
+        if schema != schema_expected || version != version_expected {
+            found.push(StoredRecordFinding {
+                record_kind: "calibration platform evidence",
+                file: file.display().to_string(),
+                found: format!("{schema} version {version}"),
+                expected: format!("{schema_expected} version {version_expected}"),
+                cure: "run release calibration again on this release-authority node (the `ryeos/bundle-release/authority-calibrate` graph); a node that is not a release authority needs nothing".to_owned(),
+            });
+        }
+    }
+    found.dedup();
+    Ok(found)
+}
+
+/// Reader 4: the calibration policy the node stores in its signed policy
+/// generation, read meaning-blind through the generation's own reader.
+fn detect_calibration_evidence(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    use ryeos_node_runtime::node_policy::generation;
+    use ryeos_node_runtime::node_policy::sections::bundle_publication::SECTION_NAME;
+    let directory = generation::policy_directory(app_root);
+    let present = lillux::PinnedDirectory::open(&directory)
+        .map_err(|error| format!("{}: {error:#}", directory.display()))?;
+    if present.is_none() {
+        return Ok(Vec::new());
+    }
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
+    let Some(installed) = generation::read_installed_policy_bodies(app_root, &trust)
+        .map_err(|error| format!("{}: {error:#}", directory.display()))?
+    else {
+        return Ok(Vec::new());
+    };
+    match installed.policies.get(SECTION_NAME) {
+        Some(section) => {
+            platform_evidence_findings(&directory.join(format!("{SECTION_NAME}.yaml")), section)
+        }
+        None => Ok(Vec::new()),
+    }
+}
+
 /// Observe the node. `drift` runs the two detectors that compare the node
 /// with the new bundle tree (D3b, D4b); without it they report no difference.
 async fn observe(
@@ -2119,6 +2400,7 @@ async fn observe(
         stored_epoch: detect_stored_epoch(&app_root),
         current_epoch: ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch(),
         restart_inhibited: detect_restart_inhibited(&app_root),
+        stored_records: detect_stored_records(&app_root),
         app_root,
         source,
         source_explicit,
@@ -3000,6 +3282,7 @@ mod tests {
             stored_epoch: Ok(Some(7)),
             current_epoch: 7,
             restart_inhibited: false,
+            stored_records: Ok(Vec::new()),
         }
     }
 
@@ -5045,5 +5328,267 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         let mut idle = settled();
         idle.bundles_kind_check = Err("no kind schemas".to_owned());
         assert!(build_plan(&idle).blockers.is_empty());
+    }
+
+    // ── D8: stored record schemas ───────────────────────────────────────
+
+    const HEX: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    fn plant(app: &Path, relative: &str, text: &str) {
+        let path = ryeos_engine::trust::principal_pins_dir(app).join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn pin_name() -> String {
+        format!("{HEX}.pin.json")
+    }
+
+    fn record_name() -> String {
+        format!("{HEX}.{HEX}.record.json")
+    }
+
+    fn tombstone_name() -> String {
+        format!("revoked/{HEX}.json")
+    }
+
+    fn record_text(schema: &str) -> String {
+        format!(
+            r#"{{"principal":"p","root_public":"k","events":[{{"body":{{"schema":"{schema}"}}}}]}}"#
+        )
+    }
+
+    fn kinds_found(found: &[StoredRecordFinding]) -> Vec<&'static str> {
+        found.iter().map(|record| record.record_kind).collect()
+    }
+
+    #[test]
+    fn an_absent_principal_store_and_policy_give_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn current_principal_records_give_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &pin_name(),
+            &format!(
+                "# ryeos:signed:x\n{{\"schema\":\"{}\"}}",
+                ryeos_engine::trust::PRINCIPAL_PIN_SCHEMA
+            ),
+        );
+        plant(
+            app.path(),
+            &tombstone_name(),
+            &format!(
+                "{{\"schema_version\":{}}}",
+                ryeos_engine::trust::STORE_SCHEMA_VERSION
+            ),
+        );
+        plant(
+            app.path(),
+            &record_name(),
+            &record_text(ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA),
+        );
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn an_older_pin_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &pin_name(),
+            r#"{"schema":"ryeos/principal-pin/v1"}"#,
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal pin"]);
+        assert_eq!(found[0].found, "ryeos/principal-pin/v1");
+        assert_eq!(found[0].expected, ryeos_engine::trust::PRINCIPAL_PIN_SCHEMA);
+        assert!(found[0].file.ends_with(&pin_name()));
+        assert!(found[0].cure.contains("ryeos trust principal pin"));
+    }
+
+    #[test]
+    fn an_older_store_version_tombstone_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(app.path(), &tombstone_name(), r#"{"schema_version":1}"#);
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal-pin store"]);
+        assert_eq!(found[0].found, "1");
+        assert_eq!(found[0].expected, "2");
+    }
+
+    #[test]
+    fn an_older_principal_record_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &record_name(),
+            &record_text("ryeos/principal-event/v1"),
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal record"]);
+        assert_eq!(found[0].found, "ryeos/principal-event/v1");
+        assert_eq!(
+            found[0].expected,
+            ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA
+        );
+    }
+
+    #[test]
+    fn a_damaged_principal_document_is_an_unobserved_check() {
+        for (name, text) in [
+            (pin_name(), "{not json"),
+            (pin_name(), r#"{"head_seq":1}"#),
+            (tombstone_name(), r#"{"pin_id":"x"}"#),
+            (tombstone_name(), "{"),
+            (record_name(), r#"{"events":[{"body":{}}]}"#),
+            (record_name(), r#"{"principal":"p"}"#),
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            plant(app.path(), &name, text);
+            let observed = detect_stored_records(app.path());
+            assert!(observed.is_err(), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_oversized_principal_document_is_an_unobserved_check() {
+        let app = tempfile::tempdir().unwrap();
+        let big = " ".repeat(ryeos_engine::trust::MAX_TRUST_DOCUMENT_BYTES as usize + 1);
+        plant(app.path(), &pin_name(), &big);
+        assert!(detect_stored_records(app.path()).is_err());
+    }
+
+    #[test]
+    fn a_symlinked_principal_document_is_not_followed() {
+        let app = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(
+            outside.path().join("pin.json"),
+            r#"{"schema":"ryeos/principal-pin/v1"}"#,
+        )
+        .unwrap();
+        let dir = ryeos_engine::trust::principal_pins_dir(app.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        lillux::create_tree_symlink(&outside.path().join("pin.json"), &dir.join(pin_name()))
+            .unwrap();
+        let observed = detect_stored_records(app.path());
+        assert!(
+            !matches!(&observed, Ok(found) if !found.is_empty()),
+            "the link target was read"
+        );
+    }
+
+    fn evidence_section(evidence: serde_json::Value) -> serde_json::Value {
+        json!({"catalogs": [{"calibration_execution_environment": {
+            "platform": {"qualification_probe_evidence": evidence}
+        }}]})
+    }
+
+    #[test]
+    fn current_platform_evidence_gives_no_finding() {
+        let section = evidence_section(json!({
+            "schema": ryeos_api::handlers::bundle_release::PLATFORM_EVIDENCE_SCHEMA,
+            "schema_version": ryeos_api::handlers::bundle_release::PLATFORM_EVIDENCE_SCHEMA_VERSION,
+        }));
+        assert_eq!(
+            platform_evidence_findings(Path::new("p/bundle_publication.yaml"), &section),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            platform_evidence_findings(Path::new("p"), &json!({"catalogs": []})),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn older_platform_evidence_is_a_finding() {
+        let section = evidence_section(json!({
+            "schema": "ryeos.development_platform_evidence.v1",
+            "schema_version": 1,
+        }));
+        let found =
+            platform_evidence_findings(Path::new("p/bundle_publication.yaml"), &section).unwrap();
+        assert_eq!(kinds_found(&found), ["calibration platform evidence"]);
+        assert_eq!(
+            found[0].found,
+            "ryeos.development_platform_evidence.v1 version 1"
+        );
+        assert!(found[0].cure.contains("release calibration again"));
+    }
+
+    #[test]
+    fn damaged_platform_evidence_is_an_unobserved_check() {
+        for section in [
+            evidence_section(json!({"schema_version": 2})),
+            evidence_section(json!({"schema": "x"})),
+            evidence_section(json!("not an object")),
+            json!({"catalogs": [{}]}),
+            json!({}),
+        ] {
+            assert!(
+                platform_evidence_findings(Path::new("p"), &section).is_err(),
+                "{section}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_policy_generation_is_an_unobserved_calibration_check() {
+        let app = tempfile::tempdir().unwrap();
+        let directory = ryeos_node_runtime::node_policy::generation::policy_directory(app.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("bundle_publication.yaml"), "not signed").unwrap();
+        assert!(detect_calibration_evidence(app.path()).is_err());
+    }
+
+    fn refused_record() -> StoredRecordFinding {
+        StoredRecordFinding {
+            record_kind: "principal pin",
+            file: "/srv/node/pin.json".to_owned(),
+            found: "ryeos/principal-pin/v1".to_owned(),
+            expected: "ryeos/principal-pin/v2".to_owned(),
+            cure: "re-pin".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_refused_stored_record_blocks_the_plan_and_is_reported() {
+        let mut facts = settled();
+        facts.stored_records = Ok(vec![refused_record()]);
+        let plan = build_plan(&facts);
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.blockers.len(), 1);
+        assert_eq!(plan.blockers[0].kind, "stored_record_schema_refused");
+        assert!(plan.blockers[0].detail.contains("ryeos/principal-pin/v1"));
+        assert!(plan.blockers[0].detail.contains("ryeos/principal-pin/v2"));
+        assert!(plan.blockers[0].detail.contains("re-pin"));
+        let finding = first_upgrade_finding(&plan).expect("a refused record is reported");
+        assert!(!finding.check_failed);
+        assert_eq!(
+            upgrade_required_refusal(Path::new("/srv/node"), &finding).code,
+            CODE_UPGRADE_REQUIRED
+        );
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
+        assert_ne!(digest_of(&facts), digest_of(&settled()));
+    }
+
+    #[test]
+    fn an_unobserved_stored_record_check_is_a_failed_check_reported_first() {
+        let mut facts = settled();
+        facts.stored_records = Err("pin is not JSON".to_owned());
+        let plan = build_plan(&facts);
+        let finding = first_upgrade_finding(&plan).expect("a failed check is reported");
+        assert!(finding.check_failed);
+        assert_eq!(finding.title, "stored_record_check_failed");
+        assert_eq!(
+            upgrade_required_refusal(Path::new("/srv/node"), &finding).code,
+            CODE_CHECK_FAILED
+        );
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
     }
 }

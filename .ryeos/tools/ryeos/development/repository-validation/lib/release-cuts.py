@@ -44,7 +44,7 @@ issues, are free text and never read as entries). An entry is a heading `### <id
 `Detector:` line and an `Operator steps:` line followed by at least one step
 (`- ...` or `1. ...`, or text on the same line). "None: <reason>" is a valid
 step. The `Detector:` line names how `ryeos node upgrade` detects the cut on an
-existing node: one or more of D2, D3, D3b, D4, D4b, D5, D6, D7 separated by ", ",
+existing node: one or more of D2, D3, D3b, D4, D4b, D5, D6, D7, D8 separated by ", ",
 or `fresh-install-only`, or `none: <reason>` (the cut needs nothing on an
 existing node; the reason is free text and not empty). `check` exits 1 naming
 each cut with no entry, no steps or no valid detector; `report` lists the same
@@ -88,7 +88,7 @@ BUNDLE = re.compile(r"^bundles/([^/]+)/")
 PENDING = "release-notes/pending.md"
 CUTS_SECTION = "Cuts"
 CLEAN_CUT = "clean-cut"
-DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "fresh-install-only")
+DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "D8", "fresh-install-only")
 DETECTOR_HELP = (", ".join(DETECTORS) + ", or `none: <reason>` (a non-empty reason); "
                  "several may be joined with \", \" except `none:`")
 NOTES_DIR = "release-notes"
