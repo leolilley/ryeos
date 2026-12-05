@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-05T21:21:01Z:ac62d1524433c53e81c5fd6fb628043a368de6fcc272297e83d0c3d11ffa08b7:2wWbKeJfxu13Yc/dvLJZc3ZgWI5bbyeGzy833vNEExzpLyvfQQdPHCRwD11julV3GlH4FO4d1HTuboZF4XuqDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, multi-party, grants, old-light, surfaces]
