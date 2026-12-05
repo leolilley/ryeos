@@ -71,10 +71,10 @@ pub(crate) fn untagged_ed25519_key(
         .map_err(|error| parse_refusal(&error, refusals))
 }
 
-/// A trust store's key, refused unless the trusted-signer role admits its
-/// algorithm.
+/// A head trust store's key (the node's own identity key), refused unless
+/// the node role admits its algorithm.
 pub(crate) fn from_trusted(key: &PublicKey) -> anyhow::Result<&PublicKey> {
-    lillux::crypto::require_role(key, lillux::crypto::role::TRUSTED_SIGNER)
+    lillux::crypto::require_role(key, lillux::crypto::role::NODE)
         .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
 }
 
