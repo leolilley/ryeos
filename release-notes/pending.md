@@ -59,22 +59,25 @@ A worker may declare `recording_depths`, the depth it provides for each session 
 Operator steps:
 - If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
 
-### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION added 43
-
+### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION
 The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
 
 Operator steps:
-- Together with the runtime operator epoch cut below: run `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on the next upgrade. Nothing is migrated; older capsules are cleared, not read.
+- Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
-### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH added 153
-
-Runtime operator epoch 153 pairs with launch capsule schema 43 above.
+### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
+The thread snapshot is schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots without it are refused, not read.
 
 Operator steps:
-- `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` (the same single step as the capsule entry above). If another change takes 153 first, the numbers in this entry move to the next free epoch.
+- Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
-### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION added 5
+### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
+Runtime operator epoch 154 covers launch capsule schema 43 and thread snapshot schema 15 above.
 
+Operator steps:
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154` once on the next upgrade (a node at epoch 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 154 first, the numbers in this entry move to the next free epoch.
+
+### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION
 The host-service association now records the memory kept for the daemon (`controller_reserve_bytes`) and the daemon's `oom_score_adj` (`controller_oom_score_adj`), and `ryeos node host setup` requires both: `--controller-reserve-bytes <size>` (positive, below `--node-memory-bytes`; no job is given more than the ceiling less it) and `--controller-oom-score-adj <score>` (-999 to -1; the recipes use -500). A node set up by an earlier release is refused with `host_service_binding_stale` by `ryeos start` and `ryeos node host setup` until it is set up again.
 
 These are the node upgrade steps for this cut; the refusal prints the same three commands with the node's own app root.
@@ -84,3 +87,19 @@ Operator steps:
 2. Retire its host association: `ryeos node host retire --confirm --app-root <app>`.
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
+
+### node-policy profile release-authority.yaml
+The release-authority profile's seven release-build recipe grants move from
+`ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
+a release-authority node keeps the old grants until its policy generation is rebuilt from the new profile.
+Operator steps:
+1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
+2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
+
+### bundle-resign bundle-release
+Operator steps:
+- None: the release's bundle set carries the re-signed bundle-release (its recipe templates now under `config/release-execution/`); a release-authority node also follows the release-authority.yaml entry.
+
+### bundle-resign ryeos-docs
+Operator steps:
+- None: documentation only, carried by the release's bundle set.

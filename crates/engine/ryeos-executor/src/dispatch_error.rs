@@ -710,7 +710,7 @@ impl DispatchError {
             Self::InvalidRef(..) => "invalid_ref",
             Self::NotRootExecutable { .. } => "not_root_executable",
             Self::AmbiguousItemFormats { .. } => "ambiguous_item_formats",
-            Self::ReservedNamespaceShadow { .. } => "reserved_namespace_shadow",
+            Self::ReservedNamespaceShadow { .. } => "project_item_shadows_installed_bundle",
             Self::InsufficientCaps { .. } => "insufficient_caps",
             Self::AliasCycle { .. } => "alias_cycle",
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
