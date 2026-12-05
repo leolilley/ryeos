@@ -559,10 +559,9 @@ fn installed_tree_matches(
     if !installed.contains(name) {
         return Ok(false);
     }
-    let tree = app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("bundles")
-        .join(name);
+    let Ok(tree) = ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, name) else {
+        return Ok(false);
+    };
     if !tree.is_dir() {
         return Ok(false);
     }

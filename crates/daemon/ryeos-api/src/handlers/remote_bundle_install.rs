@@ -133,12 +133,9 @@ pub(crate) fn precheck_install(
     state: &AppState,
     replacing: bool,
 ) -> Result<Option<Value>> {
-    let bundles_root = state
-        .config
-        .app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("bundles");
-    let local_target = bundles_root.join(bundle_name);
+    let bundles_root = ryeos_node_runtime::bundle_store::store_root(&state.config.app_root);
+    std::fs::create_dir_all(&bundles_root)
+        .with_context(|| format!("create bundle store {}", bundles_root.display()))?;
     let registry_lock =
         ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(&state.config.app_root)?;
     scavenge_stale_remote_fetches(&bundles_root)?;
@@ -149,7 +146,14 @@ pub(crate) fn precheck_install(
     if let Some(report) = reconcile_remote_install(bundle_name, state, &transaction)? {
         return Ok(Some(report));
     }
-    if !replacing && local_target.exists() {
+    if !replacing
+        && ryeos_node_runtime::bundle_store::is_registered(&state.config.app_root, bundle_name)
+    {
+        let local_target = ryeos_node_runtime::bundle_store::installed_bundle_root(
+            &state.config.app_root,
+            bundle_name,
+        )
+        .unwrap_or_else(|_| bundles_root.clone());
         return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
             "bundle_already_installed",
             409,
@@ -404,11 +408,15 @@ fn reconcile_remote_install(
             ryeos_app::bundle_transaction::BundleOperation::Install
                 | ryeos_app::bundle_transaction::BundleOperation::RemoteInstall
         )
-    ) && transaction.target().is_dir()
+    ) && ryeos_node_runtime::bundle_store::installed_bundle_root(
+        &state.config.app_root,
+        bundle_name,
+    )
+    .is_ok()
     {
         return Ok(Some(serde_json::json!({
             "bundle_name": bundle_name,
-            "path": transaction.target(),
+            "path": ryeos_node_runtime::bundle_store::installed_bundle_root(&state.config.app_root, bundle_name)?,
             "recovered": true,
         })));
     }

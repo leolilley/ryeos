@@ -96,8 +96,8 @@ fn create_directory_layout(config: &Config) -> Result<()> {
             .join("node")
             .join("engine")
             .join("kinds"),
-        // Installed bundles
-        config.app_root.join(AI_DIR).join("bundles"),
+        // Installed bundle store
+        ryeos_node_runtime::bundle_store::store_root(&config.app_root),
         // CAS state
         config.runtime_state_dir().join("objects"),
         config.runtime_state_dir().join("locators"),

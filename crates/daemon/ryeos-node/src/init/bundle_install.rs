@@ -3,18 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
-
-/// Verify that an existing bundle directory has the expected `.ryeos/` structure.
-pub(super) fn verify_bundle_structure(target: &Path) -> Result<()> {
-    if !target.join(ryeos_engine::AI_DIR).is_dir() {
-        bail!(
-            "{} exists but is not a Rye bundle — refusing to clobber",
-            target.display()
-        );
-    }
-    Ok(())
-}
+use anyhow::{Context, Result};
 
 /// Install a bundle tree into the content-addressed store.
 ///

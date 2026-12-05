@@ -42,8 +42,8 @@ impl InstallRoot {
         self.ai().join(rel)
     }
 
-    pub fn bundles(&self) -> PathBuf {
-        self.ai().join("bundles")
+    pub fn bundle_store(&self) -> PathBuf {
+        self.ai().join(BUNDLE_STORE_DIR)
     }
 }
 
@@ -216,9 +216,13 @@ impl AsRef<Path> for RuntimeRoot {
     }
 }
 
+/// The folder under `.ryeos/` that holds every installed bundle tree, each in a
+/// folder named by its tree digest.
+pub const BUNDLE_STORE_DIR: &str = "bundle-store";
+
 pub fn write_guarded<'a>(runtime_root: &RuntimeRoot, path: &'a Path) -> &'a Path {
     let runtime_ai = runtime_root.ai();
-    let install_bundles = runtime_ai.join("bundles");
+    let install_bundles = runtime_ai.join(BUNDLE_STORE_DIR);
     debug_assert!(
         path.starts_with(&runtime_ai),
         "runtime write outside runtime root: {} not under {}",

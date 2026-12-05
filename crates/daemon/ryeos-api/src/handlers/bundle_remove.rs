@@ -81,36 +81,28 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         .join("bundles")
         .join(format!("{}.yaml", req.name));
 
-    // Delete the bundle directory
-    let bundle_dir = state
-        .config
-        .app_root
-        .join(".ryeos")
-        .join("bundles")
-        .join(&req.name);
-
     let registered = config_item_path.exists();
-    let installed_tree = bundle_dir.exists();
     let recovered_remove = matches!(
         recovered,
         Some(ryeos_app::bundle_transaction::BundleOperation::Remove)
     );
 
-    if !registered && !installed_tree {
+    if !registered {
         return Ok(serde_json::json!({
             "name": req.name,
             "removed_config_item": recovered_remove,
             "removed_dir": recovered_remove,
         }));
     }
-    if registered != installed_tree {
-        bail!(
-            "bundle '{}' has inconsistent installed state (registration: {}, tree: {}); refusing unplanned removal",
-            req.name,
-            registered,
-            installed_tree
-        );
-    }
+    // The registration must name a folder of the store; the folder itself is
+    // left to the collector (a running generation may still hold it).
+    ryeos_node_runtime::bundle_store::installed_bundle_root(&state.config.app_root, &req.name)
+        .with_context(|| {
+            format!(
+                "bundle '{}' has an inconsistent registration; refusing unplanned removal",
+                req.name
+            )
+        })?;
 
     let plan = build_prospective_remove_plan(&state.config.app_root, &req.name)?;
     let prospective_validator = state

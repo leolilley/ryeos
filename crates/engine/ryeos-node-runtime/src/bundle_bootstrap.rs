@@ -322,6 +322,24 @@ impl<'a> BundleBootstrapLoader<'a> {
                 })?;
             record.source_file = verified.path().to_path_buf();
 
+            // The registration names a folder of this node's store, and the
+            // folder's tree still hashes to its name: checked at every
+            // generation build, so a tree changed after install, or a
+            // registration pointed elsewhere, never loads.
+            crate::bundle_store::verify_registered_path(self.app_root, &record.path).map_err(
+                |refusal| {
+                    BundleRegistrationRefusal::error(
+                        refusal.code,
+                        format!(
+                            "bundle '{}' registration {}: {}",
+                            record.name,
+                            record.source_file.display(),
+                            refusal.message
+                        ),
+                    )
+                },
+            )?;
+
             // Validate path: canonicalize, must exist as directory
             if !record.path.is_dir() {
                 bail!(

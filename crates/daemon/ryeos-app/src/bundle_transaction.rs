@@ -219,6 +219,11 @@ impl BundleTransaction {
             .map(|digest| self.store.join(digest)))
     }
 
+    /// The bundle store this transaction places trees in.
+    pub fn store_path(&self) -> &Path {
+        &self.store
+    }
+
     /// The store folder a tree would take, from its digest.
     pub fn folder_for(&self, digest: &str) -> PathBuf {
         self.store.join(digest)

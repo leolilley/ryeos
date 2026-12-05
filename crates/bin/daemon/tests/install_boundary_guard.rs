@@ -60,7 +60,7 @@ fn install_root_does_not_leak_writable_paths() {
             let start = idx.saturating_sub(3);
             let window = lines[start..=idx].join("\n");
             if window.contains("install_root")
-                || window.contains(".bundles()")
+                || window.contains(".bundle_store()")
                 || window.contains("InstallRoot")
             {
                 failures.push(format!("{}:{}\n{}", rel, idx + 1, window));

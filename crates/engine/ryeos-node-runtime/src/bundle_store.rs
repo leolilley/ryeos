@@ -13,7 +13,7 @@ use anyhow::Result;
 use sha2::{Digest, Sha256};
 
 /// The folder under `.ryeos/` that holds every installed tree.
-pub const STORE_DIR: &str = "bundle-store";
+pub const STORE_DIR: &str = ryeos_engine::roots::BUNDLE_STORE_DIR;
 
 /// Stable refusal codes of a registration whose path is not a store folder.
 pub const PATH_OUTSIDE_STORE: &str = "bundle_registration_path_outside_store";

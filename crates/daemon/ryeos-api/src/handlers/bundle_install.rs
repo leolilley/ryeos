@@ -570,8 +570,6 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
     }
 
     let app_root = env.app_root;
-    let bundles_root = app_root.join(".ryeos").join("bundles");
-    let target = bundles_root.join(&req.name);
     // Keep the exact installed-set read, admission, and namespace mutation in
     // one node-wide critical section. The registry lock always precedes the
     // per-name transaction lock.
@@ -609,16 +607,18 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
             ryeos_app::bundle_transaction::BundleOperation::Install
                 | ryeos_app::bundle_transaction::BundleOperation::RemoteInstall
         )
-    ) && transaction.target().is_dir()
-        && !req.replace
+    ) && !req.replace
+        && ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, &req.name).is_ok()
     {
+        let installed =
+            ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, &req.name)?;
         // The completed install is already sealed. Whether it is the bundle
         // this caller meant is decided after, and a refusal leaves it
         // installed and sealed.
-        (checks.converged)(transaction.target())?;
+        (checks.converged)(&installed)?;
         return Ok(serde_json::json!({
             "name": req.name,
-            "path": transaction.target(),
+            "path": installed,
             "recovered": true,
         }));
     }
@@ -628,17 +628,19 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
             recovered,
             Some(ryeos_app::bundle_transaction::BundleOperation::Replace)
         )
-        && transaction.target().is_dir()
+        && ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, &req.name).is_ok()
     {
         // A replacement an earlier attempt of this update left half done was
         // just completed, and its registration is sealed. When the installed
         // tree is the stage the update is done; otherwise it was undone, and
         // the update runs again below.
-        match (checks.converged)(transaction.target()) {
+        let installed =
+            ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, &req.name)?;
+        match (checks.converged)(&installed) {
             Ok(()) => {
                 return Ok(serde_json::json!({
                     "name": req.name,
-                    "path": transaction.target(),
+                    "path": installed,
                     "recovered": true,
                 }));
             }
@@ -648,11 +650,12 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
         }
     }
 
-    let replaced = target.exists();
+    let replaced = ryeos_node_runtime::bundle_store::is_registered(app_root, &req.name);
     if replaced && !req.replace {
         return Err(anyhow::Error::new(BundleAlreadyInstalledError {
             name: req.name.clone(),
-            path: target.clone(),
+            path: ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, &req.name)
+                .unwrap_or_else(|_| ryeos_node_runtime::bundle_store::store_root(app_root)),
         }));
     }
     if checks.update.is_some() && !replaced {
@@ -682,10 +685,7 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
     // Trust comes only from the node's persistent trust store. Admission runs
     // against the completed staging tree below, never the mutable source tree.
 
-    fs::create_dir_all(&bundles_root)
-        .with_context(|| format!("failed to create bundles root {}", bundles_root.display()))?;
-
-    let mut registration = serde_json::json!({ "kind": "node", "path": target });
+    let mut registration = serde_json::json!({ "kind": "node", "path": "" });
     if let Some(lane) = &checks.lane {
         registration["lane"] =
             serde_json::to_value(&lane.marker).context("serialize bundle lane marker")?;
@@ -702,60 +702,43 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
             })
             .map_err(checks.admission_error)
     };
-    let activation = if replaced {
-        replace_dir_atomic(
-            &req.source_path,
-            &target,
-            req.preserve_runtime_artifacts,
-            &transaction,
-            registration.clone(),
-            |staging| {
-                invalidated_bindings = verify_staged(staging, true)?;
-                Ok(())
-            },
-            checks.activated,
-        )
-        .with_context(|| {
-            format!(
-                "failed to replace bundle from {} to {}",
-                req.source_path.display(),
-                target.display()
-            )
-        })
+    let previous = if replaced && req.preserve_runtime_artifacts {
+        Some(ryeos_node_runtime::bundle_store::installed_bundle_root(
+            app_root, &req.name,
+        )?)
     } else {
-        install_dir_atomic(
-            &req.source_path,
-            &target,
-            &transaction,
-            registration.clone(),
-            |staging| {
-                invalidated_bindings = verify_staged(staging, false)?;
-                Ok(())
-            },
-            checks.activated,
-        )
-        .with_context(|| {
-            format!(
-                "failed to install bundle from {} to {}",
-                req.source_path.display(),
-                target.display()
-            )
-        })
+        None
     };
+    let activation = install_into_store(
+        &req.source_path,
+        &req.name,
+        if replaced {
+            ryeos_app::bundle_transaction::BundleOperation::Replace
+        } else {
+            ryeos_app::bundle_transaction::BundleOperation::Install
+        },
+        previous.as_deref(),
+        &transaction,
+        registration.clone(),
+        |staging| {
+            invalidated_bindings = verify_staged(staging, replaced)?;
+            Ok(())
+        },
+        checks.activated,
+    )
+    .with_context(|| {
+        format!(
+            "failed to {} bundle from {}",
+            if replaced { "replace" } else { "install" },
+            req.source_path.display(),
+        )
+    });
 
     // Invalidate cached engines as soon as a generation may be visible. This
-    // deliberately happens before propagating a post-rename/exchange journal
-    // error: activation can succeed even when `mark_activated` or its durable
-    // journal write fails. A conservative bump for a failed replacement that
-    // left the old target unchanged is harmless.
-    if target.is_dir() {
-        (env.generation_changed)("bundle namespace observed after activation attempt");
-    }
-    activation?;
-
-    let canonical_target = target
-        .canonicalize()
-        .context("failed to canonicalize installed bundle path")?;
+    // deliberately happens before propagating a journal error: a conservative
+    // bump for a refused install is harmless.
+    (env.generation_changed)("bundle namespace observed after activation attempt");
+    let canonical_target = activation?;
 
     // Write signed kind: node bundle registration
     let config_item_path = transaction
@@ -1456,14 +1439,22 @@ pub(crate) fn admit_completed_staging(
     })
 }
 
-fn install_dir_atomic<F, A>(
+/// Copy `src` to a staging tree beside the store folders, verify it, and have
+/// the transaction place it in the folder its digest names. A replace is the
+/// same act: the new tree gets its own folder and a new registration, and the
+/// previous folder stays until it is collected. `previous` is the installed
+/// folder runtime artifacts are carried over from, when the caller asked.
+#[allow(clippy::too_many_arguments)]
+fn install_into_store<F, A>(
     src: &Path,
-    target: &Path,
+    name: &str,
+    operation: ryeos_app::bundle_transaction::BundleOperation,
+    previous: Option<&Path>,
     transaction: &ryeos_app::bundle_transaction::BundleTransaction,
     registration: serde_json::Value,
     verify_staged: F,
     verify_activated: A,
-) -> Result<()>
+) -> Result<PathBuf>
 where
     F: FnOnce(&Path) -> Result<()>,
     A: FnOnce(&Path) -> Result<()>,
@@ -1471,37 +1462,16 @@ where
     let source = src
         .canonicalize()
         .with_context(|| format!("canonicalize source path {}", src.display()))?;
-    let parent = target
-        .parent()
-        .context("installed bundle target has no parent")?;
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("installed bundle target has no valid directory name")?;
-    let staging = parent.join(format!(".{name}.staging"));
-    let canonical_parent = parent
+    let store = transaction.store_path().to_path_buf();
+    let canonical_store = store
         .canonicalize()
-        .with_context(|| format!("canonicalize bundle parent {}", parent.display()))?;
-    let canonical_target = canonical_parent.join(name);
-    let canonical_staging = canonical_parent.join(format!(".{name}.staging"));
-    if source == canonical_target
-        || source.starts_with(&canonical_target)
-        || canonical_target.starts_with(&source)
-    {
+        .with_context(|| format!("canonicalize bundle store {}", store.display()))?;
+    let staging = store.join(format!(".{name}.staging"));
+    if source.starts_with(&canonical_store) || canonical_store.starts_with(&source) {
         bail!(
-            "source_path {} must be outside installed bundle target {}",
+            "source_path {} must be outside the bundle store {}",
             source.display(),
-            canonical_target.display()
-        );
-    }
-    if source == canonical_staging
-        || source.starts_with(&canonical_staging)
-        || canonical_staging.starts_with(&source)
-    {
-        bail!(
-            "source_path {} must be separate from bundle install staging path {}",
-            source.display(),
-            canonical_staging.display()
+            canonical_store.display()
         );
     }
     let stale_staging = match fs::symlink_metadata(&staging) {
@@ -1521,19 +1491,6 @@ where
         }
     };
     (|| {
-        match fs::symlink_metadata(target) {
-            Ok(_) => {
-                bail!(
-                    "bundle target appeared during install: {}",
-                    target.display()
-                );
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("inspect bundle target {}", target.display()));
-            }
-        }
         if stale_staging {
             fs::remove_dir_all(&staging)
                 .with_context(|| format!("remove stale staging dir {}", staging.display()))?;
@@ -1548,44 +1505,22 @@ where
                         staging.display()
                     )
                 })?;
+                if let Some(previous) = previous {
+                    preserve_runtime_artifact_dirs(previous, &staging)?;
+                }
                 lillux::sync_tree_durable(&staging)
                     .with_context(|| format!("flush staged bundle {}", staging.display()))?;
                 verify_staged(&staging)
             })(),
         )?;
-        transaction.begin_present(
-            ryeos_app::bundle_transaction::BundleOperation::Install,
-            &staging,
-            registration,
-        )?;
-        if let Err(error) = lillux::rename_path_durable(&staging, target) {
-            if error.namespace_committed() {
-                tracing::warn!(
-                    %error,
-                    target = %target.display(),
-                    "bundle install is visible but its parent durability barrier failed"
-                );
-            } else {
-                return Err(error).with_context(|| {
-                    format!(
-                        "activate staged bundle {} at {}",
-                        staging.display(),
-                        target.display()
-                    )
-                });
-            }
+        transaction.begin_present(operation, &staging, registration)?;
+        let installed = transaction.activate()?;
+        // The tree is in its store folder but not registered: a refusal here
+        // abandons the transaction and leaves the folder to the collector.
+        if let Err(refusal) = verify_activated(&installed) {
+            return Err(undo_activation(transaction, refusal));
         }
-        // The tree is in place but not yet journaled as activated and not
-        // registered: a refusal here puts it back.
-        if let Err(refusal) = verify_activated(target) {
-            return Err(undo_install_activation(
-                &staging,
-                target,
-                transaction,
-                refusal,
-            ));
-        }
-        transaction.mark_activated()
+        Ok(installed)
     })()
 }
 
@@ -1634,16 +1569,12 @@ fn undo_fault() -> Result<()> {
     Ok(())
 }
 
-/// Undo an install whose moved tree failed its post-move check. The journal is
-/// first recorded as abandoning, so that whatever happens next the node can
-/// only finish the undo, never the install; then the tree is moved back to its
-/// staging path and removed, and the journal is removed. Nothing was
-/// registered, so no registration is touched. A failure after the first step
-/// leaves the abandoning journal, which the next reconciliation completes by
-/// removing the refused tree: the node boots without the bundle.
-fn undo_install_activation(
-    staging: &Path,
-    target: &Path,
+/// Undo an activation whose placed tree failed its post-placement check. The
+/// journal is first recorded as abandoning, so that whatever happens next the
+/// node can only finish the undo, never the install; then the journal is
+/// finished. Nothing was registered. The store folder stays, unregistered, for
+/// the collector.
+fn undo_activation(
     transaction: &ryeos_app::bundle_transaction::BundleTransaction,
     refusal: anyhow::Error,
 ) -> anyhow::Error {
@@ -1652,194 +1583,11 @@ fn undo_install_activation(
         record_abandoning(transaction)?;
         recorded.set(true);
         undo_fault()?;
-        match lillux::rename_path_durable(target, staging) {
-            Ok(()) => {}
-            Err(error) if error.namespace_committed() => {
-                tracing::warn!(%error, "refused install was moved back but its durability barrier failed");
-            }
-            Err(error) => {
-                // It could not be moved back; remove it where it stands.
-                lillux::remove_dir_all_durable(target).with_context(|| {
-                    format!("move the refused tree back ({error}) and remove it in place")
-                })?;
-            }
-        }
-        lillux::remove_dir_all_durable(staging)
-            .with_context(|| format!("remove the refused tree {}", staging.display()))?;
         transaction.finish_abandoned()
     })();
     match undone {
         Ok(()) => refusal,
         Err(error) => refusal.context(undo_incomplete_note("install", recorded.get(), &error)),
-    }
-}
-
-fn replace_dir_atomic<F, A>(
-    src: &Path,
-    target: &Path,
-    preserve_runtime_artifacts: bool,
-    transaction: &ryeos_app::bundle_transaction::BundleTransaction,
-    registration: serde_json::Value,
-    verify_staged: F,
-    verify_activated: A,
-) -> Result<()>
-where
-    F: FnOnce(&Path) -> Result<()>,
-    A: FnOnce(&Path) -> Result<()>,
-{
-    let source = src
-        .canonicalize()
-        .with_context(|| format!("canonicalize source path {}", src.display()))?;
-    let canonical_target = target
-        .canonicalize()
-        .with_context(|| format!("canonicalize target path {}", target.display()))?;
-    let parent = target
-        .parent()
-        .context("installed bundle target has no parent")?;
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("installed bundle target has no valid directory name")?;
-    let staging = parent.join(format!(".{name}.staging"));
-    let canonical_parent = parent
-        .canonicalize()
-        .with_context(|| format!("canonicalize bundle parent {}", parent.display()))?;
-    let canonical_staging = canonical_parent.join(format!(".{name}.staging"));
-    if source == canonical_target
-        || source.starts_with(&canonical_target)
-        || canonical_target.starts_with(&source)
-    {
-        bail!(
-            "source_path {} must be outside installed bundle target {} when using --replace",
-            source.display(),
-            canonical_target.display()
-        );
-    }
-    if source == canonical_staging
-        || source.starts_with(&canonical_staging)
-        || canonical_staging.starts_with(&source)
-    {
-        bail!(
-            "source_path {} must be separate from bundle replacement staging path {}",
-            source.display(),
-            canonical_staging.display()
-        );
-    }
-    let stale_staging = match fs::symlink_metadata(&staging) {
-        Ok(metadata) => {
-            if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                bail!(
-                    "bundle replacement staging path is not a real directory: {}",
-                    staging.display()
-                );
-            }
-            true
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => {
-            return Err(error).with_context(|| {
-                format!("inspect bundle replacement staging {}", staging.display())
-            });
-        }
-    };
-
-    (|| {
-        if stale_staging {
-            fs::remove_dir_all(&staging)
-                .with_context(|| format!("remove stale staging dir {}", staging.display()))?;
-        }
-        discard_unadmitted_staging(
-            &staging,
-            (|| {
-                copy_dir_recursive(&source, &staging).with_context(|| {
-                    format!(
-                        "copy replacement bundle from {} to staging {}",
-                        source.display(),
-                        staging.display(),
-                    )
-                })?;
-                if preserve_runtime_artifacts {
-                    preserve_runtime_artifact_dirs(&canonical_target, &staging)?;
-                }
-                lillux::sync_tree_durable(&staging)
-                    .with_context(|| format!("flush staged bundle {}", staging.display()))?;
-                verify_staged(&staging)
-            })(),
-        )?;
-        transaction.begin_present(
-            ryeos_app::bundle_transaction::BundleOperation::Replace,
-            &staging,
-            registration,
-        )?;
-        if let Err(error) = lillux::atomic_exchange_paths(target, &staging) {
-            if error.namespace_committed() {
-                tracing::warn!(
-                    %error,
-                    target = %target.display(),
-                    "bundle replacement is visible but its parent durability barrier failed"
-                );
-            } else {
-                return Err(error).with_context(|| {
-                    format!(
-                        "atomically exchange installed bundle {} with {}",
-                        target.display(),
-                        staging.display()
-                    )
-                });
-            }
-        }
-        // The previous generation still stands at the staging path, so a
-        // refusal here swaps it back.
-        if let Err(refusal) = verify_activated(target) {
-            return Err(undo_replace_activation(
-                &staging,
-                target,
-                transaction,
-                refusal,
-            ));
-        }
-        transaction.mark_activated()?;
-        if let Err(error) = lillux::remove_dir_all_durable(&staging) {
-            tracing::warn!(
-                path = %staging.display(),
-                error = %format!("{error:#}"),
-                "bundle replacement committed but previous generation cleanup failed"
-            );
-        }
-        Ok(())
-    })()
-}
-
-/// Undo a replacement whose exchanged-in tree failed its post-move check: swap
-/// the previous generation back, remove the refused one, abandon the journal.
-fn undo_replace_activation(
-    staging: &Path,
-    target: &Path,
-    transaction: &ryeos_app::bundle_transaction::BundleTransaction,
-    refusal: anyhow::Error,
-) -> anyhow::Error {
-    let recorded = std::cell::Cell::new(false);
-    let undone = (|| -> Result<()> {
-        record_abandoning(transaction)?;
-        recorded.set(true);
-        undo_fault()?;
-        match lillux::atomic_exchange_paths(target, staging) {
-            Ok(()) => {}
-            Err(error) if error.namespace_committed() => {
-                tracing::warn!(%error, "refused replacement was swapped back but its durability barrier failed");
-            }
-            Err(error) => {
-                return Err(anyhow::Error::new(error)
-                    .context("swap the previous generation back into place"));
-            }
-        }
-        lillux::remove_dir_all_durable(staging)
-            .with_context(|| format!("remove the refused tree {}", staging.display()))?;
-        transaction.finish_abandoned()
-    })();
-    match undone {
-        Ok(()) => refusal,
-        Err(error) => refusal.context(undo_incomplete_note("replacement", recorded.get(), &error)),
     }
 }
 

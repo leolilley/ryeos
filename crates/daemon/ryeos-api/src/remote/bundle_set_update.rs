@@ -209,7 +209,6 @@ impl RemoteAuthority {
     }
 
     fn live_identities(&self) -> anyhow::Result<BTreeMap<String, InstalledBundleIdentity>> {
-        let trees = self.app_root.join(ryeos_engine::AI_DIR).join("bundles");
         let registrations = self
             .app_root
             .join(ryeos_engine::AI_DIR)
@@ -227,7 +226,8 @@ impl RemoteAuthority {
                 .context("bundle registration name is not UTF-8")?
                 .to_owned();
             let registration = lillux::read_regular_file_bounded_no_follow(&path, 256 * 1024)?;
-            let tree = trees.join(&name);
+            let tree =
+                ryeos_node_runtime::bundle_store::installed_bundle_root(&self.app_root, &name)?;
             out.insert(
                 name.clone(),
                 InstalledBundleIdentity {
@@ -440,13 +440,14 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
                     &manifest, &cas, &tree,
                 )?;
                 let registration_path = prep_root.join(format!("{}.yaml", entry.bundle_name));
-                let live_target = app_root
-                    .join(ryeos_engine::AI_DIR)
-                    .join("bundles")
-                    .join(&entry.bundle_name);
+                let live_target = ryeos_node_runtime::bundle_store::store_folder(
+                    app_root,
+                    &ryeos_app::bundle_transaction::tree_digest(&tree)?,
+                );
                 let bytes = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
                     app_root,
                     &lane_trust,
+                    &entry.bundle_name,
                     &live_target,
                     &config.node_signing_key_path,
                 )?;
