@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T02:59:59Z:e4a70ede09f2d26841cb23f8b6b7e0e44d9e1b3dc0581646da09b8758f90775c:KF6oWSJSR1UVO5NVAwzrqyJLljUej3DNAHv5OpL63PXIZ/89FZvlsvUySiUGtjy0PwWzKYMHCt5l5yo6TCKuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:01:48Z:a0659260ca02825293c8686bcf34c0735cbb3a2473343aed223ddd2273029b4a:DXqj76BR3GJ+eVyg49bt4u1Op1caajstIstLns0SkayB9EgG4eiW9Vx5bYmsEnoe9tZZmsrJ/3YRXssNUg1XCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1267,7 +1267,9 @@ GATE_WIRING_PREFIXES = (
     "rust-toolchain",
     ".cargo/",
     "scripts/",
-    "deploy/install/",
+    # The whole of deploy/: the gate runs its install test, and a matrix
+    # label names the directory.
+    "deploy/",
     # The static job's unittest discovery runs everything under tests/.
     "tests/",
     # The static job installs and tests the MCP integration on every gate.
@@ -1297,21 +1299,22 @@ CI_PATH_EXEMPTIONS = {
 CI_TOKEN_SPLIT = re.compile(r"""[\s"'`=:,;()<>|&\[\]]+|\$\{\{|\}\}""")
 
 
-CI_PATH_KEYS = {"run", "working-directory", "shell", "uses", "with", "env", "paths", "paths-ignore"}
 
 
-def ci_path_strings(node, inside: bool = False) -> list[str]:
-    """The workflow values that run or point at files; names and prose are left out."""
+def ci_path_strings(node) -> list[str]:
+    """Every string value in the workflow except `name:` values (job and step
+    labels, where prose lives); a path reached through a matrix, an `if:` or an
+    output is read like one in a `run:`."""
     out: list[str] = []
     if isinstance(node, dict):
         for key, value in node.items():
             if key == "name":
                 continue
-            out += ci_path_strings(value, inside or key in CI_PATH_KEYS)
+            out += ci_path_strings(value)
     elif isinstance(node, list):
         for value in node:
-            out += ci_path_strings(value, inside)
-    elif isinstance(node, str) and (inside or "hashFiles(" in node):
+            out += ci_path_strings(value)
+    elif isinstance(node, str):
         out.append(node)
     return out
 
