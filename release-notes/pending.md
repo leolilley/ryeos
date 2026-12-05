@@ -436,3 +436,194 @@ Operator steps:
 - If you wrote a tool as `<name>.json` (your own, or a third-party tool you installed), rename it to `<name>.yaml` and re-sign it with your own key, as for any item you edit. The JSON is already YAML-compatible, so the body usually needs no edit.
 - Nothing shipped with ryeos is a `.json` tool, so shipped tools are unaffected.
 - After a bundle refresh, if a tool you rely on stops resolving, look for a `.json` file under its tool directory.
+
+### bundle-resign knowledge
+
+The knowledge bundle is re-signed with the `knowledge` kind schema's new `display_name` block (see `kind-schema knowledge/knowledge`).
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1".
+
+### bundle-resign ryeos-ui
+
+The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries).
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1".
+- A surface or view of your own that read `service:ui/ryeos-ui/items/list` or the item-titles config must read `service:items/list` instead, and be re-signed.
+
+### kind-schema directive/directive
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### kind-schema knowledge/knowledge
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### kind-schema ryeos-ui/picture
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### kind-schema ryeos-ui/surface
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### kind-schema ryeos-ui/theme
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### kind-schema ryeos-ui/view
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### kind-schema ryeos-ui/view_set
+
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+
+### node-policy profile bundle-source.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile central-host.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile contained-workflow.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile core-knowledge.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile core-scheduling.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile core-workflow.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile core.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile development.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile hosted-controller.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile hosted-node.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile hosted-workflow.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile local-inference.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile member.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile standard-central-auth.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### node-policy profile standard.yaml
+
+The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
+- A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+
+### version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA
+
+The core read service `service:items/list` answers on the schema `ryeos.read.items.list/v1`: the items the caller's reader may resolve, on the shared read envelope, with the caller's own project space when a project is named. It is new in this release; nothing stored holds the schema.
+
+Operator steps:
+- None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
