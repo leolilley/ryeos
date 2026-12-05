@@ -400,7 +400,7 @@ paths = ["crates/daemon/ryeos-app/src/state_store/**", "crates/state/ryeos-state
 
 [tests.launch_trust_directive_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-node-runtime"]
-paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs"]
+paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs", "crates/engine/ryeos-node-runtime/src/launch_trust_admit.rs", "crates/engine/ryeos-executor/src/execution/launch_trust_gate.rs"]
 
 [tests.launch_trust_floor_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-vault"]

@@ -116,6 +116,28 @@ impl NodeLaunchTrustPolicy {
         Ok(())
     }
 
+    /// Read and verify the `launch_trust` member of a stopped node's signed
+    /// policy generation.
+    pub fn load_offline(
+        app_root: &std::path::Path,
+        node: &crate::identity::NodeIdentity,
+    ) -> anyhow::Result<Self> {
+        let body = crate::node_policy::generation::load_signed_policy_member(
+            app_root,
+            node,
+            SECTION_NAME,
+        )?;
+        let record: Self =
+            serde_json::from_value(body).context("parse node launch_trust policy")?;
+        record.validate()?;
+        Ok(record)
+    }
+
+    /// Whether the policy admits any class for any kind.
+    pub fn admits_anything(&self) -> bool {
+        self.admit.values().any(|classes| !classes.is_empty())
+    }
+
     /// The classes the operator admits for `kind`; empty when the policy does
     /// not name it.
     pub fn admitted_for(&self, kind: &str) -> &[TrustClass] {

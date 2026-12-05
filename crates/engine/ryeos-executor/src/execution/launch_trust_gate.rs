@@ -13,8 +13,8 @@ use ryeos_engine::contracts::ItemSpace;
 use ryeos_engine::kind_registry::KindRegistry;
 use ryeos_engine::kind_registry::launch_trust::{EffectiveLaunchTrust, trust_class_name};
 use ryeos_engine::resolution::TrustClass;
-use ryeos_node_runtime::node_policy::NodePolicySnapshot;
-use ryeos_node_runtime::node_policy::sections::launch_trust::NodeLaunchTrustPolicy;
+use ryeos_node_runtime::launch_trust_admit::AdmitEnd;
+use ryeos_node_runtime::node_policy::{NodePolicySnapshot, OperatorLaunchTrust};
 
 use crate::dispatch_error::DispatchError;
 
@@ -56,10 +56,25 @@ pub(crate) fn effective_launch_trust(
     kind: &str,
     declared: Option<&[TrustClass]>,
 ) -> Result<EffectiveLaunchTrust, DispatchError> {
+    effective_launch_trust_with_end(kinds, node_policy, kind, declared)
+        .map(|(effective, _ended)| effective)
+}
+
+/// [`effective_launch_trust`], also returning why the operator's admission
+/// for `kind` no longer applies when it has ended.
+fn effective_launch_trust_with_end(
+    kinds: &KindRegistry,
+    node_policy: &NodePolicySnapshot,
+    kind: &str,
+    declared: Option<&[TrustClass]>,
+) -> Result<(EffectiveLaunchTrust, Option<AdmitEnd>), DispatchError> {
     let policy = kind_launch_trust(kinds, kind)?;
-    let operator = operator_policy(node_policy)?;
+    let operator = operator_launch_trust(node_policy, kind)?;
     let declared = declared.unwrap_or(&policy.allowed_trust);
-    Ok(policy.effective(declared, operator.admitted_for(kind)))
+    Ok((
+        policy.effective(declared, &operator.admitted),
+        operator.ended,
+    ))
 }
 
 /// Refuse `subject` unless its space and trust class are admitted for its
@@ -84,11 +99,19 @@ pub(crate) fn enforce_launch_trust(
             binding: None,
         });
     }
-    let effective = effective_launch_trust(kinds, node_policy, subject.kind, declared)?;
+    let (effective, ended) =
+        effective_launch_trust_with_end(kinds, node_policy, subject.kind, declared)?;
     if effective.admits(subject.class) {
         return Ok(());
     }
-    Err(trust_refusal(&subject, &effective))
+    let mut refusal = trust_refusal(&subject, &effective);
+    if let (Some(ended), DispatchError::LaunchPolicyForbidden { message, .. }) =
+        (ended, &mut refusal)
+    {
+        message.push_str("; ");
+        message.push_str(&ended.to_string());
+    }
+    Err(refusal)
 }
 
 /// The refusal for a subject whose class is not admitted. Unsigned work keeps
@@ -269,11 +292,12 @@ fn kind_launch_trust<'k>(
         })
 }
 
-fn operator_policy(
+fn operator_launch_trust(
     node_policy: &NodePolicySnapshot,
-) -> Result<&NodeLaunchTrustPolicy, DispatchError> {
+    kind: &str,
+) -> Result<OperatorLaunchTrust, DispatchError> {
     node_policy
-        .require::<NodeLaunchTrustPolicy>()
+        .operator_launch_trust(kind)
         .map_err(|error| DispatchError::Internal(error.context("node launch_trust policy")))
 }
 
@@ -289,6 +313,7 @@ fn space_name(space: ItemSpace) -> &'static str {
 mod tests {
     use super::*;
     use ryeos_engine::kind_registry::launch_trust::LaunchTrustPolicy;
+    use ryeos_node_runtime::node_policy::sections::launch_trust::NodeLaunchTrustPolicy;
     use std::sync::Arc;
 
     fn tool_policy() -> LaunchTrustPolicy {
@@ -346,13 +371,10 @@ mod tests {
         let snapshot = NodePolicySnapshot::from_test_records(vec![Arc::new(
             NodeLaunchTrustPolicy::admitting(&[("tool", &[TrustClass::UntrustedProject])]),
         )]);
-        let operator = operator_policy(&snapshot).unwrap();
-        assert_eq!(
-            operator.admitted_for("tool"),
-            [TrustClass::UntrustedProject]
-        );
-        let effective =
-            tool_policy().effective(&tool_policy().allowed_trust, operator.admitted_for("tool"));
+        let operator = operator_launch_trust(&snapshot, "tool").unwrap();
+        assert_eq!(operator.admitted, [TrustClass::UntrustedProject]);
+        assert_eq!(operator.ended, None);
+        let effective = tool_policy().effective(&tool_policy().allowed_trust, &operator.admitted);
         assert!(effective.admits(TrustClass::UntrustedProject));
         assert!(!effective.admits(TrustClass::Unsigned));
     }
@@ -629,7 +651,7 @@ composed_value_contract:
     fn a_snapshot_without_the_section_fails_closed() {
         let snapshot = NodePolicySnapshot::from_test_records(Vec::new());
         assert!(matches!(
-            operator_policy(&snapshot),
+            operator_launch_trust(&snapshot, "tool"),
             Err(DispatchError::Internal(_))
         ));
     }

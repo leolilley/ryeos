@@ -51,6 +51,56 @@ enum Reference {
     ForgedKnowledge,
 }
 
+/// A fact about the node, planted before it starts, that ends the admit: the
+/// node then holds more than the operator's history.
+#[derive(Clone, Copy, PartialEq)]
+enum EndCondition {
+    None,
+    /// An admission token was claimed at some point.
+    TokenClaimed,
+    /// A grant exists for a key other than the operator's.
+    ForeignGrant,
+    /// A principal record other than the operator's is pinned.
+    ForeignPrincipal,
+}
+
+/// Plant `end` in the node state under `state_path`.
+fn plant_end_condition(
+    state_path: &Path,
+    node: &SigningKey,
+    end: EndCondition,
+) -> anyhow::Result<()> {
+    match end {
+        EndCondition::None => {}
+        EndCondition::TokenClaimed => {
+            let tokens = ryeos_node_runtime::admission_token::admission_tokens_dir(state_path);
+            std::fs::create_dir_all(&tokens)?;
+            let hash = lillux::sha256_hex(b"an earlier claimed token");
+            std::fs::write(tokens.join(format!("{hash}.claimed")), "claimed = true\n")?;
+        }
+        EndCondition::ForeignGrant => {
+            common::fast_fixture::write_authorized_key_with_scopes(
+                state_path,
+                &SigningKey::from_bytes(&[0x55; 32]),
+                node,
+                &["ryeos.execute.service.threads/get"],
+            )?;
+        }
+        EndCondition::ForeignPrincipal => {
+            let root = SigningKey::from_bytes(&[0x66; 32]);
+            let record = ryeos_engine::trust::principal_record_for_tests(&root, &[]);
+            ryeos_engine::trust::write_principal_pin(
+                state_path,
+                node,
+                &record,
+                &lillux::sha256_hex(b"a pin request"),
+            )
+            .map_err(|refusal| anyhow::anyhow!("pin a foreign principal: {refusal}"))?;
+        }
+    }
+    Ok(())
+}
+
 fn directive_body(context: &[&str]) -> String {
     let context_block = if context.is_empty() {
         String::new()
@@ -164,6 +214,7 @@ async fn launch_draft(
     draft: Draft,
     reference: Reference,
     key_to_revoke: Option<&SigningKey>,
+    end: EndCondition,
 ) -> Outcome {
     let mock = MockProvider::start(vec![MockResponse::Text("Done.".into())]).await;
     let mock_url = mock.base_url.clone();
@@ -205,6 +256,7 @@ async fn launch_draft(
             context.push("knowledge:test/ref_root");
         }
         plant_directive(&project_path, draft, &context, &revoked);
+        plant_end_condition(state_path, &fixture.node, end)?;
         Ok(())
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
@@ -235,7 +287,14 @@ async fn launch_draft(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
-    let admitted = launch_draft(true, Draft::Forged, Reference::None, None).await;
+    let admitted = launch_draft(
+        true,
+        Draft::Forged,
+        Reference::None,
+        None,
+        EndCondition::None,
+    )
+    .await;
     assert_eq!(
         admitted.status,
         reqwest::StatusCode::OK,
@@ -250,7 +309,14 @@ async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
     );
     assert!(admitted.reached_the_model());
 
-    let refused = launch_draft(false, Draft::Forged, Reference::None, None).await;
+    let refused = launch_draft(
+        false,
+        Draft::Forged,
+        Reference::None,
+        None,
+        EndCondition::None,
+    )
+    .await;
     assert_eq!(
         refused.status,
         reqwest::StatusCode::FORBIDDEN,
@@ -267,14 +333,28 @@ async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_admit_does_not_launch_a_draft_whose_body_changed_after_its_hash() {
-    let outcome = launch_draft(true, Draft::ForgedThenChanged, Reference::None, None).await;
+    let outcome = launch_draft(
+        true,
+        Draft::ForgedThenChanged,
+        Reference::None,
+        None,
+        EndCondition::None,
+    )
+    .await;
     assert!(outcome.status.is_client_error(), "{}", outcome.text());
     assert!(!outcome.reached_the_model(), "{}", outcome.text());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_admit_does_not_launch_unsigned_work() {
-    let outcome = launch_draft(true, Draft::Unsigned, Reference::None, None).await;
+    let outcome = launch_draft(
+        true,
+        Draft::Unsigned,
+        Reference::None,
+        None,
+        EndCondition::None,
+    )
+    .await;
     assert_eq!(
         outcome.status,
         reqwest::StatusCode::FORBIDDEN,
@@ -297,6 +377,7 @@ async fn the_admit_does_not_launch_a_draft_signed_by_a_revoked_pinned_key() {
         Draft::SignedByRevokedKey,
         Reference::None,
         Some(&revoked),
+        EndCondition::None,
     )
     .await;
     assert_eq!(
@@ -315,7 +396,14 @@ async fn the_admit_does_not_launch_a_draft_signed_by_a_revoked_pinned_key() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_admit_for_directives_does_not_admit_a_referenced_item_of_another_kind() {
-    let outcome = launch_draft(true, Draft::Forged, Reference::ForgedKnowledge, None).await;
+    let outcome = launch_draft(
+        true,
+        Draft::Forged,
+        Reference::ForgedKnowledge,
+        None,
+        EndCondition::None,
+    )
+    .await;
     assert_eq!(
         outcome.status,
         reqwest::StatusCode::FORBIDDEN,
@@ -328,4 +416,52 @@ async fn the_admit_for_directives_does_not_admit_a_referenced_item_of_another_ki
         outcome.text()
     );
     assert!(!outcome.reached_the_model());
+}
+
+async fn assert_admit_ended(end: EndCondition, code: &str) {
+    let outcome = launch_draft(true, Draft::Forged, Reference::None, None, end).await;
+    assert_eq!(
+        outcome.status,
+        reqwest::StatusCode::FORBIDDEN,
+        "{}",
+        outcome.text()
+    );
+    assert!(
+        outcome.text().contains("effective_trust_refused"),
+        "{}",
+        outcome.text()
+    );
+    assert!(
+        outcome.text().contains(code),
+        "the refusal names why the admit ended: {}",
+        outcome.text()
+    );
+    assert!(!outcome.reached_the_model());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admit_ends_once_an_admission_token_was_claimed() {
+    assert_admit_ended(
+        EndCondition::TokenClaimed,
+        "launch_trust_admit_ended_token_issued",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admit_ends_once_a_grant_exists_for_another_key() {
+    assert_admit_ended(
+        EndCondition::ForeignGrant,
+        "launch_trust_admit_ended_foreign_grant",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admit_ends_once_another_principal_record_is_pinned() {
+    assert_admit_ended(
+        EndCondition::ForeignPrincipal,
+        "launch_trust_admit_ended_foreign_principal",
+    )
+    .await;
 }

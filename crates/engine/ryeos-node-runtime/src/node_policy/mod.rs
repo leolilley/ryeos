@@ -152,6 +152,20 @@ pub struct NodePolicySnapshot {
     /// Each section's own canonical content digest, so a consumer bound to one
     /// section is not invalidated by an edit to another.
     section_digests: BTreeMap<&'static str, String>,
+    /// The app root the generation was compiled for. Policy that ends its own
+    /// effect by reading node state (the `launch_trust` admission) reads it
+    /// from here; a snapshot built for a test carries none and has no end
+    /// check.
+    app_root: Option<PathBuf>,
+}
+
+/// What the operator admits for one kind at this moment: the policy's classes,
+/// or none when the admission has ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorLaunchTrust {
+    pub admitted: Vec<ryeos_engine::resolution::TrustClass>,
+    /// Why a non-empty admission no longer applies.
+    pub ended: Option<crate::launch_trust_admit::AdmitEnd>,
 }
 
 impl std::fmt::Debug for NodePolicySnapshot {
@@ -193,6 +207,35 @@ impl NodePolicySnapshot {
             .with_context(|| format!("compiled node policy omits `{}` digest", T::SECTION_NAME))
     }
 
+    /// The trust classes the `launch_trust` policy admits for `kind`, judged
+    /// against node state now: while the policy names classes for the kind and
+    /// the node holds more than the operator's history, the admission has
+    /// ended, so none are admitted and the reason is returned. Read on every
+    /// call; nothing is cached.
+    pub fn operator_launch_trust(&self, kind: &str) -> anyhow::Result<OperatorLaunchTrust> {
+        let configured = self
+            .require::<sections::launch_trust::NodeLaunchTrustPolicy>()?
+            .admitted_for(kind);
+        if configured.is_empty() {
+            return Ok(OperatorLaunchTrust {
+                admitted: Vec::new(),
+                ended: None,
+            });
+        }
+        let ended = self
+            .app_root
+            .as_deref()
+            .and_then(crate::launch_trust_admit::admit_end);
+        Ok(OperatorLaunchTrust {
+            admitted: if ended.is_some() {
+                Vec::new()
+            } else {
+                configured.to_vec()
+            },
+            ended,
+        })
+    }
+
     pub fn source_file<T: TypedNodePolicy>(&self) -> anyhow::Result<&std::path::Path> {
         self.source_files
             .get(T::SECTION_NAME)
@@ -213,6 +256,7 @@ impl NodePolicySnapshot {
             source_files: BTreeMap::new(),
             generation_digest: "test-only-node-policy-snapshot".to_owned(),
             section_digests: BTreeMap::new(),
+            app_root: None,
         }
     }
 }
@@ -345,6 +389,7 @@ pub fn compile_generation(
         source_files,
         generation_digest: generation.digest().to_owned(),
         section_digests,
+        app_root: Some(app_root.to_path_buf()),
     })
 }
 
