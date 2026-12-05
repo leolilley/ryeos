@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use lillux::crypto::SigningKey;
 use ryeos_node_runtime::registry::BundleRegistryMutationLock;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,12 +39,12 @@ pub enum BundlePhase {
 pub fn prepare_signed_bundle_registration(
     app_root: &Path,
     trust_store: &ryeos_engine::trust::TrustStore,
+    name: &str,
     installed_target: &Path,
     node_signing_key: &Path,
 ) -> Result<Vec<u8>> {
-    if let Some(name) = installed_target.file_name().and_then(|name| name.to_str()) {
-        refuse_laned_replacement(app_root, trust_store, name)?;
-    }
+    refuse_laned_replacement(app_root, trust_store, name)?;
+    ryeos_node_runtime::bundle_store::digest_named_by(app_root, installed_target)?;
     let target = installed_target
         .to_str()
         .context("bundle registration target is not UTF-8")?;
@@ -155,7 +154,7 @@ pub struct BundleTransactionDiagnostics {
 pub struct BundleTransaction {
     app_root: PathBuf,
     name: String,
-    target: PathBuf,
+    store: PathBuf,
     journal: PathBuf,
     _lock: lillux::ExclusiveFileLock,
 }
@@ -193,28 +192,47 @@ impl BundleTransaction {
         if !valid_bundle_name(name) {
             anyhow::bail!("invalid bundle transaction name: {name}");
         }
-        let target = installed_bundles_directory(app_root).join(name);
+        let store = ryeos_node_runtime::bundle_store::store_root(app_root);
+        std::fs::create_dir_all(&store)
+            .with_context(|| format!("create bundle store {}", store.display()))?;
         let journal = journal_directory(app_root).join(format!("{name}.json"));
-        let lock = lillux::ExclusiveFileLock::acquire(&target)?;
+        let lock = lillux::ExclusiveFileLock::acquire(&store.join(name))?;
         Ok(Self {
             app_root: app_root.to_path_buf(),
             name: name.to_string(),
-            target,
+            store,
             journal,
             _lock: lock,
         })
     }
 
-    pub fn target(&self) -> &Path {
-        &self.target
+    /// The store folder a present transaction installs into: named by the
+    /// digest of the tree it was begun with. `None` before `begin_present`,
+    /// and for a remove.
+    pub fn installed_path(&self) -> Result<Option<PathBuf>> {
+        if !self.journal.exists() {
+            return Ok(None);
+        }
+        let journal = self.read_validated_journal()?;
+        Ok(journal
+            .generation_digest
+            .map(|digest| self.store.join(digest)))
     }
 
+    /// The store folder a tree would take, from its digest.
+    pub fn folder_for(&self, digest: &str) -> PathBuf {
+        self.store.join(digest)
+    }
+
+    /// Record, before anything is placed, that `staging` is to be installed.
+    /// The registration's `path` is set here to the store folder named by the
+    /// staged tree's digest, which is returned.
     pub fn begin_present(
         &self,
         operation: BundleOperation,
         staging: &Path,
-        registration: serde_json::Value,
-    ) -> Result<()> {
+        mut registration: serde_json::Value,
+    ) -> Result<PathBuf> {
         if !matches!(
             operation,
             BundleOperation::Install | BundleOperation::RemoteInstall | BundleOperation::Replace
@@ -230,18 +248,26 @@ impl BundleTransaction {
             );
         }
         let generation_digest = tree_digest(staging)?;
+        let target = self.store.join(&generation_digest);
+        registration["path"] = serde_json::Value::String(
+            target
+                .to_str()
+                .context("bundle store path is not UTF-8")?
+                .to_owned(),
+        );
         let registration_digest = registration_digest(&registration)?;
         self.write_journal(&Journal {
             bundle_name: self.name.clone(),
             operation,
             phase: BundlePhase::Prepared,
-            target_path: self.target.clone(),
+            target_path: target.clone(),
             staging_path: Some(expected_staging),
             registration_path: self.registration_path(),
             generation_digest: Some(generation_digest),
             registration_digest: Some(registration_digest),
             registration: Some(registration),
-        })
+        })?;
+        Ok(target)
     }
 
     pub fn begin_remove(&self) -> Result<()> {
@@ -249,7 +275,7 @@ impl BundleTransaction {
             bundle_name: self.name.clone(),
             operation: BundleOperation::Remove,
             phase: BundlePhase::Prepared,
-            target_path: self.target.clone(),
+            target_path: self.store.clone(),
             staging_path: None,
             registration_path: self.registration_path(),
             generation_digest: None,
@@ -258,20 +284,54 @@ impl BundleTransaction {
         })
     }
 
-    pub fn mark_activated(&self) -> Result<()> {
+    /// Put the staged tree in its store folder and record that it is there.
+    /// A folder of the same digest already in the store is the same tree: it
+    /// is re-hashed, never trusted by name, and the staging copy is dropped.
+    /// Nothing is ever written into a store folder after it is placed.
+    pub fn activate(&self) -> Result<PathBuf> {
         let mut journal = self.read_validated_journal()?;
         if journal.operation == BundleOperation::Remove {
             anyhow::bail!("remove transaction has no tree activation phase");
         }
         let expected = journal
             .generation_digest
-            .as_deref()
+            .clone()
             .context("present transaction missing generation digest")?;
-        if tree_digest(&self.target)? != expected {
-            anyhow::bail!("activated bundle generation digest does not match journal");
-        }
+        let staging = journal
+            .staging_path
+            .clone()
+            .context("present transaction has no staging path")?;
+        self.place(&staging, &journal.target_path, &expected)?;
         journal.phase = BundlePhase::Activated;
-        self.write_journal(&journal)
+        self.write_journal(&journal)?;
+        Ok(journal.target_path)
+    }
+
+    fn place(&self, staging: &Path, target: &Path, expected: &str) -> Result<()> {
+        if target.exists() {
+            ryeos_node_runtime::bundle_store::verify_registered_path(&self.app_root, target)?;
+            if staging.exists() {
+                lillux::remove_dir_all_durable(staging)?;
+            }
+            return Ok(());
+        }
+        if tree_digest(staging)? != expected {
+            anyhow::bail!("staged bundle generation digest does not match journal");
+        }
+        if let Err(error) = lillux::rename_path_durable(staging, target) {
+            if !error.namespace_committed() {
+                return Err(error).with_context(|| {
+                    format!("place {} at {}", staging.display(), target.display())
+                });
+            }
+            tracing::warn!(
+                %error,
+                target = %target.display(),
+                "bundle store placement is visible but its parent durability barrier failed"
+            );
+        }
+        ryeos_node_runtime::bundle_store::verify_registered_path(&self.app_root, target)?;
+        Ok(())
     }
 
     pub fn commit_present(&self, signing_key: &SigningKey) -> Result<PathBuf> {
@@ -285,10 +345,9 @@ impl BundleTransaction {
     }
 
     /// Record, durably, that a prepared install or replace is being undone.
-    /// The caller does this BEFORE it moves the tree back, so a crash or a
-    /// failed move leaves a journal that reconciliation turns into the undo,
-    /// never into the install. Refused unless the journal is a present
-    /// transaction still in its prepared phase.
+    /// Reconciliation turns the journal into the undo, never into the
+    /// install. Refused unless the journal is a present transaction still in
+    /// its prepared phase.
     pub fn mark_abandoning(&self) -> Result<()> {
         let mut journal = self.read_validated_journal()?;
         if journal.operation == BundleOperation::Remove || journal.phase != BundlePhase::Prepared {
@@ -298,24 +357,25 @@ impl BundleTransaction {
         self.write_journal(&journal)
     }
 
-    /// Remove the journal of an abandoning transaction once the caller has put
-    /// the namespace back as it was before `begin_present`. Nothing was
-    /// registered, so no registration is touched.
+    /// Remove the journal of an abandoning transaction once the caller has
+    /// dropped the staging tree. Nothing was registered, so no registration is
+    /// touched; a store folder already placed stays and is collectable.
     pub fn finish_abandoned(&self) -> Result<()> {
         let journal = self.read_validated_journal()?;
         if journal.phase != BundlePhase::Abandoning {
             anyhow::bail!("only an abandoning transaction can be finished as abandoned");
         }
+        self.complete_abandon(&journal)?;
         self.finish()
     }
 
+    /// Remove the registration. The store folder stays until collected.
     pub fn commit_absent(&self) -> Result<()> {
         let journal = self.read_validated_journal()?;
         if journal.operation != BundleOperation::Remove {
             anyhow::bail!("commit_absent requires a remove transaction");
         }
         self.remove_registration()?;
-        lillux::remove_dir_all_durable(&self.target)?;
         self.finish()
     }
 
@@ -330,55 +390,29 @@ impl BundleTransaction {
             return Ok(Some(journal.operation));
         }
         match journal.operation {
-            BundleOperation::Remove => {
-                self.remove_registration()?;
-                lillux::remove_dir_all_durable(&self.target)?;
-            }
-            operation => {
+            BundleOperation::Remove => self.remove_registration()?,
+            _ => {
                 let expected = journal
                     .generation_digest
                     .as_deref()
                     .context("present transaction missing generation digest")?;
-                let target_matches = self.target.is_dir() && tree_digest(&self.target)? == expected;
-                if target_matches {
+                let staging = journal
+                    .staging_path
+                    .as_deref()
+                    .context("present transaction has no staging path")?;
+                let placed = journal.target_path.is_dir();
+                let staged = staging.is_dir() && tree_digest(staging)? == expected;
+                if placed || staged {
+                    self.place(staging, &journal.target_path, expected)?;
                     self.complete_present(&journal, signing_key)?;
                 } else if journal.phase == BundlePhase::Activated {
-                    anyhow::bail!("activated bundle transaction target digest mismatch");
-                } else if operation == BundleOperation::Replace {
-                    // The target is not the journal's generation. Either the
-                    // exchange was never made (the staging path still holds the
-                    // journal's generation and the target is the previous one),
-                    // or it was made and the moved tree then changed (the
-                    // staging path holds the previous generation). Only the
-                    // staging path's digest tells them apart.
-                    let staging = journal
-                        .staging_path
-                        .as_deref()
-                        .context("replace transaction has no staging path")?;
-                    if !staging.is_dir() {
-                        anyhow::bail!(
-                            "prepared replacement matches neither generation: the target differs from the journal and its staging path is missing"
-                        );
-                    }
-                    // Stated limit: the journal holds no digest of the previous
-                    // generation, so a copy at the staging path that another
-                    // process of the node user altered would be swapped in; that
-                    // needs a writer in the bundles directory, which is already
-                    // full node-user trust. A journal schema change should add it.
-                    if tree_digest(staging)? != expected {
-                        // The exchange was made: put the previous generation
-                        // back; the changed tree then sits at the staging path
-                        // and is removed below.
-                        lillux::atomic_exchange_paths(&self.target, staging)
-                            .context("swap the previous generation back into place")?;
-                    }
-                    // Otherwise nothing was activated: preserve the previous
-                    // registered generation and discard the staged candidate.
-                } else {
-                    self.remove_registration()?;
-                    lillux::remove_dir_all_durable(&self.target)?;
-                }
-                if let Some(staging) = &journal.staging_path {
+                    anyhow::bail!(
+                        "activated bundle transaction has neither its store folder nor its staging tree"
+                    );
+                } else if staging.exists() {
+                    // The staging tree is not the journal's generation: it was
+                    // changed after the journal was written. Nothing was placed
+                    // or registered; drop it.
                     lillux::remove_dir_all_durable(staging)?;
                 }
             }
@@ -387,43 +421,22 @@ impl BundleTransaction {
         Ok(Some(journal.operation))
     }
 
-    /// Finish an undo that was recorded and not completed. The tree that was
-    /// refused is removed or swapped out; no registration is written and the
-    /// install is never completed.
+    /// Finish an undo that was recorded and not completed. The staging tree is
+    /// dropped; no registration is written and the install is never completed.
     fn complete_abandon(&self, journal: &Journal) -> Result<()> {
-        let staging = journal
-            .staging_path
-            .as_deref()
-            .context("abandoning transaction has no staging path")?;
-        let expected = journal
-            .generation_digest
-            .as_deref()
-            .context("present transaction missing generation digest")?;
-        match journal.operation {
-            BundleOperation::Replace => {
-                // The refused generation is still in the target when its
-                // digest is the journal's; the previous one then waits at the
-                // staging path and is swapped back. Otherwise the swap was
-                // already made and only the refused tree remains to remove.
-                if self.target.is_dir() && tree_digest(&self.target)? == expected {
-                    lillux::atomic_exchange_paths(&self.target, staging)
-                        .context("swap the previous generation back into place")?;
-                }
-            }
-            _ => lillux::remove_dir_all_durable(&self.target)?,
+        if let Some(staging) = journal.staging_path.as_deref()
+            && staging.exists()
+        {
+            lillux::remove_dir_all_durable(staging)?;
         }
-        lillux::remove_dir_all_durable(staging)?;
         Ok(())
     }
 
     fn complete_present(&self, journal: &Journal, signing_key: &SigningKey) -> Result<()> {
-        let expected = journal
-            .generation_digest
-            .as_deref()
-            .context("present transaction missing generation digest")?;
-        if tree_digest(&self.target)? != expected {
-            anyhow::bail!("installed bundle generation digest does not match journal");
-        }
+        ryeos_node_runtime::bundle_store::verify_registered_path(
+            &self.app_root,
+            &journal.target_path,
+        )?;
         let registration = journal
             .registration
             .as_ref()
@@ -457,10 +470,7 @@ impl BundleTransaction {
     }
 
     fn staging_path(&self, operation: BundleOperation) -> Result<PathBuf> {
-        let parent = self
-            .target
-            .parent()
-            .context("bundle target has no parent")?;
+        let parent = &self.store;
         match operation {
             BundleOperation::Install | BundleOperation::Replace => {
                 Ok(parent.join(format!(".{}.staging", self.name)))
@@ -554,18 +564,20 @@ fn validate_journal(app_root: &Path, name: &str, journal: &Journal) -> Result<()
     if journal.bundle_name != name || !valid_bundle_name(&journal.bundle_name) {
         anyhow::bail!("bundle transaction name mismatch");
     }
-    let transaction_target = installed_bundles_directory(app_root).join(name);
+    let store = ryeos_node_runtime::bundle_store::store_root(app_root);
     let registration = bundle_registrations_directory(app_root).join(format!("{name}.yaml"));
+    let transaction_target = match journal.generation_digest.as_deref() {
+        Some(digest) => store.join(digest),
+        None => store.clone(),
+    };
     if journal.target_path != transaction_target || journal.registration_path != registration {
         anyhow::bail!("bundle transaction contains non-derived paths");
     }
     let expected_staging = match journal.operation {
         BundleOperation::Install | BundleOperation::Replace => {
-            Some(installed_bundles_directory(app_root).join(format!(".{name}.staging")))
+            Some(store.join(format!(".{name}.staging")))
         }
-        BundleOperation::RemoteInstall => {
-            Some(installed_bundles_directory(app_root).join(format!(".{name}.remote-staging")))
-        }
+        BundleOperation::RemoteInstall => Some(store.join(format!(".{name}.remote-staging"))),
         BundleOperation::Remove => None,
     };
     if journal.staging_path != expected_staging {
@@ -601,49 +613,16 @@ fn registration_digest(value: &serde_json::Value) -> Result<String> {
     Ok(lillux::sha256_hex(canonical.as_bytes()))
 }
 
-/// Compute the exact descriptor-safe bundle tree identity used by both
-/// single-bundle and stopped whole-set transactions.
+/// The descriptor-safe bundle tree identity used by every install path and
+/// named by every store folder.
 pub fn tree_digest(root: &Path) -> Result<String> {
-    let mut hasher = Sha256::new();
-    hash_tree_entry(root, Path::new(""), &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
-fn hash_tree_entry(path: &Path, relative: &Path, hasher: &mut Sha256) -> Result<()> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    hasher.update(relative.to_string_lossy().as_bytes());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        hasher.update(metadata.permissions().mode().to_le_bytes());
-    }
-    if metadata.is_dir() {
-        hasher.update(b"d");
-        let mut entries = std::fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            hash_tree_entry(&entry.path(), &relative.join(entry.file_name()), hasher)?;
-        }
-    } else if metadata.is_file() {
-        hasher.update(b"f");
-        hasher.update(std::fs::read(path)?);
-    } else if metadata.file_type().is_symlink() {
-        hasher.update(b"l");
-        hasher.update(std::fs::read_link(path)?.to_string_lossy().as_bytes());
-    } else {
-        anyhow::bail!("unsupported bundle tree entry: {}", path.display());
-    }
-    Ok(())
+    ryeos_node_runtime::bundle_store::tree_digest(root)
 }
 
 fn journal_directory(app_root: &Path) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/bundle-transactions")
-}
-
-fn installed_bundles_directory(app_root: &Path) -> PathBuf {
-    app_root.join(ryeos_engine::AI_DIR).join("bundles")
 }
 
 fn bundle_registrations_directory(app_root: &Path) -> PathBuf {

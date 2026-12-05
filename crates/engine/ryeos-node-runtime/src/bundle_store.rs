@@ -32,6 +32,23 @@ pub fn store_root(app_root: &Path) -> PathBuf {
     app_root.join(ryeos_engine::AI_DIR).join(STORE_DIR)
 }
 
+/// The node-signed registration file of a bundle name.
+pub fn registration_file(app_root: &Path, name: &str) -> PathBuf {
+    app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("bundles")
+        .join(format!("{name}.yaml"))
+}
+
+/// Whether a registration file exists for this name. A presence check only:
+/// what the registration says is read through the verified loader.
+pub fn is_registered(app_root: &Path, name: &str) -> bool {
+    std::fs::symlink_metadata(registration_file(app_root, name))
+        .map(|metadata| metadata.is_file())
+        .unwrap_or(false)
+}
+
 /// The folder a tree with this digest lives in.
 pub fn store_folder(app_root: &Path, digest: &str) -> PathBuf {
     store_root(app_root).join(digest)
@@ -73,6 +90,27 @@ pub fn digest_named_by(app_root: &Path, path: &Path) -> Result<String, StoreRefu
         return Err(refuse("its final component is not a tree digest"));
     }
     Ok(name.to_owned())
+}
+
+/// The store folder a bundle's registration names, by one rule for every
+/// reader: the registration file is read without following a link, its `path`
+/// must be exactly one folder of this node's store (see [`digest_named_by`]),
+/// and nothing else about the bundle's location is consulted. The folder's
+/// digest is re-checked by the loader at each generation build
+/// ([`verify_registered_path`]); this resolves the path only.
+pub fn installed_bundle_root(app_root: &Path, name: &str) -> Result<PathBuf> {
+    let file = registration_file(app_root, name);
+    let bytes = lillux::read_regular_file_bounded_no_follow(&file, 64 * 1024)
+        .map_err(|error| anyhow::anyhow!("read registration of bundle `{name}`: {error}"))?;
+    let value: serde_yaml::Value = serde_yaml::from_slice(&bytes)
+        .map_err(|error| anyhow::anyhow!("parse registration of bundle `{name}`: {error}"))?;
+    let path = value
+        .get("path")
+        .and_then(serde_yaml::Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("registration of bundle `{name}` names no path"))?;
+    let path = PathBuf::from(path);
+    digest_named_by(app_root, &path)?;
+    Ok(path)
 }
 
 /// Check a registered path and re-hash the folder it names: the folder must be

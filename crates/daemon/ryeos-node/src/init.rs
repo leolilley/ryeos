@@ -74,9 +74,7 @@ pub use completion_chain::write_test_fixture_successor;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
-use bundle_install::{
-    bundle_registration_value, install_bundle, replace_bundle, verify_bundle_structure,
-};
+use bundle_install::{bundle_registration_value, install_bundle};
 use derived_views::materialize_node_derived_views;
 
 /// SHA-256 fingerprint of the official publisher Ed25519 public key.
@@ -1414,6 +1412,7 @@ fn run_init_under_lock_on_storage(
         None => None,
     };
     let mut bundles_installed = Vec::new();
+    let mut installed_folders: BTreeMap<String, PathBuf> = BTreeMap::new();
     for (index, name) in plan.install_order.iter().enumerate() {
         progress(
             InitPhase::InstallingBundles,
@@ -1428,17 +1427,12 @@ fn run_init_under_lock_on_storage(
         let BundleSource::SourceDir(source_path) = &planned.source else {
             bail!("init source-set plan unexpectedly included installed bundle {name}");
         };
-        let target = opts
-            .app_root
-            .join(ryeos_engine::AI_DIR)
-            .join("bundles")
-            .join(name);
         let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
             &bundle_registry_lock,
             name,
         )?;
         transaction.reconcile(&node_key)?;
-        let registration = bundle_registration_value(&target);
+        let registration = bundle_registration_value();
         // Source-set preflight above validates the complete graph before init
         // mutates any installed bundle. Re-verify each completed staging tree
         // against the dependency generations already installed in plan order,
@@ -1451,100 +1445,56 @@ fn run_init_under_lock_on_storage(
                     .dependency_closure
                     .contains(dependency_name.as_str())
             })
-            .map(|dependency_name| {
-                opts.app_root
-                    .join(ryeos_engine::AI_DIR)
-                    .join("bundles")
-                    .join(dependency_name)
-            })
+            .filter_map(|dependency_name| installed_folders.get(dependency_name).cloned())
             .collect();
 
-        if target.exists() {
-            // Bundle already installed. Registration continues to name the
-            // same canonical path, so publish it before the atomic tree
-            // exchange; every observable generation remains registered.
-            verify_bundle_structure(&target)?;
-            replace_bundle(
-                source_path,
-                &target,
-                &transaction,
-                registration.clone(),
-                |staging| {
-                    validate_prospective_staging(
-                        &opts.app_root,
-                        name,
-                        staging,
-                        &plan,
-                        &seed_trust_store,
-                        &config_table,
-                        &policy_table,
-                        &prospective_policy,
-                    )?;
-                    if opts.skip_preflight {
-                        return Ok(());
-                    }
-                    ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
-                        staging,
-                        name,
-                        &installed_dependency_roots,
-                        &opts.app_root,
-                        Arc::clone(&isolation),
-                        &parse_results,
-                    )
-                    .with_context(|| {
-                        format!(
-                            "preflight verification refused completed {} replacement staging tree",
-                            name
-                        )
-                    })
-                },
-            )
-            .with_context(|| {
-                format!(
-                    "atomic replace {}: {} -> {}",
-                    name,
-                    source_path.display(),
-                    target.display()
-                )
-            })?;
+        // A bundle already registered is replaced by installing its new tree
+        // beside the old folder and registering the new one; the old folder
+        // stays until it is collected.
+        let operation = if ryeos_node_runtime::bundle_store::is_registered(&opts.app_root, name) {
+            ryeos_app::bundle_transaction::BundleOperation::Replace
         } else {
-            install_bundle(
-                &opts.app_root,
-                name,
-                source_path,
-                &transaction,
-                registration.clone(),
-                |staging| {
-                    validate_prospective_staging(
-                        &opts.app_root,
-                        name,
-                        staging,
-                        &plan,
-                        &seed_trust_store,
-                        &config_table,
-                        &policy_table,
-                        &prospective_policy,
-                    )?;
-                    if opts.skip_preflight {
-                        return Ok(());
-                    }
-                    ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
-                        staging,
-                        name,
-                        &installed_dependency_roots,
-                        &opts.app_root,
-                        Arc::clone(&isolation),
-                        &parse_results,
+            ryeos_app::bundle_transaction::BundleOperation::Install
+        };
+        let installed = install_bundle(
+            &opts.app_root,
+            name,
+            source_path,
+            operation,
+            &transaction,
+            registration.clone(),
+            |staging| {
+                validate_prospective_staging(
+                    &opts.app_root,
+                    name,
+                    staging,
+                    &plan,
+                    &seed_trust_store,
+                    &config_table,
+                    &policy_table,
+                    &prospective_policy,
+                )?;
+                if opts.skip_preflight {
+                    return Ok(());
+                }
+                ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
+                    staging,
+                    name,
+                    &installed_dependency_roots,
+                    &opts.app_root,
+                    Arc::clone(&isolation),
+                    &parse_results,
+                )
+                .with_context(|| {
+                    format!(
+                        "preflight verification refused completed {} install staging tree",
+                        name
                     )
-                    .with_context(|| {
-                        format!(
-                            "preflight verification refused completed {} install staging tree",
-                            name
-                        )
-                    })
-                },
-            )?;
-        }
+                })
+            },
+        )
+        .with_context(|| format!("install {} from {}", name, source_path.display()))?;
+        installed_folders.insert(name.clone(), installed);
         transaction.commit_present(&node_key)?;
 
         bundles_installed.push(name.clone());
@@ -1752,14 +1702,13 @@ fn check_replacement_bindings(
     {
         return Ok(Vec::new());
     }
-    let bundles_dir = app_root.join(ryeos_engine::AI_DIR).join("bundles");
     let current: Vec<(String, PathBuf)> = installed_bundle_names(app_root)?
         .into_iter()
         .map(|name| {
-            let root = bundles_dir.join(&name);
-            (name, root)
+            let root = ryeos_node_runtime::bundle_store::installed_bundle_root(app_root, &name)?;
+            Ok((name, root))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let mut prospective: Vec<(String, PathBuf)> = plan
         .bundles
         .iter()
@@ -1840,7 +1789,6 @@ fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
 
 fn installed_bundle_names(app_root: &Path) -> Result<BTreeSet<String>> {
     const MAX_INSTALLED_BUNDLES: usize = 256;
-    const MAX_INSTALLED_BUNDLE_ROOT_ENTRIES: usize = MAX_INSTALLED_BUNDLES * 2;
     let mut names = BTreeSet::new();
     let registration_directory = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     if let Some(directory) = lillux::PinnedDirectory::open(&registration_directory)? {
@@ -1860,43 +1808,6 @@ fn installed_bundle_names(app_root: &Path) -> Result<BTreeSet<String>> {
                 bail!("installed bundle registration name is invalid: {name}");
             }
             names.insert(name.to_owned());
-        }
-    }
-    let bundle_directory = app_root.join(ryeos_engine::AI_DIR).join("bundles");
-    if let Some(directory) = lillux::PinnedDirectory::open(&bundle_directory)? {
-        let mut transaction_locks = 0usize;
-        for entry in directory.entries_no_follow_bounded(MAX_INSTALLED_BUNDLE_ROOT_ENTRIES)? {
-            let entry_name = entry
-                .name
-                .to_str()
-                .context("installed bundle root entry name is not UTF-8")?;
-            if entry.entry_type == lillux::secure_fs::PinnedEntryType::Regular {
-                let is_transaction_lock = entry_name
-                    .strip_prefix('.')
-                    .and_then(|name| name.strip_suffix(".lock"))
-                    .is_some_and(is_valid_bundle_name);
-                if !is_transaction_lock {
-                    bail!("installed bundle root contains unsupported regular entry {entry_name}");
-                }
-                transaction_locks = transaction_locks.saturating_add(1);
-                if transaction_locks > MAX_INSTALLED_BUNDLES {
-                    bail!("installed bundle root contains too many transaction locks");
-                }
-                // Lillux's per-target transaction lock is a lasting
-                // coordination anchor named `.<bundle>.lock`. It is not an
-                // installed bundle and remains valid after bundle removal.
-                continue;
-            }
-            if entry.entry_type != lillux::secure_fs::PinnedEntryType::Directory {
-                bail!("installed bundle root contains an unsupported entry");
-            }
-            if !is_valid_bundle_name(entry_name) {
-                bail!("installed bundle directory name is invalid: {entry_name}");
-            }
-            names.insert(entry_name.to_owned());
-            if names.len() > MAX_INSTALLED_BUNDLES {
-                bail!("too many installed bundle directories");
-            }
         }
     }
     Ok(names)
@@ -3069,8 +2980,8 @@ fn create_layout(app_root: &Path) -> Result<()> {
             .join(ryeos_engine::AI_DIR)
             .join("state")
             .join("refs"),
-        // Installed bundles directory
-        app_root.join(ryeos_engine::AI_DIR).join("bundles"),
+        // Installed bundle store
+        ryeos_node_runtime::bundle_store::store_root(app_root),
         // Operator key material
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
             .operator_dir()

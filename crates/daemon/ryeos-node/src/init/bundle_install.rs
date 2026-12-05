@@ -16,107 +16,29 @@ pub(super) fn verify_bundle_structure(target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Atomically replace an installed bundle with a new version.
+/// Install a bundle tree into the content-addressed store.
 ///
-/// Instead of copying on top (which leaves stale files), this:
-/// 1. Copies source to a staging directory
-/// 2. Atomically exchanges staging with the installed path
-/// 3. Removes the old generation now located at staging
-pub(super) fn replace_bundle(
-    source: &Path,
-    target: &Path,
-    transaction: &ryeos_app::bundle_transaction::BundleTransaction,
-    registration: serde_json::Value,
-    validate_staging: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    let parent = target
-        .parent()
-        .ok_or_else(|| anyhow!("bundle path has no parent"))?;
-    let name = target
-        .file_name()
-        .ok_or_else(|| anyhow!("bundle path has no name"))?
-        .to_string_lossy();
-
-    let staging = parent.join(format!(".{name}.staging"));
-    (|| {
-        if staging.exists() {
-            fs::remove_dir_all(&staging)
-                .with_context(|| format!("clean up stale staging {}", staging.display()))?;
-        }
-        copy_dir_recursive(source, &staging)
-            .with_context(|| format!("stage {} -> {}", source.display(), staging.display()))?;
-        // Re-read the completed copy rather than trusting the earlier source
-        // preflight; this catches source changes that raced the copy.
-        validate_staging(&staging)?;
-        lillux::sync_tree_durable(&staging)
-            .with_context(|| format!("flush staged bundle {}", staging.display()))?;
-        transaction.begin_present(
-            ryeos_app::bundle_transaction::BundleOperation::Replace,
-            &staging,
-            registration,
-        )?;
-        if let Err(error) = lillux::atomic_exchange_paths(target, &staging) {
-            if error.namespace_committed() {
-                tracing::warn!(
-                    %error,
-                    target = %target.display(),
-                    "bundle replacement is visible but its parent durability barrier failed"
-                );
-            } else {
-                return Err(error).with_context(|| {
-                    format!(
-                        "atomically exchange installed bundle {} with {}",
-                        target.display(),
-                        staging.display()
-                    )
-                });
-            }
-        }
-        transaction.mark_activated()?;
-        if let Err(error) = lillux::remove_dir_all_durable(&staging) {
-            tracing::warn!(
-                path = %staging.display(),
-                error = %format!("{error:#}"),
-                "bundle replacement committed but previous generation cleanup failed"
-            );
-        }
-        Ok(())
-    })()
-}
-
-/// Install a bundle by copy + signed `kind: node` registration.
+/// Copies the source to a staging directory beside the store folders, verifies
+/// the completed copy, and lets the transaction place it in the folder named
+/// by its digest. An install of a new version of an installed bundle is the
+/// same operation: the new tree gets its own folder and a new registration,
+/// and the old folder stays until it is collected.
 ///
-/// Mirrors `service:bundle/install` semantics but runs in-process (no daemon
-/// required). Init verifies the complete source set before calling this helper;
-/// `validate_staging` re-verifies the completed copy before activation.
-///
-/// Returns the canonical path of the installed bundle.
+/// Returns the store folder the registration names.
 pub(super) fn install_bundle(
     app_root: &Path,
     name: &str,
     source: &Path,
+    operation: ryeos_app::bundle_transaction::BundleOperation,
     transaction: &ryeos_app::bundle_transaction::BundleTransaction,
     registration: serde_json::Value,
     validate_staging: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
-    // Copy bundle into <app_root>/.ryeos/bundles/<name>/
-    let target = app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("bundles")
-        .join(name);
-    let parent = target
-        .parent()
-        .context("bundle install target has no parent")?;
-    fs::create_dir_all(parent)
-        .with_context(|| format!("create bundles parent for {}", target.display()))?;
-    let staging = parent.join(format!(".{name}.staging"));
+    let store = ryeos_node_runtime::bundle_store::store_root(app_root);
+    fs::create_dir_all(&store)
+        .with_context(|| format!("create bundle store {}", store.display()))?;
+    let staging = store.join(format!(".{name}.staging"));
     (|| {
-        if target.exists() {
-            bail!(
-                "bundle target appeared during install: {}",
-                target.display()
-            );
-        }
         if staging.exists() {
             fs::remove_dir_all(&staging)
                 .with_context(|| format!("remove stale staging {}", staging.display()))?;
@@ -128,37 +50,17 @@ pub(super) fn install_bundle(
         validate_staging(&staging)?;
         lillux::sync_tree_durable(&staging)
             .with_context(|| format!("flush staged bundle {}", staging.display()))?;
-        transaction.begin_present(
-            ryeos_app::bundle_transaction::BundleOperation::Install,
-            &staging,
-            registration,
-        )?;
-        if let Err(error) = lillux::rename_path_durable(&staging, &target) {
-            if error.namespace_committed() {
-                tracing::warn!(
-                    %error,
-                    bundle = name,
-                    target = %target.display(),
-                    "bundle install is visible but its parent durability barrier failed"
-                );
-            } else {
-                return Err(error)
-                    .with_context(|| format!("activate {} at {}", name, target.display()));
-            }
-        }
-        transaction.mark_activated()
-    })()?;
-    let canonical = target
-        .canonicalize()
-        .with_context(|| format!("canonicalize {} install path", name))?;
-
-    Ok(canonical)
+        transaction.begin_present(operation, &staging, registration)?;
+        transaction.activate()
+    })()
 }
 
-pub(super) fn bundle_registration_value(path: &Path) -> serde_json::Value {
+/// The registration of an install. Its `path` is set by the transaction to the
+/// store folder named by the staged tree's digest.
+pub(super) fn bundle_registration_value() -> serde_json::Value {
     serde_json::json!({
         "kind": "node",
-        "path": path,
+        "path": "",
     })
 }
 

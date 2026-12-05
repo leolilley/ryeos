@@ -85,6 +85,12 @@ impl BundleRegistryReadLock {
     }
 }
 
+/// The registry lock's anchor: only its `.bundles.lock` file ever exists; no
+/// folder of this name is created or read.
+const REGISTRY_LOCK_ANCHOR: &str = "bundles";
+
 fn installed_bundles_directory(app_root: &Path) -> PathBuf {
-    app_root.join(ryeos_engine::AI_DIR).join("bundles")
+    app_root
+        .join(ryeos_engine::AI_DIR)
+        .join(REGISTRY_LOCK_ANCHOR)
 }
