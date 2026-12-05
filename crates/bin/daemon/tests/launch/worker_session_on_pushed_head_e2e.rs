@@ -31,8 +31,6 @@
 //! before any worker process exists and need no process scopes.
 
 #![cfg(unix)]
-#![recursion_limit = "256"]
-
 use ryeosd::test_support as common;
 
 use std::collections::{BTreeMap, HashMap};
