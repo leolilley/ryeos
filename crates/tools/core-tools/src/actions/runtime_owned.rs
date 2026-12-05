@@ -93,7 +93,7 @@ mod tests {
     fn authoring_surfaces_are_not_runtime_owned() {
         for p in [
             ".ryeos/directives/hello.md",
-            ".ryeos/tools/ryeos/core/sign.yaml",
+            ".ryeos/tools/ryeos/core/fetch.yaml",
             ".ryeos/graphs/app/flow.yaml",
             ".ryeos/knowledge/app/notes.md",
         ] {

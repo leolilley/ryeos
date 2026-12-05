@@ -466,17 +466,24 @@ fn admitted_operator_authority_for_named_role(
     Ok(authority)
 }
 
-/// Revalidate the admitted owner of an already-created root before a private
-/// worker is attached. The immutable root origin must still agree with the
-/// current node-signed operator grant; a principal string alone is never
-/// admission evidence.
+/// Revalidate the admitted owner of the already-created dedicated-session root
+/// `root_thread_id` before a private worker is attached. The immutable root
+/// origin must still agree with the current node-signed operator grant; a
+/// principal string alone is never admission evidence. A refusal names the
+/// root thread and keeps the typed code of the owner check.
 pub fn retained_admitted_operator_authority_digest(
     state: &AppState,
     operator_principal: &str,
     origin_site_id: &str,
+    root_thread_id: &str,
 ) -> anyhow::Result<String> {
     Ok(
-        retained_admitted_operator_authority(state, operator_principal, origin_site_id)?
+        retained_admitted_operator_authority(state, operator_principal, origin_site_id)
+            .with_context(|| {
+                format!(
+                    "dedicated-session root thread `{root_thread_id}`: its owner no longer has exact admitted authority"
+                )
+            })?
             .grant_digest,
     )
 }

@@ -192,6 +192,15 @@ fn a_session_pinned_by_a_linked_key_is_listed_with_both_cures_then_refused() {
         ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &linked, &site)
             .expect_err("a linked key is not the operator"),
     );
+    // The refusal at the dedicated-session re-validation names the root
+    // thread, and the typed code is unchanged.
+    let refused = ryeos_app::operator_authority::retained_admitted_operator_authority_digest(
+        &state, &linked, &site, "T-linked",
+    )
+    .expect_err("a linked key is not the operator");
+    let message = format!("{refused:#}");
+    assert!(message.contains("T-linked"), "{message}");
+    assert_refused_operator_key_required(refused);
     ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &signer, &site)
         .expect("an Active Operator signer is the operator");
 }
@@ -209,12 +218,15 @@ fn a_binding_owner_pinned_by_a_linked_key_is_listed_and_refused() {
     assert_eq!(owners[0].pinning_key, linked);
     assert_eq!(owners[0].cure, cure_for(&linked));
 
-    assert_refused_operator_key_required(
-        ryeos_app::operator_external_content::require_current_binding_authorizer(
-            &state, &by_linked,
-        )
-        .expect_err("a linked key no longer authorizes the binding"),
-    );
+    let refused = ryeos_app::operator_external_content::require_current_binding_authorizer(
+        &state, &by_linked,
+    )
+    .expect_err("a linked key no longer authorizes the binding");
+    // The refusal names the binding, and the typed code is unchanged.
+    let message = format!("{refused:#}");
+    assert!(message.contains(&by_linked.binding_id), "{message}");
+    assert!(message.contains(&by_linked.binding_subject_id), "{message}");
+    assert_refused_operator_key_required(refused);
 }
 
 #[test]

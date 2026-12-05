@@ -309,8 +309,8 @@ const CALLERS: &[Caller] = &[
     Caller {
         files: &["crates/daemon/ryeos-ui/src/session_surface_policy.rs"],
         class: "ACT",
-        unlocks: "which Surfaces a seat opens: the operator key and an active Operator-role signer open any Surface; every other key opens only the Surfaces its membership class names",
-        test: "a_linked_device_opens_only_what_its_own_class_names (ryeos-ui/tests/session_surface_policy.rs)",
+        unlocks: "which Surfaces a seat opens, and the presentation-root ceiling at mint and on every root dispatch (session_root_policy.rs, through admitted_class_surfaces): the operator key and an active Operator-role signer open any Surface and any root; every other key opens only the Surfaces its membership class names, and its root is held to those Surfaces' ceilings",
+        test: "a_linked_device_opens_only_what_its_own_class_names (ryeos-ui/tests/session_surface_policy.rs); a_key_of_the_operators_owner_is_held_to_its_class_and_an_operator_signer_is_not (ryeos-ui/tests/session_root_policy.rs)",
     },
     Caller {
         files: &["crates/engine/ryeos-executor/src/execution/runner.rs"],
