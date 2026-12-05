@@ -2591,19 +2591,12 @@ fn enable_node_resource_controllers(
         return Err("node subtree controller selection must remain administrator-owned".to_owned());
     }
     let available = read_control(&available)?;
-    if !["memory", "pids"].iter().all(|required| {
-        available
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
-        return Err("node enclosing resource controllers are not available".to_owned());
+    let absent = missing_node_controllers(&available);
+    if !absent.is_empty() {
+        return Err(controllers_absent_refusal(&absent, "are not available"));
     }
     let enabled = read_control(&subtree)?;
-    if ["memory", "pids"].iter().all(|required| {
-        enabled
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
+    if missing_node_controllers(&enabled).is_empty() {
         return Ok(());
     }
     if !actual_cgroup_root {
@@ -2614,14 +2607,33 @@ fn enable_node_resource_controllers(
     }
     write_control(&subtree, b"+memory +pids")?;
     let enabled = read_control(&subtree)?;
-    if !["memory", "pids"].iter().all(|required| {
-        enabled
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
-        return Err("node memory/process controllers were not retained".to_owned());
+    let absent = missing_node_controllers(&enabled);
+    if !absent.is_empty() {
+        return Err(controllers_absent_refusal(&absent, "were not retained"));
     }
     Ok(())
+}
+
+/// The node's required controllers a controller list does not name.
+fn missing_node_controllers(listed: &str) -> Vec<&'static str> {
+    ["memory", "pids"]
+        .into_iter()
+        .filter(|required| {
+            !listed
+                .split_ascii_whitespace()
+                .any(|name| name == *required)
+        })
+        .collect()
+}
+
+/// The typed refusal for an enclosure whose cgroup controllers the node needs
+/// are missing, naming each.
+fn controllers_absent_refusal(absent: &[&str], what: &str) -> String {
+    format!(
+        "host_delegation_controllers_absent: the node's enclosing cgroup {what} for the controller(s) {}; \
+         the host's service manager must delegate memory and pids to the service",
+        absent.join(", ")
+    )
 }
 
 fn effective_oci_node_limits(
@@ -2697,6 +2709,24 @@ fn install_held_oci_node_limits(
 
 #[cfg(test)]
 pub(super) mod tests {
+    #[test]
+    fn missing_memory_or_pids_controllers_are_a_typed_refusal_naming_each() {
+        assert!(super::missing_node_controllers("cpu io memory pids").is_empty());
+        let absent = super::missing_node_controllers("cpu io memory");
+        assert_eq!(absent, ["pids"]);
+        let refusal = super::controllers_absent_refusal(&absent, "are not available");
+        assert!(
+            refusal.starts_with("host_delegation_controllers_absent: "),
+            "{refusal}"
+        );
+        assert!(refusal.contains("controller(s) pids;"), "{refusal}");
+        let both = super::missing_node_controllers("cpu");
+        assert_eq!(both, ["memory", "pids"]);
+        assert!(
+            super::controllers_absent_refusal(&both, "were not retained").contains("memory, pids")
+        );
+    }
+
     #[test]
     fn an_absent_delegated_cgroup_is_a_typed_refusal_naming_the_path() {
         let refusal = super::delegation_parent_absent(Path::new(
