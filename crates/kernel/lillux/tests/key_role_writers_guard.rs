@@ -426,3 +426,35 @@ fn the_principal_pin_writer_reader_and_plan_judge_by_the_records_owner() {
         }
     }
 }
+
+/// No production code verifies a principal record without the owner facts:
+/// the plain check is for tests only.
+#[test]
+fn no_production_code_calls_the_plain_principal_record_verify() {
+    let root = repository_root();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found = Vec::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(&root)
+            .expect("file under the root")
+            .to_string_lossy()
+            .into_owned();
+        let source = std::fs::read_to_string(&path).expect("read source");
+        if !source.contains("record.verify()") {
+            continue;
+        }
+        let production = rust_source_text::production_text(&relative, &source);
+        for (offset, _) in production.match_indices("record.verify()") {
+            let function = enclosing_function(&production, offset);
+            if !is_test_code(&relative, &function) {
+                found.push(format!("{relative}: {function}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a principal record is verified without the owner facts (use verify_owned): {found:#?}"
+    );
+}
