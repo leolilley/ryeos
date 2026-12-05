@@ -2121,6 +2121,11 @@ impl IsolationRuntime {
         Ok(planned)
     }
 
+    /// The node's open process-scope provider, when it has one.
+    pub fn process_scope_provider(&self) -> Option<&Arc<lillux::ProcessScopeProvider>> {
+        self.process_scope_provider.as_ref()
+    }
+
     pub fn allocate_process_scope(
         &self,
         allocation: &lillux::ProcessScopeAllocation,

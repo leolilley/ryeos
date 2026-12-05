@@ -596,6 +596,28 @@ impl SelectedExecutionResources {
     }
 }
 
+/// The leaf name of the process scope reserved for one resource-bearing
+/// launch: `resource-` and the first 32 hex characters of the digest of its
+/// owner and the daemon generation. Allocation and any later search for the
+/// leaf derive it here, so the two cannot drift.
+pub fn process_resource_allocation_name(
+    owner_kind: &str,
+    owner_coordinate: &str,
+    daemon_generation_id: &str,
+) -> anyhow::Result<String> {
+    Ok(format!(
+        "resource-{}",
+        &lillux::sha256_hex(
+            lillux::canonical_json(&serde_json::json!({
+                "owner_kind": owner_kind,
+                "owner_coordinate": owner_coordinate,
+                "daemon_generation_id": daemon_generation_id,
+            }))?
+            .as_bytes(),
+        )[..32]
+    ))
+}
+
 /// Reserve exclusive device ownership and a durable Lillux process scope
 /// before any kernel process can be created.  An empty selection needs neither
 /// contract.  A retained reservation is recovery work, never relaunch input.
@@ -611,17 +633,11 @@ pub fn prepare_process_resource_scope(
     let allocation_limit = selected
         .max_concurrent_exclusive_allocations
         .context("resource-bearing launch lacks an allocation ceiling")?;
-    let allocation_name = format!(
-        "resource-{}",
-        &lillux::sha256_hex(
-            lillux::canonical_json(&serde_json::json!({
-                "owner_kind": owner_kind,
-                "owner_coordinate": owner_coordinate,
-                "daemon_generation_id": crate::runtime_db::daemon_generation_id(),
-            }))?
-            .as_bytes(),
-        )[..32]
-    );
+    let allocation_name = process_resource_allocation_name(
+        owner_kind,
+        owner_coordinate,
+        crate::runtime_db::daemon_generation_id(),
+    )?;
     let control_timeout = state.isolation.process_scope_control_timeout()?;
     let allocation = state.isolation.plan_process_scope(&allocation_name)?;
     let mut reservation = crate::runtime_db::ProcessResourceReservationRecord {

@@ -5790,6 +5790,26 @@ async fn run(
             // classification boundary.
             ensure_recovery_targets_classified(&app_state, &recovery_thread_targets)?;
 
+            // Remove empty job scope leaves nothing owns. Best effort: a failed
+            // sweep is logged and never stops startup.
+            {
+                let sweep_state = app_state.clone();
+                let unsettled = active_reconcile.unsettled_thread_ids.len();
+                match tokio::task::spawn_blocking(move || {
+                    ryeosd::stranded_scopes::sweep(&sweep_state, unsettled)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = %format!("{error:#}"), "stranded job scope sweep failed")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "stranded job scope sweep task failed")
+                    }
+                }
+            }
+
             // Scheduler recovery can itself create/project thread state. Take the
             // readiness snapshot only after every recovered fire has crossed its durable
             // dispatch boundary, repairing any journal work produced along the way.

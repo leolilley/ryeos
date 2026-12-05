@@ -772,6 +772,19 @@ pub struct ScopeMemoryEvents {
     pub oom_group_kill: u64,
 }
 
+/// What one immediate child directory of the delegation looks like, read
+/// without following links or entering the child's own children. A sweep
+/// decides from these facts plus its own record of who owns which name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrandedLeafFacts {
+    /// The child's directory name.
+    pub name: String,
+    /// `cgroup.events` reports a live member somewhere in the leaf.
+    pub populated: bool,
+    /// The leaf has a subdirectory of its own (a child cgroup).
+    pub has_child_cgroups: bool,
+}
+
 /// What the kernel recorded about one ended scope's memory: its events and
 /// the `memory.max` it ran under (None where it was unbounded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1552,6 +1565,30 @@ impl ProcessScopeProvider {
         }
     }
 
+    /// The immediate child directories of the delegation, with the facts a
+    /// sweep needs to judge each. Links and non-directories are skipped.
+    pub fn child_leaves(&self) -> Result<Vec<StrandedLeafFacts>, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.child_leaves(),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
+    /// Remove one empty leaf nothing owns any more. The caller must already
+    /// have proved that no live owner names this leaf and have read any
+    /// evidence it needs from it. This is a kernel leaf removal: a populated
+    /// leaf or one with child cgroups is refused, and nothing is recursed into.
+    pub fn retire_stranded_leaf(&self, name: &str) -> Result<(), String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.retire_stranded_leaf(name),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
     /// Implemented semantics, NOT an attestation that this caller can launch
     /// into the configured delegation. Opening kernel files cannot prove the
     /// source/common-ancestor migration permissions. Admission must qualify an
@@ -1801,6 +1838,13 @@ impl ProcessScopeProvider {
 }
 
 impl ProcessScopeAllocation {
+    /// The leaf name reserved for this allocation.
+    pub fn leaf_name(&self) -> Option<&str> {
+        match &self.backend {
+            BackendAllocation::LinuxCgroupV2 { name, .. } => Some(name),
+        }
+    }
+
     pub fn host_lifetime(&self) -> Result<ProcessHostLifetime, String> {
         self.validate()?;
         match &self.backend {
@@ -1880,6 +1924,15 @@ impl ProcessScopeAllocation {
 }
 
 impl ProcessScopeRecovery {
+    /// The leaf name this recovery evidence names, when the backend is a
+    /// cgroup leaf; None for a PID-namespace init.
+    pub fn leaf_name(&self) -> Option<&str> {
+        match &self.backend {
+            BackendRecovery::LinuxCgroupV2 { name, .. } => Some(name),
+            BackendRecovery::PidNamespaceInit { .. } => None,
+        }
+    }
+
     /// Exact binding of a completed allocation. The concrete resource identity
     /// is new evidence, but provider, lifetime, slot and budget cannot change.
     pub fn matches_allocation(&self, allocation: &ProcessScopeAllocation) -> bool {

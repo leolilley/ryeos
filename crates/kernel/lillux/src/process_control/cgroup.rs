@@ -1584,6 +1584,67 @@ impl DelegatedCgroup {
         self.remove_child(&identity, true)
     }
 
+    /// Immediate child directories of the delegation with the facts a sweep
+    /// needs. Nothing is followed and no child is entered beyond listing its
+    /// own subdirectories. A child that vanishes mid-walk is skipped.
+    pub fn child_leaves(&self) -> Result<Vec<super::scope::StrandedLeafFacts>, String> {
+        let mut leaves = Vec::new();
+        for entry in self
+            .directory
+            .entries_no_follow_present()
+            .map_err(display)?
+        {
+            if entry.entry_type != crate::PinnedEntryType::Directory {
+                continue;
+            }
+            let Some(name) = entry.name.to_str() else {
+                continue;
+            };
+            let Some(child) = self
+                .directory
+                .open_child_directory(entry.name.as_os_str())
+                .map_err(display)?
+            else {
+                continue;
+            };
+            let descriptor = child.try_clone_descriptor().map_err(display)?;
+            let events = open_control(&descriptor, c"cgroup.events", libc::O_RDONLY)?;
+            let populated = parse_events(&read_control(&events)?)?.populated;
+            let has_child_cgroups = directory_has_subdirectory(&child)?;
+            leaves.push(super::scope::StrandedLeafFacts {
+                name: name.to_owned(),
+                populated,
+                has_child_cgroups,
+            });
+        }
+        Ok(leaves)
+    }
+
+    /// Remove one empty leaf nothing owns any more. The caller must already
+    /// have proved that no live owner names this leaf and have read any
+    /// evidence it needs from it. This is a kernel leaf removal, never
+    /// recursive deletion: a populated leaf, or one with child cgroups, is
+    /// refused and kept.
+    pub fn retire_stranded_leaf(&self, name: &str) -> Result<(), String> {
+        child_name(name)?;
+        let Some(directory) = self
+            .directory
+            .open_child_directory(name.as_ref())
+            .map_err(display)?
+        else {
+            return Ok(());
+        };
+        if directory_has_subdirectory(&directory)? {
+            return Err("stranded leaf has child cgroups; kept".to_owned());
+        }
+        let identity = CgroupIdentity {
+            parent: self.directory.identity().map_err(display)?,
+            directory: directory.identity().map_err(display)?,
+            name: name.to_owned(),
+        };
+        self.remove_child(&identity, true)
+    }
+
     /// Resume an already durably authorized resource retirement. This is not
     /// observation of a process lifetime. An absent leaf only settles this
     /// removal operation; ordinary recovery continues to reject absence.
@@ -2262,6 +2323,14 @@ fn require_domain(directory: &File) -> Result<(), String> {
         return Err("execution lifecycle requires a domain cgroup".to_owned());
     }
     Ok(())
+}
+
+fn directory_has_subdirectory(directory: &PinnedDirectory) -> Result<bool, String> {
+    Ok(directory
+        .entries_no_follow_present()
+        .map_err(display)?
+        .iter()
+        .any(|entry| entry.entry_type == crate::PinnedEntryType::Directory))
 }
 
 fn child_name(name: &str) -> Result<CString, String> {
