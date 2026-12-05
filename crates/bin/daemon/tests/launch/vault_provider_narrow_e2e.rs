@@ -697,6 +697,34 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
 
+    // ── Phase 2a: Wait until the group has left the daemon's executable ──
+    //
+    // The pid appears as soon as the daemon has forked the tool's process;
+    // that child runs the daemon's own executable until it execs the tool.
+    // Killing the daemon before then can take the group down with it, which
+    // is not the orphan this test resumes. Neither the command name (a
+    // descriptor number when exec'd from a descriptor) nor the executable
+    // path (a sealed copy) names the tool, so the wait is for the group to
+    // hold a live member and none still running the daemon's executable.
+    let tool_pid = u32::try_from(pid).expect("the thread's pid is a process id");
+    let daemon_binary =
+        std::fs::canonicalize(common::ryeosd_binary()).expect("the daemon binary under test");
+    let exec_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let executables = lillux::process_control::process_group_executables(tool_pid);
+        if executables.as_ref().is_some_and(|executables| {
+            !executables.is_empty() && !executables.contains(&daemon_binary)
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < exec_deadline,
+            "the group of pid {pid} never left the daemon's executable ({}): {executables:?}",
+            daemon_binary.display()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
     // ── Phase 2b: Kill only the daemon, retaining an exact live orphan ──
     //
     // Startup recovery may terminate and clear an exact still-live orphan

@@ -5,8 +5,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use base64::Engine;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
+use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
@@ -304,6 +303,9 @@ pub(crate) fn signed_request_digest(
     ))
 }
 
+/// Signing domain a source node's forwarding co-signature is framed with.
+const FORWARDED_REQUEST_DOMAIN: &str = "ryeos-forwarded-request-v1";
+
 /// Hash the exact request facts authenticated by a source-node forwarding
 /// co-signature. The primary signature is included so the source node attests
 /// to this operator authorization, not merely to a coincident request body.
@@ -320,7 +322,8 @@ pub(crate) fn forwarding_request_content_hash(
     forwarding_site_id: &str,
 ) -> String {
     let string_to_sign = format!(
-        "ryeos-forwarded-request-v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        FORWARDED_REQUEST_DOMAIN,
         method.to_uppercase(),
         canonical_path,
         body_hash,
@@ -370,15 +373,17 @@ pub(crate) fn verify_source_node_cosignature(
     if forwarding_key.configured_origin_site_id.as_deref() != Some(forwarding_site_id) {
         return Err("forwarding-node grant does not match the asserted source site".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
-    forwarding_key
-        .public_key
-        .verify(content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &forwarding_key.public_key,
+        content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
@@ -630,14 +635,12 @@ pub(crate) fn verify_request(
         request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| "invalid signature encoding".to_string())?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| "invalid signature".to_string())?;
-    auth_key
-        .public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| "invalid signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &auth_key.public_key,
+        content_hash.as_bytes(),
+        signature,
+    )
+    .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
     // grant without an end is honoured only for the configured operator.
@@ -827,11 +830,6 @@ fn verify_delegated(
     {
         return Err("forwarding-node grant lacks forwarded-operator attestation authority".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
     let forwarding_content_hash = forwarding_request_content_hash(
         request.method,
         request.canonical_path,
@@ -844,10 +842,17 @@ fn verify_delegated(
         forwarding_key_id,
         forwarding_site_id,
     );
-    node_key
-        .public_key
-        .verify(forwarding_content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &node_key.public_key,
+        forwarding_content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
 
     // From here the forwarding node has proved itself, so refusals name their
     // cure.
@@ -991,6 +996,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use lillux::crypto::Signature;
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
@@ -1794,13 +1800,12 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        client_key
-            .verifying_key()
-            .verify(
-                digest.as_bytes(),
-                &Signature::from_slice(&signature).unwrap(),
-            )
-            .expect("the request digest is exactly what the caller signed");
+        lillux::crypto::verify_ed25519(
+            &client_key.verifying_key(),
+            digest.as_bytes(),
+            &Signature::from_slice(&signature).unwrap(),
+        )
+        .expect("the request digest is exactly what the caller signed");
         assert_ne!(
             signed_request_digest("fp:audience", "POST", &uri, &headers, b"{}"),
             Some(digest),
@@ -2839,46 +2844,75 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_speaks_for_the_operator_owner_is_never_judged_by_membership() {
+    fn a_key_linked_into_the_operator_owner_is_judged_by_membership() {
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-            &state.config.app_root,
-        )
-        .unwrap();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let signer = SigningKey::from_bytes(&[116u8; 32]);
+        let retired = SigningKey::from_bytes(&[117u8; 32]);
+        let signer_fp = crate::test_support::add_operator_role_signer(
+            &mut state,
+            &signer,
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        let retired_fp = crate::test_support::add_operator_role_signer(
+            &mut state,
+            &retired,
+            ryeos_engine::trust::SignerStatus::Retired,
+        );
+        // Two keys linked into the operator's owner in turn: one granted with
+        // no class, then one granted into a class (one grant per key). The
+        // helper pins one link at a time, so each key is linked just before
+        // it is judged.
         let linked = SigningKey::from_bytes(&[107u8; 32]);
-        let operator_owner = state
-            .engine
-            .trust_store
-            .owner_for(&operator.principal_id())
-            .unwrap()
-            .principal
-            .to_string();
-        let link = ryeos_engine::trust::pin_link_for_tests(
-            &state.config.app_root,
-            state.identity.signing_key(),
-            operator.signing_key(),
-            &linked,
-            &operator_owner,
-            3600,
-        )
-        .unwrap();
-        let mut engine = (*state.engine).clone();
-        engine.trust_store = engine.trust_store.with_key_links(vec![link]);
-        state.engine = std::sync::Arc::new(engine);
+        crate::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
 
-        // Admitted by a token whose record has no class, and the policy names
-        // no class at all: the key still acts as the operator's owner.
-        let granted_by = retain_claimed_token(&state, "token-linked", 2, None, "");
-        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &granted_by);
-        let principal = verify_as(&state, &linked, &fp, "nonce-member-linked")
-            .expect("a key speaking for the operator owner is not refused by membership");
+        // A token whose record has no class, with the policy naming a class
+        // only for other tokens.
+        let classless = retain_claimed_token(&state, "token-linked", 2, None, "");
+        let guest = retain_claimed_token(
+            &state,
+            "token-linked-guest",
+            token_format_version(),
+            None,
+            "membership_class = \"guest\"\n",
+        );
+
+        // The linked key keeps only its own grant: with no class it is
+        // refused, and with a class its scopes are cut by the class ceiling.
+        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &classless);
+        let error = verify_as(&state, &linked, &fp, "nonce-member-linked")
+            .expect_err("a linked key is judged by membership");
+        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+        let linked_member = SigningKey::from_bytes(&[109u8; 32]);
+        crate::test_support::link_key_into_operator_owner(&mut state, &linked_member, 3600);
+        let fp = grant_issued_by(&state, &linked_member, &MEMBER_SCOPES, &guest);
+        let principal = verify_as(&state, &linked_member, &fp, "nonce-member-linked-guest")
+            .expect("a linked key with a class is admitted at its class");
+        assert_eq!(principal.member_class.as_deref(), Some("guest"));
+        assert_eq!(principal.scopes, ["ryeos.fetch.item.read"]);
+
+        // The configured operator key and an active operator signer are not
+        // judged by membership.
+        let fp = grant_issued_by(&state, &signer, &MEMBER_SCOPES, &classless);
+        assert_eq!(fp, signer_fp.trim_start_matches("fp:"));
+        let principal = verify_as(&state, &signer, &fp, "nonce-member-signer")
+            .expect("an active operator signer is never judged by membership");
         assert_eq!(principal.member_class, None);
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
-        // A key that does not speak for the owner, admitted the same way, is.
+        // A retired operator signer is judged by membership.
+        let fp = grant_issued_by(&state, &retired, &MEMBER_SCOPES, &classless);
+        assert_eq!(fp, retired_fp.trim_start_matches("fp:"));
+        let error = verify_as(&state, &retired, &fp, "nonce-member-retired")
+            .expect_err("a retired operator signer is judged by membership");
+        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+
+        // A key with its own owner, admitted the same way, is judged too.
         let stranger = SigningKey::from_bytes(&[108u8; 32]);
-        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &granted_by);
+        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &classless);
         let error = verify_as(&state, &stranger, &fp, "nonce-member-stranger")
             .expect_err("a key outside the operator owner is judged by membership");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));

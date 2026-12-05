@@ -80,7 +80,7 @@ pub fn prepare_preselection_effective_program(
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let config_roots = engine.launch_config_roots(roots);
+        let config_roots = engine.launch_config_roots(roots)?;
         let declarations = ryeos_engine::hooks::hook_source_declarations();
         let snapshots = match project {
             Some((project_root, content)) =>
@@ -184,6 +184,32 @@ pub fn capture_and_validate_with_hook_snapshots(
     Ok((resolution, validation))
 }
 
+/// A hook whose action the launch parser refuses. It is an authoring fault in
+/// the launched content, so the dispatch layer reports it as a typed
+/// configuration refusal, never as an internal error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookActionInvalid {
+    pub layer: String,
+    pub hook_id: String,
+    pub detail: String,
+}
+
+impl HookActionInvalid {
+    pub const CODE: &'static str = "hook_action_invalid";
+}
+
+impl std::fmt::Display for HookActionInvalid {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} hook `{}` has an invalid action: {}",
+            self.layer, self.hook_id, self.detail
+        )
+    }
+}
+
+impl std::error::Error for HookActionInvalid {}
+
 /// Compile and validate the exact admitted plan before any callback token,
 /// capsule, or runtime process exists. This deliberately reuses the runtime's
 /// single compiler and hook-action parser; admission does not maintain a
@@ -197,12 +223,12 @@ pub fn validate_captured_hook_plan_pre_spawn(
     for (layer, body) in plan.iter_layers() {
         for hook in &body.hooks {
             let action = ryeos_runtime::callback::parse_hook_action(hook.action.clone()).map_err(
-                |error| {
-                    anyhow::anyhow!(
-                        "{} hook `{}` has an invalid action: {error}",
-                        layer.as_str(),
-                        hook.id
-                    )
+                |detail| {
+                    anyhow::Error::new(HookActionInvalid {
+                        layer: layer.as_str().to_owned(),
+                        hook_id: hook.id.clone(),
+                        detail,
+                    })
                 },
             )?;
             if action.thread != "inline" {
@@ -304,4 +330,45 @@ fn value_at_composed_path<'a>(
 ) -> Option<&'a serde_json::Value> {
     path.iter()
         .try_fold(value, |current, part| current.get(part))
+}
+
+/// Carry a refusal of the launch's config roots as the handler's typed error:
+/// a root of another space at the node-config directory is the operator's to
+/// correct. Every other error is returned as it came.
+pub fn code_config_roots_refusal(error: anyhow::Error) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error.downcast_ref::<EngineError>() {
+        Some(refusal @ EngineError::ConfigRootAmbiguous { .. }) => anyhow::Error::new(
+            crate::handler_error::typed_refusal("config_root_ambiguous", 422, refusal.to_string()),
+        ),
+        _ => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::code_config_roots_refusal;
+    use crate::handler_error::HandlerError;
+    use ryeos_engine::error::EngineError;
+
+    #[test]
+    fn an_ambiguous_config_root_becomes_a_typed_refusal_and_nothing_else_changes() {
+        let carried =
+            code_config_roots_refusal(anyhow::Error::new(EngineError::ConfigRootAmbiguous {
+                path: "/node/.ryeos".to_owned(),
+                spaces: "node, project".to_owned(),
+            }));
+        assert!(matches!(
+            carried.downcast_ref::<HandlerError>(),
+            Some(HandlerError::Structured { code, status: 422, .. })
+                if code == "config_root_ambiguous"
+        ));
+
+        let untouched =
+            code_config_roots_refusal(anyhow::Error::new(EngineError::Internal("x".to_owned())));
+        assert!(
+            untouched.downcast_ref::<EngineError>().is_some(),
+            "{untouched}"
+        );
+    }
 }

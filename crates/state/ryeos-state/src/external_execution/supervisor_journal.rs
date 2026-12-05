@@ -1272,7 +1272,7 @@ fn load_content(
         Zeroizing::new(<[u8; 32]>::try_from(signing_seed.as_slice()).map_err(|_| {
             anyhow::anyhow!("external supervisor signing seed has the wrong length")
         })?);
-    let supervisor_signing_key = lillux::crypto::SigningKey::from_bytes(&signing_seed);
+    let supervisor_signing_key = lillux::crypto::signing_key_from_seed(&signing_seed);
     ensure!(
         encode_channel_public_key(&supervisor_signing_key.verifying_key())?
             == supervisor_public_key,

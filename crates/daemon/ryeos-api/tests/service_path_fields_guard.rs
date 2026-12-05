@@ -254,7 +254,6 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
         "require_admitted_operator(",
     ),
-    ("bundle/sign", "registry_root", Class::LocalOnly, "", ""),
     (
         "bundle/verify",
         "registry_root",
@@ -394,6 +393,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "project_path",
         Class::Admitted,
         "crates/daemon/ryeos-api/src/handlers/items_effective.rs",
+        "admit_handler_live_path(",
+    ),
+    (
+        "items/list",
+        "project",
+        Class::Admitted,
+        "crates/daemon/ryeos-api/src/handlers/items_list.rs",
         "admit_handler_live_path(",
     ),
     (

@@ -6,7 +6,18 @@
 //! operator admits them, per kind, in the node-signed policy generation. It can
 //! only widen within what each kind allows: the gates intersect it with the
 //! kind's `operator_may_admit`, and a kind that does not list a class gains
-//! nothing from it. Unsigned work is never admissible.
+//! nothing from it. Unsigned work (no signature line) is never
+//! admissible.
+//!
+//! `untrusted_project` means the item's signature line is well formed and
+//! its content hash matches the body, and either the key is not pinned or it
+//! is pinned but outside its scope in project space. The signature is
+//! checked for a pinned key alone, so under a fingerprint the node does not
+//! pin, a signature that would not verify is still `untrusted_project`, not
+//! unsigned; admitting the class admits such items. A hash mismatch, a
+//! signature that is not valid base64 or not 64 bytes, a bad signature
+//! under a pinned key, and a revoked signer under any fingerprint are
+//! refused outright, with no class.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -130,6 +141,10 @@ impl TypedNodePolicy for NodeLaunchTrustPolicy {
 pub struct NodeLaunchTrustPolicySection;
 
 impl NodePolicySection for NodeLaunchTrustPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

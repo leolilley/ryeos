@@ -47,6 +47,9 @@ impl<T: TypedNodePolicy> ErasedNodePolicy for T {
 /// Compiler for one mandatory member of the complete policy generation.
 pub trait NodePolicySection: Send + Sync {
     fn name(&self) -> &'static str;
+    /// The `schema` numbers this build reads for the section; empty for a
+    /// section whose body carries none.
+    fn accepted_schemas(&self) -> &'static [u32];
     fn parse(
         &self,
         context: &NodePolicyContext,
@@ -60,10 +63,23 @@ pub trait NodePolicySection: Send + Sync {
     fn when_absent(&self) -> Option<Arc<dyn ErasedNodePolicy>> {
         None
     }
+
+    /// Read the body's schema number before the body itself, so a record of
+    /// another schema is refused by its number and never by whichever field
+    /// its shape happens to miss; then compile it.
+    fn parse_record(
+        &self,
+        context: &NodePolicyContext,
+        body: &Value,
+    ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>> {
+        generation::check_section_schema(self.name(), self.accepted_schemas(), body)?;
+        self.parse(context, body)
+    }
 }
 
-/// Closed registry of every current node policy. Registration itself makes a
-/// section mandatory; there is no optional cardinality or fallback mode.
+/// Closed registry of every current node policy. Registration makes a section
+/// mandatory unless the section states, through `when_absent`, the typed value
+/// its absence compiles to; there is no other optional cardinality or fallback.
 pub struct NodePolicyTable {
     sections: Vec<Box<dyn NodePolicySection>>,
     indexes: BTreeMap<&'static str, usize>,
@@ -329,7 +345,7 @@ pub fn compile_generation(
             signer_fingerprint: signer_fingerprint.to_owned(),
         };
         let record = section
-            .parse(&context, body)
+            .parse_record(&context, body)
             .with_context(|| format!("compile `{name}` node policy"))?;
         if record.section_name() != name {
             bail!(
@@ -368,4 +384,62 @@ pub fn load_snapshot(
     .fingerprint()
     .to_owned();
     compile_generation(app_root, table, &generation, &fingerprint)
+}
+
+#[cfg(test)]
+mod schema_refusal_tests {
+    use super::generation::{SectionSchemaMissing, SectionSchemaNewer, SectionSchemaStale};
+    use super::*;
+
+    fn refusal(section: &dyn NodePolicySection, body: Value) -> anyhow::Error {
+        let context = NodePolicyContext {
+            section: section.name().to_owned(),
+            source_file: std::path::PathBuf::from("/policies/section.yaml"),
+            signer_fingerprint: String::new(),
+        };
+        match section.parse_record(&context, &body) {
+            Ok(_) => panic!("`{}` accepted {body}", section.name()),
+            Err(error) => error,
+        }
+    }
+
+    /// Every section that has a schema refuses an older record, a newer one
+    /// and one with none by its number alone, whatever the body's shape.
+    #[test]
+    fn every_section_refuses_another_schema_by_its_number_before_the_body() {
+        let table = NodePolicyTable::new();
+        let mut checked = 0;
+        let mut without_schema = Vec::new();
+        for section in table.sections() {
+            let accepted = section.accepted_schemas();
+            let (Some(&oldest), Some(&current)) = (accepted.iter().min(), accepted.iter().max())
+            else {
+                without_schema.push(section.name());
+                continue;
+            };
+            checked += 1;
+            let older = refusal(section, serde_json::json!({ "schema": oldest - 1 }));
+            let stale = older
+                .downcast_ref::<SectionSchemaStale>()
+                .unwrap_or_else(|| panic!("`{}`: {older:#}", section.name()));
+            assert_eq!(
+                (stale.section.as_str(), stale.stored, stale.required),
+                (section.name(), oldest - 1, current)
+            );
+            let newer = refusal(section, serde_json::json!({ "schema": current + 1 }));
+            assert!(
+                newer.downcast_ref::<SectionSchemaNewer>().is_some(),
+                "`{}`: {newer:#}",
+                section.name()
+            );
+            let none = refusal(section, serde_json::json!({}));
+            assert!(
+                none.downcast_ref::<SectionSchemaMissing>().is_some(),
+                "`{}`: {none:#}",
+                section.name()
+            );
+        }
+        assert_eq!(without_schema, ["maintenance"]);
+        assert_eq!(checked + without_schema.len(), table.sections().count());
+    }
 }
