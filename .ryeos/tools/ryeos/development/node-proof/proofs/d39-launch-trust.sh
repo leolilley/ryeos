@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T04:29:36Z:c13833ea74a49778cb328bb32a7b5a5ef9fa764bb9bb71427c28a2d09a473f92:VQngOz8jpgUt7Ak/QPTTOQoaN1uwjkWsLO11zyAfRPjelj9p7497qIm2SLjcuk/KvpmYiUmmZt/F/WK1NPsjCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T05:29:44Z:dba306f329522b63e26ed1e9e91cc461b4422200e5eeffbaa8ca727393a770d6:V4zf+Jzm2bVDrIRYEvSJGc6fgrUYpfl657iaY8D2NHtNpomQTFDNuth7ES3oDnk+e/1SfqJ5o0eXO6/jyK7MAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -13,8 +13,8 @@
 #      trust gate lets it through (any later refusal is not a trust refusal),
 #      and the doctor row launch_trust_admit is OK and says a second writer of
 #      the project tree is not checked;
-#   3. after an admission token is issued: refused with
-#      launch_trust_admit_ended_token_issued, and the doctor row FAILS naming
+#   3. after another key is authorized: refused with
+#      launch_trust_admit_ended_foreign_grant, and the doctor row FAILS naming
 #      `admit: {}` as the restore;
 #   4. after the section is restored to `admit: {}`: refused effective_trust_refused
 #      again, and the doctor row is not applicable.
@@ -152,23 +152,25 @@ else
     pass "2. the trust gate lets the forged-header directive through (any later refusal is not a trust refusal)"
 fi
 
-# 3. An admission token is issued: the admission ends.
-op admission-token --class local_client --membership-class member \
-    --scopes "ryeos.execute.service.threads/list" --label d39-end --ttl-secs 600 >"$tmp/token.json"
-note "admission token issued (class local_client, membership member, not claimed)"
-premise "token issued"
+# 3. A grant for another key exists: the admission ends.
+openssl genpkey -algorithm ed25519 -out "$tmp/other.pem" 2>/dev/null
+other_pub="$(openssl pkey -in "$tmp/other.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
+op authorize-key --public-key "ed25519:$other_pub" --label d39-end \
+    --scopes ryeos.execute.service.threads/list >"$tmp/grant.json"
+note "authorize-key for another key: $(tr -d '\n' <"$tmp/grant.json" | cut -c1-300)"
+premise "another key granted"
 row="$(doctor_row)"
-note "doctor row (token issued): $row"
-if printf '%s' "$row" | grep -q 'launch_trust_admit_ended_token_issued' && printf '%s' "$row" | grep -q 'admit: {}'; then
-    pass "3. the doctor row fails with launch_trust_admit_ended_token_issued and names admit: {} as the restore"
+note "doctor row (another key granted): $row"
+if printf '%s' "$row" | grep -q 'launch_trust_admit_ended_foreign' && printf '%s' "$row" | grep -q 'admit: {}'; then
+    pass "3. the doctor row fails with launch_trust_admit_ended_foreign_grant and names admit: {} as the restore"
 else
     fail_check "3. the doctor row does not name the ended admission and its restore"
 fi
 out="$(launch ended)"
-if grep -q 'launch_trust_admit_ended_token_issued' "$out" && grep -q 'effective_trust_refused' "$out"; then
-    pass "3. the launch is refused effective_trust_refused naming launch_trust_admit_ended_token_issued"
+if grep -q 'launch_trust_admit_ended_foreign' "$out" && grep -q 'effective_trust_refused' "$out"; then
+    pass "3. the launch is refused effective_trust_refused naming launch_trust_admit_ended_foreign_grant"
 else
-    fail_check "3. the launch after the token was not refused with the end reason"
+    fail_check "3. the launch after the grant was not refused with the end reason"
 fi
 
 # 4. Restore the section.
