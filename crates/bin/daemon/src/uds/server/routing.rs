@@ -20,6 +20,9 @@ pub(crate) async fn dispatch_on(
     dispatch_with_state(request, Some(state), None, &lifecycle, peer, None, surface).await
 }
 
+/// The dynamic server's routing without peer credentials, as the tests drive
+/// it; the transport always passes the credentials it read.
+#[cfg(test)]
 pub(super) async fn dispatch_dynamic(
     request: RpcRequest,
     state: &super::DynamicServerState,
@@ -29,8 +32,8 @@ pub(super) async fn dispatch_dynamic(
     dispatch_dynamic_with_credentials(request, state, peer, None, surface).await
 }
 
-/// [`dispatch_dynamic`] for a connection whose peer credentials the transport
-/// read, which `lifecycle.identity_proof` names in what it signs.
+/// Route one request on the dynamic server, with the peer credentials the
+/// transport read; `lifecycle.identity_proof` names them in what it signs.
 pub(super) async fn dispatch_dynamic_with_credentials(
     request: RpcRequest,
     state: &super::DynamicServerState,
