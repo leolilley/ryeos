@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, VerifyingKey};
 use ryeos_bundle::runtime_authority::validate_state_home_segment;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
@@ -97,14 +97,19 @@ impl ArchiveManifest {
             "archive was signed by `{}`, not by the key offered (`{expected}`)",
             self.source_node
         );
-        let signature = Signature::from_slice(
+        let key = crate::keys::from_trusted(key)?;
+        let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)
                 .context("archive signature is not base64")?,
+            "archive signature is malformed",
+        )?;
+        crate::keys::verify(
+            &key,
+            &self.payload()?,
+            &signature,
+            "archive manifest signature does not verify",
         )
-        .context("archive signature is malformed")?;
-        key.verify(&self.payload()?, &signature)
-            .context("archive manifest signature does not verify")
     }
 }
 

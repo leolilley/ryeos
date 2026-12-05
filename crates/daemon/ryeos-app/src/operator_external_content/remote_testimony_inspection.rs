@@ -10,7 +10,6 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -255,18 +254,20 @@ fn superseded_finding(
 fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::VerifyingKey)> {
     let identity = ryeos_node_runtime::identity::NodeIdentity::load_public_identity(path)?;
     let fingerprint = identity.verified_fingerprint()?;
-    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(
-            identity
-                .signing_key
-                .strip_prefix("ed25519:")
-                .context("public node identity requires an ed25519 key")?,
-        )?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
+    let key = crate::keys::tagged_key(
+        &identity.signing_key,
+        "public node identity",
+        &crate::keys::KeyRefusals {
+            not_ed25519: "public node identity requires an ed25519 key",
+            wrong_length: "invalid public node key length",
+            malformed: "invalid public node key",
+        },
+    )?;
     Ok((
         fingerprint,
-        lillux::crypto::VerifyingKey::from_bytes(&bytes)?,
+        key.as_ed25519()
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?,
     ))
 }
 

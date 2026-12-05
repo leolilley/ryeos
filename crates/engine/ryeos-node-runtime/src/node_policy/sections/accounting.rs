@@ -43,6 +43,10 @@ impl TypedNodePolicy for NodeAccountingPolicy {
 pub struct NodeAccountingPolicySection;
 
 impl NodePolicySection for NodeAccountingPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[2]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

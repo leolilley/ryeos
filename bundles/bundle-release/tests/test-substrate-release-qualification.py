@@ -60,7 +60,7 @@ class SubstrateQualificationTests(unittest.TestCase):
 
     def test_assets_close_the_fixed_coordinates(self):
         policy = yaml.safe_load((ASSET / "config/bundle-release/substrate-qualification.yaml").read_text())
-        products = yaml.safe_load((ASSET / "config/bundle-release/substrate-build-products.yaml").read_text())
+        products = yaml.safe_load((ASSET / "config/release-execution/substrate-build-products.yaml").read_text())
         calibration_products = yaml.safe_load((ASSET / "config/bundle-release/calibration-substrate-build-products.yaml").read_text())
         environment = yaml.safe_load((ASSET / "config/bundle-release/execution-environment-products.yaml").read_text())
         tool = yaml.safe_load((ASSET / "tools/ryeos/bundle-release/substrate-qualify.yaml").read_text())
@@ -84,7 +84,7 @@ class SubstrateQualificationTests(unittest.TestCase):
             })
         slots = {slot["id"]: slot for slot in tool["external_product_slots"]}
         self.assertEqual(set(slots), {"python", "subject"})
-        self.assertEqual(slots["subject"]["relationship_ref"], "config:bundle-release/substrate-build-products")
+        self.assertEqual(slots["subject"]["relationship_ref"], "config:release-execution/substrate-build-products")
         self.assertEqual(slots["subject"]["relationship"], "substrate_release_to_qualifier_input")
         self.assertEqual(slots["subject"]["mount"], "substrate-release")
         self.assertEqual(slots["python"]["relationship_ref"], "config:bundle-release/execution-environment-products")

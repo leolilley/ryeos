@@ -13,6 +13,10 @@ impl TypedNodePolicy for NodeMaintenancePolicy {
 pub struct NodeMaintenancePolicySection;
 
 impl NodePolicySection for NodeMaintenancePolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

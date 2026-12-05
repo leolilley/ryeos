@@ -63,6 +63,9 @@ fn from_records(
                 "code": "default_route_missing",
                 "note": "the effective model routing has no general tier",
                 "fix": "run `ryeos setup` to choose a provider and model",
+                // Routing that failed to resolve or parse reads as no route;
+                // the catalog's own warnings say which it was.
+                "reasons": warnings,
             }),
         );
     };
@@ -193,6 +196,14 @@ body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream
                 .unwrap()
                 .contains("ryeos setup")
         );
+    }
+
+    #[test]
+    fn a_missing_default_route_carries_the_catalogs_reasons() {
+        let warnings = ["verified model routing failed resolution: bad signature".to_string()];
+        let missing = from_records(None, &configs(), &warnings);
+        assert_eq!(missing.detail["code"], "default_route_missing");
+        assert_eq!(missing.detail["reasons"], json!(warnings));
     }
 
     #[test]

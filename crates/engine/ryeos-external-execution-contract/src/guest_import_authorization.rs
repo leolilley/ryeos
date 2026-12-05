@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::staging_package::{GuestImportContext, GuestImportTicket};
 use crate::{ExternalGuestInputProjection, canonical_json};
-use lillux::crypto::{Signature, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, VerifyingKey};
 
 pub const GUEST_IMPORT_AUTHORIZATION_SCHEMA: u32 = 1;
 pub const GUEST_OCCURRENCE_ASSIGNMENT_SCHEMA: u32 = 2;
@@ -170,14 +170,14 @@ impl SignedGuestOccurrenceAssignment {
         let signature: [u8; 64] = hex::decode(&self.signature_hex)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("guest assignment signature changed length"))?;
-        controller
-            .verify(
-                &self.assignment.signing_bytes()?,
-                &Signature::from_bytes(&signature),
-            )
-            .map_err(|_| {
-                anyhow::anyhow!("guest assignment was not signed by the controller it names")
-            })?;
+        lillux::crypto::verify_ed25519(
+            &controller,
+            &self.assignment.signing_bytes()?,
+            &Signature::from_bytes(&signature),
+        )
+        .map_err(|_| {
+            anyhow::anyhow!("guest assignment was not signed by the controller it names")
+        })?;
         Ok(controller)
     }
 }

@@ -226,10 +226,11 @@ pub const ROUTE_INVOKER_PRINCIPAL_FORMS: &[(&str, &[&str])] = &[
         &["ryeos-api/src/routes/invokers/hmac_invocation.rs"],
     ),
     // Handler routes, which run their handler as the route's own fixed
-    // principal (`route-handler:<bundle>:<route id>`).
+    // principal (`route-handler:<bundle>:<route id>`), built only by
+    // `RouteHandlerPrincipal`.
     (
-        "route-handler:",
-        &["ryeos-api/src/routes/response_modes/handler_mode.rs"],
+        crate::route_handler_principal::ROUTE_HANDLER_PRINCIPAL_PREFIX,
+        &["ryeos-app/src/route_handler_principal.rs"],
     ),
 ];
 

@@ -978,6 +978,7 @@ fn build_app_state(
         node_policy: test_node_policy(None, shipped_seat_reads_record()),
         vault: Arc::new(ryeos_app::vault::EmptyVault),
         provider_env: std::sync::Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+        route_handlers: Default::default(),
         vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
             "fp:test-operator",
         )),
