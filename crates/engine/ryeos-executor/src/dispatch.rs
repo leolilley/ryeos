@@ -7178,7 +7178,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::contracts::ItemSpace;
     use ryeos_engine::engine::Engine;
     use ryeos_engine::kind_registry::KindRegistry;
@@ -7404,12 +7404,12 @@ mod tests {
         }
     }
 
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[71u8; 32])
+    fn signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[71u8; 32])
     }
 
-    fn trust_store_for_key(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn trust_store_for_key(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         let fp = compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -8301,7 +8301,7 @@ metadata:
     fn write_signed_manifest_with_key(
         ai_dir: &std::path::Path,
         body: &str,
-        signing_key: &SigningKey,
+        signing_key: &Ed25519SigningKey,
     ) {
         fs::create_dir_all(ai_dir).unwrap();
         let signed = lillux::signature::sign_content(body, signing_key, "#", None);
@@ -8316,7 +8316,7 @@ metadata:
         source_root: &std::path::Path,
         item_ref: &str,
         source_space: ryeos_engine::contracts::ItemSpace,
-        item_signing_key: &SigningKey,
+        item_signing_key: &Ed25519SigningKey,
     ) -> ResolvedExecutionRequest {
         let ai_dir = source_root.join(ryeos_engine::AI_DIR);
         let source_path = ai_dir.join("tools/example-bundle/send.yaml");

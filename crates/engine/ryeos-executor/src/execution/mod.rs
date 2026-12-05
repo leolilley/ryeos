@@ -3810,19 +3810,19 @@ mod head_advance_not_applied_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod managed_advance_owner_tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{
         SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore, compute_fingerprint,
     };
     use ryeos_state::project_identity::{ProjectHeadKey, ProjectName};
 
     fn engine_trusting(
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         status: SignerStatus,
     ) -> std::sync::Arc<ryeos_engine::engine::Engine> {
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
         let record = SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "launcher",
             SignerRole::ProjectAuthor,
             SignerScope::authoring_default(),
@@ -3855,8 +3855,8 @@ mod managed_advance_owner_tests {
     ) {
         let (temp, store_owner, state) =
             crate::augmentations::compose_context_positions::tests::lifecycle_test_state();
-        let launcher = SigningKey::from_bytes(&[7u8; 32]);
-        let fingerprint = compute_fingerprint(&launcher.verifying_key());
+        let launcher = Ed25519SigningKey::from_seed(&[7u8; 32]);
+        let fingerprint = compute_fingerprint(&launcher.public_key());
         let state = ryeos_app::state::AppState {
             engine: engine_trusting(&launcher, status),
             ..state

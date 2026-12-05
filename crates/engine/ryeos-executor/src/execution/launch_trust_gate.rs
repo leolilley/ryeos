@@ -388,8 +388,8 @@ composed_value_contract:
     }
 
     fn kinds_with(kind: &str, schema: &str) -> (tempfile::TempDir, KindRegistry) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
-        let verifying_key = key.verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
+        let verifying_key = key.public_key();
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying_key),

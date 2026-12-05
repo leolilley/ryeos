@@ -1392,7 +1392,10 @@ pub(super) mod tests {
             ryeos_node_runtime::identity::NodeIdentity::create(&key).unwrap()
         };
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         ryeos_app::test_support::TestStateStore::open(
             root,
             Arc::new(ryeos_app::state_store::NodeIdentitySigner::from_identity(

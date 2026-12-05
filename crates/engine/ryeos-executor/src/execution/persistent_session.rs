@@ -6269,7 +6269,7 @@ mod tests {
     /// A session capsule whose retained protocol document is signed by `key`,
     /// requires `required` and retains `depths` as the executor declarations.
     fn depth_session_capsule(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         required: &str,
         depths: &[(&str, &str)],
     ) -> AdmittedPersistentSessionCapsule {
@@ -6285,7 +6285,7 @@ channel: inherited_unix_socket\n  channel_env: RYEOS_SESSION_FD\n  framing: u32_
 wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
         );
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = key.fingerprint().to_hex();
         let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
         let ryeos_state::objects::AdmittedLaunchArtifactIdentity::DirectItemExecutor {
             protocol_ref,
@@ -6342,14 +6342,14 @@ wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
     /// before the holding and process-control checks are reached.
     #[test]
     fn a_retained_session_without_the_required_depth_is_refused_with_the_typed_code() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         let root = tempfile::tempdir().unwrap();
         let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         state.engine = Arc::new((*state.engine).clone().with_node_trust_store(
             ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
-                    fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                    verifying_key: key.verifying_key(),
+                    fingerprint: key.fingerprint().to_hex(),
+                    verifying_key: key.public_key(),
                     label: None,
                 },
             ]),
