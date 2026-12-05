@@ -117,3 +117,15 @@ Operator steps:
 ### bundle-resign scheduling
 Operator steps:
 - None: the release's bundle set carries the re-signed scheduling bundle, which adds the read-only `scheduler.explain_fire` service (`ryeos scheduler explain-fire <fire id>`).
+
+### bundle-resign .ryeos
+Operator steps:
+- None: the re-signed files under `bundles/.ryeos` are node init profiles; each profile change carries its own `node-policy profile <file>` entry with its steps.
+
+### version crates/daemon/ryeos-api/src/handlers/bundle_release.rs::PLATFORM_EVIDENCE_SCHEMA
+Operator steps:
+- None: release calibration now accepts the development-platform evidence the platform verifier has emitted since September (`ryeos.development_platform_evidence.v2`); no stored state holds the old value, and a qualification is checked as it is calibrated.
+
+### version crates/daemon/ryeos-api/src/handlers/bundle_release.rs::PLATFORM_EVIDENCE_SCHEMA_VERSION
+Operator steps:
+- None: the evidence schema version (2) that goes with `PLATFORM_EVIDENCE_SCHEMA`; nothing to do on a node.
