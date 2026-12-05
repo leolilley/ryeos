@@ -107,7 +107,7 @@ pub enum ApplyRefusalCode {
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
