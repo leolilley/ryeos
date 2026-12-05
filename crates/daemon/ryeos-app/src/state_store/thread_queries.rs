@@ -37,6 +37,7 @@ pub(super) fn thread_detail_from_committed_snapshot(
         result_project_snapshot_hash: snapshot.result_project_snapshot_hash,
         result_workspace_output_capture_hash: snapshot.result_workspace_output_capture_hash,
         lifecycle_authority,
+        recording_depth: snapshot.recording_depth,
         admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
         created_at: snapshot.created_at,
         updated_at: snapshot.updated_at,
@@ -102,6 +103,9 @@ impl StateStore {
         let result_workspace_output_capture_hash = snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.result_workspace_output_capture_hash.clone());
+        let recording_depth = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.recording_depth.clone());
         let project_authority = snapshot.map(|snapshot| snapshot.project_authority);
 
         let successor_thread_id = if is_terminal_status(&thread_row.status) {
@@ -128,6 +132,7 @@ impl StateStore {
             result_project_snapshot_hash,
             result_workspace_output_capture_hash,
             lifecycle_authority,
+            recording_depth,
             admitted_launch_capsule_hash: thread_row.admitted_launch_capsule_hash,
             created_at: thread_row.created_at,
             updated_at: thread_row.updated_at,
@@ -1125,6 +1130,7 @@ impl StateStore {
                     .map(|metadata| metadata.lifecycle_authority())
                     .transpose()?
                     .flatten(),
+                recording_depth: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -1176,6 +1182,7 @@ impl StateStore {
                     .map(|metadata| metadata.lifecycle_authority())
                     .transpose()?
                     .flatten(),
+                recording_depth: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -1378,6 +1385,7 @@ impl StateStore {
                     .map(|metadata| metadata.lifecycle_authority())
                     .transpose()?
                     .flatten(),
+                recording_depth: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,

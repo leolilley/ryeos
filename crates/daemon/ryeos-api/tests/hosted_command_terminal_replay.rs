@@ -113,6 +113,7 @@ fn store_capsule_with_contract(
                 host_origin: None,
             },
             admitted_project_root: None,
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "8".repeat(64),
         source_binding_hash: None,

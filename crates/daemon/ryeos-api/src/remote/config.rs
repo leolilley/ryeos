@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+#[cfg(test)]
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
@@ -987,16 +988,22 @@ pub fn validate_url(url: &str) -> Result<()> {
 }
 
 pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
-    let b64 = input
-        .strip_prefix("ed25519:")
-        .ok_or_else(|| anyhow::anyhow!("signing_key must start with ed25519:"))?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .context("failed to decode signing_key")?;
-    let bytes: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("signing_key must contain 32 raw Ed25519 public key bytes"))?;
-    Ok(lillux::crypto::VerifyingKey::from_bytes(&bytes)?)
+    use crate::signature_check::KeyRefusal;
+    let key = crate::signature_check::tagged_ed25519(input, "remote node").map_err(|refusal| {
+        match refusal {
+            KeyRefusal::NotAdmitted(detail) => {
+                anyhow::anyhow!("signing_key must start with ed25519: {detail}")
+            }
+            KeyRefusal::Base64 => anyhow::anyhow!("failed to decode signing_key"),
+            KeyRefusal::Length => {
+                anyhow::anyhow!("signing_key must contain 32 raw Ed25519 public key bytes")
+            }
+            KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid signing_key: {detail}"),
+        }
+    })?;
+    key.as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("signing_key must start with ed25519:"))
 }
 
 #[cfg(test)]

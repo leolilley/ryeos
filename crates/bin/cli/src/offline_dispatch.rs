@@ -1443,7 +1443,7 @@ mod tests {
                     .join("ryeos")
                     .join("core")
                     .join("cli_exec.yaml"),
-                "kind: protocol\nname: cli_exec\ncategory: ryeos/core\nabi_version: v1\ndescription: Direct exec with argv flags and inherited stdio.\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - { name: RYEOS_PROJECT_PATH, source: project_path }\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: none\n",
+                "kind: protocol\nname: cli_exec\ncategory: ryeos/core\nabi_version: v1\ndescription: Direct exec with argv flags and inherited stdio.\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - { name: RYEOS_PROJECT_PATH, source: project_path }\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: none\nrecording_depth: opaque\n",
                 &core_key,
             );
             this.write_manifest();
@@ -1967,6 +1967,45 @@ else:
         .unwrap();
 
         assert!(outcome.is_none(), "daemon-only command ran offline");
+    }
+
+    #[test]
+    fn a_registered_engine_refuses_a_project_at_the_node_config_directory() {
+        let fixture = Fixture::new();
+        let roots: Vec<PathBuf> = crate::node_descriptors::load_verified_snapshot(&fixture.system)
+            .unwrap()
+            .bundles
+            .iter()
+            .map(|record| record.path.clone())
+            .collect();
+        let build = |project: &Path| {
+            crate::effective_metadata::build_effective_item_engine(
+                &fixture.system,
+                Some(project),
+                &roots,
+            )
+        };
+
+        let refused =
+            build(&fixture.system).expect_err("a project at the node-config directory must refuse");
+        assert!(
+            matches!(
+                refused.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::ConfigRootAmbiguous { spaces, .. })
+                    if spaces == "node, project"
+            ),
+            "{refused:#}"
+        );
+
+        // A project under the node's `.ryeos` is not the node-config
+        // directory: the daemon's workspaces are such projects.
+        let under = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("state/cache/executions/one");
+        std::fs::create_dir_all(under.join(ryeos_engine::AI_DIR)).unwrap();
+        build(&under).unwrap();
+        build(&fixture.project).unwrap();
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{NodeIdentity, validate_canonical_site_id};
@@ -291,15 +291,14 @@ impl SignedDelegation {
         if lillux::signature::compute_fingerprint(delegator_key) != fingerprint {
             return Err(DelegationError::BadSignature);
         }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&self.signature)
+        let signature = lillux::crypto::KeySignature::from_base64(&self.signature)
             .map_err(|_| DelegationError::BadSignature)?;
-        let signature = Signature::from_slice(&bytes).map_err(|_| DelegationError::BadSignature)?;
         let signing_bytes = self
             .body
             .signing_bytes()
             .map_err(|error| DelegationError::Malformed(format!("{error:#}")))?;
-        delegator_key
+        lillux::crypto::PublicKey::from_ed25519(*delegator_key)
+            .map_err(|_| DelegationError::BadSignature)?
             .verify(&signing_bytes, &signature)
             .map_err(|_| DelegationError::BadSignature)
     }
@@ -420,11 +419,9 @@ pub(crate) fn read_node_signed(
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
         bail!("record {name} is tampered");
     }
-    let signature = Signature::from_slice(
-        &base64::engine::general_purpose::STANDARD
-            .decode(&header.signature_b64)
-            .context("record signature is not base64")?,
-    )?;
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(&header.signature_b64)
+        .context("record signature is not base64")?;
     node.verify_hash(&header.content_hash, &signature)?;
     Ok(Some(body))
 }

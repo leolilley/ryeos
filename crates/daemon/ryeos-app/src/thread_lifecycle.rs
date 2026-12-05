@@ -1224,6 +1224,7 @@ impl CandidateIntegrationProcessCompletionFact {
             bail!("candidate integration result snapshot hash is not canonical");
         }
         Ok(ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Completed,
             outcome_code: Some("success".to_owned()),
             result: Some(json!({

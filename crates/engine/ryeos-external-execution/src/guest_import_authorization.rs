@@ -7,7 +7,7 @@
 //! manifest identity, not a trust root.
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
 use ryeos_external_execution_contract::guest_import_authorization::{
     GuestImportAuthorization, GuestOccurrenceAssignment, GuestOccurrenceAssignmentDocument,
     MAX_GUEST_IMPORT_AUTHORIZATION_BYTES, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES,
@@ -366,9 +366,12 @@ fn verify_guest_import_authorization(
         .try_into()
         .map_err(|_| anyhow::anyhow!("guest import signature changed length"))?;
     let signed_bytes = signed.authorization.signing_bytes()?;
-    trusted_controller
-        .verify(&signed_bytes, &Signature::from_bytes(&signature_bytes))
-        .context("guest import authorization signature differs from trusted controller")?;
+    lillux::crypto::verify_ed25519(
+        trusted_controller,
+        &signed_bytes,
+        &Signature::from_bytes(&signature_bytes),
+    )
+    .context("guest import authorization signature differs from trusted controller")?;
     Ok(VerifiedGuestImportAuthorization {
         identity_digest: signed.authorization.identity_digest()?,
         authorization: signed.authorization,
