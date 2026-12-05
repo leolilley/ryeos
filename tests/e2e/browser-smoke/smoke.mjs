@@ -207,6 +207,13 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
+// The view set the seat opened, read from the accessibility mirror's selected
+// tab, so the record says which set the shell above landed on.
+const landing = await page.evaluate(() => {
+  const tab = document.querySelector('[data-rune-a11y] [role="tab"][aria-selected="true"]');
+  return tab ? (tab.getAttribute('aria-label') || tab.textContent || '').trim() : null;
+});
+console.log(`landing view set: ${landing ?? 'none selected'}`);
 
 const groundHashes = new Map();
 for (const theme of catalogue?.themes ?? []) {
