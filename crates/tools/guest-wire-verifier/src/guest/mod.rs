@@ -119,10 +119,10 @@ pub fn read_members(
     ))
 }
 
-fn encode_public_root(key: &lillux::crypto::VerifyingKey) -> String {
+fn encode_public_root(key: &lillux::crypto::PublicKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
     )
 }
 
@@ -213,8 +213,8 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
         "the guest probe requires the administrator account"
     );
 
-    let root_key = lillux::crypto::generate_signing_key();
-    let controller_key = lillux::crypto::generate_signing_key();
+    let root_key = lillux::crypto::Ed25519SigningKey::generate();
+    let controller_key = lillux::crypto::Ed25519SigningKey::generate();
 
     // 3. Reproduce the subject owner product from its own owner bytes and
     // profile. The product carries no controller key, so the reproduction
@@ -441,7 +441,7 @@ pub fn execute(request: &ProbeRequest) -> Result<Vec<u8>> {
         subject,
         probe: ProbeEvidence {
             manifest_hash: probe_manifest_hash,
-            public_key: encode_public_root(&root_key.verifying_key()),
+            public_key: encode_public_root(&root_key.public_key()),
         },
         projection: SchemaDigest {
             schema: EXTERNAL_GUEST_INPUT_PROJECTION_SCHEMA,

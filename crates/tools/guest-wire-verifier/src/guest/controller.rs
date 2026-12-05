@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution::launcher::ExternalCandidateLauncherSpec;
 use ryeos_external_execution_contract::EXTERNAL_CANDIDATE_LAUNCHER_SPEC_SCHEMA;
 use ryeos_external_execution_contract::runtime_snapshot::LaunchNetworkInputs;
@@ -145,7 +145,7 @@ const MAX_RESPONSE_OWNER_FRAMES: usize = 16;
 
 pub struct Controller {
     bootstrap: ExternalSupervisorBootstrap,
-    key: SigningKey,
+    key: Ed25519SigningKey,
     expected_ready_inputs: Vec<String>,
     declared_network_inputs: LaunchNetworkInputs,
     provider_network_inputs: Vec<ProviderNetworkInput>,
@@ -178,7 +178,7 @@ fn json_reply(status: u16, value: &impl serde::Serialize) -> Result<HttpReply> {
 impl Controller {
     pub fn new(
         bootstrap_bytes: &[u8],
-        key: SigningKey,
+        key: Ed25519SigningKey,
         expected_ready_inputs: Vec<String>,
         declared_network_inputs: LaunchNetworkInputs,
         provider_network_inputs: Vec<ProviderNetworkInput>,
@@ -187,9 +187,7 @@ impl Controller {
         bootstrap.validate()?;
         ensure!(
             bootstrap.owner_public_key
-                == ryeos_state::external_execution::encode_channel_public_key(
-                    &key.verifying_key()
-                )?,
+                == ryeos_state::external_execution::encode_channel_public_key(&key.public_key())?,
             "controller key differs from the sealed bootstrap owner key"
         );
         Ok(Self {
@@ -740,7 +738,11 @@ mod tests {
         assert!(error.contains("/etc/hosts"), "{error}");
     }
 
-    fn bootstrap(port: u16, root_der: &[u8], owner: &SigningKey) -> ExternalSupervisorBootstrap {
+    fn bootstrap(
+        port: u16,
+        root_der: &[u8],
+        owner: &Ed25519SigningKey,
+    ) -> ExternalSupervisorBootstrap {
         let roots = vec![STANDARD.encode(root_der)];
         let recipe = ExternalCandidateRuntimeRecipe {
             schema: 2,
@@ -863,7 +865,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &owner.verifying_key(),
+                &owner.public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),
@@ -888,8 +890,8 @@ mod tests {
     fn loopback_controller_holds_ready_and_releases_after_the_capability_report() {
         let pki = EphemeralPki::generate().unwrap();
         let server = LoopbackHttpsServer::bind(&pki).unwrap();
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let bootstrap = bootstrap(server.port(), pki.root_der(), &owner);
         let bytes = bootstrap.canonical_bytes().unwrap();
         let inputs = vec!["1".repeat(64), "2".repeat(64), "3".repeat(64)];
@@ -1008,11 +1010,11 @@ mod tests {
 
     #[test]
     fn controller_refuses_ready_naming_other_inputs_and_foreign_keys() {
-        let owner = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
         let pki = EphemeralPki::generate().unwrap();
         let bootstrap = bootstrap(1, pki.root_der(), &owner);
         let bytes = bootstrap.canonical_bytes().unwrap();
-        let wrong_key = lillux::crypto::generate_signing_key();
+        let wrong_key = lillux::crypto::Ed25519SigningKey::generate();
         assert!(Controller::new(&bytes, wrong_key, Vec::new(), declared(), Vec::new()).is_err());
         let mut controller = Controller::new(
             &bytes,

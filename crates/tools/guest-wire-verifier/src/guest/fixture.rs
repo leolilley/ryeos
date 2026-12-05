@@ -9,7 +9,7 @@ use std::io::Write as _;
 
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution::guest_import_authorization::{
     sign_guest_import_authorization, sign_guest_occurrence_assignment,
 };
@@ -132,8 +132,8 @@ use ryeos_external_execution_contract::runtime_snapshot::LaunchNetworkInputs;
 
 pub struct FixtureInputs<'a> {
     pub work: &'a lillux::PinnedDirectory,
-    pub root_key: &'a SigningKey,
-    pub controller_key: &'a SigningKey,
+    pub root_key: &'a Ed25519SigningKey,
+    pub controller_key: &'a Ed25519SigningKey,
     pub probe_manifest_hash: &'a str,
     pub supervisor: &'a [u8],
     pub launcher: &'a [u8],
@@ -378,7 +378,7 @@ pub fn prepare(inputs: &FixtureInputs<'_>) -> Result<Prepared> {
         guest_input_identity: guest_input_identity.clone(),
         guest_inputs: projection.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &inputs.controller_key.verifying_key(),
+            &inputs.controller_key.public_key(),
         )?,
         bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),
         attachment_deadline_ms,
@@ -475,8 +475,8 @@ pub fn prepare(inputs: &FixtureInputs<'_>) -> Result<Prepared> {
         activation_request_digest: activation_request_digest.clone(),
         supervisor_runtime_hash: supervisor_runtime_hash.clone(),
         guest_runtime_manifest_hash: inputs.probe_manifest_hash.into(),
-        owner_public_key_hex: hex::encode(inputs.controller_key.verifying_key().to_bytes()),
-        controller_public_key_hex: hex::encode(inputs.root_key.verifying_key().to_bytes()),
+        owner_public_key_hex: hex::encode(inputs.controller_key.public_key().raw_bytes()),
+        controller_public_key_hex: hex::encode(inputs.root_key.public_key().raw_bytes()),
         attachment_deadline_ms,
     };
     let signed_assignment = ryeos_external_execution_contract::canonical_json(
