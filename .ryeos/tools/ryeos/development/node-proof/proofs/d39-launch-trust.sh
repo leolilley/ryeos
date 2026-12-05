@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T03:11:45Z:47dc2dfa342e2cd5ffd7177eb94df87a5d5a4fc0c2cc01871f8357f2480abe4e:DkilBVyVOuDyDek8zGNfjEqHvkM87i2a9Wz3PZafl0ziMuBkQaXEkUCpGAlzktc3ttU6e8f5BG/1fOlpAMJPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T04:29:36Z:c13833ea74a49778cb328bb32a7b5a5ef9fa764bb9bb71427c28a2d09a473f92:VQngOz8jpgUt7Ak/QPTTOQoaN1uwjkWsLO11zyAfRPjelj9p7497qIm2SLjcuk/KvpmYiUmmZt/F/WK1NPsjCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -107,7 +107,7 @@ PY
 launch() {
     local label="$1" out="$tmp/launch-$1.txt" rc=0
     op execute directive:proof/draft --project "$project" >"$out" 2>&1 || rc=$?
-    note "launch ($label): exit $rc"
+    note "launch ($label): exit $rc" >&2
     sed 's/^/    /' "$out" | cut -c1-600 | head -n 12 | tee -a "$transcript" >/dev/null
     printf '%s' "$out"
 }
@@ -115,9 +115,9 @@ launch() {
 # Evidence for the premise, read from the node's own records.
 premise() {
     local tokens principals grants
-    tokens="$(find "$app_root/.ryeos/node/admission/tokens" -maxdepth 1 -type f 2>/dev/null | wc -l)"
-    principals="$(find "$app_root/.ryeos/node/trust/principals" -type f 2>/dev/null | wc -l)"
-    grants="$(find "$app_root/.ryeos/node/auth/authorized_keys" -maxdepth 1 -name '*.toml' -type f 2>/dev/null | wc -l)"
+    tokens="$({ find "$app_root/.ryeos/node/admission/tokens" -maxdepth 1 -type f 2>/dev/null || true; } | wc -l)"
+    principals="$({ find "$app_root/.ryeos/node/trust/principals" -type f 2>/dev/null || true; } | wc -l)"
+    grants="$({ find "$app_root/.ryeos/node/auth/authorized_keys" -maxdepth 1 -name '*.toml' -type f 2>/dev/null || true; } | wc -l)"
     note "premise ($1): admission token files $tokens; principal files $principals; authorized-key grants $grants (the operator's own is expected); second writer of the project tree: not checked"
 }
 
