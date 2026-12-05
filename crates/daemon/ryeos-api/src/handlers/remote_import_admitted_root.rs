@@ -143,6 +143,13 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
 
 fn decode_expected_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
     config::decode_signing_key(input).map_err(|error| {
+        // A key the remote-node role does not admit keeps its own typed code.
+        if error
+            .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+            .is_some()
+        {
+            return error;
+        }
         refuse(
             "expected_signing_key_invalid",
             400,
