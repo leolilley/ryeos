@@ -228,12 +228,23 @@ pub fn start_scoped_producer(
             }
             return Err(error.context(format!("unbound scope retirement: {cleanup:?}")));
         }
-        let limited = scope
-            .into_resource_limited(lillux::ProcessScopeResourceLimits {
-                maximum_memory_bytes: selected.recipe.bounds.maximum_memory_bytes,
-                maximum_processes: selected.recipe.bounds.maximum_processes,
+        // A producer's own bound never exceeds the node's per-job ceiling.
+        let mut limits = lillux::ProcessScopeResourceLimits {
+            maximum_memory_bytes: selected.recipe.bounds.maximum_memory_bytes,
+            maximum_processes: selected.recipe.bounds.maximum_processes,
+        };
+        if let Some(ceiling) = state.isolation.job_scope_limits() {
+            limits.maximum_memory_bytes = limits
+                .maximum_memory_bytes
+                .min(ceiling.maximum_memory_bytes);
+            limits.maximum_processes = limits.maximum_processes.min(ceiling.maximum_processes);
+        }
+        let limited = scope.into_resource_limited(limits).map_err(|(_, reason)| {
+            anyhow::Error::new(crate::execution_resources::JobMemoryLimitUnavailable {
+                limit_bytes: limits.maximum_memory_bytes,
+                reason,
             })
-            .map_err(|(_, error)| anyhow::anyhow!(error))?;
+        })?;
         let (interactive_parent, target_channels) = if matches!(
             selected.recipe.stdin_source,
             ProducerStdinSource::InteractiveVerifierChannel { .. }

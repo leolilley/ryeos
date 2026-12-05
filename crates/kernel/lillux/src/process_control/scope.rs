@@ -1524,6 +1524,18 @@ impl ProcessScopeProvider {
         }
     }
 
+    /// The memory ceiling in force on the delegation every scope is created
+    /// under: None when it reads `max`. The node compares it with the envelope
+    /// its binding names before giving any job a ceiling of its own.
+    pub fn delegation_memory_max(&self) -> Result<Option<u64>, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.memory_max(),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
     /// Implemented semantics, NOT an attestation that this caller can launch
     /// into the configured delegation. Opening kernel files cannot prove the
     /// source/common-ancestor migration permissions. Admission must qualify an

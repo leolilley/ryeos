@@ -149,10 +149,67 @@ pub fn prepare_thread_scope_only(
         });
     }
     reservation.scope_recovery = Some(recovery);
+    let scope = match state.isolation.job_scope_limits() {
+        Some(limits) => match limit_job_scope(scope, limits) {
+            Ok(scope) => scope,
+            Err(refusal) => {
+                // The bound scope never ran anything: terminate and clear it
+                // through its journal before refusing the launch.
+                return Err(match cleanup_thread_scope_only(state, &reservation) {
+                    Ok(()) => anyhow::Error::new(refusal),
+                    Err(cleanup) => anyhow::Error::new(refusal).context(format!(
+                        "unlaunched limited scope cleanup remains unproved: {cleanup:#}"
+                    )),
+                });
+            }
+        },
+        None => scope,
+    };
     Ok(PreparedThreadProcessScope {
         reservation,
         scope: Some(scope),
     })
+}
+
+/// The structured code a launch is refused with when its job scope's own
+/// memory ceiling could not be installed and read back.
+pub const JOB_MEMORY_LIMIT_UNAVAILABLE: &str = "job_memory_limit_unavailable";
+
+/// A job scope whose ceiling could not be installed: the job never runs
+/// without the ceiling the node reports for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobMemoryLimitUnavailable {
+    pub limit_bytes: u64,
+    pub reason: String,
+}
+
+impl std::fmt::Display for JobMemoryLimitUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{JOB_MEMORY_LIMIT_UNAVAILABLE}: the job's memory ceiling ({} bytes) could not be \
+             installed on its scope: {}",
+            self.limit_bytes, self.reason
+        )
+    }
+}
+
+impl std::error::Error for JobMemoryLimitUnavailable {}
+
+/// Install the node's per-job limits on an unused scope (memory.max, swap 0,
+/// pids.max and the whole-scope OOM kill, each read back) before anything
+/// runs in it.
+pub fn limit_job_scope(
+    scope: lillux::ProcessScope,
+    limits: lillux::ProcessScopeResourceLimits,
+) -> Result<lillux::ProcessScope, JobMemoryLimitUnavailable> {
+    scope
+        .into_resource_limited(limits)
+        .map(lillux::ResourceLimitedProcessScope::into_process_scope)
+        .map_err(|(_, reason)| JobMemoryLimitUnavailable {
+            limit_bytes: limits.maximum_memory_bytes,
+            reason,
+        })
 }
 
 pub fn cleanup_thread_scope_only(
@@ -506,6 +563,23 @@ pub fn prepare_process_resource_scope(
         });
     }
     reservation.launch_authority.bind_local_scope(&recovery)?;
+    let scope = match state.isolation.job_scope_limits() {
+        Some(limits) => match limit_job_scope(scope, limits) {
+            Ok(scope) => scope,
+            Err(refusal) => {
+                return Err(
+                    match cleanup_process_resource_reservation(state, &reservation) {
+                        Ok(()) => anyhow::Error::new(refusal),
+                        Err(cleanup) => anyhow::Error::new(refusal).context(format!(
+                            "unlaunched limited resource scope cleanup remains unproved: \
+                             {cleanup:#}"
+                        )),
+                    },
+                );
+            }
+        },
+        None => scope,
+    };
     Ok(Some(PreparedProcessResourceScope {
         reservation,
         scope: Some(scope),

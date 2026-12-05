@@ -1465,6 +1465,14 @@ impl DelegatedCgroup {
         self.directory.identity().map_err(display)
     }
 
+    /// The delegation's own `memory.max`, where host setup installed the node
+    /// envelope: None when it reads `max` (no envelope is in force here).
+    pub fn memory_max(&self) -> Result<Option<u64>, String> {
+        let fd = self.directory.try_clone_descriptor().map_err(display)?;
+        let control = open_control(&fd, c"memory.max", libc::O_RDONLY)?;
+        parse_memory_max(&read_control(&control)?)
+    }
+
     /// Reserve a new exact execution child. Existing children are never
     /// adopted. The caller supplies its existing execution allocation name.
     pub fn create(&self, name: &str, timeout: Duration) -> Result<Arc<ProcessCgroup>, String> {
@@ -2592,6 +2600,19 @@ fn enable_node_resource_controllers(
     Ok(())
 }
 
+/// One `memory.max` value: `max`, or a positive byte count.
+fn parse_memory_max(raw: &str) -> Result<Option<u64>, String> {
+    let value = raw.trim();
+    if value == "max" {
+        return Ok(None);
+    }
+    match value.parse::<u64>() {
+        Ok(0) => Err("memory.max is zero".to_owned()),
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(_) => Err(format!("memory.max {value:?} is not a byte count")),
+    }
+}
+
 fn effective_oci_node_limits(
     directory: &File,
     requested: super::scope::ProcessScopeResourceLimits,
@@ -2697,6 +2718,15 @@ pub(super) mod tests {
         assert!(parse_memory_events("max zero\noom 0\noom_kill 0\n").is_err());
         assert!(parse_memory_events("max 0 extra\noom 0\noom_kill 0\n").is_err());
         assert!(parse_memory_events("max\noom 0\noom_kill 0\n").is_err());
+    }
+
+    #[test]
+    fn memory_max_reads_max_or_a_positive_count() {
+        assert_eq!(parse_memory_max("max\n"), Ok(None));
+        assert_eq!(parse_memory_max("1073741824\n"), Ok(Some(1073741824)));
+        assert!(parse_memory_max("0\n").is_err());
+        assert!(parse_memory_max("12k\n").is_err());
+        assert!(parse_memory_max("").is_err());
     }
 
     #[test]
