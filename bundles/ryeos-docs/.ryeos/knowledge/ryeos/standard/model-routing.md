@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T18:57:38Z:65d4e8fbe9987671d478fd5dd0fd3ccb159fddfdf9a5ba3df37b8ea7d32ba9f6:dq8ducv38yzDKtkVvuYeNOet716AeR6APgnwUllVMi7zyTbqN4jbDUMATHA3FSjLS7dcVjgyOJPXK4DFQ00rDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T22:01:27Z:a93eb6f9ad6a839babca3866adb0a25888b94718910b78dd38893b73dfed22f1:DlZQK8z8OcGdkFmXNv9mvQl6pgHY1E9Vmtba8D6+RoTeqjMkqj+N0TsGLPq5Tb0sB9KGs+Gw1NHOjSNWrJdtCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -135,7 +135,8 @@ the active bundle.
 `models.options` reads the model a thread or an item runs with and the model
 choices that can replace it. It changes nothing. State exactly one of
 `thread_id` (a thread you own) or `item_ref`; naming neither or both is refused
-with `model_options_target_required`. It needs the capability
+with `model_options_target_required`; an `item_ref` that is not a canonical
+reference is refused with `model_options_item_ref_invalid`. It needs the capability
 `ryeos.execute.service.models/options`.
 
 - `current` is the provider, model, context window and reasoning of the
@@ -149,7 +150,11 @@ with `model_options_target_required`. It needs the capability
   `rebind_operator_only` (every row, for a caller who is not the operator),
   `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable` or
   `context_window_below_carry_minimum` (the window is under `carry_minimum`,
-  the signed floor for a rebind).
+  the signed floor for a rebind). A runtime whose binding is signed
+  `continuation_rebind: never` (the default when the field is absent) lets no
+  one replace the model, the operator included: the read says
+  `rebindable: false` and lists no choices, and the judgement behind that is
+  the code `continuation_rebind_never`.
 - `applies` is `next_continuation` for a thread that has not settled, since it
   keeps its model until its next continuation, and `now` otherwise.
 
