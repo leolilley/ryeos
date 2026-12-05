@@ -223,30 +223,7 @@ fn release_unless_claimed(
     let store = Arc::clone(&state.state_store);
     let workspace_id = checkout_id.to_owned();
     guard.release_on_last_drop(move || {
-        let store = Arc::clone(&store);
-        let workspace_id = workspace_id.clone();
-        let executions_root = executions_root.clone();
-        let spawned = std::thread::Builder::new()
-            .name("workspace-release".to_owned())
-            .spawn(move || {
-                if let Err(error) = store.release_unclaimed_execution_workspace(
-                    &workspace_id,
-                    token,
-                    &executions_root,
-                ) {
-                    tracing::warn!(
-                        workspace_id = %workspace_id,
-                        error = %format!("{error:#}"),
-                        "unclaimed workspace could not be retired; left for the startup reconcile"
-                    );
-                }
-            });
-        if let Err(error) = spawned {
-            tracing::warn!(
-                error = %error,
-                "no thread to retire an unclaimed workspace; left for the startup reconcile"
-            );
-        }
+        store.release_unclaimed_on_drop(workspace_id.clone(), token, executions_root.clone());
     });
     Ok(())
 }

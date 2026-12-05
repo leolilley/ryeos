@@ -12,6 +12,7 @@ mod lineage_tests;
 mod turn_metrics_tests;
 mod workspace_handoff_tests;
 mod workspace_input_roots_tests;
+mod workspace_release_tests;
 
 pub(super) fn projected_event_fixture(
     durability: ryeos_state::objects::EventDurability,

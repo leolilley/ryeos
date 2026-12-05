@@ -165,6 +165,40 @@ impl StateStore {
         Ok(true)
     }
 
+    /// The release a request's guard runs when its last holder drops: retire
+    /// the workspace on its own thread, because the drop may run on an async
+    /// worker. A retirement that fails is left for the startup reconcile and
+    /// is logged, never retried.
+    pub fn release_unclaimed_on_drop(
+        self: &Arc<Self>,
+        workspace_id: String,
+        token: u64,
+        executions_root: PathBuf,
+    ) {
+        let store = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("workspace-release".to_owned())
+            .spawn(move || {
+                if let Err(error) = store.release_unclaimed_execution_workspace(
+                    &workspace_id,
+                    token,
+                    &executions_root,
+                ) {
+                    tracing::warn!(
+                        workspace_id = %workspace_id,
+                        error = %format!("{error:#}"),
+                        "unclaimed workspace could not be retired; left for the startup reconcile"
+                    );
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(
+                error = %error,
+                "no thread to retire an unclaimed workspace; left for the startup reconcile"
+            );
+        }
+    }
+
     /// Remove the root of an `orphaned` workspace that never had a thread or a
     /// launch owner and close its row. `root` must be exactly the path its
     /// journal records.
