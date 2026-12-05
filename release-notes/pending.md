@@ -166,7 +166,8 @@ Operator steps:
 
 ### version crates/daemon/ryeos-app/src/accounting_db.rs::ACCOUNTING_SCHEMA_VERSION
 The accounting ledger is schema 9. No table changes: the sealed spend authority a ledger row stores as `authority_json` now names the unit of its spend bound (`unit`, in place of `currency`), so a row written under version 8 no longer decodes. A version-8 ledger is refused at open with the typed `ledger_version_unsupported` (stored, expected, cure), and a newer ledger is refused the same way with no reset cure.
-Detector: none: the node refuses typed at open and `ryeos node doctor` shows an `accounting_ledger` row (an older ledger fails, naming the cure); `ryeos node upgrade` does not plan this reset yet, so name this step in the upgrade runbook.
+Detector: D8
+The upgrade plan refuses (`stored_record_schema_refused`) until this reset is run, naming the stored and expected versions and the cure below.
 
 Operator steps:
 - With the node stopped, run `ryeos node reset accounting-ledger --confirm`. It accepts any earlier schema in one step (rc.1's version 8 straight to 9, never chained), refuses a ledger already at this version or newer, and removes the ledger and its financial anchor together. Unsettled reservations and spend in the old ledger are LOST (held funds are recorded as "not read"): copy `accounting.sqlite3` first if you want to keep it. It writes an operator-signed, append-only `accounting.resets` record in the runtime state before it removes anything.
