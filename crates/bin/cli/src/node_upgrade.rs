@@ -28,6 +28,10 @@ pub const CODE_APPLY_UNAVAILABLE: &str = "upgrade_apply_unavailable";
 /// Refusal code: the confirmed digest is not the plan observed now.
 pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
 
+/// Refusal code: `ryeos start` found a pending upgrade the operator must
+/// apply first.
+pub const CODE_UPGRADE_REQUIRED: &str = "node_upgrade_required";
+
 /// The word printed where a value a step needs has not been supplied.
 const MISSING: &str = "MISSING";
 
@@ -795,6 +799,167 @@ async fn observe(
     })
 }
 
+// ── Pending-upgrade check ───────────────────────────────────────────────
+
+/// The first thing in a plan that stops the node being left as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Finding {
+    pub(crate) title: String,
+    pub(crate) reason: String,
+}
+
+impl Finding {
+    pub(crate) fn summary(&self) -> String {
+        format!("{}: {}", self.title, self.reason)
+    }
+}
+
+/// Step kinds that carry the node to a running state without changing it.
+const UNCHANGING_STEP_KINDS: [&str; 4] = ["stop", "allow_restart", "doctor", "start"];
+
+/// The plan finding that explains a node-changing step, by the line prefixes
+/// the plan builder gives the detector results behind that step.
+fn step_reason(plan: &Plan, step: &Step) -> String {
+    let prefixes: &[&str] = match step.kind {
+        "host_retire" | "host_setup" => &["host binding:"],
+        "init" => &[
+            "installed bundles: need",
+            "policy generation: does not",
+            "substrate identity: recorded",
+        ],
+        "epoch_reset" => &["runtime epoch:"],
+        _ => &[],
+    };
+    plan.findings
+        .iter()
+        .find(|line| prefixes.iter().any(|prefix| line.starts_with(prefix)))
+        .cloned()
+        .or_else(|| step.notes.first().cloned())
+        .unwrap_or_else(|| step.title.clone())
+}
+
+/// The first node-changing step of the plan, else its first blocker; `None`
+/// when the plan only restarts the node or has nothing to do.
+pub(crate) fn first_upgrade_finding(plan: &Plan) -> Option<Finding> {
+    if let Some(step) = plan
+        .steps
+        .iter()
+        .find(|step| !UNCHANGING_STEP_KINDS.contains(&step.kind))
+    {
+        return Some(Finding {
+            title: step.title.clone(),
+            reason: step_reason(plan, step),
+        });
+    }
+    plan.blockers.first().map(|blocker| Finding {
+        title: blocker.kind.to_owned(),
+        reason: blocker.detail.clone(),
+    })
+}
+
+/// The command that shows the plan for a node.
+pub(crate) fn dry_run_command(app_root: &Path) -> String {
+    command_line(&[
+        "ryeos".to_owned(),
+        "node".to_owned(),
+        "upgrade".to_owned(),
+        "--app-root".to_owned(),
+        path_arg(app_root),
+        "--dry-run".to_owned(),
+    ])
+}
+
+/// A node that records a substrate protocol other than the native one is not
+/// upgraded through native binaries, so the identity of the installed native
+/// binaries says nothing about it: treat the substrate as unchanged.
+fn ignore_native_substrate_for_other_protocols(facts: &mut Facts) {
+    if let Ok(recorded) = &facts.recorded_substrate
+        && recorded.protocol != ryeos_node::native_substrate::NATIVE_SUBSTRATE_PROTOCOL
+    {
+        facts.new_substrate_digest = Ok(recorded.image_digest.clone());
+    }
+}
+
+/// The pending upgrade of an initialized node, found by the same read-only
+/// detectors and plan as `ryeos node upgrade --dry-run`; `None` when the node
+/// is not initialized or needs no upgrade. Starts no daemon and writes nothing.
+pub(crate) async fn pending_upgrade(
+    env: &ryeos_node::LocalLifecycleEnv,
+    check: UpgradeCheck,
+) -> Result<Option<Finding>> {
+    if matches!(
+        ryeos_node::status::status(env).await?,
+        ryeos_node::LifecycleStatus::NotInitialized { .. }
+    ) {
+        return Ok(None);
+    }
+    let source = crate::lifecycle_commands::resolve_bundle_source(None).unwrap_or_default();
+    let mut facts = observe(env, source, false, HostValues::default()).await?;
+    match check {
+        UpgradeCheck::Start => {
+            // A node that is already up is the start path's own business.
+            if facts.running {
+                return Ok(None);
+            }
+            substrate_is_not_a_start_gate(&mut facts);
+        }
+        UpgradeCheck::Doctor => ignore_native_substrate_for_other_protocols(&mut facts),
+    }
+    Ok(first_upgrade_finding(&build_plan(&facts)))
+}
+
+/// Which caller asks for the pending upgrade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpgradeCheck {
+    /// `ryeos start`: only findings the daemon would itself refuse at start.
+    Start,
+    /// `ryeos node doctor`: every finding the dry run would plan.
+    Doctor,
+}
+
+/// A recorded substrate identity that differs from the installed binaries
+/// does not stop a daemon from starting; it matters to bundle-set updates and
+/// releases, which check it themselves. Start therefore treats the substrate
+/// as unchanged; doctor and the dry run still report it.
+fn substrate_is_not_a_start_gate(facts: &mut Facts) {
+    facts.new_substrate_digest = Ok(match &facts.recorded_substrate {
+        Ok(recorded) => recorded.image_digest.clone(),
+        Err(_) => String::new(),
+    });
+}
+
+/// The refusal `ryeos start` gives a node with a pending upgrade.
+pub(crate) fn upgrade_required_refusal(app_root: &Path, finding: &Finding) -> Refusal {
+    Refusal {
+        code: CODE_UPGRADE_REQUIRED,
+        detail: format!(
+            "{}; run `{}` to see the plan",
+            finding.summary(),
+            dry_run_command(app_root)
+        ),
+    }
+}
+
+/// `ryeos start` preflight: the refusal for a node with a pending upgrade.
+pub(crate) async fn upgrade_required(
+    env: &ryeos_node::LocalLifecycleEnv,
+) -> Result<Option<Refusal>> {
+    Ok(pending_upgrade(env, UpgradeCheck::Start)
+        .await?
+        .map(|finding| upgrade_required_refusal(&env.config().app_root, &finding)))
+}
+
+/// Print a refusal as a banner and return the failure that ends the command.
+pub(crate) fn report_refusal(console: &crate::tty::Console, refusal: &Refusal) -> anyhow::Error {
+    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Danger, "REFUSED");
+    banner.detail = Some(refusal.detail.clone());
+    banner
+        .rows
+        .push(crate::tty::Row::key_value("code", refusal.code));
+    let _ = console.status(&banner);
+    ReportedLocalFailure(format!("{}: {}", refusal.code, refusal.detail)).into()
+}
+
 // ── Command ─────────────────────────────────────────────────────────────
 
 #[derive(Parser, Debug)]
@@ -928,9 +1093,9 @@ fn plan_json(plan: &Plan, digest: Option<&str>) -> Result<serde_json::Value> {
 }
 
 /// A typed refusal: the code is its own field, never only a message prefix.
-struct Refusal {
-    code: &'static str,
-    detail: String,
+pub(crate) struct Refusal {
+    pub(crate) code: &'static str,
+    pub(crate) detail: String,
 }
 
 /// Print the plan and, when there is one, the refusal that follows it: one
@@ -1373,6 +1538,106 @@ mod tests {
                  --node-processes 9 --confirm {digest}"
             )
         );
+    }
+
+    fn step_of(kind: &'static str) -> Step {
+        step(kind, "a step", vec!["ryeos".to_owned()])
+    }
+
+    fn plan_of(steps: Vec<Step>, blockers: Vec<Blocker>) -> Plan {
+        let mut plan = build_plan(&settled());
+        plan.steps = steps;
+        plan.blockers = blockers;
+        plan
+    }
+
+    #[test]
+    fn restart_only_plans_need_no_upgrade() {
+        assert_eq!(first_upgrade_finding(&build_plan(&settled())), None);
+        let plan = plan_of(
+            ["stop", "allow_restart", "doctor", "start"]
+                .into_iter()
+                .map(step_of)
+                .collect(),
+            Vec::new(),
+        );
+        assert_eq!(first_upgrade_finding(&plan), None);
+        let mut inhibited = settled();
+        inhibited.restart_inhibited = true;
+        assert_eq!(first_upgrade_finding(&build_plan(&inhibited)), None);
+    }
+
+    #[test]
+    fn a_node_changing_step_or_a_blocker_needs_an_upgrade() {
+        for kind in ["host_retire", "host_setup", "init", "epoch_reset"] {
+            let plan = plan_of(vec![step_of("stop"), step_of(kind)], Vec::new());
+            assert!(first_upgrade_finding(&plan).is_some(), "{kind}");
+        }
+        let blocked = plan_of(
+            Vec::new(),
+            vec![Blocker {
+                kind: "runtime_epoch_downgrade",
+                detail: "too new".to_owned(),
+            }],
+        );
+        let finding = first_upgrade_finding(&blocked).unwrap();
+        assert_eq!(finding.title, "runtime_epoch_downgrade");
+        assert_eq!(finding.reason, "too new");
+    }
+
+    #[test]
+    fn the_refusal_names_the_first_finding_and_the_cure() {
+        let mut facts = settled();
+        facts.host_binding = HostBinding::Stale;
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        let finding = first_upgrade_finding(&plan).unwrap();
+        assert_eq!(finding.title, "retire the stale host association");
+        assert!(finding.reason.starts_with("host binding:"), "{finding:?}");
+        let refusal = upgrade_required_refusal(Path::new("/srv/node"), &finding);
+        assert_eq!(refusal.code, "node_upgrade_required");
+        assert!(refusal.detail.contains(&finding.summary()));
+        assert!(
+            refusal
+                .detail
+                .contains("ryeos node upgrade --app-root /srv/node --dry-run")
+        );
+
+        let mut epoch_only = settled();
+        epoch_only.stored_epoch = Ok(Some(5));
+        let finding = first_upgrade_finding(&build_plan(&epoch_only)).unwrap();
+        assert!(finding.reason.starts_with("runtime epoch:"), "{finding:?}");
+    }
+
+    #[test]
+    fn another_substrate_protocol_is_not_compared_to_the_native_digest() {
+        let mut facts = settled();
+        facts.recorded_substrate = Ok(RecordedSubstrate {
+            protocol: ryeos_node::native_substrate::NATIVE_SUBSTRATE_PROTOCOL + 1,
+            ..recorded()
+        });
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        ignore_native_substrate_for_other_protocols(&mut facts);
+        assert_eq!(first_upgrade_finding(&build_plan(&facts)), None);
+
+        let mut native = settled();
+        native.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        ignore_native_substrate_for_other_protocols(&mut native);
+        assert!(first_upgrade_finding(&build_plan(&native)).is_some());
+    }
+
+    #[test]
+    fn a_changed_substrate_alone_does_not_stop_start() {
+        let mut facts = settled();
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        substrate_is_not_a_start_gate(&mut facts);
+        assert_eq!(first_upgrade_finding(&build_plan(&facts)), None);
+
+        let mut unreadable = settled();
+        unreadable.recorded_substrate = Err("no record".to_owned());
+        unreadable.new_substrate_digest = Err("no binaries".to_owned());
+        substrate_is_not_a_start_gate(&mut unreadable);
+        assert_eq!(first_upgrade_finding(&build_plan(&unreadable)), None);
     }
 
     #[test]

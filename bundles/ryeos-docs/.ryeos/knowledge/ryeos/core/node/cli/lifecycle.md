@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T10:30:26Z:cf029606977bcdd1ffd4845ec17b1c6f54b0f1b0ee7bb827aea6a1c28d733764:cGrX9oqtX3qqhDwFe0UVhBSMX2CueOk/J1Y4kBHVH0fAeIjJLobCxXNeOFAP/D/Zwjd62PpCuP9PKU93u/aYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:58:22Z:2211fefc8b9816c1eeced25e91136f8046f37270a00fdf7ffa4c70490af7cb0a:SL9RPOjAkiiAyGFE446tJaVE9RC5HUQX0xvHL7wiv2fvDUdusINdKLBM1VVFP9qKs/naas9zhCEfuw37GZXzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -164,6 +164,8 @@ A host set up by an earlier release records an earlier host association. `ryeos 
 1. `ryeos stop --app-root <app>`
 2. `ryeos node host retire --confirm --app-root <app>`
 3. `ryeos node host setup --confirm --app-root <app>` with all four values.
+
+Before it does anything else, `ryeos start` runs the same read-only check as `ryeos node upgrade --app-root <app> --dry-run`. A node whose plan would change it (host association, bundles, policy generation, substrate identity or runtime epoch) or holds a blocker is refused with `node_upgrade_required`, naming the first finding; the cure is that dry run, so the stale-association refusal above is normally reached through it first. A restart inhibition alone is not an upgrade.
 
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit

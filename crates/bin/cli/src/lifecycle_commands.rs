@@ -3529,6 +3529,18 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The same read-only check as `ryeos node upgrade --dry-run`: warns with
+    // the first thing the upgrade would change.
+    if initialized {
+        checks.push(upgrade_check(&config.app_root).await);
+    } else {
+        checks.push(check(
+            "upgrade",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+
     // Use the same policy loader as daemon and offline execution. A disabled
     // lane warns: runs are unconfined. Enforced policy failures remain
     // fail-closed.
@@ -7020,6 +7032,41 @@ fn host_floor_check(
     }
 }
 
+/// Doctor row for a pending upgrade: OK when `ryeos node upgrade --dry-run`
+/// would change nothing; otherwise WARN with the first finding and the cure.
+async fn upgrade_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let pending = match LocalLifecycleEnv::load(Some(app_root.to_path_buf())) {
+        Ok(env) => {
+            crate::node_upgrade::pending_upgrade(&env, crate::node_upgrade::UpgradeCheck::Doctor)
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    match pending {
+        Ok(None) => check("upgrade", OK, serde_json::json!({})),
+        Ok(Some(finding)) => check(
+            "upgrade",
+            WARN,
+            serde_json::json!({
+                "title": finding.title,
+                "reason": finding.reason,
+                "fix": crate::node_upgrade::dry_run_command(app_root),
+            }),
+        ),
+        Err(error) => check(
+            "upgrade",
+            WARN,
+            serde_json::json!({
+                "error": format!("{error:#}"),
+                "fix": crate::node_upgrade::dry_run_command(app_root),
+            }),
+        ),
+    }
+}
+
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
@@ -7254,8 +7301,17 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     let Some(args) = parse_or_render_help::<StartArgs>(argv, console)? else {
         return Ok(());
     };
+    // Operator-signed requests queued for start apply first: one of them may
+    // be the cure for what the check below would find.
     apply_offline_operations_before_start(args.app_root.clone(), console);
-    let env = LocalLifecycleEnv::load(args.app_root)?;
+    let env = LocalLifecycleEnv::load(args.app_root.clone())?;
+    // The same read-only check as `ryeos node upgrade --dry-run`, before the
+    // daemon launches: a node that needs the upgrade is refused once, with the
+    // one cure, instead of failing later on whichever stale piece the daemon
+    // meets first.
+    if let Some(refusal) = crate::node_upgrade::upgrade_required(&env).await? {
+        return Err(crate::node_upgrade::report_refusal(console, &refusal));
+    }
     require_host_service_adapter_for_node(&env.config().app_root)?;
     let controller = LifecycleController::from_env(env);
     let endpoints = ryeos_node::StartEndpointConfiguration {

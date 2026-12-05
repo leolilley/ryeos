@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T16:54:43Z:c549d766c53d5b54aa4745547397673a87a462e0397d6d717906a34350fab751:+mZYIpqnMVnwtnYgOBfkPbrbb6jGa5XNISI5uCCs0Irz2LQ/w97JCyX24XE0XTF4fjW1nNqQtf32WoHbSzKSDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:58:22Z:e27defe9f3951656577e55586ac59f6ca78faa2b33844f6c2e573b46c47f8bb0:D/UAGhIRBFGfamwrfmHQAfBLbhxh7a0GDwKEZPx/UfmD4YVVXkhMdnsB7e+XJG+kTnuemUF1zHt1VUYs0syADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -32,6 +32,11 @@ transaction directory, which may hold originals that were never restored (see
 `stale_publication` row lists `publish_ready` hosted candidates whose base HEAD
 has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
+
+The `upgrade` row runs the check `ryeos node upgrade --dry-run` makes: `ok` when
+no step would change the node and nothing blocks it, `warn` with the first
+finding and the fix `ryeos node upgrade --app-root <app> --dry-run` otherwise,
+and `n/a` when the node is not initialized.
 
 The `service_window` row reports the running node's service window (see
 `ryeos node status`) as read for this doctor run: `ok` with
