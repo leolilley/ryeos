@@ -2651,8 +2651,10 @@ mod principal_pins {
             !principal_pins_dir(fx.path()).exists(),
             "nothing is written"
         );
-        // The same head, tagged, pins.
-        let (_, report) = pin_expecting(&fx, &record, &tagged);
+        // The same head, tagged, pins (on a node that has not seen the
+        // refused request).
+        let fresh = fixture();
+        let (_, report) = pin_expecting(&fresh, &record, &tagged);
         assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
     }
 
