@@ -164,6 +164,13 @@ The admitted launch capsule is schema 44: a direct item's closure keeps the reco
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
+### version crates/daemon/ryeos-node/src/accounting_reset.rs::RECORD_SCHEMA
+`ryeos node reset accounting-ledger` writes an append-only, operator-signed `accounting.resets` record (schema `ryeos/accounting-reset/v1`) in the node's runtime state before it removes the ledger: the old schema, the ledger file's sha256, the financial anchor's last valid record (or "anchor unreadable"), the time and the operator's fingerprint. `ryeos node doctor` names the latest reset.
+Detector: none: a new record that only the reset verb writes and doctor reads; no earlier build wrote or reads it, so no node holds one to refuse or migrate (the ledger it clears is the ACCOUNTING_SCHEMA_VERSION entry below, which carries D8).
+
+Operator steps:
+- None. Keep the file: it is the node's record of what each reset discarded.
+
 ### version crates/daemon/ryeos-app/src/accounting_db.rs::ACCOUNTING_SCHEMA_VERSION
 The accounting ledger is schema 9. No table changes: the sealed spend authority a ledger row stores as `authority_json` now names the unit of its spend bound (`unit`, in place of `currency`), so a row written under version 8 no longer decodes. A version-8 ledger is refused at open with the typed `ledger_version_unsupported` (stored, expected, cure), and a newer ledger is refused the same way with no reset cure.
 Detector: D8
