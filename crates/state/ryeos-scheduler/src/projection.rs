@@ -670,9 +670,8 @@ mod tests {
     }
 
     fn test_trust_store(key: [u8; 32]) -> ryeos_engine::trust::TrustStore {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&key);
-        let verifying_key = lillux::crypto::VerifyingKey::from(&signing_key);
-        let fingerprint = lillux::cas::sha256_hex(verifying_key.to_bytes().as_ref());
+        let verifying_key = lillux::crypto::Ed25519SigningKey::from_seed(&key).public_key();
+        let fingerprint = lillux::cas::sha256_hex(verifying_key.raw_bytes());
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint,
             verifying_key,
@@ -681,8 +680,8 @@ mod tests {
     }
 
     fn test_fp(key: [u8; 32]) -> String {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&key);
-        lillux::cas::sha256_hex(signing_key.verifying_key().to_bytes().as_ref())
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&key);
+        lillux::cas::sha256_hex(signing_key.public_key().raw_bytes())
     }
 
     /// A schedule signed by a pinned key that is not the node key is refused
@@ -719,8 +718,14 @@ mod tests {
         key: [u8; 32],
     ) -> String {
         fs::create_dir_all(schedules_dir).unwrap();
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&key);
-        let signed = lillux::signature::sign_content(body, &signing_key, "#", None);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&key);
+        let signed = lillux::signature::sign_content_at_with_signing_key(
+            body,
+            &signing_key,
+            "#",
+            None,
+            &lillux::time::iso8601_now(),
+        );
         fs::write(schedules_dir.join(filename), &signed).unwrap();
         signed
     }
