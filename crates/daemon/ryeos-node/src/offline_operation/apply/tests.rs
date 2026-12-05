@@ -2644,9 +2644,11 @@ mod principal_pins {
         let bare = tagged.strip_prefix("sha256:").unwrap().to_owned();
         let (_, report) = pin_expecting(&fx, &record, &bare);
         assert!(report.applied.is_empty());
-        let stopped = format!("{:?}", report.stopped);
-        assert!(stopped.contains("principal_head_untagged"), "{stopped}");
-        assert!(stopped.contains("sha256:<hex>"), "{stopped}");
+        // A malformed argument is refused before the handler runs: the
+        // request is refused, not a stop of the queue.
+        let refused = format!("{:?}", report.refused);
+        assert!(refused.contains("principal_head_untagged"), "{refused}");
+        assert!(refused.contains("sha256:<hex>"), "{refused}");
         assert!(
             !principal_pins_dir(fx.path()).exists(),
             "nothing is written"
