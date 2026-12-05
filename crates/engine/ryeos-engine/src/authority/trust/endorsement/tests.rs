@@ -4,7 +4,7 @@ use lillux::crypto::SigningKey;
 
 use super::*;
 use crate::authority::trust::{
-    SignerContext, SignerRecord, SignerScope, SignerStatus, compute_fingerprint,
+    OwnerVia, SignerContext, SignerRecord, SignerScope, SignerStatus, compute_fingerprint,
     trusted_signers_digest, verify_item_signature,
 };
 use crate::contracts::{SignatureEnvelope, SignatureHeader, TrustClass};
@@ -468,6 +468,54 @@ fn a_key_the_operators_record_adds_without_a_signer_entry_may_not_endorse() {
             .to_string()
             .contains("ryeos trust pin --role operator"),
         "the refusal names the cure: {refusal}"
+    );
+}
+
+/// No endorsement carries "linked" as how its endorser joined an owner: the
+/// one constructor writes no `via`, a `via` must be a SHA-256 digest (so the
+/// word is refused as malformed), and an owner is resolved only as solo,
+/// lineage or record, so no stored ownership string can name a link.
+#[test]
+fn no_endorsement_or_ownership_string_says_linked() {
+    let node = Node::new();
+    let item = signed_item(&node.authoring, "x\n");
+    let mut body = EndorsementBody::for_items(
+        &node.project(),
+        &principal(&node.operator),
+        vec![item_for("view", &item.2)],
+        &lillux::time::iso8601_from_unix_secs(NOW),
+        &nonce(),
+        &node.head(),
+    );
+    assert_eq!(body.via, None, "the constructor writes no via");
+    body.validate_shape().unwrap();
+    body.via = Some("linked".to_owned());
+    assert_eq!(
+        body.validate_shape().unwrap_err().code(),
+        "endorsement_malformed"
+    );
+
+    let kinds: Vec<String> = [
+        OwnerVia::Solo,
+        OwnerVia::Lineage {
+            root: "a".repeat(64),
+        },
+        OwnerVia::Record {
+            principal_head: format!("sha256:{}", "b".repeat(64)),
+        },
+    ]
+    .iter()
+    .map(|via| {
+        serde_json::to_value(via).unwrap()["kind"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    })
+    .collect();
+    assert_eq!(kinds, ["solo", "lineage", "record"]);
+    assert!(
+        serde_json::from_value::<OwnerVia>(serde_json::json!({ "kind": "linked", "id": "x" }))
+            .is_err()
     );
 }
 

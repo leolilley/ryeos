@@ -440,6 +440,31 @@ fn write_node_signed(
     write_bytes(directory, name, signed.as_bytes())
 }
 
+/// Pin, on the node at `app_root`, a record rooted at `root` whose root adds
+/// each of `added`, through [`write_principal_pin`], so a store loaded from
+/// `app_root` afterwards resolves each added key to `root`'s principal. For
+/// tests that join a second key to an owner the way a node does. A principal
+/// already pinned with a different history is refused as a fork.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pin_principal_record_for_tests(
+    app_root: &Path,
+    node_key: &SigningKey,
+    root: &SigningKey,
+    added: &[&SigningKey],
+) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
+    let events: Vec<(super::PrincipalEventKind, &SigningKey, &SigningKey)> = added
+        .iter()
+        .map(|key| (super::PrincipalEventKind::AddKey, root, *key))
+        .collect();
+    let record = super::principal_record_for_tests(root, &events);
+    write_principal_pin(
+        app_root,
+        node_key,
+        &record,
+        &lillux::sha256_hex(b"ryeos/principal-pin-test/v1"),
+    )
+}
+
 /// Pin `record`: verify it, compare it with the record already pinned for the
 /// principal, then write the record file and the node-signed pin, in that
 /// order, then remove the principal's record files the new pin does not name.

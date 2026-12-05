@@ -303,8 +303,8 @@ const CALLERS: &[Caller] = &[
     Caller {
         files: &["crates/daemon/ryeos-app/src/membership_judgement.rs"],
         class: "ACT",
-        unlocks: "whether a grant is judged by membership: the operator key and an active Operator-role signer are not, so they hold their grant's whole scopes with no class ceiling and no launch-capability refusal; every other key, a linked device included, is cut by its class",
-        test: "a_key_linked_into_the_operator_owner_is_judged_by_membership (ryeos-api/src/auth.rs)",
+        unlocks: "whether a grant is judged by membership: the operator key and an active Operator-role signer are not, so they hold their grant's whole scopes with no class ceiling and no launch-capability refusal; every other key, a device key the operator's record adds included, is cut by its class",
+        test: "a_key_the_operators_record_adds_is_judged_by_membership (ryeos-api/src/auth.rs)",
     },
     Caller {
         files: &["crates/daemon/ryeos-app/src/runtime_capability_admission.rs"],
@@ -316,25 +316,25 @@ const CALLERS: &[Caller] = &[
         files: &["crates/daemon/ryeos-ui/src/session_surface_policy.rs"],
         class: "ACT",
         unlocks: "which Surfaces a seat opens, and the presentation-root ceiling at mint and on every root dispatch (session_root_policy.rs, through admitted_class_surfaces): the operator key and an active Operator-role signer open any Surface and any root; every other key opens only the Surfaces its membership class names, and its root is held to those Surfaces' ceilings",
-        test: "a_linked_device_opens_only_what_its_own_class_names (ryeos-ui/tests/session_surface_policy.rs); a_key_of_the_operators_owner_is_held_to_its_class_and_an_operator_signer_is_not (ryeos-ui/tests/session_root_policy.rs)",
+        test: "a_device_key_the_record_adds_opens_only_what_its_own_class_names (ryeos-ui/tests/session_surface_policy.rs); a_key_of_the_operators_owner_is_held_to_its_class_and_an_operator_signer_is_not (ryeos-ui/tests/session_root_policy.rs)",
     },
     Caller {
         files: &["crates/engine/ryeos-executor/src/execution/runner.rs"],
         class: "ACT",
         unlocks: "which live directory a resumed run may name: the operator key and an active Operator-role signer name any directory the node allows; every other key needs a checkout registered to an owner it speaks for",
-        test: "a_linked_key_naming_an_unregistered_directory_is_refused_but_an_operator_key_is_not (ryeos-ui/tests/resume_readmission.rs)",
+        test: "a_key_the_record_adds_naming_an_unregistered_directory_is_refused_but_an_operator_key_is_not (ryeos-ui/tests/resume_readmission.rs)",
     },
     Caller {
         files: &["crates/bin/daemon/src/main.rs"],
         class: "DATA",
         unlocks: "the disclosure class of a live session that holds only a key: the operator key and an active Operator-role signer see the operator tier, every other key the principal tier; this agrees with disclosure_class_for for every key",
-        test: "the_two_disclosure_judges_agree_on_linked_signer_and_retired_keys (ryeos-api/tests/disclosure_class.rs)",
+        test: "the_two_disclosure_judges_agree_on_record_signer_and_retired_keys (ryeos-api/tests/disclosure_class.rs)",
     },
     Caller {
         files: &["crates/daemon/ryeos-app/src/retained_operator_owners.rs"],
         class: "DATA",
         unlocks: "the read-only list of retained items pinned by a key that is not the operator, for the daemon's start record and the doctor status; it grants nothing and exempts nothing, and each listed item is still refused where it is re-validated",
-        test: "a_session_pinned_by_a_linked_key_is_listed_with_both_cures_then_refused; a_binding_owner_pinned_by_a_linked_key_is_listed_and_refused; an_item_pinned_by_an_active_operator_signer_is_not_listed (ryeos-api/tests/retained_operator_owners.rs)",
+        test: "a_session_pinned_by_a_key_the_record_adds_is_listed_with_both_cures_then_refused; a_binding_owner_pinned_by_a_key_the_record_adds_is_listed_and_refused; an_item_pinned_by_an_active_operator_signer_is_not_listed (ryeos-api/tests/retained_operator_owners.rs)",
     },
     Caller {
         files: &["crates/bin/cli/src/doctor_record_keys.rs"],

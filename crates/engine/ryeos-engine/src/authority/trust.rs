@@ -2743,6 +2743,52 @@ mod tests {
         assert_eq!(class, TrustClass::Trusted);
     }
 
+    /// An `own:`-scoped project author signs for the principal its owner is.
+    /// A key once joined to a person by a link is its own principal after
+    /// links are gone, so its items in that person's project are untrusted;
+    /// once the person's pinned record adds the key, they verify again.
+    #[test]
+    fn an_own_scoped_author_verifies_its_persons_project_again_once_the_record_adds_it() {
+        let (author_sk, author_vk, author_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let person = SigningKey::from_bytes(&[5u8; 32]);
+        let person_principal = PrincipalId::solo(&format!(
+            "fp:{}",
+            compute_fingerprint(&person.verifying_key())
+        ))
+        .unwrap();
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![record_for(
+                &author_vk,
+                SignerRole::ProjectAuthor,
+                vec![SignerSpace::Project],
+                &["*"],
+                &["own:demo"],
+                SignerStatus::Active,
+            )],
+        )
+        .unwrap()
+        .with_succession_chain(&[]);
+        let demo = LogicalProject::Stated(format!("{person_principal}/demo").parse().unwrap());
+        let ctx = SignerContext::project("tool", &demo);
+        let (content, envelope, header) = signed_with_header(&author_sk, &author_fp);
+
+        let (before, _) =
+            verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
+        assert_eq!(before, TrustClass::Untrusted, "no record joins the author");
+
+        let cured = store.with_pinned_record_for_tests(
+            crate::authority::trust::principal_pin_for_tests(&person, &[&author_sk]),
+        );
+        let (after, _) = verify_item_signature(&content, &header, &envelope, &cured, &ctx).unwrap();
+        assert_eq!(
+            after,
+            TrustClass::Trusted,
+            "the person's record adds the author"
+        );
+    }
+
     #[test]
     fn revoked_signer_does_not_verify() {
         let (sk, vk, fp) = gen_key();

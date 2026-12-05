@@ -120,7 +120,7 @@ fn a_class_the_membership_section_no_longer_declares_opens_nothing() {
 }
 
 #[test]
-fn a_linked_device_opens_only_what_its_own_class_names() {
+fn a_device_key_the_record_adds_opens_only_what_its_own_class_names() {
     let (_tmp, _store, mut state) = member_state();
     let signer = lillux::crypto::SigningKey::from_bytes(&[55u8; 32]);
     let retired = lillux::crypto::SigningKey::from_bytes(&[56u8; 32]);
@@ -134,16 +134,16 @@ fn a_linked_device_opens_only_what_its_own_class_names() {
         &retired,
         ryeos_engine::trust::SignerStatus::Retired,
     );
-    let linked = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
-    let device = ryeos_api::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
+    let added = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let device = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
 
-    // An unnamed Surface is refused for a linked device: it is not the
-    // operator, and it has no class of its own.
+    // An unnamed Surface is refused for a device key the record adds: it is
+    // not the operator, and it has no class of its own.
     refusal(require_surface_admitted(&state, &device, BASE_OBSERVE));
 
     // Admitted into a class, the same device opens exactly that class's
     // Surfaces and no other.
-    let admitted = ryeos_api::test_support::admit_key_into_class(&state, &linked, "guest", &[]);
+    let admitted = ryeos_api::test_support::admit_key_into_class(&state, &added, "guest", &[]);
     assert_eq!(admitted, device);
     require_surface_admitted(&state, &device, MEMBER_HOME).expect("its class names member-home");
     refusal(require_surface_admitted(&state, &device, BASE_OBSERVE));
