@@ -171,7 +171,10 @@ async fn the_owner_renames_and_the_newest_title_wins_with_the_old_one_in_history
         .await
         .unwrap();
     assert_eq!(appended["event_type"], "thread_facet_set");
-    assert_eq!(stored_title(&state, "T-rename").as_deref(), Some("Packing list"));
+    assert_eq!(
+        stored_title(&state, "T-rename").as_deref(),
+        Some("Packing list")
+    );
     // The first title is still an event of the thread.
     let page = state
         .state_store
@@ -182,7 +185,12 @@ async fn the_owner_renames_and_the_newest_title_wins_with_the_old_one_in_history
         .iter()
         .filter(|event| event.event_type == "thread_facet_set")
         .filter(|event| event.payload["key"] == TITLE_FACET_KEY)
-        .map(|event| event.payload["value"].as_str().unwrap_or_default().to_owned())
+        .map(|event| {
+            event.payload["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
         .collect();
     assert_eq!(titles, ["weekly_review", "Packing list"]);
 }

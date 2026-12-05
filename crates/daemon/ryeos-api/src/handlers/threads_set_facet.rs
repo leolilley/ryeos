@@ -83,8 +83,7 @@ pub async fn handle(
         let is_operator =
             ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator();
         title_rename_verdict(is_owner, is_operator)?;
-        ryeos_app::thread_lifecycle::validate_title(&req.value)
-            .map_err(HandlerError::BadRequest)?
+        ryeos_app::thread_lifecycle::validate_title(&req.value).map_err(HandlerError::BadRequest)?
     } else {
         ctx.require_owner(thread.requested_by.as_deref())?;
         if req.key.trim().is_empty() {
