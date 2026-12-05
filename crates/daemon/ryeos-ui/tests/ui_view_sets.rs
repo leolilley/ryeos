@@ -214,6 +214,14 @@ async fn shipped_surfaces_open_with_the_compositions_their_inline_lists_declared
             "surface:ryeos/ui/member-home",
             vec!["view_set:ryeos/ui/member-overview"],
         ),
+        (
+            "surface:ryeos/ui/node",
+            vec![
+                "view_set:ryeos/ui/node-overview",
+                "view_set:ryeos/ui/node-secrets",
+                "view_set:ryeos/ui/node-workers",
+            ],
+        ),
     ]);
     let golden = golden();
     assert_eq!(
@@ -330,6 +338,9 @@ fn every_shipped_view_set_item_parses_and_matches_its_captured_declaration() {
             "development",
             "home-overview",
             "member-overview",
+            "node-overview",
+            "node-secrets",
+            "node-workers",
             "overview",
             "review",
             "work"

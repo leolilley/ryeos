@@ -1,0 +1,38 @@
+# ryeos:signed:2026-12-05T10:59:04Z:faf5d38466e025a319853948b0cdc50a5b80cb51195009f6ce71388e73a7360d:3YKF0fZ+4d2zPcKJ7RsyEUQxIltmu9PIMlN6K0TPFGhAilIrMVBUYTqOJT7VX8cuj4Wwz9mFKW0qiThtkT/yCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: node-worker-asks
+title: Asks
+version: "1.0.0"
+description: >-
+  The pending asks of the selected worker session. To answer one, open the
+  thread; what a worker may do is decided by where it runs.
+
+widget: table
+sources:
+  default:
+    ref: service:worker-executions/approvals
+    params:
+      chain_root_id: "@facet:selection.work.chain_root"
+    collection: approvals
+
+projections:
+  columns:
+    - { label: operation, field: operation_class, present: words }
+    # Free text from the worker: drawn as plain text, never as markup or a link.
+    - { label: asks for, field: requested_authority.display, role: text }
+    - { label: state, field: state, present: words }
+    - { label: expires, field: expires_at_ms }
+  expand:
+    fields:
+      - operation_class
+      - requested_authority
+      - state
+      - expires_at_ms
+      - created_at_ms
+  tone:
+    field: state
+    map: { pending: warn }
+    default: neutral
+
+refresh:
+  on_facet: selection
+  on_hint: [thread, activity]

@@ -1,0 +1,83 @@
+# ryeos:signed:2026-12-05T10:59:04Z:b0c8fcb0ff438f2d999858ba89126c8763b7fc48e6bd23fadda3d3ddb5077896:X5/iKzTY9lxoZc7Mri2YRaSBNclLRqR1UOc9J3LpTUvNvAnlTBVd8rCo/R6mL3LBbMbA28URqorXXt8txPGgAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: node-worker-sessions
+title: Worker sessions
+version: "1.0.0"
+description: >-
+  Worker threads this caller may read on this node, newest active first. Each
+  is a thread with a durable log; the page is bounded and is not proof that no
+  other session exists.
+
+widget: table
+body:
+  supplement:
+    frame_detail: "200 at most · sorted by watch"
+sources:
+  default:
+    ref: service:threads/list
+    params:
+      kind: worker_run
+      limit: 200
+      sort: watch
+    collection: rows
+    coverage: coverage
+projections:
+  columns:
+    - label: worker
+      field: item_ref
+      role: ref
+      present: leaf
+    - label: project
+      field: project.name
+      role: text
+      fallback: node
+    - label: thread
+      field: thread_id
+      role: id
+    - label: state
+      field: status
+      role: status
+      present: words
+    - label: started
+      field: created_at
+      role: time
+      present: time_relative
+      labels:
+        yesterday: yesterday
+  expand:
+    fields: [thread_id, chain_root_id, item_ref, launch_mode, requested_by, created_at, updated_at]
+  tone:
+    field: status
+    map:
+      running: accent
+      created: neutral
+      accepted: neutral
+      failed: danger
+      killed: danger
+      timed_out: danger
+      cancelled: warn
+      completed: good
+    default: neutral
+selection:
+  activate: select
+affordances:
+  - id: select
+    label: Show its asks
+    invoke:
+      plane: ui
+      facet: selection
+      merge:
+        work:
+          thread: "{record.thread_id}"
+          chain_root: "{record.chain_root_id}"
+      open_view: view:ryeos/node/workers/asks
+  - id: open
+    label: Open the thread
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        thread_id: "{record.thread_id}"
+      open_view: view:ryeos/threads/detail
+      drill: true
+refresh:
+  on_hint: [thread, activity]

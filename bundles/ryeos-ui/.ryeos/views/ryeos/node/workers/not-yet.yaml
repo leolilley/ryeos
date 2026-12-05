@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-05T10:59:04Z:580b2ed00cdb8aba8e325cfe96fdbbcbe1f385ec497da7ea7153227032d0bcfe:KEXBDgfkoaSe37PQ3GLhmeT3AoYhem0Dm7Ghe1b/hFM6LM4q/8fzO4t5M7HKsJt7fbr7OmnkG6tvZJQ6P/WyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: node-workers-not-yet
+title: Not shown yet
+version: "1.0.0"
+description: What the Workers and Secrets tabs cannot show until the node reports it; no read is made.
+
+widget: text
+presentation:
+  background: transparent
+body:
+  lines:
+    - { text: "NOT SHOWN YET", tone: neutral }
+    - ""
+    - { text: "A secret's kind, set date and last reader arrive with the vault records (IH-107).", tone: neutral }
+    - { text: "The items that may receive a secret and the runs holding it arrive with W-70.", tone: neutral }
+    - { text: "Spend per provider and model counts arrive with W-69.", tone: neutral }
+    - { text: "Nothing here is guessed: each column appears when its read exists.", tone: neutral }

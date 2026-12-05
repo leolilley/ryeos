@@ -782,12 +782,35 @@ enum CollectionRows<'a> {
     Empty,
 }
 
+/// An array entry that a path collection reads as `{ value: entry }`.
+fn is_record_scalar(value: &Value) -> bool {
+    matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_))
+}
+
 fn read_collection<'a>(
     spec: &CollectionBinding,
     response: &'a Value,
 ) -> (CollectionRows<'a>, Option<SourceRowState>) {
     match spec {
         CollectionBinding::Path(path) => match field_path(response, path) {
+            // A JSON scalar entry (string, number, bool) becomes the record
+            // `{ value }`, as a map collection's scalar entry does; objects,
+            // nulls and nested arrays stay as they are.
+            Some(Value::Array(records)) if records.iter().any(is_record_scalar) => (
+                CollectionRows::Entries(
+                    records
+                        .iter()
+                        .map(|record| {
+                            if is_record_scalar(record) {
+                                serde_json::json!({ "value": record })
+                            } else {
+                                record.clone()
+                            }
+                        })
+                        .collect(),
+                ),
+                None,
+            ),
             Some(Value::Array(records)) => (CollectionRows::Array(records), None),
             Some(value @ Value::Object(_)) => (CollectionRows::Detail(value), None),
             _ => (CollectionRows::Empty, None),
@@ -2748,6 +2771,48 @@ mod tests {
         assert_eq!(rows[1], json!({"value": "two", "name": "y"}));
     }
 
+    fn path_binding() -> ViewBinding {
+        serde_json::from_value(json!({
+            "widget": "rows",
+            "sources": {"default": {"ref": "service:vault/list", "collection": "secrets"}},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_path_arrays_scalar_entries_appear_under_value_and_objects_stay() {
+        let binding = path_binding();
+        let response =
+            json!({"secrets": ["A_KEY", 7, true, null, [1], {"name": "n"}, {"value": "own"}]});
+        let rows = source_collection(&binding, &response);
+        assert_eq!(
+            rows.to_vec(),
+            vec![
+                json!({"value": "A_KEY"}),
+                json!({"value": 7}),
+                json!({"value": true}),
+                // Null and a nested array stay as they are.
+                Value::Null,
+                json!([1]),
+                // An object is the record, even one with its own `value`.
+                json!({"name": "n"}),
+                json!({"value": "own"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_array_of_objects_is_read_as_it_is() {
+        let binding = path_binding();
+        let response = json!({"secrets": [{"name": "a"}, {"name": "b"}]});
+        let rows = source_collection(&binding, &response);
+        assert!(matches!(rows, std::borrow::Cow::Borrowed(_)), "no copy");
+        assert_eq!(
+            rows.to_vec(),
+            vec![json!({"name": "a"}), json!({"name": "b"})]
+        );
+    }
+
     #[test]
     fn map_collection_absent_path_is_not_reported() {
         let binding = map_binding(map_form());
@@ -3717,12 +3782,15 @@ mod tests {
         .unwrap();
         assert!(node.get("input").is_none());
         assert!(node.get("affordances").is_none());
+        // The Node Surface opens as tabs: its overview (the former tiles), then
+        // Workers and Secrets.
+        assert_eq!(node["tiles"], json!([]));
         assert_eq!(
-            node["tiles"],
+            node["view_sets"],
             json!([
-                "view:ryeos/node/threads/history",
-                "view:ryeos/projects/list",
-                "view:ryeos/node/events"
+                "view_set:ryeos/ui/node-overview",
+                "view_set:ryeos/ui/node-workers",
+                "view_set:ryeos/ui/node-secrets"
             ])
         );
         let mut queue = Vec::new();

@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-05T10:59:04Z:74721779a56f0626f157e9317936c731d111c9a3bf694d61cef2cf3b32b9ca39:OwiNaw62c7K5f+fn4HDS6F3L/Vkqym5xvDTykqULJmfWlq1cn/eJ8sEY4M2eIG3hOQnFHaUNk96D8V8ZzicPCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The node's worker sessions, the selected session's asks, and the credential
+# profiles they run on (look study workers.png).
+schema: 2
+id: node-workers
+title: Workers
+root:
+  type: split
+  axis: horizontal
+  ratio: 0.48
+  first:
+    type: group
+    views: ["view:ryeos/node/workers/sessions"]
+    active: 0
+  second:
+    type: split
+    axis: horizontal
+    ratio: 0.5
+    first:
+      type: group
+      views: ["view:ryeos/node/workers/asks"]
+      active: 0
+    second:
+      type: split
+      axis: vertical
+      ratio: 0.6
+      first:
+        type: group
+        views: ["view:ryeos/node/credential-profiles"]
+        active: 0
+      second:
+        type: group
+        views: ["view:ryeos/node/workers/not-yet"]
+        active: 0

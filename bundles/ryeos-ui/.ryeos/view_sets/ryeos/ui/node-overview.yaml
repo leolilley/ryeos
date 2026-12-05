@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-05T10:59:04Z:ec741ca9b44afa8f5f90c2e5adbf711fddfefe522b97b7f3a205a5520b95d4fc:IMKyBYN1Cw54lfDLoktWNzxGzuwdGhAdJRE92YS2BSX04NeCreSmlxdLFFeYCStNt9ig9O5nTdXRlvaVqdMdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+schema: 2
+id: node-overview
+title: Overview
+root:
+  type: split
+  axis: horizontal
+  ratio: 0.5
+  first:
+    type: group
+    views: ["view:ryeos/node/threads/history"]
+    active: 0
+  second:
+    type: split
+    axis: vertical
+    ratio: 0.5
+    first:
+      type: group
+      views: ["view:ryeos/projects/list"]
+      active: 0
+    second:
+      type: group
+      views: ["view:ryeos/node/events"]
+      active: 0

@@ -423,5 +423,115 @@
         }
       }
     }
+  ],
+  "surface:ryeos/ui/node": [
+    {
+      "schema": 2,
+      "id": "node-overview",
+      "title": "Overview",
+      "root": {
+        "type": "split",
+        "axis": "horizontal",
+        "ratio": 0.5,
+        "first": {
+          "type": "group",
+          "views": [
+            "view:ryeos/node/threads/history"
+          ],
+          "active": 0
+        },
+        "second": {
+          "type": "split",
+          "axis": "vertical",
+          "ratio": 0.5,
+          "first": {
+            "type": "group",
+            "views": [
+              "view:ryeos/projects/list"
+            ],
+            "active": 0
+          },
+          "second": {
+            "type": "group",
+            "views": [
+              "view:ryeos/node/events"
+            ],
+            "active": 0
+          }
+        }
+      }
+    },
+    {
+      "schema": 2,
+      "id": "node-workers",
+      "title": "Workers",
+      "root": {
+        "type": "split",
+        "axis": "horizontal",
+        "ratio": 0.48,
+        "first": {
+          "type": "group",
+          "views": [
+            "view:ryeos/node/workers/sessions"
+          ],
+          "active": 0
+        },
+        "second": {
+          "type": "split",
+          "axis": "horizontal",
+          "ratio": 0.5,
+          "first": {
+            "type": "group",
+            "views": [
+              "view:ryeos/node/workers/asks"
+            ],
+            "active": 0
+          },
+          "second": {
+            "type": "split",
+            "axis": "vertical",
+            "ratio": 0.6,
+            "first": {
+              "type": "group",
+              "views": [
+                "view:ryeos/node/credential-profiles"
+              ],
+              "active": 0
+            },
+            "second": {
+              "type": "group",
+              "views": [
+                "view:ryeos/node/workers/not-yet"
+              ],
+              "active": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "schema": 2,
+      "id": "node-secrets",
+      "title": "Secrets",
+      "root": {
+        "type": "split",
+        "axis": "horizontal",
+        "ratio": 0.68,
+        "first": {
+          "type": "group",
+          "views": [
+            "view:ryeos/node/secrets"
+          ],
+          "active": 0
+        },
+        "second": {
+          "type": "group",
+          "views": [
+            "view:ryeos/node/workers/not-yet"
+          ],
+          "active": 0
+        }
+      }
+    }
   ]
 }
