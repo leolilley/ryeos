@@ -1147,6 +1147,27 @@ impl DaemonHarness {
         .await
     }
 
+    /// [`start_fast_bundle_source_with`] with distinct node and operator keys
+    /// and a `plant` step, for a test whose second node must not share the
+    /// first node's identities. Needs the bundle-source set prepared.
+    pub async fn start_fast_bundle_source_with_node_and_user_keys_and_plant<S>(
+        node_key: SigningKey,
+        user_key: SigningKey,
+        plant: S,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::BundleSource,
+            plant,
+            |_| {},
+        )
+        .await
+    }
+
     /// Cross-site fixture with distinct node and operator identities. This is
     /// the faithful shape for forwarding tests: the source operator must be an
     /// origin-bound remote authority on the target, never its local operator.
