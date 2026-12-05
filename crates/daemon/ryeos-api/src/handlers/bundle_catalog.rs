@@ -88,7 +88,10 @@ pub async fn upload(
     }
     let policy = state.node_policy.require::<BundlePublicationPolicy>()?;
     let catalog = policy.require_catalog(&req.catalog_namespace)?;
-    catalog.require_uploader(&uploader_fingerprint(&ctx))?;
+    // One form of the caller for the policy check and the upload record, so
+    // the publication that reopens the upload names the same owner.
+    let uploader = uploader_fingerprint(&ctx);
+    catalog.require_uploader(&uploader)?;
     let policy_digest = policy.section_digest()?;
     let publication_key = ryeos_state::DurableCasPublicationKey::bundle_catalog(
         &catalog.publisher_fingerprint,
@@ -107,7 +110,7 @@ pub async fn upload(
     let recovery = authority.require_recovery()?;
     let mut stage = match req.upload_session_id.as_deref() {
         Some(id) => {
-            let stage = recovery.open_durable_cas_upload_admitted(&guard, id, &ctx.fingerprint)?;
+            let stage = recovery.open_durable_cas_upload_admitted(&guard, id, &uploader)?;
             stage.ensure_publication_contract(
                 &publication_key,
                 req.expected_catalog_head.0.as_deref(),
@@ -116,7 +119,7 @@ pub async fn upload(
         }
         None => recovery.begin_durable_cas_upload_admitted(
             &guard,
-            &ctx.fingerprint,
+            &uploader,
             "bundle-catalog-upload",
             &publication_key,
             req.expected_catalog_head.0.as_deref(),
