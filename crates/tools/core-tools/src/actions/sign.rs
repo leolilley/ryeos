@@ -114,6 +114,28 @@ pub(crate) struct OfflineAuthoring {
     pub(crate) signing_key: SigningKey,
 }
 
+/// The retained registered generation's kinds and node trust, without a key.
+pub(crate) fn load_offline_kinds(
+    app_root: &Path,
+) -> Result<(
+    Arc<ryeos_engine::isolation::IsolationRuntime>,
+    KindRegistry,
+    TrustStore,
+)> {
+    let isolation = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)
+        .context("load retained node isolation generation")?;
+    let bundle_roots = isolation
+        .registered_generation_bundle_roots()
+        .context("retained isolation generation omitted bundle roots")?
+        .to_vec();
+    let node_trust_store = isolation
+        .registered_generation_node_trust()
+        .context("retained isolation generation omitted node trust")?
+        .clone();
+    let kinds = build_kind_registry(&bundle_roots, &node_trust_store)?;
+    Ok((isolation, kinds, node_trust_store))
+}
+
 pub(crate) fn load_offline_authoring(
     app_root: &Path,
     signing_key: &SigningKey,
@@ -155,6 +177,37 @@ pub fn run_sign_batch(
     source: SignSource,
     signing_key: &SigningKey,
 ) -> Result<BatchReport> {
+    run_sign_batch_inner(app_root, item_refs, project_path, source, signing_key, None)
+}
+
+/// [`run_sign_batch`] over what [`enumerate_sign_targets`] returned: only the
+/// enumerated files are signed, so an item created after the consent is not.
+pub fn run_sign_batch_approved(
+    app_root: &Path,
+    item_refs: &[String],
+    project_path: Option<&Path>,
+    source: SignSource,
+    signing_key: &SigningKey,
+    approved: &SignEnumeration,
+) -> Result<BatchReport> {
+    run_sign_batch_inner(
+        app_root,
+        item_refs,
+        project_path,
+        source,
+        signing_key,
+        Some(&approved.files),
+    )
+}
+
+fn run_sign_batch_inner(
+    app_root: &Path,
+    item_refs: &[String],
+    project_path: Option<&Path>,
+    source: SignSource,
+    signing_key: &SigningKey,
+    approved: Option<&std::collections::BTreeSet<PathBuf>>,
+) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
     }
@@ -193,6 +246,7 @@ pub fn run_sign_batch(
         &authoring.node_trust_store,
         &configured_ignore,
         &authoring.signing_key,
+        approved,
     )
 }
 
@@ -245,6 +299,7 @@ pub fn run_sign_online_batch(
         &engine.node_trust_store,
         configured_ignore,
         signing_key,
+        None,
     )
 }
 
@@ -270,6 +325,7 @@ fn run_sign_prepared_batch(
     node_trust_store: &TrustStore,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     signing_key: &SigningKey,
+    approved: Option<&std::collections::BTreeSet<PathBuf>>,
 ) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
@@ -283,8 +339,15 @@ fn run_sign_prepared_batch(
     let mut pending_source_units = Vec::new();
     let batch_mode = item_refs.len() > 1;
     for item_ref in item_refs {
-        let prepared =
-            sign_target_descriptors(item_ref, project_path, source, kinds, parsers, signing_key);
+        let prepared = sign_target_descriptors(
+            item_ref,
+            project_path,
+            source,
+            kinds,
+            parsers,
+            signing_key,
+            approved,
+        );
         match prepared {
             Ok(prepared) => {
                 report.extend(prepared.report);
@@ -315,14 +378,14 @@ fn run_sign_prepared_batch(
     Ok(report)
 }
 
-fn sign_target_descriptors(
+/// The item a sign argument names now: its parsed target and the files it
+/// resolves to, sorted. A glob expands here; nothing is signed.
+fn resolve_sign_targets(
     item_ref: &str,
     project_path: Option<&Path>,
     source: SignSource,
     kinds: &KindRegistry,
-    parsers: &ParserDispatcher,
-    signing_key: &SigningKey,
-) -> Result<PreparedSignTarget> {
+) -> Result<(SignTarget, Vec<PathBuf>)> {
     let parsed_target = parse_sign_target(item_ref);
     if parsed_target.is_err() && !looks_path_arg(item_ref) {
         return parsed_target.map(|_| unreachable!());
@@ -424,6 +487,101 @@ fn sign_target_descriptors(
     // Determinism: sort so the report ordering is stable across runs.
     let mut targets = targets;
     targets.sort();
+    Ok((target, targets))
+}
+
+/// What a sign invocation will sign, enumerated before anything is signed: the
+/// canonical ref of every item, and the exact files they are.
+#[derive(Debug, Default)]
+pub struct SignEnumeration {
+    /// One `kind:bare_id` per item, in signing order.
+    pub item_refs: Vec<String>,
+    /// The files those refs are; a file outside this set is never signed.
+    pub files: std::collections::BTreeSet<PathBuf>,
+}
+
+/// Expand every ref, glob and path in `item_refs` against the project and the
+/// node's registered kinds, without a key and without signing. The result is
+/// what the person consents to and what [`run_sign_batch_approved`] then signs.
+pub fn enumerate_sign_targets(
+    app_root: &Path,
+    item_refs: &[String],
+    project_path: &Path,
+    source: SignSource,
+) -> Result<SignEnumeration> {
+    if item_refs.is_empty() {
+        bail!("sign requires at least one item ref");
+    }
+    let (_isolation, kinds, _trust) = load_offline_kinds(app_root)?;
+    enumerate_with(&kinds, item_refs, project_path, source)
+}
+
+/// [`enumerate_sign_targets`] against an already-loaded kind registry.
+pub fn enumerate_with(
+    kinds: &KindRegistry,
+    item_refs: &[String],
+    project_path: &Path,
+    source: SignSource,
+) -> Result<SignEnumeration> {
+    let mut enumeration = SignEnumeration::default();
+    let batch_mode = item_refs.len() > 1;
+    for item_ref in item_refs {
+        match resolve_sign_targets(item_ref, Some(project_path), source, kinds) {
+            Ok((target, files)) => {
+                let kind_schema = kinds.get(&target.kind).ok_or_else(|| {
+                    anyhow!("unknown kind `{}` — no kind schema registered", target.kind)
+                })?;
+                let kind_dir = source_kind_dir(kind_schema, source, Some(project_path))?;
+                for file in files {
+                    let bare_id = derive_bare_id(&file, &kind_dir, kind_schema)
+                        .unwrap_or_else(|| file.display().to_string());
+                    let display_ref = format!("{}:{bare_id}", target.kind);
+                    if enumeration.files.insert(file) {
+                        enumeration.item_refs.push(display_ref);
+                    }
+                }
+            }
+            // A ref that resolves to nothing is reported by the signing step
+            // as that ref's failure; it adds no signature to consent to.
+            Err(_) if batch_mode => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(enumeration)
+}
+
+fn sign_target_descriptors(
+    item_ref: &str,
+    project_path: Option<&Path>,
+    source: SignSource,
+    kinds: &KindRegistry,
+    parsers: &ParserDispatcher,
+    signing_key: &SigningKey,
+    approved: Option<&std::collections::BTreeSet<PathBuf>>,
+) -> Result<PreparedSignTarget> {
+    let (target, targets) = resolve_sign_targets(item_ref, project_path, source, kinds)?;
+    let kind_schema = kinds
+        .get(&target.kind)
+        .ok_or_else(|| anyhow!("unknown kind `{}` — no kind schema registered", target.kind))?;
+    let kind_dir = source_kind_dir(kind_schema, source, project_path)?;
+    let ai_root = source_ai_root(source, project_path)?;
+    // An enumerated invocation signs only the files it enumerated: a file
+    // that appeared after the consent is left alone.
+    let targets: Vec<PathBuf> = match approved {
+        Some(approved) => targets
+            .into_iter()
+            .filter(|file| approved.contains(file))
+            .collect(),
+        None => targets,
+    };
+    if targets.is_empty() {
+        bail!(
+            "no approved items matched `{}:{}` in {}",
+            target.kind,
+            target.bare_id,
+            source.label()
+        );
+    }
 
     let mut report = BatchReport::default();
     let mut pending_source_units = Vec::new();
@@ -2085,5 +2243,48 @@ printf '%s\n' fixture
             sign_warnings("tool", &serde_json::json!({"executor_id": "@subprocess"})).is_empty()
         );
         assert!(sign_warnings("knowledge", &parsed).is_empty());
+    }
+
+    #[test]
+    fn a_glob_expands_before_signing_and_a_file_created_afterwards_is_not_signed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path();
+        let notes = project.join(".ryeos/knowledge/notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("a.yaml"), "title: a\n").unwrap();
+        std::fs::write(notes.join("b.yaml"), "title: b\n").unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let engine = live_bundle_engine(&key);
+        let refs = vec!["knowledge:notes/*".to_owned()];
+
+        let enumerated =
+            enumerate_with(&engine.kinds, &refs, project, SignSource::Project).unwrap();
+        assert_eq!(
+            enumerated.item_refs,
+            ["knowledge:notes/a", "knowledge:notes/b"]
+        );
+
+        // The consent was given for those two; this one appears afterwards.
+        std::fs::write(notes.join("late.yaml"), "title: late\n").unwrap();
+        let prepared = sign_target_descriptors(
+            "knowledge:notes/*",
+            Some(project),
+            SignSource::Project,
+            &engine.kinds,
+            &engine.parser_dispatcher,
+            &key,
+            Some(&enumerated.files),
+        )
+        .unwrap();
+        assert_eq!(prepared.report.signed.len(), 2, "{:?}", prepared.report);
+        assert!(
+            std::fs::read_to_string(notes.join("a.yaml"))
+                .unwrap()
+                .contains("ryeos:signed:")
+        );
+        assert_eq!(
+            std::fs::read_to_string(notes.join("late.yaml")).unwrap(),
+            "title: late\n"
+        );
     }
 }

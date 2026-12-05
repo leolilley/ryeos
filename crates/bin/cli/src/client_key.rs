@@ -76,6 +76,29 @@ fn require_active_operator(
     operator_key_required(&fingerprint, trust)
 }
 
+/// The fingerprint of the key this process acts with, read from the key file's
+/// header (nothing is unlocked), after checking it is an active operator signer
+/// of this node.
+pub fn operator_fingerprint(app_root: &Path) -> Result<String, CliError> {
+    let path = client_signing_key_path(app_root)?;
+    let fingerprint = crate::person_key::public_of(&path)
+        .map_err(|error| {
+            refusal(format!(
+                "client_key_unreadable: the key {} cannot be read: {error:#}",
+                path.display()
+            ))
+        })?
+        .fingerprint;
+    let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
+        refusal(format!(
+            "operator_key_required: the node's signer registry cannot be read to check the \
+             signing key: {error}"
+        ))
+    })?;
+    operator_key_required(&fingerprint, &trust)?;
+    Ok(fingerprint)
+}
+
 /// Load the key the operator's own CLI process signs items and bundles with.
 ///
 /// The key is the one `RYEOS_CLIENT_KEY` selects, or the operator key under
@@ -85,13 +108,14 @@ fn require_active_operator(
 /// own. This is defence in depth and does not hide a readable key file from a
 /// process of the same OS user on a host that does not enclose its jobs.
 ///
-/// One password prompt names `targets` and their count; the key is bound to
-/// `cap` signatures, each journalled before it is made. The guard ends the
-/// consent when dropped, so keep it with the key.
+/// One consent names `targets` and their count: the password typed at the
+/// controlling terminal, or with none, `consent_count` equal to the number of
+/// targets. The key is bound to that many signatures, each journalled before it
+/// is made. The guard ends the consent when dropped, so keep it with the key.
 pub fn load_operator_signing_key(
     app_root: &Path,
     targets: &[String],
-    cap: usize,
+    consent_count: Option<usize>,
 ) -> Result<
     (
         lillux::crypto::SigningKey,
@@ -107,7 +131,8 @@ pub fn load_operator_signing_key(
         ))
     };
     let (key, consent) =
-        crate::person_key::consented_item_signing_key(&path, targets, cap).map_err(unreadable)?;
+        crate::person_key::consented_item_signing_key(&path, targets, consent_count)
+            .map_err(unreadable)?;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(format!(
             "operator_key_required: the node's signer registry cannot be read to check the \

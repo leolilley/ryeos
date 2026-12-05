@@ -173,6 +173,11 @@ struct SuccessionStatementArgs {
     /// Where to write the signed statement; refused when the file exists.
     #[arg(long)]
     out: PathBuf,
+
+    /// With no controlling terminal, consent to the one signature this
+    /// command makes by giving the count, 1.
+    #[arg(long = "consent-count")]
+    consent_count: Option<usize>,
 }
 
 /// The new key named by `--new-key`: an inline `ed25519:<base64>` public key,
@@ -224,8 +229,10 @@ fn run_succession_statement(argv: &[String], console: &crate::tty::Console) -> R
     let Some(args) = parse_or_render_help::<SuccessionStatementArgs>(argv, console)? else {
         return Ok(());
     };
-    let old_key = crate::person_key::fresh_item_signing_key(&args.old_key)
-        .with_context(|| format!("read the old key file {}", args.old_key.display()))?;
+    let targets = [format!("succession statement by {}", args.old_fingerprint)];
+    let (old_key, _consent) =
+        crate::person_key::consented_item_signing_key(&args.old_key, &targets, args.consent_count)
+            .with_context(|| format!("read the old key file {}", args.old_key.display()))?;
     let new_key = read_new_key(&args.new_key)?;
     let statement = render_succession_statement(
         &old_key,

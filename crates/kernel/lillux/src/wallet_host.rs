@@ -120,6 +120,23 @@ fn unlock_pages(pointer: *const u8, length: usize) {
 /// The most password bytes a prompt reads.
 pub const MAX_PASSWORD_BYTES: usize = 1024;
 
+/// Whether this process has a controlling terminal it can open. Consent to
+/// sign is only ever read from it, never from standard input.
+pub fn has_controlling_terminal() -> bool {
+    #[cfg(unix)]
+    {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 /// Read one line from the controlling terminal with echo off, after writing
 /// `prompt` to it. The terminal is restored on every path. The line's newline
 /// is not part of the result. Refused when there is no controlling terminal.

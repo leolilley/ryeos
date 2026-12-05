@@ -13,6 +13,9 @@ use lillux::signature::domains::SIGNING_DOMAINS;
 #[path = "../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 
+/// The one file that restates domains other crates own, for the client.
+const WALLET_MIRROR: &str = "crates/clients/transport/src/wallet/domains.rs";
+
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -150,6 +153,18 @@ fn every_signing_domain_constant_is_registered_and_distinct() {
             continue;
         }
         let production = rust_source_text::production_text(&relative, &source);
+        if relative == WALLET_MIRROR {
+            // The wallet's mirror restates domains the node, engine and
+            // request-signing crates own; its agreement with them is pinned
+            // by the person-key guards. Each value must still be registered.
+            for value in signing_domain_constants(&production) {
+                assert!(
+                    SIGNING_DOMAINS.contains(&value.as_str()),
+                    "{relative}: `{value}` is not in SIGNING_DOMAINS"
+                );
+            }
+            continue;
+        }
         found.extend(signing_domain_constants(&production));
         for value in inline_framed_literals(&production) {
             assert!(

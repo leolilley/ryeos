@@ -8,8 +8,9 @@
 //! - [`resolve`]: sign by domain, through the agent when it holds the key,
 //!   otherwise after a terminal password prompt, in this process.
 //! - [`public_of`]: fingerprint and public key from the header.
-//! - [`fresh_item_signing_key`]: item signing happens in this process with a
-//!   key opened from a password asked fresh every time and never cached. The
+//! - [`consented_item_signing_key`]: item signing happens in this process with
+//!   a key opened after one consent that names the exact targets and count,
+//!   given at the controlling terminal and never read from standard input. The
 //!   agent never signs items.
 //!
 //! A guard test pins the files that may name these functions.
@@ -17,7 +18,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use ryeos_client_transport::wallet::prompt::{self, TerminalPrompt};
+use ryeos_client_transport::wallet::prompt::TerminalPrompt;
 use ryeos_client_transport::wallet::resolver::{KeyFilePublic, PersonSigner, read_public};
 
 /// Resolve `path` for domain signing.
@@ -30,27 +31,17 @@ pub fn public_of(path: &Path) -> Result<KeyFilePublic> {
     read_public(path).map_err(anyhow::Error::from)
 }
 
-/// The signing key for item signing, from a fresh password prompt every time
-/// (never cached, even within this process). Drop it to zero it.
-pub fn fresh_item_signing_key(path: &Path) -> Result<lillux::crypto::SigningKey> {
-    prompt::fresh_signing_key(
-        path,
-        &TerminalPrompt,
-        None,
-        ryeos_client_transport::signing::agent_only_requested(),
-    )
-    .map_err(anyhow::Error::from)
-}
-
-/// The signing key for an item-signing invocation, after one prompt that names
-/// the count and the targets. The key is bound to a consent of `cap`
-/// signatures: each is journalled and synced before it is made, and the one
-/// after the cap is refused `item_signing_over_consented_count`. Keep the guard
-/// alive while the key signs.
+/// The signing key for an item-signing invocation, after one consent that
+/// names the count and the targets: the password typed at the controlling
+/// terminal, or with none, `consent_count` equal to `targets.len()`. The key is
+/// bound to a consent of `targets.len()` signatures: each is journalled and
+/// synced before it is made, and the one after is refused
+/// `item_signing_over_consented_count`. Keep the guard alive while the key
+/// signs.
 pub fn consented_item_signing_key(
     path: &Path,
     targets: &[String],
-    cap: usize,
+    consent_count: Option<usize>,
 ) -> Result<(
     lillux::crypto::SigningKey,
     lillux::item_signing::ConsentGuard,
@@ -60,7 +51,7 @@ pub fn consented_item_signing_key(
             "wallet_agent_required: item signing asks for the password itself and cannot run in an agent-only mode"
         );
     }
-    lillux::item_signing::consented_item_signing_key_at_terminal(path, targets, cap)
+    lillux::item_signing::consented_item_signing_key_at_terminal(path, targets, consent_count)
 }
 
 /// A person key as an offline-operation request signer.

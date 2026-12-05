@@ -6,8 +6,9 @@
 use ed25519_dalek::SigningKey;
 use lillux::signature::domains::SIGNING_DOMAINS;
 use lillux::signature::{
-    ItemContentFramed, refuse_framed_item_content, sign_content, sign_content_at,
-    sign_content_bounded, try_sign_content_at_with_options, try_sign_content_with_options,
+    ItemContentFramed, ItemSigningRefused, refuse_framed_item_content, sign_content,
+    sign_content_at, sign_content_bounded, try_sign_content_at_with_options,
+    try_sign_content_with_options,
 };
 
 const AT: &str = "2026-01-01T00:00:00Z";
@@ -27,7 +28,10 @@ fn every_domain_framed_message_is_refused_as_item_content() {
         ] {
             let refused = try_sign_content_at_with_options(&content, &key(), "#", None, AT, false)
                 .unwrap_err();
-            assert_eq!(refused, ItemContentFramed { domain });
+            assert_eq!(
+                refused,
+                ItemSigningRefused::Framed(ItemContentFramed { domain })
+            );
             assert_eq!(refused.code(), "item_content_is_framed_message");
             assert_eq!(
                 try_sign_content_with_options(&content, &key(), "#", None, false).unwrap_err(),

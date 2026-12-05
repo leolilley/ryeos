@@ -110,7 +110,14 @@ pub fn sign_bundle_items_with_trust(
     signing_key: &lillux::crypto::SigningKey,
     base_trust_store: Option<&TrustStore>,
 ) -> Result<SignBundleReport> {
-    sign_bundle_generation(source, registry_roots, signing_key, base_trust_store, false)
+    sign_bundle_generation(
+        source,
+        registry_roots,
+        signing_key,
+        base_trust_store,
+        false,
+        None,
+    )
 }
 
 /// Rebuild binary CAS metadata and sign every item as one atomic bundle
@@ -123,7 +130,72 @@ pub fn rebuild_and_sign_bundle_items_with_trust(
     signing_key: &lillux::crypto::SigningKey,
     base_trust_store: Option<&TrustStore>,
 ) -> Result<SignBundleReport> {
-    sign_bundle_generation(source, registry_roots, signing_key, base_trust_store, true)
+    sign_bundle_generation(
+        source,
+        registry_roots,
+        signing_key,
+        base_trust_store,
+        true,
+        None,
+    )
+}
+
+/// Every signature a bundle-signing invocation can make with the publisher or
+/// operator key, enumerated from the tree before anything is signed: each
+/// regular file under `.ryeos` (kind items, schemas, manifests and the files
+/// of source units), a sidecar for every binary under `bin/<triple>/`, the
+/// executor manifest ref, the picture manifest ref when the bundle has
+/// pictures, and the `extra` names the caller adds (a generated manifest, a
+/// trust document). The binaries, the CAS (`objects`), the picture blobs and
+/// the ref outputs are not themselves signed items and are not listed. A file
+/// that is already validly signed is not signed again, so this is the most the
+/// invocation can sign, never fewer than it does.
+pub fn bundle_signing_targets(source: &Path, extra: &[&str]) -> Result<Vec<String>> {
+    let ai_root = source.join(AI_DIR);
+    let mut targets = std::collections::BTreeSet::new();
+    collect_bundle_targets(&ai_root, Path::new(""), &mut targets)?;
+    targets.insert("refs/bundles/manifest".to_owned());
+    if ai_root.join("pictures").is_dir() {
+        targets.insert("refs/bundles/pictures".to_owned());
+    }
+    targets.extend(extra.iter().map(|name| (*name).to_owned()));
+    Ok(targets.into_iter().collect())
+}
+
+fn collect_bundle_targets(
+    ai_root: &Path,
+    relative: &Path,
+    out: &mut std::collections::BTreeSet<String>,
+) -> Result<()> {
+    let directory = ai_root.join(relative);
+    for entry in
+        std::fs::read_dir(&directory).with_context(|| format!("list {}", directory.display()))?
+    {
+        let entry = entry.with_context(|| format!("list {}", directory.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let child = relative.join(&name);
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("inspect {}", entry.path().display()))?;
+        if file_type.is_dir() {
+            if relative.as_os_str().is_empty()
+                && matches!(name.as_str(), "objects" | "refs" | "pictures")
+            {
+                continue;
+            }
+            collect_bundle_targets(ai_root, &child, out)?;
+        } else if file_type.is_file() {
+            let in_bin = child.starts_with("bin") && child.components().count() == 3;
+            if in_bin {
+                if !name.ends_with(".item_source.json") {
+                    out.insert(format!("{}.item_source.json", child.to_string_lossy()));
+                }
+            } else {
+                out.insert(child.to_string_lossy().into_owned());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Base trust for verifying a bundle's registry dependency roots.
@@ -212,6 +284,30 @@ pub fn canonical_bundle_source(root: &Path) -> anyhow::Result<PathBuf> {
     Ok(canonical)
 }
 
+/// [`run_bundle_sign`] over a tree the person consented to as
+/// `consented` ([`bundle_signing_targets`]): the generation is refused before
+/// anything is signed when the tree no longer enumerates to that list.
+pub fn run_bundle_sign_consented(
+    app_root: &Path,
+    source: &Path,
+    registry_roots: Vec<PathBuf>,
+    signing_key: &lillux::crypto::SigningKey,
+    consented: &[String],
+) -> Result<SignBundleReport> {
+    let source_path = canonical_bundle_source(source)?;
+    let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, app_root)?;
+    let trust_store = registry_root_trust(app_root)?;
+    sign_bundle_generation(
+        &source_path,
+        &dependency_roots,
+        signing_key,
+        Some(&trust_store),
+        true,
+        Some(consented),
+    )
+    .context("bundle sign failed")
+}
+
 /// The `bundle sign` workflow, run by the operator's own CLI process with the
 /// key that process selected: rebuild binary manifests and sign every item of
 /// the bundle at `source` as one atomic generation. The key is a parameter and
@@ -240,9 +336,23 @@ fn sign_bundle_generation(
     signing_key: &lillux::crypto::SigningKey,
     base_trust_store: Option<&TrustStore>,
     rebuild_binary_manifest: bool,
+    consented: Option<&[String]>,
 ) -> Result<SignBundleReport> {
     let live_root = source.to_path_buf();
     super::publisher_transaction::with_staged_bundle_generation(source, |staging| {
+        if let Some(consented) = consented {
+            // The person consented to this exact list; a file added or
+            // removed since then changes what would be signed, so nothing is.
+            let current = bundle_signing_targets(staging, &[])?;
+            if current != consented {
+                bail!(
+                    "item_signing_tree_changed: the bundle changed after the signing consent \
+                     ({} item(s) consented, {} now); nothing was signed",
+                    consented.len(),
+                    current.len()
+                );
+            }
+        }
         let staged_registry_roots = super::publisher_transaction::roots_for_staged_generation(
             &live_root,
             staging,
@@ -933,5 +1043,61 @@ fn derive_bare_id(
         s
     } else {
         file_path.display().to_string()
+    }
+}
+
+#[cfg(test)]
+mod signing_target_tests {
+    use super::*;
+
+    fn write(root: &Path, relative: &str, text: &str) {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_enumeration_counts_items_sidecars_and_manifest_refs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".ryeos/manifest.source.yaml", "name: demo\n");
+        write(root, ".ryeos/tools/a.yaml", "a: 1\n");
+        write(root, ".ryeos/tools/deeper/b.yaml", "b: 1\n");
+        write(root, ".ryeos/bin/x86_64-unknown-linux-gnu/demo", "binary");
+        write(root, ".ryeos/bin/x86_64-unknown-linux-gnu/other", "binary");
+        write(
+            root,
+            ".ryeos/bin/x86_64-unknown-linux-gnu/other.item_source.json",
+            "{}",
+        );
+        write(root, ".ryeos/objects/ab/cdef", "blob");
+        write(root, ".ryeos/refs/bundles/manifest", "old ref");
+        write(root, ".ryeos/pictures/blobs/p", "picture");
+        let targets = bundle_signing_targets(root, &["manifest.yaml"]).unwrap();
+        assert_eq!(
+            targets,
+            [
+                "bin/x86_64-unknown-linux-gnu/demo.item_source.json",
+                "bin/x86_64-unknown-linux-gnu/other.item_source.json",
+                "manifest.source.yaml",
+                "manifest.yaml",
+                "refs/bundles/manifest",
+                "refs/bundles/pictures",
+                "tools/a.yaml",
+                "tools/deeper/b.yaml",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_added_after_the_enumeration_changes_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".ryeos/tools/a.yaml", "a: 1\n");
+        let before = bundle_signing_targets(root, &[]).unwrap();
+        write(root, ".ryeos/tools/late.yaml", "late: 1\n");
+        let after = bundle_signing_targets(root, &[]).unwrap();
+        assert_ne!(before, after);
+        assert_eq!(after.len(), before.len() + 1);
     }
 }

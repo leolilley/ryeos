@@ -40,28 +40,6 @@ pub fn refusal_of(error: &key_file::Error) -> WalletRefusal {
     }
 }
 
-/// The signing key of the key file at `path` for item signing: the password
-/// is asked fresh every time, whatever this process already carries, and is
-/// never kept (nothing is installed). The caller signs with the key and drops
-/// it, which zeroes it. A process told to sign only through an agent refuses.
-pub fn fresh_signing_key(
-    path: &Path,
-    prompt: &dyn PasswordPrompt,
-    batch: Option<(usize, &str, &str)>,
-    agent_only: bool,
-) -> Result<lillux::crypto::SigningKey, WalletRefusal> {
-    if agent_only {
-        return Err(WalletRefusal::new(
-            super::WALLET_AGENT_REQUIRED,
-            "item signing asks for the password itself and cannot run in an agent-only mode",
-        ));
-    }
-    lillux::item_signing::fresh_item_signing_key(path, batch, |purpose| {
-        prompt.password(purpose).map_err(key_file::Error::from)
-    })
-    .map_err(|error| refusal_of(&error))
-}
-
 /// Keep `password` as this process's unlock material so later loads of the
 /// same key in this command do not ask again. Best effort: a process carries
 /// one set of unlock material, and a second install is ignored.
@@ -85,47 +63,4 @@ pub fn unlock_process_for(path: &Path, prompt: &dyn PasswordPrompt) -> Result<()
         .map_err(|error| refusal_of(&error))?;
     key_file::install_process_unlock(Unlock::none().with_password(&password))
         .map_err(|error| WalletRefusal::new(WALLET_KEY_UNUSABLE, error.to_string()))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use lillux::crypto::key_file::{KeyFileAlgorithm, SlotSpec};
-
-    use super::*;
-
-    struct Counting(AtomicUsize);
-    impl PasswordPrompt for Counting {
-        fn password(&self, _purpose: &str) -> Result<Zeroizing<Vec<u8>>, WalletRefusal> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(Zeroizing::new(b"pw".to_vec()))
-        }
-    }
-
-    #[test]
-    fn item_signing_asks_for_the_password_again_every_time_and_keeps_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let key = lillux::crypto::generate_signing_key();
-        let path = dir.path().join("operator.key");
-        key_file::create_path(
-            &path,
-            KeyFileAlgorithm::Ed25519,
-            &key.to_bytes(),
-            "operator",
-            &[SlotSpec::password(b"pw")],
-        )
-        .unwrap();
-        let prompt = Counting(AtomicUsize::new(0));
-        for expected in 1..=3 {
-            let opened = fresh_signing_key(&path, &prompt, None, false).unwrap();
-            assert_eq!(opened.verifying_key(), key.verifying_key());
-            assert_eq!(prompt.0.load(Ordering::SeqCst), expected);
-        }
-        // An agent-only mode refuses outright and never asks.
-        let before = prompt.0.load(Ordering::SeqCst);
-        let refused = fresh_signing_key(&path, &prompt, None, true).err().unwrap();
-        assert_eq!(refused.code(), super::super::WALLET_AGENT_REQUIRED);
-        assert_eq!(prompt.0.load(Ordering::SeqCst), before);
-    }
 }

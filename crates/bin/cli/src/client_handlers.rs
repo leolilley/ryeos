@@ -181,19 +181,23 @@ const DEFAULT_DELEGATION_LIFETIME_SECS: u64 = 8 * 60 * 60;
 /// Sign a bounded delegation with the caller's own key and hand it to the
 /// node. The node supplies the identities of both parties; the key never
 /// leaves this process.
-/// The signature cap for an invocation whose item count is not known from its
-/// arguments (a bundle tree, a glob): the prompt says so, and the cap is a
-/// ceiling rather than an exact count.
-const ITEM_SIGNING_OPEN_CAP: usize = 100_000;
-
-/// The consent for `sign` over `item_refs`: an exact ref signs once, so the
-/// cap is the count; a glob can expand to any number of items, so it takes the
-/// open ceiling and the prompt names the glob.
-fn item_signing_consent(item_refs: &[String]) -> (usize, Vec<String>) {
-    if item_refs.iter().any(|item| item.contains('*')) {
-        (ITEM_SIGNING_OPEN_CAP, item_refs.to_vec())
-    } else {
-        (item_refs.len(), item_refs.to_vec())
+/// `--consent-count N` as the CLI delivers it, a number or numeric text.
+fn de_consent_count<'de, D>(deserializer: D) -> Result<Option<usize>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize as _;
+    let invalid =
+        || <D::Error as serde::de::Error>::custom("--consent-count must be a whole number");
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .map(Some)
+            .ok_or_else(invalid),
+        Some(Value::String(text)) => text.parse::<usize>().map(Some).map_err(|_| invalid()),
+        Some(_) => Err(invalid()),
     }
 }
 
@@ -369,19 +373,13 @@ pub(crate) async fn endorse_items(
     } else {
         let app_root = app_root.to_path_buf();
         let project = project.clone();
-        let targets: Vec<String> = items.clone();
-        let (signing_key, consent) = crate::client_key::load_operator_signing_key(
-            &app_root,
-            &targets,
-            ITEM_SIGNING_OPEN_CAP,
-        )?;
+        // Describing items reads their signed bytes and signs nothing: the
+        // endorsement itself is signed in its own domain below, so no item
+        // key is opened and no item-signing consent is asked for.
+        let operator = crate::client_key::operator_fingerprint(&app_root)?;
         tokio::task::spawn_blocking(move || {
-            let _consent = consent;
             ryeos_core_tools::actions::endorse::describe_project_items(
-                &app_root,
-                &items,
-                &project,
-                &signing_key,
+                &app_root, &items, &project, &operator,
             )
         })
         .await
@@ -711,6 +709,8 @@ struct SignParameters {
     #[serde(deserialize_with = "ryeos_runtime::scalar_or_vec::deserialize")]
     item_refs: Vec<String>,
     project_path: String,
+    #[serde(default, deserialize_with = "de_consent_count")]
+    consent_count: Option<usize>,
 }
 
 /// Sign project items with the operator key, in this process. The node never
@@ -726,17 +726,38 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
     let app_root_for_announce = app_root.to_path_buf();
     let project_path_for_announce = params.project_path.clone();
     let app_root = app_root.to_path_buf();
-    let (cap, targets) = item_signing_consent(&params.item_refs);
-    let (signing_key, consent) =
-        crate::client_key::load_operator_signing_key(&app_root, &targets, cap)?;
+    // Expand every ref and glob first: the person consents to this exact
+    // list, and only these files are signed.
+    let enumerated = {
+        let app_root = app_root.clone();
+        let item_refs = params.item_refs.clone();
+        let project = PathBuf::from(&params.project_path);
+        tokio::task::spawn_blocking(move || {
+            ryeos_core_tools::actions::sign::enumerate_sign_targets(
+                &app_root,
+                &item_refs,
+                &project,
+                ryeos_core_tools::actions::sign::SignSource::Project,
+            )
+        })
+        .await
+        .map_err(|error| local(format!("sign worker stopped: {error}")))?
+        .map_err(|error| local(format!("{error:#}")))?
+    };
+    let (signing_key, consent) = crate::client_key::load_operator_signing_key(
+        &app_root,
+        &enumerated.item_refs,
+        params.consent_count,
+    )?;
     let report = tokio::task::spawn_blocking(move || {
         let _consent = consent;
-        ryeos_core_tools::actions::sign::run_sign_batch(
+        ryeos_core_tools::actions::sign::run_sign_batch_approved(
             &app_root,
             &params.item_refs,
             Some(Path::new(&params.project_path)),
             ryeos_core_tools::actions::sign::SignSource::Project,
             &signing_key,
+            &enumerated,
         )
     })
     .await
@@ -791,6 +812,8 @@ struct BundleSignParameters {
         deserialize_with = "ryeos_runtime::scalar_or_vec::deserialize"
     )]
     registry_roots: Vec<PathBuf>,
+    #[serde(default, deserialize_with = "de_consent_count")]
+    consent_count: Option<usize>,
 }
 
 /// Sign every signable item of a bundle source tree, and rebuild its binary
@@ -803,16 +826,29 @@ pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<V
     let mut registry_roots = params.registry_roots;
     registry_roots.extend(params.registry_root);
     let app_root = app_root.to_path_buf();
-    let targets = vec![format!("every item under {}", params.source.display())];
+    // Walk the tree first: the person consents to this exact list, and the
+    // signing refuses the bundle if the tree no longer enumerates to it.
+    let targets = {
+        let source = params.source.clone();
+        tokio::task::spawn_blocking(move || {
+            let canonical =
+                ryeos_core_tools::actions::sign_bundle::canonical_bundle_source(&source)?;
+            ryeos_core_tools::actions::sign_bundle::bundle_signing_targets(&canonical, &[])
+        })
+        .await
+        .map_err(|error| local(format!("bundle sign worker stopped: {error}")))?
+        .map_err(|error| local(format!("{error:#}")))?
+    };
     let (signing_key, consent) =
-        crate::client_key::load_operator_signing_key(&app_root, &targets, ITEM_SIGNING_OPEN_CAP)?;
+        crate::client_key::load_operator_signing_key(&app_root, &targets, params.consent_count)?;
     let report = tokio::task::spawn_blocking(move || {
         let _consent = consent;
-        ryeos_core_tools::actions::sign_bundle::run_bundle_sign(
+        ryeos_core_tools::actions::sign_bundle::run_bundle_sign_consented(
             &app_root,
             &params.source,
             registry_roots,
             &signing_key,
+            &targets,
         )
     })
     .await
@@ -826,6 +862,8 @@ pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<V
 struct ItemRemoveParameters {
     item_ref: String,
     project_path: String,
+    #[serde(default, deserialize_with = "de_consent_count")]
+    consent_count: Option<usize>,
 }
 
 /// Remove a project item with the operator key, in this process, and record
@@ -840,7 +878,7 @@ pub(crate) async fn item_remove(app_root: &Path, parameters: &Value) -> Result<V
     let (signing_key, consent) = crate::client_key::load_operator_signing_key(
         &app_root,
         std::slice::from_ref(&params.item_ref),
-        1,
+        params.consent_count,
     )?;
     let report = tokio::task::spawn_blocking(move || {
         let _consent = consent;
@@ -879,6 +917,8 @@ struct ContentPinParameters {
     all: bool,
     #[serde(default)]
     update: bool,
+    #[serde(default, deserialize_with = "de_consent_count")]
+    consent_count: Option<usize>,
 }
 
 /// Observe current project bytes and complete signed external-content pins
@@ -890,7 +930,7 @@ pub(crate) async fn content_pin(app_root: &Path, parameters: &Value) -> Result<V
     let (signing_key, consent) = crate::client_key::load_operator_signing_key(
         &app_root,
         std::slice::from_ref(&params.item_ref),
-        1,
+        params.consent_count,
     )?;
     let report = tokio::task::spawn_blocking(move || {
         let _consent = consent;

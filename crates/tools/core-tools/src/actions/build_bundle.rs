@@ -25,15 +25,22 @@ use lillux::signature::{compute_fingerprint, sign_content};
 /// Load a publisher signing key: a key file, or the known-public development key.
 ///
 /// A key file is opened through the one in-process item-signing path
-/// (`lillux::item_signing`): a password asked fresh at the terminal every
-/// time, never cached.
-pub fn load_signing_key(path: &Path) -> Result<SigningKey> {
+/// (`lillux::item_signing`) after one consent that names `targets` and their
+/// exact count: the password typed at the terminal, or with none `consent_count`
+/// equal to `targets.len()`. The returned guard keeps the consent in force and
+/// ends it when dropped, so the caller holds it while it signs. The
+/// known-public development key is not a person key and needs no consent.
+pub fn load_signing_key(
+    path: &Path,
+    targets: &[String],
+    consent_count: Option<usize>,
+) -> Result<(SigningKey, Option<lillux::item_signing::ConsentGuard>)> {
     #[cfg(any(test, feature = "test-support"))]
     if let Ok(key) = lillux::item_signing::item_signing_key_with_unlock(
         path,
         &lillux::crypto::key_file::process_unlock(),
     ) {
-        return Ok(key);
+        return Ok((key, None));
     }
     let is_key_file = lillux::read_regular_file_bounded_no_follow(
         path,
@@ -42,9 +49,14 @@ pub fn load_signing_key(path: &Path) -> Result<SigningKey> {
     .ok()
     .is_some_and(|bytes| lillux::crypto::key_file::read_header(&bytes).is_ok());
     if is_key_file {
-        return lillux::item_signing::fresh_item_signing_key_at_terminal(path, None);
+        return lillux::item_signing::consented_item_signing_key_at_terminal(
+            path,
+            targets,
+            consent_count,
+        )
+        .map(|(key, guard)| (key, Some(guard)));
     }
-    ryeos_engine::trust::load_publisher_signing_key(path)
+    ryeos_engine::trust::load_publisher_signing_key(path).map(|key| (key, None))
 }
 use ryeos_state::objects::{ItemSource, SourceManifest};
 

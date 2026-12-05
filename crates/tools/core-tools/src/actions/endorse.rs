@@ -18,8 +18,8 @@ use ryeos_engine::kind_registry::KindRegistry;
 use ryeos_engine::trust::{SignerRole, SignerStatus, TrustStore};
 
 use super::sign::{
-    SignSource, derive_bare_id, glob_match_items, is_glob, load_offline_authoring, looks_path_arg,
-    parse_sign_target, resolve_path_to_ref, source_ai_root, source_kind_dir,
+    SignSource, derive_bare_id, glob_match_items, is_glob, looks_path_arg, parse_sign_target,
+    resolve_path_to_ref, source_ai_root, source_kind_dir,
 };
 
 /// One item an endorsement can name.
@@ -35,23 +35,23 @@ pub struct DescribedItem {
 }
 
 /// Resolve `item_refs` (canonical refs, globs, or paths under the project's
-/// `.ryeos`) in `project` to the items an endorsement would name.
+/// `.ryeos`) in `project` to the items an endorsement would name. Nothing is
+/// signed here and no key is opened: `operator_fingerprint` only has to be a
+/// trusted signer of the node's registered generation.
 pub fn describe_project_items(
     app_root: &Path,
     item_refs: &[String],
     project: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    operator_fingerprint: &str,
 ) -> Result<Vec<DescribedItem>> {
     if item_refs.is_empty() {
         bail!("endorse requires at least one item ref");
     }
-    let authoring = load_offline_authoring(app_root, signing_key)?;
-    describe_with(
-        &authoring.kinds,
-        &authoring.node_trust_store,
-        item_refs,
-        project,
-    )
+    let (_isolation, kinds, trust) = super::sign::load_offline_kinds(app_root)?;
+    if !trust.is_trusted(operator_fingerprint) {
+        bail!("operator signing key is not trusted for this project");
+    }
+    describe_with(&kinds, &trust, item_refs, project)
 }
 
 /// [`describe_project_items`] against an already-loaded kind registry and

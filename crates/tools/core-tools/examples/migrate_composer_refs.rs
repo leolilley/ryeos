@@ -20,8 +20,6 @@ fn main() {
     let key_path = ryeos_engine::roots::runtime_root()
         .expect("resolve app root")
         .operator_signing_key_path();
-    let sk = load_signing_key(&key_path).expect("load signing key");
-
     let kinds_dir = PathBuf::from("bundles/core/.ryeos/node/engine/kinds");
     let kinds = [
         "config",
@@ -35,6 +33,12 @@ fn main() {
         "service",
         "tool",
     ];
+
+    let targets: Vec<String> = kinds
+        .iter()
+        .map(|kind| format!("{kind}.kind-schema.yaml"))
+        .collect();
+    let (sk, _consent) = load_signing_key(&key_path, &targets, None).expect("load signing key");
 
     let mappings = [
         (

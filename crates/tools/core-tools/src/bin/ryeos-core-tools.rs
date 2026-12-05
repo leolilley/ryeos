@@ -30,6 +30,12 @@ struct Cli {
     /// Read params as JSON from stdin instead of using CLI flags.
     #[arg(long, global = true)]
     stdin_json: bool,
+
+    /// With no controlling terminal, consent to signing exactly this many
+    /// items (the count the command computes and would otherwise show at the
+    /// password prompt). A different number refuses before anything is signed.
+    #[arg(long, global = true)]
+    consent_count: Option<usize>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -456,12 +462,15 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             allow_namespace_mismatch,
             no_trust_doc,
             cli.stdin_json,
+            cli.consent_count,
         ),
         Cmd::ManifestSign {
             bundle_source,
             name,
-        } => run_manifest_sign(bundle_source, name, cli.stdin_json),
-        Cmd::ProfileSign { profile, key } => run_profile_sign(profile, key, cli.stdin_json),
+        } => run_manifest_sign(bundle_source, name, cli.stdin_json, cli.consent_count),
+        Cmd::ProfileSign { profile, key } => {
+            run_profile_sign(profile, key, cli.stdin_json, cli.consent_count)
+        }
         Cmd::ManifestAudit { old, new } => run_manifest_audit(old, new),
         Cmd::Logs { app_root, lines } => run_logs(app_root, lines, cli.stdin_json),
         Cmd::Doctor {
@@ -786,6 +795,7 @@ fn run_build(
     allow_namespace_mismatch: bool,
     no_trust_doc: bool,
     stdin_json: bool,
+    consent_count: Option<usize>,
 ) -> anyhow::Result<()> {
     use ryeos_core_tools::actions::publish::{PublishOptions, run_publish};
     use ryeos_engine::roots;
@@ -838,10 +848,22 @@ fn run_build(
         );
     }
 
-    let signing_key = ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))?;
-
     let source_path = canonical_bundle_source(&bundle_source)?;
+    let mut extra_targets = vec!["manifest.yaml"];
+    if !no_trust_doc {
+        extra_targets.push("PUBLISHER_TRUST.toml");
+    }
+    let targets = ryeos_core_tools::actions::sign_bundle::bundle_signing_targets(
+        &source_path,
+        &extra_targets,
+    )?;
+    let (signing_key, _consent) = ryeos_core_tools::actions::build_bundle::load_signing_key(
+        &key_path,
+        &targets,
+        consent_count,
+    )
+    .with_context(|| format!("load signing key from {}", key_path.display()))?;
+
     let app_root = std::env::var("RYEOS_APP_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -873,6 +895,7 @@ fn run_manifest_sign(
     bundle_source: Option<PathBuf>,
     name: Option<String>,
     stdin_json: bool,
+    consent_count: Option<usize>,
 ) -> anyhow::Result<()> {
     use ryeos_engine::roots;
 
@@ -897,8 +920,13 @@ fn run_manifest_sign(
             key_path.display()
         );
     }
-    let signing_key = ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))?;
+    let targets = vec!["manifest.yaml".to_owned()];
+    let (signing_key, _consent) = ryeos_core_tools::actions::build_bundle::load_signing_key(
+        &key_path,
+        &targets,
+        consent_count,
+    )
+    .with_context(|| format!("load signing key from {}", key_path.display()))?;
 
     let source_path = canonical_bundle_source(&bundle_source)?;
     let report = ryeos_core_tools::actions::manifest_sign::manifest_sign(
@@ -922,6 +950,7 @@ fn run_profile_sign(
     profile: Option<PathBuf>,
     key: Option<PathBuf>,
     stdin_json: bool,
+    consent_count: Option<usize>,
 ) -> anyhow::Result<()> {
     let (profile, key) = if stdin_json {
         if profile.is_some() || key.is_some() {
@@ -944,8 +973,13 @@ fn run_profile_sign(
     if !key_path.exists() {
         anyhow::bail!("signing key not found at {}", key_path.display());
     }
-    let signing_key = ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))?;
+    let targets = vec![profile.display().to_string()];
+    let (signing_key, _consent) = ryeos_core_tools::actions::build_bundle::load_signing_key(
+        &key_path,
+        &targets,
+        consent_count,
+    )
+    .with_context(|| format!("load signing key from {}", key_path.display()))?;
     let report = ryeos_core_tools::actions::profile_sign::profile_sign(&profile, &signing_key)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())

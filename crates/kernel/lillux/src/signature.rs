@@ -59,6 +59,50 @@ impl std::fmt::Display for ItemContentFramed {
 
 impl std::error::Error for ItemContentFramed {}
 
+/// Why the item signer refused to sign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemSigningRefused {
+    /// The content is a framed signing-domain message.
+    Framed(ItemContentFramed),
+    /// The invocation already signed every item it was prompted for.
+    OverConsentedCount,
+    /// The journal record of the signature could not be written and synced.
+    JournalFailed(String),
+}
+
+impl ItemSigningRefused {
+    /// Stable machine-readable refusal code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Framed(framed) => framed.code(),
+            Self::OverConsentedCount => "item_signing_over_consented_count",
+            Self::JournalFailed(_) => "item_signing_journal_failed",
+        }
+    }
+}
+
+impl std::fmt::Display for ItemSigningRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Framed(framed) => write!(f, "{framed}"),
+            Self::OverConsentedCount => write!(
+                f,
+                "{}: the invocation already signed every item it was prompted for",
+                self.code()
+            ),
+            Self::JournalFailed(reason) => write!(f, "{}: {reason}", self.code()),
+        }
+    }
+}
+
+impl std::error::Error for ItemSigningRefused {}
+
+impl From<ItemContentFramed> for ItemSigningRefused {
+    fn from(framed: ItemContentFramed) -> Self {
+        Self::Framed(framed)
+    }
+}
+
 /// Refuse content whose first line is exactly a registered signing domain
 /// (the whole content, or the domain followed by `\n`). Content that only
 /// contains a domain string later, or a longer first line that merely begins
@@ -103,7 +147,8 @@ pub fn sign_content_at_with_options(
     after_shebang: bool,
 ) -> String {
     // Callers that sign a body they built themselves cannot start it with a
-    // signing domain; a caller signing content it did not author uses
+    // signing domain and sign only under a consent sized to their own work; a
+    // caller signing content it did not author uses
     // `try_sign_content_at_with_options` and reports the refusal.
     match try_sign_content_at_with_options(
         body,
@@ -119,7 +164,8 @@ pub fn sign_content_at_with_options(
 }
 
 /// The item signer: like [`sign_content_at_with_options`] but refuses content
-/// that is a framed signing-domain message instead of panicking.
+/// that is a framed signing-domain message, and a signature beyond the
+/// invocation's consent, instead of panicking.
 pub fn try_sign_content_at_with_options(
     body: &str,
     signing_key: &SigningKey,
@@ -127,7 +173,7 @@ pub fn try_sign_content_at_with_options(
     suffix: Option<&str>,
     signed_at: &str,
     after_shebang: bool,
-) -> Result<String, ItemContentFramed> {
+) -> Result<String, ItemSigningRefused> {
     let (shebang, rest) = split_shebang_body(body, after_shebang);
     let newline = preferred_newline(body);
     // The signature covers every byte of the file except its own line, so a
@@ -139,13 +185,7 @@ pub fn try_sign_content_at_with_options(
     };
     refuse_framed_item_content(&signed_content)?;
     let hash = content_hash(&signed_content);
-    if let Err(refusal) =
-        crate::item_signing::before_item_signature(&signing_key.verifying_key(), &hash)
-    {
-        // A refused item signature is never made; the envelope signer has no
-        // error channel, so the refusal stops the command.
-        panic!("{refusal}");
-    }
+    crate::item_signing::before_item_signature(&signing_key.verifying_key(), &hash)?;
     let signature: ed25519_dalek::Signature = signing_key.sign(hash.as_bytes());
     let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
     let fp = compute_fingerprint(&signing_key.verifying_key());
@@ -246,10 +286,9 @@ pub fn sign_content_bounded(
     // written below, and the final String checks the complete UTF-8 encoding.
     let mut output = unsafe { output.assume_init() };
     let hash = fixed_hex_digest(body.as_bytes());
-    if let Ok(text) = std::str::from_utf8(&hash)
-        && crate::item_signing::before_item_signature(&signing_key.verifying_key(), text).is_err()
-    {
-        return Err("item_signing_refused");
+    if let Ok(text) = std::str::from_utf8(&hash) {
+        crate::item_signing::before_item_signature(&signing_key.verifying_key(), text)
+            .map_err(|refused| refused.code())?;
     }
     let signature = signing_key.sign(&hash);
     let mut encoded = [0; 88];
@@ -302,7 +341,7 @@ pub fn try_sign_content_with_options(
     prefix: &str,
     suffix: Option<&str>,
     after_shebang: bool,
-) -> Result<String, ItemContentFramed> {
+) -> Result<String, ItemSigningRefused> {
     try_sign_content_at_with_options(
         body,
         signing_key,

@@ -137,6 +137,10 @@ pub enum AuthorItemRefusal {
     /// it as an item would mint a valid signature for that domain.
     #[error("author_item refused: {0}")]
     ItemContentFramed(#[source] lillux::signature::ItemContentFramed),
+    /// The item signer refused: framed content, or a signature beyond an
+    /// in-force consent, or an unwritable journal. The code is the signer's.
+    #[error("author_item refused: {0}")]
+    ItemSigningRefused(#[source] lillux::signature::ItemSigningRefused),
 }
 
 impl AuthorItemRefusal {
@@ -154,6 +158,7 @@ impl AuthorItemRefusal {
             Self::AuthoringKeyUnavailable { .. } => "author_item_authoring_key_unavailable",
             Self::AliasedExtendsParent { .. } => "author_item_aliased_extends_parent",
             Self::ItemContentFramed(refusal) => refusal.code(),
+            Self::ItemSigningRefused(refusal) => refusal.code(),
         }
     }
 }
@@ -422,7 +427,7 @@ impl RuntimeItemAuthorService {
             source_format.signature.suffix.as_deref(),
             false,
         )
-        .map_err(AuthorItemRefusal::ItemContentFramed)?;
+        .map_err(AuthorItemRefusal::ItemSigningRefused)?;
         if signed.len() > item_revision::MAX_INLINE_CONTENT_BYTES {
             return Err(AuthorItemRefusal::ItemTooLargeForRevision {
                 item_ref: canonical.to_string(),

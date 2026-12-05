@@ -158,12 +158,14 @@ pub fn isolated_core_bundle(test_name: &str) -> PathBuf {
     });
 
     let key_path = signing_key_path();
-    let signing_key = load_signing_key(&key_path).unwrap_or_else(|e| {
-        panic!(
-            "load platform-author signing key from {}: {e:#}",
-            key_path.display()
-        )
-    });
+    let signing_key = load_signing_key(&key_path, &[], None)
+        .map(|(key, _consent)| key)
+        .unwrap_or_else(|e| {
+            panic!(
+                "load platform-author signing key from {}: {e:#}",
+                key_path.display()
+            )
+        });
 
     rebuild_bundle_manifest(&dest, &signing_key).unwrap_or_else(|e| {
         panic!(

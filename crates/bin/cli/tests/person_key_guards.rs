@@ -307,7 +307,79 @@ fn core_tools_loads_a_person_key_only_through_the_one_prompted_path() {
     );
     let root = repo_root();
     let build = production_text(&root.join("crates/tools/core-tools/src/actions/build_bundle.rs"));
-    assert!(build.contains("fresh_item_signing_key_at_terminal("));
+    assert!(build.contains(&["consented_item_signing", "_key_at_terminal("].concat()));
     let dev = ["lillux::crypto::load_signing", "_key("].concat();
     assert!(!build.contains(&dev));
+}
+
+/// Files under `dir` (relative to the repo) whose production text calls
+/// `name(`: a definition (`fn name(`) is not a call. Sorted.
+fn callers_of(dir: &str, name: &str) -> Vec<String> {
+    let root = repo_root();
+    let mut files = Vec::new();
+    rust_files(&root.join(dir), &mut files);
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| text_calls(&production_text(path), name))
+        .map(|path| relative(&root, path))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Whether `text` calls `name(` anywhere other than a `fn` definition.
+fn text_calls(text: &str, name: &str) -> bool {
+    let call = format!("{name}(");
+    text.match_indices(&call)
+        .any(|(at, _)| !text[..at].ends_with("fn "))
+}
+
+#[test]
+fn a_person_item_key_is_opened_only_through_a_consent() {
+    // Opening a key file for item signing without a consent has no production
+    // caller but the one core-tools test-build seam; every other opener names
+    // the targets, asks at the controlling terminal (or takes the exact
+    // --consent-count) and journals the form it was given.
+    let seam = ["item_signing_key_with", "_unlock"].concat();
+    assert_eq!(
+        callers_of("crates", &seam),
+        ["crates/tools/core-tools/src/actions/build_bundle.rs"]
+    );
+    for removed in [
+        ["fresh_item_signing", "_key"].concat(),
+        ["fresh_signing", "_key"].concat(),
+    ] {
+        assert_eq!(
+            callers_of("crates", &removed),
+            Vec::<String>::new(),
+            "{removed} opened an item key with no consent"
+        );
+    }
+    let consented = ["consented_item_signing", "_key"].concat();
+    assert_eq!(
+        callers_of("crates", &consented),
+        [
+            "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_trust.rs",
+            "crates/kernel/lillux/src/item_signing.rs",
+        ]
+    );
+    assert_eq!(
+        callers_of("crates", &format!("{consented}_at_terminal")),
+        [
+            "crates/bin/cli/src/person_key.rs",
+            "crates/tools/core-tools/src/actions/build_bundle.rs",
+        ]
+    );
+}
+
+#[test]
+fn a_planted_unconsented_opener_is_caught() {
+    let name = ["fresh_item_signing", "_key"].concat();
+    let planted =
+        format!("fn sign() {{ let key = lillux::item_signing::{name}(path, None, ask); }}");
+    assert!(text_calls(&planted, &name));
+    let definition = format!("pub fn {name}(path: &Path) {{}}");
+    assert!(!text_calls(&definition, &name));
+    assert!(!text_calls("fn other() {}", &name));
 }
