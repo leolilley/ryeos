@@ -1962,7 +1962,7 @@ mod tests {
 
         // Sign with a throwaway key that is NOT in the trust store.
         let yaml_body = "base_url: https://example.com/v1\n";
-        let sk = ed25519_dalek::Ed25519SigningKey::from_seed(&[77u8; 32]);
+        let sk = lillux::crypto::Ed25519SigningKey::from_seed(&[77u8; 32]);
         let signed =
             lillux::signature::sign_content_at(yaml_body, &sk, "#", None, "2026-01-01T00:00:00Z");
         std::fs::write(system.join(cfg_subpath), signed).unwrap();
