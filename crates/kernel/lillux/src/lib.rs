@@ -5,6 +5,7 @@ pub mod child_group;
 pub mod crypto;
 pub mod custody;
 pub mod descriptor_budget;
+pub mod digest;
 pub mod environment;
 pub mod exec;
 pub mod guest_account;
@@ -54,6 +55,7 @@ pub use custody::{
     Abandoned, AbandonedCustodyReport, Held, Settled, abandon, abandoned_custody, foreign_process,
     relinquish_in_foreign_process,
 };
+pub use digest::{DigestParseError, Sha256Digest};
 pub use environment::take_environment_values;
 pub use exec::InheritedReadonlyDocument;
 #[cfg(target_os = "linux")]

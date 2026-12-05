@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:34:09Z:b5cf6834ae8e54d485d2f9cfc866f0e5ae71991f9054f5fdd419b7036eeb4ada:NmkdehQnelYhZTX55FjqOUmJt9kT0y4s9YBxfboELkBzpD1fdiyk7GI0nNBJYIDG1/yrQLy0Yz/PQXb+PkF2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:22:15Z:ef18fa40eb5299e850c6ec22b295326b132624910ea4b33efc2301e70a17ef50:6Y5JqrWMtmKfLH50sZl6C94TQ2GxxMJYXNrmjPZ7GkWKcDK+f9mXmY8kQNIGUBSQkxxBzn3zVQL6hxdQ1YXWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -160,4 +160,6 @@ admission. Callers may narrow those ceilings but cannot widen them; see
 [Object Closure Policy](node/object-closure-policy.md).
 
 For details, see [Local Node Lifecycle](node/lifecycle.md), [Operator
-Init](node/operator-init.md), and [Identity Model](identity-model.md).
+Init](node/operator-init.md), [Identity Model](identity-model.md), and
+[Isolation and Recording Depth](isolation-and-recording-depth.md) for what
+enclosed and recorded a run.

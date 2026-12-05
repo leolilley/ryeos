@@ -260,7 +260,7 @@
         "title": "Surfaces",
         "type": "tile",
         "view": {
-          "message": "loading service:ui/ryeos-ui/items/list …",
+          "message": "loading service:items/list …",
           "title": "Surfaces",
           "type": "placeholder"
         }

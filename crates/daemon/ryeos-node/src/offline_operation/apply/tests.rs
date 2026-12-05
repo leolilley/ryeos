@@ -938,6 +938,56 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
     );
 }
 
+/// An Operator-role signer holds no authority to create another: pinning an
+/// Operator signer is `local_signer_only`, so a key that is an active Operator
+/// signer and holds a grant naming the pin scope is still refused, and the
+/// registry gains nothing.
+#[test]
+fn an_operator_signer_cannot_pin_a_second_one() {
+    let fx = fixture();
+    fx.node
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
+        .unwrap();
+    let scope = "ryeos.offline.node.trust.pin";
+    let (signer, grant) = fx.remote_principal(&[scope], SITE, WildcardPolicy::Reject);
+    let operator_pin = |fx: &Fixture, key: &SigningKey| {
+        let (mut body, document) = trust_pin_body(fx, key);
+        body.arguments = json!({ "role": "operator", "spaces": [], "kinds": [], "projects": [] });
+        (body, document)
+    };
+
+    // The configured operator pins the first Operator signer.
+    let (body, document) = operator_pin(&fx, &signer);
+    fx.drop_input(&document);
+    fx.drop_request(&fx.sign(body));
+    assert_eq!(
+        fx.run().applied.len(),
+        1,
+        "the local operator's pin applies"
+    );
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
+    assert_eq!(
+        registry.signer(&fingerprint(&signer)).unwrap().role,
+        ryeos_engine::trust::SignerRole::Operator
+    );
+
+    // That signer, signing under its own grant, cannot pin a second.
+    let second = SigningKey::generate(&mut rand::rngs::OsRng);
+    let (mut body, document) = operator_pin(&fx, &second);
+    body.signer_fingerprint = fingerprint(&signer);
+    body.signer_grant_digest = Some(grant);
+    body.signer_origin_site_id = Some(SITE.to_owned());
+    fx.drop_input(&document);
+    fx.drop_request(&SignedRequest::sign(body, &signer).unwrap());
+    fx.run();
+    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
+    assert!(
+        registry.signer(&fingerprint(&second)).is_none(),
+        "a refused request must not change the registry"
+    );
+}
+
 // ── A stopped signer's grants ────────────────────────────────────────────
 
 /// Pin `key` in the trust registry through `node.trust.pin`.
@@ -2623,7 +2673,7 @@ mod principal_pins {
     fn principal_pin_refuses_a_head_mismatch() {
         let fx = fixture();
         let record = record_adding(&[2]);
-        let (_, report) = pin_expecting(&fx, &record, &"a".repeat(64));
+        let (_, report) = pin_expecting(&fx, &record, &format!("sha256:{}", "a".repeat(64)));
         assert!(report.applied.is_empty());
         let stopped = format!("{:?}", report.stopped);
         assert!(stopped.contains("principal_pin_head_mismatch"), "{stopped}");
@@ -2634,6 +2684,37 @@ mod principal_pins {
             !principal_pins_dir(fx.path()).exists(),
             "nothing is written"
         );
+    }
+
+    #[test]
+    fn principal_pin_takes_the_tagged_head_only() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        let tagged = head_of(&record);
+        let bare = tagged.strip_prefix("sha256:").unwrap().to_owned();
+        let (_, report) = pin_expecting(&fx, &record, &bare);
+        assert!(report.applied.is_empty());
+        // A malformed argument is refused before the handler runs: the
+        // request is refused (typed InvalidArguments), not a stop of the
+        // queue, and the argument check names the tagged form.
+        assert_eq!(fx.only_refusal(), RefusalReason::InvalidArguments);
+        let message = crate::offline_operation::handlers::PrincipalPinArguments {
+            expected_head_digest: bare.clone(),
+        }
+        .validate()
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("principal_head_untagged"), "{message}");
+        assert!(message.contains("sha256:<hex>"), "{message}");
+        assert!(
+            !principal_pins_dir(fx.path()).exists(),
+            "nothing is written"
+        );
+        // The same head, tagged, pins (on a node that has not seen the
+        // refused request).
+        let fresh = fixture();
+        let (_, report) = pin_expecting(&fresh, &record, &tagged);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
     }
 
     #[test]

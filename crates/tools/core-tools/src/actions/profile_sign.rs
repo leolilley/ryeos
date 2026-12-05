@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use lillux::crypto::SigningKey;
-use lillux::signature::{compute_fingerprint, sign_content, strip_signature_lines};
+use lillux::signature::{compute_fingerprint, strip_signature_lines};
 use ryeos_node_runtime::node_policy::NodePolicyTable;
 use ryeos_node_runtime::node_policy::generation::NodeInitProfile;
 use serde::Serialize;
@@ -44,7 +44,8 @@ pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileS
         .with_context(|| format!("parse init profile {}", profile.display()))?;
     parsed.validate(&NodePolicyTable::new(), profile)?;
     let signer_fingerprint = compute_fingerprint(&signing_key.verifying_key());
-    let signed = sign_content(&body, signing_key, "#", None);
+    let signed =
+        lillux::signature::try_sign_content_with_options(&body, signing_key, "#", None, false)?;
     // Ed25519 is deterministic and the signature covers the body hash only, so
     // an unchanged body signed by the same key yields the same hash, signature
     // and fingerprint; keep the existing timestamp rather than churn the file.
@@ -97,6 +98,7 @@ mod tests {
             label: "test".into(),
             scope: SignerScope::publisher_default(),
             endorsements: None,
+            retired: None,
         }])
         .unwrap()
     }

@@ -1,33 +1,33 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::event::{FieldStepDirection, RyeOsUiEvent};
-use super::model::RyeOsCore;
-use crate::ids::RyeOsViewInstanceKey;
+use super::effect::{RyeosEffect, RyeosEffectKind};
+use super::event::{FieldStepDirection, RyeosUiEvent};
+use super::model::RyeosCore;
+use crate::ids::RyeosViewInstanceKey;
 use crate::ui::field::{self, FieldCursor, FieldEventRef};
-use crate::ui::source_key::{RyeOsSourceChannel, RyeOsSourceInstanceKey};
+use crate::ui::source_key::{RyeosSourceChannel, RyeosSourceInstanceKey};
 use crate::view_set::{
     FieldCursorScopeState, FieldCursorState, FieldEventRefState, FieldExpansionState,
     FieldLocalState, FieldPlaybackState, ViewLocalState,
 };
 
-impl RyeOsCore {
-    pub(crate) fn dispatch_field_event(&mut self, event: RyeOsUiEvent) -> Vec<RyeOsEffect> {
+impl RyeosCore {
+    pub(crate) fn dispatch_field_event(&mut self, event: RyeosUiEvent) -> Vec<RyeosEffect> {
         let instance = match &event {
-            RyeOsUiEvent::SetFieldSelection { instance_key, .. }
-            | RyeOsUiEvent::MoveFieldSelection { instance_key, .. }
-            | RyeOsUiEvent::SetFieldGroupCollapsed { instance_key, .. }
-            | RyeOsUiEvent::SetFieldLayerVisible { instance_key, .. }
-            | RyeOsUiEvent::SetFieldCursor { instance_key, .. }
-            | RyeOsUiEvent::StepFieldCursor { instance_key, .. }
-            | RyeOsUiEvent::SetFieldPlayback { instance_key, .. }
-            | RyeOsUiEvent::SetFieldQuery { instance_key, .. }
-            | RyeOsUiEvent::MoveFieldSearchMatch { instance_key, .. }
-            | RyeOsUiEvent::ToggleFieldCompare { instance_key, .. }
-            | RyeOsUiEvent::RequestFieldExpansion { instance_key, .. }
-            | RyeOsUiEvent::ContinueFieldExpansion { instance_key, .. }
-            | RyeOsUiEvent::ClearFieldExpansion { instance_key, .. } => instance_key,
+            RyeosUiEvent::SetFieldSelection { instance_key, .. }
+            | RyeosUiEvent::MoveFieldSelection { instance_key, .. }
+            | RyeosUiEvent::SetFieldGroupCollapsed { instance_key, .. }
+            | RyeosUiEvent::SetFieldLayerVisible { instance_key, .. }
+            | RyeosUiEvent::SetFieldCursor { instance_key, .. }
+            | RyeosUiEvent::StepFieldCursor { instance_key, .. }
+            | RyeosUiEvent::SetFieldPlayback { instance_key, .. }
+            | RyeosUiEvent::SetFieldQuery { instance_key, .. }
+            | RyeosUiEvent::MoveFieldSearchMatch { instance_key, .. }
+            | RyeosUiEvent::ToggleFieldCompare { instance_key, .. }
+            | RyeosUiEvent::RequestFieldExpansion { instance_key, .. }
+            | RyeosUiEvent::ContinueFieldExpansion { instance_key, .. }
+            | RyeosUiEvent::ClearFieldExpansion { instance_key, .. } => instance_key,
             _ => return Vec::new(),
         };
         if !self
@@ -44,19 +44,19 @@ impl RyeOsCore {
         if self.move_freeze_restricts_instance(instance)
             || (matches!(
                 &event,
-                RyeOsUiEvent::SetFieldCursor { .. }
-                    | RyeOsUiEvent::StepFieldCursor { .. }
-                    | RyeOsUiEvent::SetFieldPlayback { .. }
+                RyeosUiEvent::SetFieldCursor { .. }
+                    | RyeosUiEvent::StepFieldCursor { .. }
+                    | RyeosUiEvent::SetFieldPlayback { .. }
             ) && self.field_cursor_scope_reaches_freeze(instance))
         {
             return Vec::new();
         }
         match event {
-            RyeOsUiEvent::SetFieldSelection {
+            RyeosUiEvent::SetFieldSelection {
                 instance_key,
                 entity_id,
             } => self.set_field_selection(instance_key, entity_id),
-            RyeOsUiEvent::MoveFieldSelection {
+            RyeosUiEvent::MoveFieldSelection {
                 instance_key,
                 delta,
             } => {
@@ -78,7 +78,7 @@ impl RyeOsCore {
                     as usize;
                 self.set_field_selection(instance_key, Some(field.traversal[next].clone()))
             }
-            RyeOsUiEvent::SetFieldGroupCollapsed {
+            RyeosUiEvent::SetFieldGroupCollapsed {
                 instance_key,
                 group_id,
                 collapsed,
@@ -103,7 +103,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::SetFieldLayerVisible {
+            RyeosUiEvent::SetFieldLayerVisible {
                 instance_key,
                 layer_id,
                 visible,
@@ -128,19 +128,19 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::SetFieldCursor {
+            RyeosUiEvent::SetFieldCursor {
                 instance_key,
                 cursor,
             } => self.set_field_cursor(instance_key, cursor, true),
-            RyeOsUiEvent::StepFieldCursor {
+            RyeosUiEvent::StepFieldCursor {
                 instance_key,
                 direction,
             } => self.step_field_cursor(instance_key, direction),
-            RyeOsUiEvent::SetFieldPlayback {
+            RyeosUiEvent::SetFieldPlayback {
                 instance_key,
                 playing,
             } => self.set_field_playback(instance_key, playing),
-            RyeOsUiEvent::SetFieldQuery {
+            RyeosUiEvent::SetFieldQuery {
                 instance_key,
                 query,
             } => {
@@ -159,7 +159,7 @@ impl RyeOsCore {
                     self.set_field_selection(instance_key, Some(id))
                 })
             }
-            RyeOsUiEvent::MoveFieldSearchMatch {
+            RyeosUiEvent::MoveFieldSearchMatch {
                 instance_key,
                 delta,
             } => {
@@ -185,7 +185,7 @@ impl RyeOsCore {
                 }
                 self.set_field_selection(instance_key, Some(entity_id))
             }
-            RyeOsUiEvent::ToggleFieldCompare {
+            RyeosUiEvent::ToggleFieldCompare {
                 instance_key,
                 entity_id,
             } => {
@@ -216,17 +216,17 @@ impl RyeOsCore {
                 self.bump_generation();
                 Vec::new()
             }
-            RyeOsUiEvent::RequestFieldExpansion {
+            RyeosUiEvent::RequestFieldExpansion {
                 instance_key,
                 source,
                 root_id,
             } => self.set_field_expansion(instance_key, source, root_id, false, false),
-            RyeOsUiEvent::ContinueFieldExpansion {
+            RyeosUiEvent::ContinueFieldExpansion {
                 instance_key,
                 source,
                 root_id,
             } => self.set_field_expansion(instance_key, source, root_id, true, false),
-            RyeOsUiEvent::ClearFieldExpansion {
+            RyeosUiEvent::ClearFieldExpansion {
                 instance_key,
                 source,
                 root_id,
@@ -237,9 +237,9 @@ impl RyeOsCore {
 
     fn set_field_selection(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         entity_id: Option<String>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some((_view_ref, field)) =
             super::view_model::field_vm_for_instance(self, &instance_key)
         else {
@@ -302,9 +302,9 @@ impl RyeOsCore {
 
     fn step_field_cursor(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         direction: FieldStepDirection,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some((_view_ref, field)) =
             super::view_model::field_vm_for_instance(self, &instance_key)
         else {
@@ -334,10 +334,10 @@ impl RyeOsCore {
 
     fn set_field_cursor(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         cursor: FieldCursorState,
         validate_rail: bool,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some((view_ref, field)) = super::view_model::field_vm_for_instance(self, &instance_key)
         else {
             return Vec::new();
@@ -394,7 +394,7 @@ impl RyeOsCore {
             let pending = effects
                 .iter()
                 .filter_map(|effect| match &effect.kind {
-                    RyeOsEffectKind::FetchSource { tile_id, .. } => Some(tile_id.clone()),
+                    RyeosEffectKind::FetchSource { tile_id, .. } => Some(tile_id.clone()),
                     _ => None,
                 })
                 .collect();
@@ -425,9 +425,9 @@ impl RyeOsCore {
 
     fn set_field_playback(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         playing: bool,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let can_play = super::view_model::field_vm_for_instance(self, &instance_key)
             .is_some_and(|(_, field)| field.replay.next.is_some());
         let next = playing && can_play;
@@ -471,12 +471,12 @@ impl RyeOsCore {
 
     fn set_field_expansion(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         source: String,
         root_id: String,
         continue_existing: bool,
         clear: bool,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some((view_ref, field)) = super::view_model::field_vm_for_instance(self, &instance_key)
         else {
             return Vec::new();
@@ -517,7 +517,7 @@ impl RyeOsCore {
 
     /// Step every playing field one frame; the flag is whether any stepped,
     /// which a tick counts as the view having moved.
-    pub(crate) fn step_field_playback(&mut self) -> (Vec<RyeOsEffect>, bool) {
+    pub(crate) fn step_field_playback(&mut self) -> (Vec<RyeosEffect>, bool) {
         let mut targets = BTreeMap::new();
         for (instance_key, _) in self.visible_field_instances() {
             if self.move_freeze_restricts_instance(&instance_key)
@@ -554,10 +554,10 @@ impl RyeOsCore {
     }
 
     pub(crate) fn settle_field_source(&mut self, source_key: &str, response: &Value) {
-        let Some(key) = RyeOsSourceInstanceKey::decode(source_key) else {
+        let Some(key) = RyeosSourceInstanceKey::decode(source_key) else {
             return;
         };
-        let RyeOsSourceChannel::Named(channel) = key.channel else {
+        let RyeosSourceChannel::Named(channel) = key.channel else {
             return;
         };
         if self.move_freeze_restricts_instance(&key.view_instance) {
@@ -638,7 +638,7 @@ impl RyeOsCore {
     }
 
     pub(crate) fn stop_field_playback_for_source(&mut self, source_key: &str) {
-        let Some(key) = RyeOsSourceInstanceKey::decode(source_key) else {
+        let Some(key) = RyeosSourceInstanceKey::decode(source_key) else {
             return;
         };
         if self.move_freeze_restricts_instance(&key.view_instance)
@@ -646,7 +646,7 @@ impl RyeOsCore {
         {
             return;
         }
-        let RyeOsSourceChannel::Named(channel) = &key.channel else {
+        let RyeosSourceChannel::Named(channel) = &key.channel else {
             return;
         };
         let Some((view_ref, _)) =
@@ -682,7 +682,7 @@ impl RyeOsCore {
 
     pub(crate) fn clear_field_expansions_for_channel(
         &mut self,
-        instance_key: &RyeOsViewInstanceKey,
+        instance_key: &RyeosViewInstanceKey,
         channel: &str,
     ) {
         let Some(local) = self.field_local_mut(instance_key) else {
@@ -696,7 +696,7 @@ impl RyeOsCore {
     /// anchors belong to the prior subject's braid and must be discarded
     /// before the replacement request is resolved; otherwise the first fetch
     /// for the new subject carries an unrelated braid cut and fails.
-    pub(crate) fn reset_field_replay_for_subject(&mut self, instance_key: &RyeOsViewInstanceKey) {
+    pub(crate) fn reset_field_replay_for_subject(&mut self, instance_key: &RyeosViewInstanceKey) {
         if self.sync_field_cursor_scope(instance_key).is_some() {
             return;
         }
@@ -735,8 +735,8 @@ impl RyeOsCore {
 
     fn sync_field_cursor_scope(
         &mut self,
-        instance_key: &RyeOsViewInstanceKey,
-    ) -> Option<(String, Vec<(RyeOsViewInstanceKey, String, Vec<String>)>)> {
+        instance_key: &RyeosViewInstanceKey,
+    ) -> Option<(String, Vec<(RyeosViewInstanceKey, String, Vec<String>)>)> {
         // Hold existing shared scope state, including its subject fingerprint,
         // rather than queue a latent reset to be mirrored after a freeze.
         if self.move_freeze_restricts_instance(instance_key)
@@ -801,7 +801,7 @@ impl RyeOsCore {
 
     /// Read-only scope check before an operator cursor command may mirror
     /// local state into a frozen sibling. Result reconciliation is separate.
-    fn field_cursor_scope_reaches_freeze(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    fn field_cursor_scope_reaches_freeze(&self, instance: &RyeosViewInstanceKey) -> bool {
         let Some(view_ref) = self.view_ref_for_instance(instance) else {
             return false;
         };
@@ -832,7 +832,7 @@ impl RyeOsCore {
 
     fn mirror_field_cursor_scope(
         &mut self,
-        members: &[(RyeOsViewInstanceKey, String, Vec<String>)],
+        members: &[(RyeosViewInstanceKey, String, Vec<String>)],
         cursor: &FieldCursorState,
         playback: &FieldPlaybackState,
     ) {
@@ -849,7 +849,7 @@ impl RyeOsCore {
 
     fn field_cursor_scope_storage_key(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         scope_id: &str,
     ) -> Option<String> {
         let owner = match self.mount_owner(instance)? {
@@ -883,7 +883,7 @@ impl RyeOsCore {
 
     fn field_cursor_subject_fingerprint(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         scope: &super::content::FieldCursorScopeBinding,
     ) -> String {
         let authored = Value::Array(scope.subject.iter().cloned().map(Value::String).collect());
@@ -900,7 +900,7 @@ impl RyeOsCore {
         )
     }
 
-    fn mounted_field_instances(&self) -> Vec<(RyeOsViewInstanceKey, String)> {
+    fn mounted_field_instances(&self) -> Vec<(RyeosViewInstanceKey, String)> {
         self.mounted_instances()
             .filter_map(|instance| {
                 let mount = self.presentation.as_ref()?.mount(&instance)?;
@@ -914,7 +914,7 @@ impl RyeOsCore {
 
     /// Playback advances only exact visible mounts. Hidden/inactive mounts
     /// retain state and membership without generating background work.
-    fn visible_field_instances(&self) -> Vec<(RyeOsViewInstanceKey, String)> {
+    fn visible_field_instances(&self) -> Vec<(RyeosViewInstanceKey, String)> {
         self.mounted_field_instances()
             .into_iter()
             .filter(|(instance, _)| {
@@ -926,7 +926,7 @@ impl RyeOsCore {
             .collect()
     }
 
-    fn view_ref_for_instance(&self, instance_key: &RyeOsViewInstanceKey) -> Option<String> {
+    fn view_ref_for_instance(&self, instance_key: &RyeosViewInstanceKey) -> Option<String> {
         self.mounted_view_ref(instance_key).map(str::to_string)
     }
 
@@ -934,10 +934,10 @@ impl RyeOsCore {
     /// The snapshot covers every still-mounted channel, so refreshing one
     /// source cannot manufacture exits for facts owned by another source.
     pub(crate) fn note_field_semantic_changes(&mut self, source_key: &str) {
-        let Some(key) = RyeOsSourceInstanceKey::decode(source_key) else {
+        let Some(key) = RyeosSourceInstanceKey::decode(source_key) else {
             return;
         };
-        if !matches!(key.channel, RyeOsSourceChannel::Named(_)) {
+        if !matches!(key.channel, RyeosSourceChannel::Named(_)) {
             return;
         }
         // Invalid field payloads degrade through the VM warning path but must
@@ -1033,7 +1033,7 @@ impl RyeOsCore {
 
     fn field_local_mut(
         &mut self,
-        instance_key: &RyeOsViewInstanceKey,
+        instance_key: &RyeosViewInstanceKey,
     ) -> Option<&mut FieldLocalState> {
         let local = self.mounted_local_state_mut(instance_key)?;
         match local {
@@ -1092,8 +1092,8 @@ fn cursor_state_matches(state: &FieldCursorState, cursor: &FieldCursor) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::effect::{RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind};
-    use crate::ui::event::RyeOsEvent;
+    use crate::ui::effect::{RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind};
+    use crate::ui::event::RyeosEvent;
     use crate::ui::model::BrowserViewport;
     use crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID;
     use crate::ui::reducer::test_support::{
@@ -1101,9 +1101,9 @@ mod tests {
     };
 
     fn source_request(
-        effect: &crate::ui::effect::RyeOsEffect,
+        effect: &crate::ui::effect::RyeosEffect,
     ) -> Option<(&str, &str, &str, &Value)> {
-        let RyeOsEffectKind::FetchSource {
+        let RyeosEffectKind::FetchSource {
             tile_id, request, ..
         } = &effect.kind
         else {
@@ -1150,7 +1150,7 @@ mod tests {
         })
     }
 
-    fn core() -> RyeOsCore {
+    fn core() -> RyeosCore {
         let mut core = core_for_presentation(
             session_with_surface(serde_json::json!({
                 "name": "field-test",
@@ -1201,7 +1201,7 @@ mod tests {
         core
     }
 
-    fn shared_cursor_core() -> RyeOsCore {
+    fn shared_cursor_core() -> RyeosCore {
         let field_view = |service: &str| {
             serde_json::json!({
                 "widget": "field",
@@ -1326,7 +1326,7 @@ mod tests {
             ),
         );
         assert!(core.field_cursor_scope_reaches_freeze(&instances[1]));
-        let key = RyeOsSourceInstanceKey::named(instances[1].clone(), "execution").encode();
+        let key = RyeosSourceInstanceKey::named(instances[1].clone(), "execution").encode();
         core.settle_field_source(&key, &replay_facts("execution"));
         core.stop_field_playback_for_source(&key);
         core.normalize_field_cursor_scopes();
@@ -1341,7 +1341,7 @@ mod tests {
         );
     }
 
-    fn two_set_shared_cursor_core() -> RyeOsCore {
+    fn two_set_shared_cursor_core() -> RyeosCore {
         let mut core = core_for_presentation(
             session_with_surface(serde_json::json!({
                 "name": "two-set-field-test",
@@ -1414,17 +1414,17 @@ mod tests {
         let initial = core.initial_effects();
         let source_effects = initial
             .iter()
-            .filter(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+            .filter(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
             .cloned()
             .collect::<Vec<_>>();
         assert_eq!(source_effects.len(), 2);
         for effect in source_effects {
             let source = source_request(&effect).unwrap().2.to_string();
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id: effect.id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(replay_facts(&source)),
                     error: None,
                 },
@@ -1482,11 +1482,11 @@ mod tests {
                 "through_chain_seq": 7,
                 "outside_cut": []
             });
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id: effect.id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(data),
                     error: None,
                 },
@@ -1722,11 +1722,11 @@ mod tests {
         assert!(!effects.iter().any(|effect| {
             source_request(effect).is_some_and(|(_, _, channel, _)| channel == "execution")
         }));
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: project.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(facts("project")),
                 error: None,
             },
@@ -1741,7 +1741,7 @@ mod tests {
             .instance_key
             .clone();
         let project_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "project")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "project")
                 .encode();
         assert_eq!(
             core.data
@@ -1752,8 +1752,8 @@ mod tests {
             Some("revision:project")
         );
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetFieldSelection {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetFieldSelection {
                 instance_key: instance_key.clone(),
                 entity_id: Some("run:two".to_string()),
             },
@@ -1780,17 +1780,17 @@ mod tests {
             })
             .unwrap()
             .clone();
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: first_execution.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(facts("execution")),
                 error: None,
             },
         });
         let execution_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "execution")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "execution")
                 .encode();
         assert!(core.data.field_sources.contains_key(&execution_key));
         let (_, selected_vm) =
@@ -1833,8 +1833,8 @@ mod tests {
             );
         }
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::MoveFieldSelection {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::MoveFieldSelection {
                 instance_key: instance_key.clone(),
                 delta: -1,
             },
@@ -1939,11 +1939,11 @@ mod tests {
                 "thread_id":"T-two","definition_digest":"digest-three","game":"game-two"
             },"provenance":{"source_ref":"service:ui/ryeos-ui/field/runs","source_revision":"revision:records","evidence":[]}}
         ]);
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: records.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(data),
                 error: None,
             },
@@ -1966,15 +1966,15 @@ mod tests {
             .unwrap()
             .instance_key
             .clone();
-        let solve_key = RyeOsSourceInstanceKey::named(solve_instance.clone(), "solve").encode();
+        let solve_key = RyeosSourceInstanceKey::named(solve_instance.clone(), "solve").encode();
         let mut previous_subject = None;
         for (entity, thread, digest, game) in [
             ("solve:one", "T-one", "digest-one", "game-one"),
             ("solve:two", "T-two", "digest-two", "game-two"),
             ("solve:three", "T-two", "digest-three", "game-two"),
         ] {
-            let effects = core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SetFieldSelection {
+            let effects = core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SetFieldSelection {
                     instance_key: list_instance.clone(),
                     entity_id: Some(entity.into()),
                 },
@@ -2046,11 +2046,11 @@ mod tests {
                     .unwrap();
                 let mut solve_data = facts("solve");
                 solve_data["subject"] = serde_json::json!({"kind": "thread", "id": thread});
-                core.dispatch(RyeOsEvent::EffectResult {
-                    result: RyeOsEffectResult {
+                core.dispatch(RyeosEvent::EffectResult {
+                    result: RyeosEffectResult {
                         id: solve_fetch.id,
                         ok: true,
-                        kind: RyeOsEffectResultKind::SourceData,
+                        kind: RyeosEffectResultKind::SourceData,
                         data: Some(solve_data),
                         error: None,
                     },
@@ -2100,11 +2100,11 @@ mod tests {
                 source_request(effect).is_some_and(|(_, _, channel, _)| channel == "project")
             })
             .unwrap();
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: project.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(facts("project")),
                 error: None,
             },
@@ -2119,8 +2119,8 @@ mod tests {
             .instance_key
             .clone();
 
-        let execution_effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetFieldSelection {
+        let execution_effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetFieldSelection {
                 instance_key: instance_key.clone(),
                 entity_id: Some("run:one".to_string()),
             },
@@ -2137,16 +2137,16 @@ mod tests {
             "attributes": {},
             "provenance": { "source_ref": "service:execution", "source_revision": "revision:execution", "evidence": [] }
         }]);
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: execution.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(execution_facts),
                 error: None,
             },
         });
-        core.dispatch(RyeOsEvent::Tick { now_ms: 3_001 });
+        core.dispatch(RyeosEvent::Tick { now_ms: 3_001 });
 
         let project_refresh = core
             .refresh_source_channel(instance_key.clone(), "view:test/field", "project")
@@ -2172,11 +2172,11 @@ mod tests {
             "attributes": {},
             "provenance": { "source_ref": "service:project", "source_revision": "revision:project:2", "evidence": [] }
         }]);
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: project_refresh.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(updated),
                 error: None,
             },
@@ -2191,13 +2191,13 @@ mod tests {
             .collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(
             changes["run:one"],
-            field::RyeOsFieldChangeKind::StatusChanged
+            field::RyeosFieldChangeKind::StatusChanged
         );
-        assert_eq!(changes["run:two"], field::RyeOsFieldChangeKind::Exited);
-        assert_eq!(changes["run:three"], field::RyeOsFieldChangeKind::Entered);
+        assert_eq!(changes["run:two"], field::RyeosFieldChangeKind::Exited);
+        assert_eq!(changes["run:three"], field::RyeosFieldChangeKind::Entered);
         assert_eq!(
             changes["relation:one-three"],
-            field::RyeOsFieldChangeKind::RelationAdded
+            field::RyeosFieldChangeKind::RelationAdded
         );
         assert!(!changes.contains_key("occurrence:kept"));
         assert_eq!(
@@ -2213,23 +2213,23 @@ mod tests {
         // tick that carries it out of its window does too, and the next one
         // finds nothing left to move.
         let before = core.generation;
-        core.dispatch(RyeOsEvent::Tick { now_ms: 4_000 });
+        core.dispatch(RyeosEvent::Tick { now_ms: 4_000 });
         assert_ne!(core.generation, before, "a showing change");
-        core.dispatch(RyeOsEvent::Tick { now_ms: 6_002 });
+        core.dispatch(RyeosEvent::Tick { now_ms: 6_002 });
         let (_, vm) =
             super::super::view_model::field_vm_for_instance(&core, &instance_key).unwrap();
         assert!(vm.changes.is_empty());
         core.runtime.activity_pulse = 0.0;
         core.runtime.attention_until_ms = 0;
         let settled = core.generation;
-        core.dispatch(RyeOsEvent::Tick { now_ms: 6_252 });
+        core.dispatch(RyeosEvent::Tick { now_ms: 6_252 });
         assert_eq!(core.generation, settled, "an expired change moves nothing");
     }
 
     #[test]
     fn shared_arrow_and_enter_commands_navigate_and_activate_field_entities() {
-        use crate::ui::keymap::{RyeOsKey, RyeOsKeyEvent, RyeOsKeyModifiers, ryeos_key_command};
-        use crate::ui::model::RyeOsFocusTarget;
+        use crate::ui::keymap::{RyeosKey, RyeosKeyEvent, RyeosKeyModifiers, ryeos_key_command};
+        use crate::ui::model::RyeosFocusTarget;
 
         let mut core = core();
         let project = core
@@ -2239,11 +2239,11 @@ mod tests {
                 source_request(effect).is_some_and(|(_, _, channel, _)| channel == "project")
             })
             .unwrap();
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: project.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(facts("project")),
                 error: None,
             },
@@ -2257,14 +2257,14 @@ mod tests {
             .copied()
             .unwrap();
         core.active_view_set_mut().unwrap().focused_tile = tile_id;
-        core.active_view_set_mut().unwrap().focus_target = Some(RyeOsFocusTarget::ViewSetTile {
+        core.active_view_set_mut().unwrap().focus_target = Some(RyeosFocusTarget::ViewSetTile {
             tile_id: tile_id.0.to_string(),
         });
 
         let down = ryeos_key_command(
-            RyeOsKeyEvent {
-                key: RyeOsKey::ArrowDown,
-                modifiers: RyeOsKeyModifiers::default(),
+            RyeosKeyEvent {
+                key: RyeosKey::ArrowDown,
+                modifiers: RyeosKeyModifiers::default(),
             },
             core.key_context(),
         );
@@ -2272,9 +2272,9 @@ mod tests {
         assert_eq!(active_selection(&core)["entity_id"], "run:two");
 
         let enter = ryeos_key_command(
-            RyeOsKeyEvent {
-                key: RyeOsKey::Enter,
-                modifiers: RyeOsKeyModifiers::default(),
+            RyeosKeyEvent {
+                key: RyeosKey::Enter,
+                modifiers: RyeosKeyModifiers::default(),
             },
             core.key_context(),
         );
@@ -2292,11 +2292,11 @@ mod tests {
                 source_request(effect).is_some_and(|(_, _, channel, _)| channel == "project")
             })
             .unwrap();
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: project.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(facts("project")),
                 error: None,
             },
@@ -2314,8 +2314,8 @@ mod tests {
         local.collapsed_groups.insert("runs".to_string());
         local.hidden_layers.insert("live".to_string());
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetFieldQuery {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetFieldQuery {
                 instance_key: instance_key.clone(),
                 query: "two".to_string(),
             },
@@ -2328,8 +2328,8 @@ mod tests {
         let local = core.field_local_mut(&instance_key).unwrap();
         local.collapsed_groups.insert("runs".to_string());
         local.hidden_layers.insert("live".to_string());
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetFieldSelection {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetFieldSelection {
                 instance_key: instance_key.clone(),
                 entity_id: Some("run:one".to_string()),
             },
@@ -2349,11 +2349,11 @@ mod tests {
                 source_request(effect).is_some_and(|(_, _, channel, _)| channel == "project")
             })
             .unwrap();
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: project.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(facts("project")),
                 error: None,
             },
@@ -2368,8 +2368,8 @@ mod tests {
             .instance_key
             .clone();
         let execution = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SetFieldSelection {
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SetFieldSelection {
                     instance_key: instance_key.clone(),
                     entity_id: Some("run:one".to_string()),
                 },
@@ -2387,28 +2387,28 @@ mod tests {
             "next": {"chain_root_id": "T-one", "chain_seq": 2, "event_hash": "hash-2"},
             "live_head": {"chain_root_id": "T-one", "chain_seq": 3, "event_hash": "hash-3"}
         });
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: execution.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(replay),
                 error: None,
             },
         });
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetFieldPlayback {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetFieldPlayback {
                 instance_key: instance_key.clone(),
                 playing: true,
             },
         });
         let unrelated =
             core.refresh_source_channel(instance_key.clone(), "view:test/field", "project");
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: unrelated[0].id,
                 ok: false,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: None,
                 error: Some("unrelated fixture failure".into()),
             },
@@ -2430,11 +2430,11 @@ mod tests {
                 .awaiting
                 .is_some()
         );
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: next.id,
                 ok: false,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: None,
                 error: Some("fixture failure".into()),
             },

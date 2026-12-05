@@ -1,6 +1,6 @@
 //! Terminal renderer for the shared RyeOs view model.
 //!
-//! This is intentionally a renderer only: it consumes `RyeOsViewModel`
+//! This is intentionally a renderer only: it consumes `RyeosViewModel`
 //! and emits a terminal `TextSurface`. RyeOs state, intents, and
 //! effects remain in `ryeos-client-base` so terminal and web share the
 //! same product semantics.
@@ -25,7 +25,7 @@ mod widgets;
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::text_surface::{Border, Style, TextSurface};
 use ryeos_client_base::ui::view_model::{
-    RyeOsEdgeVm, RyeOsLayoutNodeVm, RyeOsSplitAxisVm, RyeOsTextLineVm, RyeOsViewModel, RyeOsViewVm,
+    RyeosEdgeVm, RyeosLayoutNodeVm, RyeosSplitAxisVm, RyeosTextLineVm, RyeosViewModel, RyeosViewVm,
 };
 
 use crate::render_text;
@@ -34,11 +34,11 @@ use primitives::draw_lines;
 use text::{display_width, truncate};
 use theme::{BG, FG, tone_style};
 
-pub struct RyeOsTerminalRenderer {
+pub struct RyeosTerminalRenderer {
     prev: Option<TextSurface>,
 }
 
-impl RyeOsTerminalRenderer {
+impl RyeosTerminalRenderer {
     pub fn new() -> Self {
         Self { prev: None }
     }
@@ -46,7 +46,7 @@ impl RyeOsTerminalRenderer {
     pub fn render(
         &mut self,
         stdout: &mut impl std::io::Write,
-        vm: &RyeOsViewModel,
+        vm: &RyeosViewModel,
         width: u16,
         height: u16,
     ) -> std::io::Result<()> {
@@ -57,7 +57,7 @@ impl RyeOsTerminalRenderer {
     }
 }
 
-fn build_surface(vm: &RyeOsViewModel, width: usize, height: usize) -> TextSurface {
+fn build_surface(vm: &RyeosViewModel, width: usize, height: usize) -> TextSurface {
     let width = width.max(1);
     let height = height.max(1);
     let mut surface = TextSurface::new(width, height);
@@ -70,9 +70,9 @@ fn build_surface(vm: &RyeOsViewModel, width: usize, height: usize) -> TextSurfac
     // the body first.
     let chrome = &vm.presentation.chrome;
     let status_shown =
-        chrome.status_bar.visible && chrome.status_bar.edge != RyeOsEdgeVm::Hidden && height >= 3;
-    let status_top = status_shown && chrome.status_bar.edge == RyeOsEdgeVm::Top;
-    let switcher_shown = chrome.switcher.edge != RyeOsEdgeVm::Hidden && height >= 4;
+        chrome.status_bar.visible && chrome.status_bar.edge != RyeosEdgeVm::Hidden && height >= 3;
+    let status_top = status_shown && chrome.status_bar.edge == RyeosEdgeVm::Top;
+    let switcher_shown = chrome.switcher.edge != RyeosEdgeVm::Hidden && height >= 4;
     let mut top_h = 0;
     if status_top {
         chrome::draw_status_bar(&mut surface, 0, vm);
@@ -146,7 +146,7 @@ fn build_surface(vm: &RyeOsViewModel, width: usize, height: usize) -> TextSurfac
 fn draw_layout_node(
     surface: &mut TextSurface,
     rect: Rect,
-    node: &RyeOsLayoutNodeVm,
+    node: &RyeosLayoutNodeVm,
     border: Option<Border>,
     now_ms: u64,
 ) {
@@ -154,7 +154,7 @@ fn draw_layout_node(
         return;
     }
     match node {
-        RyeOsLayoutNodeVm::Tile {
+        RyeosLayoutNodeVm::Tile {
             instance_key,
             tile_id,
             focused,
@@ -228,7 +228,7 @@ fn draw_layout_node(
                 );
             }
         }
-        RyeOsLayoutNodeVm::Split {
+        RyeosLayoutNodeVm::Split {
             axis,
             ratio,
             first,
@@ -251,9 +251,9 @@ fn draw_layout_node(
 /// exceeds 4, and the first child clamped to at least 1. The shared,
 /// policy-parameterized resolver (Phase B) replaces this with this exact
 /// behavior under a `GridPolicy` — these tests are its guard.
-fn split_rect(rect: Rect, axis: RyeOsSplitAxisVm, ratio: f32) -> (Rect, Option<Rect>) {
+fn split_rect(rect: Rect, axis: RyeosSplitAxisVm, ratio: f32) -> (Rect, Option<Rect>) {
     match axis {
-        RyeOsSplitAxisVm::Horizontal => {
+        RyeosSplitAxisVm::Horizontal => {
             let first_w =
                 ((rect.w as f32 * ratio).round() as u16).clamp(1, rect.w.saturating_sub(1).max(1));
             let gap = u16::from(rect.w > 4);
@@ -263,7 +263,7 @@ fn split_rect(rect: Rect, axis: RyeOsSplitAxisVm, ratio: f32) -> (Rect, Option<R
                 (second_w > 0).then(|| Rect::new(rect.x + first_w + gap, rect.y, second_w, rect.h));
             (first, second)
         }
-        RyeOsSplitAxisVm::Vertical => {
+        RyeosSplitAxisVm::Vertical => {
             let first_h =
                 ((rect.h as f32 * ratio).round() as u16).clamp(1, rect.h.saturating_sub(1).max(1));
             let gap = u16::from(rect.h > 4);
@@ -276,12 +276,12 @@ fn split_rect(rect: Rect, axis: RyeOsSplitAxisVm, ratio: f32) -> (Rect, Option<R
     }
 }
 
-fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_ms: u64) {
+fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeosViewVm, now_ms: u64) {
     let status = match view {
-        RyeOsViewVm::Rows { source_status, .. }
-        | RyeOsViewVm::Timeline { source_status, .. }
-        | RyeOsViewVm::Table { source_status, .. }
-        | RyeOsViewVm::Document { source_status, .. } => source_status.as_ref(),
+        RyeosViewVm::Rows { source_status, .. }
+        | RyeosViewVm::Timeline { source_status, .. }
+        | RyeosViewVm::Table { source_status, .. }
+        | RyeosViewVm::Document { source_status, .. } => source_status.as_ref(),
         _ => None,
     };
     if let Some(status) = status {
@@ -298,11 +298,11 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
         rect.y += 1;
         rect.h -= 1;
     }
-    if let RyeOsViewVm::Field { field } = view {
+    if let RyeosViewVm::Field { field } = view {
         widgets::field::draw_field(surface, rect, field);
         return;
     }
-    if let RyeOsViewVm::Timeline {
+    if let RyeosViewVm::Timeline {
         entries,
         lane,
         dock,
@@ -345,15 +345,15 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
         );
         return;
     }
-    if let RyeOsViewVm::Rows { columns, rows, .. } = view {
+    if let RyeosViewVm::Rows { columns, rows, .. } = view {
         widgets::rows::draw_rows(surface, rect, columns, rows, now_ms);
         return;
     }
-    if let RyeOsViewVm::Sections { sections, .. } = view {
+    if let RyeosViewVm::Sections { sections, .. } = view {
         widgets::sections::draw_sections(surface, rect, sections, now_ms);
         return;
     }
-    if let RyeOsViewVm::Table {
+    if let RyeosViewVm::Table {
         columns,
         column_roles,
         rows,
@@ -372,14 +372,14 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
         );
         return;
     }
-    if let RyeOsViewVm::Text {
+    if let RyeosViewVm::Text {
         lines, position, ..
     } = view
     {
         draw_text_view(surface, rect, lines, *position);
         return;
     }
-    if let RyeOsViewVm::Document {
+    if let RyeosViewVm::Document {
         path,
         content,
         truncated,
@@ -396,18 +396,18 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
     }
     let mut lines = Vec::new();
     match view {
-        RyeOsViewVm::Field { .. } => unreachable!("field views return above"),
-        RyeOsViewVm::Text { .. } => unreachable!("text views return above"),
-        RyeOsViewVm::Document { .. } => unreachable!("document views return above"),
-        RyeOsViewVm::Rows { .. } => unreachable!("rows views return above"),
-        RyeOsViewVm::Timeline { .. } => unreachable!("timeline views return above"),
-        RyeOsViewVm::Sections { .. } => unreachable!("sections views return above"),
-        RyeOsViewVm::Table { .. } => unreachable!("table views return above"),
-        RyeOsViewVm::Placeholder { title, message } => {
+        RyeosViewVm::Field { .. } => unreachable!("field views return above"),
+        RyeosViewVm::Text { .. } => unreachable!("text views return above"),
+        RyeosViewVm::Document { .. } => unreachable!("document views return above"),
+        RyeosViewVm::Rows { .. } => unreachable!("rows views return above"),
+        RyeosViewVm::Timeline { .. } => unreachable!("timeline views return above"),
+        RyeosViewVm::Sections { .. } => unreachable!("sections views return above"),
+        RyeosViewVm::Table { .. } => unreachable!("table views return above"),
+        RyeosViewVm::Placeholder { title, message } => {
             lines.push(title.clone());
             lines.push(message.clone());
         }
-        RyeOsViewVm::RequiredSubject {
+        RyeosViewVm::RequiredSubject {
             title,
             input,
             facets,
@@ -431,8 +431,8 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
 fn draw_text_view(
     surface: &mut TextSurface,
     rect: Rect,
-    lines: &[RyeOsTextLineVm],
-    position: ryeos_client_base::ui::view_model::RyeOsTextPositionVm,
+    lines: &[RyeosTextLineVm],
+    position: ryeos_client_base::ui::view_model::RyeosTextPositionVm,
 ) {
     if rect.w == 0 || rect.h == 0 || lines.is_empty() {
         return;
@@ -461,7 +461,7 @@ fn draw_text_view(
 mod tests {
     use super::*;
     use ryeos_client_base::text_surface::Attr;
-    use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeOsCore};
+    use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeosCore};
     use ryeos_client_base::ui::view_model::build_view_model;
     use serde_json::json;
 
@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn split_rect_horizontal_rounds_with_one_cell_gap() {
         let (first, second) =
-            split_rect(Rect::new(0, 0, 100, 10), RyeOsSplitAxisVm::Horizontal, 0.6);
+            split_rect(Rect::new(0, 0, 100, 10), RyeosSplitAxisVm::Horizontal, 0.6);
         // round(100 * 0.6) = 60; gap = 1 (w > 4); second = 100 - 60 - 1 = 39.
         assert_eq!((first.x, first.w), (0, 60));
         let second = second.expect("second child present");
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn split_rect_vertical_rounds_with_one_cell_gap() {
-        let (first, second) = split_rect(Rect::new(0, 0, 20, 30), RyeOsSplitAxisVm::Vertical, 0.5);
+        let (first, second) = split_rect(Rect::new(0, 0, 20, 30), RyeosSplitAxisVm::Vertical, 0.5);
         assert_eq!((first.y, first.h), (0, 15));
         let second = second.expect("second child present");
         assert_eq!((second.y, second.h), (16, 14));
@@ -491,7 +491,7 @@ mod tests {
     fn split_rect_tiny_widths_do_not_overflow_or_drop_first() {
         for w in 1u16..=5 {
             let (first, second) =
-                split_rect(Rect::new(0, 0, w, 4), RyeOsSplitAxisVm::Horizontal, 0.6);
+                split_rect(Rect::new(0, 0, w, 4), RyeosSplitAxisVm::Horizontal, 0.6);
             assert!(
                 first.w >= 1,
                 "first child is always at least one cell (w={w})"
@@ -508,7 +508,7 @@ mod tests {
     fn split_rect_drops_second_when_it_would_be_zero() {
         // w = 2: first_w = round(2*0.6)=1, gap=0 (w<=4), second = 2-1-0 = 1.
         // w = 1: first_w clamped to 1, gap=0, second = 1-1 = 0 -> None.
-        let (_, second) = split_rect(Rect::new(0, 0, 1, 4), RyeOsSplitAxisVm::Horizontal, 0.6);
+        let (_, second) = split_rect(Rect::new(0, 0, 1, 4), RyeosSplitAxisVm::Horizontal, 0.6);
         assert!(second.is_none(), "no zero-width second child");
     }
 
@@ -527,14 +527,14 @@ mod tests {
     #[test]
     fn unresolved_subject_labels_actions_as_launcher_only() {
         let mut surface = TextSurface::new(80, 8);
-        let view = RyeOsViewVm::RequiredSubject {
+        let view = RyeosViewVm::RequiredSubject {
             title: "Subject required".into(),
             input: "thread".into(),
             facets: vec!["thread_id".into()],
-            actions: vec![ryeos_client_base::ui::view_model::RyeOsTileIntentVm {
+            actions: vec![ryeos_client_base::ui::view_model::RyeosTileIntentVm {
                 label: "Use selection in Development".into(),
                 title: "Exact selected subject".into(),
-                intent: ryeos_client_base::ui::RyeOsUiIntent::OpenLauncher,
+                intent: ryeos_client_base::ui::RyeosUiIntent::OpenLauncher,
             }],
         };
         draw_view(&mut surface, Rect::new(0, 0, 80, 8), &view, 0);
@@ -605,15 +605,15 @@ mod tests {
         let mut vm = build_view_model(&empty_center_core());
         vm.chrome.health_label = "rye".into();
         vm.presentation.chrome.status_bar.segments =
-            vec![ryeos_client_base::ui::view_model::RyeOsStatusSegmentVm {
+            vec![ryeos_client_base::ui::view_model::RyeosStatusSegmentVm {
                 id: "long".into(),
                 label: None,
                 value: "X".repeat(100),
-                tone: ryeos_client_base::ui::view_model::RyeOsTone::Neutral,
+                tone: ryeos_client_base::ui::view_model::RyeosTone::Neutral,
                 grow: false,
             }];
         vm.presentation.chrome.status_bar.key_hints =
-            vec![ryeos_client_base::ui::view_model::RyeOsKeyHintVm {
+            vec![ryeos_client_base::ui::view_model::RyeosKeyHintVm {
                 keys: "KEY".into(),
                 word: String::new(),
             }];
@@ -642,14 +642,14 @@ mod tests {
 
     #[test]
     fn work_dots_project_marks_and_key_hints_read_on_the_bars() {
-        use ryeos_client_base::ui::view_model::RyeOsKeyHintVm;
+        use ryeos_client_base::ui::view_model::RyeosKeyHintVm;
         let mut vm = build_view_model(&empty_center_core());
         vm.presentation.chrome.status_bar.key_hints = vec![
-            RyeOsKeyHintVm {
+            RyeosKeyHintVm {
                 keys: "ctrl+k".into(),
                 word: "open".into(),
             },
-            RyeOsKeyHintVm {
+            RyeosKeyHintVm {
                 keys: "alt+t/b".into(),
                 word: "bars".into(),
             },
@@ -728,20 +728,20 @@ mod tests {
 
     #[test]
     fn the_overlay_lists_its_sections_and_the_selected_rows_actions() {
-        use ryeos_client_base::ui::event::RyeOsUiIntent;
-        use ryeos_client_base::ui::view_model::{RyeOsOverlayActionVm, RyeOsOverlayRowVm};
+        use ryeos_client_base::ui::event::RyeosUiIntent;
+        use ryeos_client_base::ui::view_model::{RyeosOverlayActionVm, RyeosOverlayRowVm};
         let mut vm = build_view_model(&empty_center_core());
         let now = i64::try_from(vm.now_ms).unwrap_or(i64::MAX);
-        let row = |title: &str, minutes: i64| RyeOsOverlayRowVm {
+        let row = |title: &str, minutes: i64| RyeosOverlayRowVm {
             id: title.into(),
             title: title.into(),
             where_: "ryeos".into(),
-            tone: ryeos_client_base::ui::view_model::RyeOsTone::Warn,
+            tone: ryeos_client_base::ui::view_model::RyeosTone::Warn,
             since_ms: now - minutes * 60_000,
-            actions: vec![RyeOsOverlayActionVm {
+            actions: vec![RyeosOverlayActionVm {
                 keys: "a".into(),
                 word: "acknowledge".into(),
-                intent: RyeOsUiIntent::ToggleTopStatusBar,
+                intent: RyeosUiIntent::ToggleTopStatusBar,
             }],
         };
         vm.overlay.open = true;
@@ -789,13 +789,13 @@ mod tests {
     fn the_bars_fit_any_width_and_the_plus_survives_an_exact_fill() {
         let mut vm = build_view_model(&empty_center_core());
         vm.presentation.chrome.status_bar.key_hints =
-            vec![ryeos_client_base::ui::view_model::RyeOsKeyHintVm {
+            vec![ryeos_client_base::ui::view_model::RyeosKeyHintVm {
                 keys: "ctrl+k".into(),
                 word: "open".into(),
             }];
         for width in [1, 2, 4, 9, 20, 40] {
             for draw in [
-                chrome::draw_switcher as fn(&mut TextSurface, usize, &RyeOsViewModel),
+                chrome::draw_switcher as fn(&mut TextSurface, usize, &RyeosViewModel),
                 chrome::draw_tab_band,
             ] {
                 let mut line = TextSurface::new(width, 1);
@@ -821,7 +821,7 @@ mod tests {
 
     /// An admitted Surface with an empty center; a separate Shared Config
     /// owns the bottom input. Neither tab geometry nor focus grants a binding.
-    fn empty_center_core() -> RyeOsCore {
+    fn empty_center_core() -> RyeosCore {
         let session = BrowserSession {
             session_id: "S-empty-center".to_string(),
             ui_binding_contract_revision: ryeos_client_base::UI_BINDING_CONTRACT_REVISION.into(),
@@ -931,17 +931,17 @@ max_seat_append_bytes:64*1024,
             .validate()
             .expect("exact authored fixture initialization");
         membership.initialization_digest = initialization.digest().unwrap();
-        let mut core = RyeOsCore::new(session, presentation_id, BrowserViewport::default(), 0);
+        let mut core = RyeosCore::new(session, presentation_id, BrowserViewport::default(), 0);
         // The signed row bound arrives with the coverage wording; rows are drawn
         // only once it has.
-        core.data.coverage_wording = Some(ryeos_client_base::ui::dto::RyeOsCoverageWordingDto {
-            fallback: ryeos_client_base::ui::dto::RyeOsWordingEntry {
+        core.data.coverage_wording = Some(ryeos_client_base::ui::dto::RyeosCoverageWordingDto {
+            fallback: ryeos_client_base::ui::dto::RyeosWordingEntry {
                 label: "This page's coverage is not known.".into(),
                 tone: "none".into(),
             },
             states: Default::default(),
             reasons: Default::default(),
-            limits: ryeos_client_base::ui::dto::RyeOsCoverageLimitsDto {
+            limits: ryeos_client_base::ui::dto::RyeosCoverageLimitsDto {
                 source_rows: Some(500),
             },
         });
@@ -957,8 +957,8 @@ max_seat_append_bytes:64*1024,
         }]);
         core.require_replayed_initialization()
             .expect("fixture initialization replay");
-        core.dispatch(ryeos_client_base::ui::RyeOsEvent::Ui {
-            event: ryeos_client_base::ui::RyeOsUiEvent::FocusInput,
+        core.dispatch(ryeos_client_base::ui::RyeosEvent::Ui {
+            event: ryeos_client_base::ui::RyeosUiEvent::FocusInput,
         });
         core
     }
@@ -968,9 +968,9 @@ max_seat_append_bytes:64*1024,
         primary: &str,
         secondary: &str,
         meta: Option<&str>,
-        launch: ryeos_client_base::ui::view_model::RyeOsLaunchRowVm,
-    ) -> ryeos_client_base::ui::view_model::RyeOsRowVm {
-        ryeos_client_base::ui::view_model::RyeOsRowVm {
+        launch: ryeos_client_base::ui::view_model::RyeosLaunchRowVm,
+    ) -> ryeos_client_base::ui::view_model::RyeosRowVm {
+        ryeos_client_base::ui::view_model::RyeosRowVm {
             id: id.into(),
             primary: primary.into(),
             secondary: Some(secondary.into()).filter(|text: &String| !text.is_empty()),
@@ -984,8 +984,8 @@ max_seat_append_bytes:64*1024,
         group: &str,
         reason: Option<&str>,
         place: bool,
-    ) -> ryeos_client_base::ui::view_model::RyeOsLaunchRowVm {
-        ryeos_client_base::ui::view_model::RyeOsLaunchRowVm {
+    ) -> ryeos_client_base::ui::view_model::RyeosLaunchRowVm {
+        ryeos_client_base::ui::view_model::RyeosLaunchRowVm {
             group: group.into(),
             reason: reason.map(Into::into),
             place,
@@ -993,8 +993,8 @@ max_seat_append_bytes:64*1024,
         }
     }
 
-    fn launcher_vm(places: bool) -> RyeOsViewModel {
-        use ryeos_client_base::ui::view_model::RyeOsDialogVm;
+    fn launcher_vm(places: bool) -> RyeosViewModel {
+        use ryeos_client_base::ui::view_model::RyeosDialogVm;
         let mut vm = build_view_model(&empty_center_core());
         let presentation =
             ryeos_client_base::ids::PresentationId::try_new("11111111-1111-4111-8111-111111111111")
@@ -1035,8 +1035,8 @@ max_seat_append_bytes:64*1024,
                 launch("Project", None, true),
             ));
         }
-        vm.dialogs = vec![RyeOsDialogVm {
-            instance_key: ryeos_client_base::ids::RyeOsViewInstanceKey::shared_dialog(
+        vm.dialogs = vec![RyeosDialogVm {
+            instance_key: ryeos_client_base::ids::RyeosViewInstanceKey::shared_dialog(
                 &presentation,
                 "launch",
             )
@@ -1045,7 +1045,7 @@ max_seat_append_bytes:64*1024,
             description: None,
             note: None,
             launcher: true,
-            view: RyeOsViewVm::Rows {
+            view: RyeosViewVm::Rows {
                 title: "Launch".into(),
                 source_status: None,
                 columns: Vec::new(),
@@ -1099,8 +1099,8 @@ max_seat_append_bytes:64*1024,
     #[test]
     fn a_requested_rename_is_edited_on_the_last_line() {
         let mut vm = build_view_model(&empty_center_core());
-        vm.rename = Some(ryeos_client_base::ui::view_model::RyeOsRenameVm {
-            target: ryeos_client_base::ui::RyeOsRenameTarget::ViewSet {
+        vm.rename = Some(ryeos_client_base::ui::view_model::RyeosRenameVm {
+            target: ryeos_client_base::ui::RyeosRenameTarget::ViewSet {
                 view_set_id: ryeos_client_base::ids::ViewSetId::new(1),
             },
             title: "Work".into(),

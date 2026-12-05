@@ -49,8 +49,8 @@ pub fn validate(payload: &ValidatePayload) -> Result<ValidateOutput, KnowledgeEr
         // admitting it is the launch gate's call, made by node policy.
         if matches!(item.trust_class, TrustClass::UntrustedProject) {
             warnings.push(format!(
-                "untrusted signer in corpus: {item_ref} (untrusted_project: signed by an \
-                 unpinned key; launches only where node launch_trust policy admits it)"
+                "untrusted item in corpus: {item_ref} (untrusted_project: no pinned key vouches \
+                 for it; launches only where node launch_trust policy admits it)"
             ));
         }
 
@@ -312,7 +312,7 @@ mod tests {
         assert!(out.valid, "errors: {:?}", out.errors);
         assert_eq!(out.warnings.len(), 1, "warnings: {:?}", out.warnings);
         assert!(
-            out.warnings[0].starts_with("untrusted signer in corpus: k/a "),
+            out.warnings[0].starts_with("untrusted item in corpus: k/a "),
             "warnings: {:?}",
             out.warnings
         );

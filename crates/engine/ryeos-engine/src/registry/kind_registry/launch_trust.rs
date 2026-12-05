@@ -4,8 +4,19 @@
 //! `allowed_spaces` decide which resolution roots may supply an item of the
 //! kind at all, its `allowed_trust` is the default set of trust classes a
 //! launch root may carry, and `operator_may_admit` names the classes a node
-//! operator may add through node-signed policy. Unsigned work is admissible
-//! nowhere, and no default admits work signed by an unpinned key.
+//! operator may add through node-signed policy. Unsigned work (no
+//! signature line) is admissible nowhere, and no default admits
+//! `untrusted_project`.
+//!
+//! `untrusted_project` means the item's signature line is well formed and
+//! its content hash matches the body, and either the key is not pinned or it
+//! is pinned but outside its scope in project space. The signature is
+//! checked for a pinned key alone, so under a fingerprint the node does not
+//! pin, a signature that would not verify is still `untrusted_project`, not
+//! unsigned; admitting the class admits such items. A hash mismatch, a
+//! signature that is not valid base64 or not 64 bytes, a bad signature
+//! under a pinned key, and a revoked signer under any fingerprint are
+//! refused outright, with no class.
 
 use serde::{Deserialize, Serialize};
 

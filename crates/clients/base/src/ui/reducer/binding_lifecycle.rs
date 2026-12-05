@@ -1,9 +1,9 @@
-use super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::model::RyeOsCore;
-use super::view_model::{RyeOsCommandChoice, RyeOsTone};
+use super::effect::{RyeosEffect, RyeosEffectKind};
+use super::model::RyeosCore;
+use super::view_model::{RyeosCommandChoice, RyeosTone};
 
-impl RyeOsCore {
-    pub(crate) fn releasable_binding_attachment_items(&self) -> Vec<RyeOsCommandChoice> {
+impl RyeosCore {
+    pub(crate) fn releasable_binding_attachment_items(&self) -> Vec<RyeosCommandChoice> {
         self.binding_attachments
             .values()
             .filter(|attachment| {
@@ -19,11 +19,11 @@ impl RyeOsCore {
                     .project_path
                     .as_deref()
                     .unwrap_or(&descriptor.root_ref);
-                RyeOsCommandChoice {
+                RyeosCommandChoice {
                     label: format!("Release project context · {subject}"),
                     hint: "session-wide release; affects other browser tabs; does not stop work"
                         .into(),
-                    intent: super::event::RyeOsUiIntent::ReleaseBindingAttachment {
+                    intent: super::event::RyeosUiIntent::ReleaseBindingAttachment {
                         binding_attachment_id: descriptor.binding_attachment_id.clone(),
                         binding_generation: descriptor.binding_generation,
                         binding_digest: descriptor.binding_digest.clone(),
@@ -68,11 +68,11 @@ impl RyeOsCore {
                     && frame.binding.binding_digest == digest
             })
             && !self.pending_effects.values().any(|effect| match effect {
-                RyeOsEffectKind::FetchSource { request, .. }
-                | RyeOsEffectKind::InvokeBinding { request, .. } => {
+                RyeosEffectKind::FetchSource { request, .. }
+                | RyeosEffectKind::InvokeBinding { request, .. } => {
                     request.binding_attachment_id == attachment_id
                 }
-                RyeOsEffectKind::ReleaseBindingAttachment {
+                RyeosEffectKind::ReleaseBindingAttachment {
                     binding_attachment_id,
                     ..
                 } => binding_attachment_id == attachment_id,
@@ -85,7 +85,7 @@ impl RyeOsCore {
         binding_attachment_id: String,
         binding_generation: u64,
         binding_digest: String,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if !self.binding_attachment_is_locally_unused(
             &binding_attachment_id,
             binding_generation,
@@ -93,11 +93,11 @@ impl RyeOsCore {
         ) {
             self.notice(
                 "That project context is still in use or has changed; it was not released.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
-        vec![self.emit(RyeOsEffectKind::ReleaseBindingAttachment {
+        vec![self.emit(RyeosEffectKind::ReleaseBindingAttachment {
             binding_attachment_id,
             binding_generation,
             binding_digest,
@@ -137,7 +137,7 @@ impl RyeOsCore {
         {
             self.notice(
                 "The project-context release response was stale or invalid; local state was retained.",
-                RyeOsTone::Danger,
+                RyeosTone::Danger,
             );
             return;
         }
@@ -151,7 +151,7 @@ impl RyeOsCore {
         }
         self.notice(
             "Project context released from this session; running work was not stopped.",
-            RyeOsTone::Good,
+            RyeosTone::Good,
         );
         self.bump_generation();
     }
@@ -162,7 +162,7 @@ mod tests {
     use super::*;
     use crate::ui::reducer::test_support::*;
 
-    fn core_with_unused_attachment() -> RyeOsCore {
+    fn core_with_unused_attachment() -> RyeosCore {
         let surface = fixture_attachment(
             "surface",
             1,
@@ -206,10 +206,10 @@ mod tests {
         assert_eq!(effects.len(), 1);
         assert!(core.releasable_binding_attachment_items().is_empty());
 
-        core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+        core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
             id: effects[0].id,
             ok: true,
-            kind: crate::ui::effect::RyeOsEffectResultKind::BrowserOnly,
+            kind: crate::ui::effect::RyeosEffectResultKind::BrowserOnly,
             data: Some(serde_json::json!({
                 "detached": true,
                 "attachment": {
@@ -245,12 +245,12 @@ mod tests {
         let effect = core
             .release_binding_attachment("project".into(), 7, "77".repeat(32))
             .remove(0);
-        core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+        core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
             id: effect.id,
             ok: false,
-            kind: crate::ui::effect::RyeOsEffectResultKind::BrowserOnly,
+            kind: crate::ui::effect::RyeosEffectResultKind::BrowserOnly,
             data: None,
-            error: Some(crate::ui::effect::RyeOsUiError::definite(
+            error: Some(crate::ui::effect::RyeosUiError::definite(
                 "ui_binding_stale",
                 "stale attachment",
             )),

@@ -74,9 +74,11 @@ pub struct ResolvedAncestor {
     pub source_root: ItemSourceRoot,
     /// Verified trust classification, kept distinct from source space.
     pub trust_class: TrustClass,
-    /// Fingerprint declared by the verified signature envelope. Required for
+    /// Fingerprint the item's signature header declares. Required for
     /// trusted items so recovery can apply current signer revocation without
-    /// re-resolving the item ref.
+    /// re-resolving the item ref. It is verified only for a trusted item; for
+    /// an untrusted one it is what the header claims, since a signer the node
+    /// does not pin has no key to check the signature against.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub signer_fingerprint: Option<String>,
     /// If an alias was involved, the expansion chain.
