@@ -5,6 +5,7 @@
 //! beside the bundle items, a seat naming any other project is refused with
 //! the answer an unknown project gets, and the listing is the same whether
 //! the caller is the seat's own key or another (the two admission arms).
+//! A walk that reaches its ref bound is partial and says so.
 
 use ryeos_ui::test_support as test_state;
 
@@ -239,5 +240,35 @@ async fn both_admission_arms_list_the_seats_project_alike() {
     assert_eq!(
         refs_of(&by_own_key),
         vec![("knowledge:seat/alpha-note".to_owned(), "project".to_owned())]
+    );
+}
+
+/// (e) A walk that reaches its ref bound says so: the answer is `partial` with
+/// `items_walk_bound` and the bound it hit, and its rows are exactly the first
+/// refs in walk order, never a silent subset. The bound is a test-only
+/// argument of `handle_bounded`; the service always passes its constant and no
+/// request field names one.
+#[tokio::test]
+async fn a_walk_that_reaches_its_bound_is_partial_and_names_it() {
+    let w = world();
+    let reader = ryeos_ui::seat_auth::seat_thread_reader(&w.alpha_seat).expect("the seat's reader");
+    let request: ryeos_api::handlers::items_list::Request =
+        serde_json::from_value(json!({ "kind": "knowledge", "limit": 200 }))
+            .expect("a list request");
+    let answer = ryeos_api::handlers::items_list::handle_bounded(
+        request,
+        context_of("fp:compiled-source").with_seat_reader(reader),
+        w.state.clone(),
+        1,
+    )
+    .await
+    .expect("a bounded walk still answers");
+    assert_eq!(answer["coverage"]["state"], "partial", "{answer}");
+    assert_eq!(answer["coverage"]["reason"], "items_walk_bound", "{answer}");
+    assert_eq!(answer["coverage"]["refs_scanned_max"], 1, "{answer}");
+    assert_eq!(
+        answer["rows"].as_array().expect("rows").len(),
+        1,
+        "only the one ref scanned is listed: {answer}"
     );
 }
