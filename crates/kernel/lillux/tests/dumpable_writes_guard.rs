@@ -137,10 +137,10 @@ fn problems(found: &[(String, String, String)]) -> Vec<String> {
 
 #[test]
 fn every_production_write_of_the_dumpable_flag_is_listed() {
-    let problems = problems(&found_writes(&repository_root()));
+    let reported = problems(&found_writes(&repository_root()));
     assert!(
-        problems.is_empty(),
-        "dumpable flag writes changed: {problems:#?}"
+        reported.is_empty(),
+        "dumpable flag writes changed: {reported:#?}"
     );
 }
 
@@ -157,12 +157,12 @@ fn a_planted_write_of_one_is_caught() {
             "1".to_owned()
         )]
     );
-    let problems = problems(&found);
+    let reported = problems(&found);
     assert!(
-        problems
+        reported
             .iter()
             .any(|p| p.contains("reopen writes 1 to the dumpable flag outside")),
-        "{problems:?}"
+        "{reported:?}"
     );
 
     // A planted write of 0 is not a write of 1, but is still an unlisted
@@ -171,14 +171,14 @@ fn a_planted_write_of_one_is_caught() {
         "crates/daemon/ryeos-node/src/planted.rs",
         "fn quiet() { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0); }\n",
     );
-    let problems = problems(&found);
+    let reported = problems(&found);
     assert!(
-        problems
+        reported
             .iter()
             .any(|p| p.starts_with("new write not listed"))
     );
     assert!(
-        problems
+        reported
             .iter()
             .any(|p| p.starts_with("listed write no longer present"))
     );
