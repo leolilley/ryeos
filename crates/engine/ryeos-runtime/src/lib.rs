@@ -86,7 +86,7 @@ pub use hooks_loader::{
     HookContextSchema, HookDefinition, HookLayer, HookResultMode, HookSources,
     compile_effective_hook_plan, compile_hooks,
 };
-pub use lillux::crypto::SigningKey;
+pub use lillux::crypto::Ed25519SigningKey;
 pub use paths::AI_DIR;
 pub use progress::{ProgressEvent, StatusEvent};
 pub use resolver::{ResolveError, ResolvedCommand, resolve_command};

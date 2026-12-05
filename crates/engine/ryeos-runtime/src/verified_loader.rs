@@ -1175,7 +1175,7 @@ fn deep_merge_yaml(base: serde_yaml::Value, overlay: serde_yaml::Value) -> serde
 mod tests {
     use super::*;
     use base64::Engine;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::project_content::{AuthoritativeProjectContent, ProjectContentEntry};
     use ryeos_engine::trust::{SignerScope, SignerSpace};
     use std::collections::BTreeMap;
@@ -1271,13 +1271,13 @@ mod tests {
         Vec::new()
     }
 
-    fn signer_entry(signing_key: &SigningKey, scope: SignerScope) -> TrustedSignerEntry {
-        let verifying_key = signing_key.verifying_key();
+    fn signer_entry(signing_key: &Ed25519SigningKey, scope: SignerScope) -> TrustedSignerEntry {
+        let verifying_key = signing_key.public_key();
         TrustedSignerEntry {
-            fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying_key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             label: "test".to_string(),
             scope,
@@ -1286,21 +1286,21 @@ mod tests {
     }
 
     /// One signer trusted in every space for every kind.
-    fn trusted_everywhere(signing_key: &SigningKey) -> Vec<TrustedSignerEntry> {
+    fn trusted_everywhere(signing_key: &Ed25519SigningKey) -> Vec<TrustedSignerEntry> {
         vec![signer_entry(signing_key, SignerScope::everywhere())]
     }
 
-    fn sign_md(body: &str, signing_key: &SigningKey) -> String {
+    fn sign_md(body: &str, signing_key: &Ed25519SigningKey) -> String {
         lillux::signature::sign_content(body, signing_key, "<!--", Some("-->"))
     }
 
-    fn sign_yaml(body: &str, signing_key: &SigningKey) -> String {
+    fn sign_yaml(body: &str, signing_key: &Ed25519SigningKey) -> String {
         lillux::signature::sign_content(body, signing_key, "#", None)
     }
 
     #[test]
     fn load_config_project_overrides_bundle() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let bundle = tmp.path().join("bundle");
@@ -1337,7 +1337,7 @@ mod tests {
 
     #[test]
     fn load_config_bad_yaml_returns_err() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
 
@@ -1358,7 +1358,7 @@ mod tests {
 
     #[test]
     fn load_config_bundle_only() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let bundle = tmp.path().join("bundle");
@@ -1380,7 +1380,7 @@ mod tests {
 
     #[test]
     fn load_config_refuses_unsigned_file_in_every_space() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let bundle = tmp.path().join("bundle");
@@ -1402,8 +1402,8 @@ mod tests {
 
     #[test]
     fn load_config_refuses_untrusted_signer_naming_it() {
-        let trusted = SigningKey::from_bytes(&[42u8; 32]);
-        let stranger = SigningKey::from_bytes(&[43u8; 32]);
+        let trusted = Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[43u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         create_file(
@@ -1416,7 +1416,7 @@ mod tests {
         let error = loader
             .load_config_strict_signed::<serde_yaml::Value>("x")
             .unwrap_err();
-        let fingerprint = lillux::signature::compute_fingerprint(&stranger.verifying_key());
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&stranger.public_key());
         match &error {
             ConfigLoadError::UntrustedSigner {
                 signer_fingerprint, ..
@@ -1429,7 +1429,7 @@ mod tests {
 
     #[test]
     fn signed_config_proof_detects_new_project_shadow() {
-        let signing_key = SigningKey::from_bytes(&[42u8; 32]);
+        let signing_key = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let bundle = tmp.path().join("bundle");
@@ -1560,7 +1560,7 @@ mod tests {
 
     #[test]
     fn project_scoped_signer_cannot_admit_bundle_or_node_config() {
-        let project_key = SigningKey::from_bytes(&[51u8; 32]);
+        let project_key = Ed25519SigningKey::from_seed(&[51u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let node_config = tmp.path().join("node-config");
@@ -1614,7 +1614,7 @@ mod tests {
 
     #[test]
     fn project_scope_matches_the_stated_identity_never_the_checkout() {
-        let key = SigningKey::from_bytes(&[53u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[53u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let checkout = tmp.path().join("checkout");
         create_file(
@@ -1667,7 +1667,7 @@ mod tests {
 
     #[test]
     fn signer_entry_fingerprint_must_match_its_key() {
-        let signing_key = SigningKey::from_bytes(&[52u8; 32]);
+        let signing_key = Ed25519SigningKey::from_seed(&[52u8; 32]);
         let mut entry = signer_entry(&signing_key, SignerScope::everywhere());
         entry.fingerprint = "f".repeat(64);
 
@@ -1679,7 +1679,7 @@ mod tests {
 
     #[test]
     fn runtime_trust_comes_from_envelope_signers() {
-        let signing_key = SigningKey::from_bytes(&[99u8; 32]);
+        let signing_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let system = tmp.path().join("system");
@@ -1720,14 +1720,13 @@ mod tests {
 
     #[test]
     fn runtime_never_reads_trust_directories() {
-        let signing_key = SigningKey::from_bytes(&[98u8; 32]);
+        let signing_key = Ed25519SigningKey::from_seed(&[98u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
-        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&signing_key.public_key());
         let planted = format!(
             "fingerprint = \"{fingerprint}\"\npem = \"ed25519:{}\"\nowner = \"planted\"\n",
-            base64::engine::general_purpose::STANDARD
-                .encode(signing_key.verifying_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().raw_bytes())
         );
         create_file(&project, ".ryeos/config/keys/trusted/x.toml", &planted);
         create_file(
@@ -1750,7 +1749,7 @@ mod tests {
 
     #[test]
     fn load_verified_strips_signature_and_hashes() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
 
         let body = "# Hello\n\nBody text.\n";
@@ -1786,7 +1785,7 @@ mod tests {
 
     #[test]
     fn load_verified_rejects_tampered_content() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
 
         let body = "# Original\n";
@@ -1811,14 +1810,14 @@ mod tests {
 
     #[test]
     fn load_verified_rejects_bad_signature() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
-        let other_sk = SigningKey::from_bytes(&[99u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let other_sk = Ed25519SigningKey::from_seed(&[99u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
 
         let body = "# Test\n";
         let signed = sign_md(body, &sk);
-        let sk_fp = lillux::signature::compute_fingerprint(&sk.verifying_key());
-        let other_fp = lillux::signature::compute_fingerprint(&other_sk.verifying_key());
+        let sk_fp = ryeos_engine::trust::compute_fingerprint(&sk.public_key());
+        let other_fp = ryeos_engine::trust::compute_fingerprint(&other_sk.public_key());
         let forged = signed.replace(&sk_fp, &other_fp);
         let path = tmp.path().join("bad_sig.md");
         fs::write(&path, &forged).unwrap();
@@ -1842,7 +1841,7 @@ mod tests {
 
     #[test]
     fn load_verified_rejects_unknown_signer() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let body = "# Test\n";
         let signed = sign_md(body, &sk);
@@ -1860,7 +1859,7 @@ mod tests {
 
     #[test]
     fn load_verified_hash_is_deterministic() {
-        let sk = SigningKey::from_bytes(&[42u8; 32]);
+        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("det.md");
         fs::write(&path, sign_md("deterministic content", &sk)).unwrap();
@@ -1914,8 +1913,8 @@ mod tests {
     // ── Strict mode tests ──────────────────────────────────────────────
 
     /// Signing key used by the strict-mode tests.
-    fn strict_test_key() -> SigningKey {
-        SigningKey::from_bytes(&[99u8; 32])
+    fn strict_test_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[99u8; 32])
     }
 
     /// Helper: sign YAML with the strict-mode test key.
@@ -1963,7 +1962,7 @@ mod tests {
 
         // Sign with a throwaway key that is NOT in the trust store.
         let yaml_body = "base_url: https://example.com/v1\n";
-        let sk = ed25519_dalek::SigningKey::from_bytes(&[77u8; 32]);
+        let sk = ed25519_dalek::Ed25519SigningKey::from_seed(&[77u8; 32]);
         let signed =
             lillux::signature::sign_content_at(yaml_body, &sk, "#", None, "2026-01-01T00:00:00Z");
         std::fs::write(system.join(cfg_subpath), signed).unwrap();
@@ -1984,12 +1983,12 @@ mod tests {
     fn a_launched_runtime_refuses_a_retired_publishers_item() {
         use ryeos_engine::trust::{SignerRecord, SignerRole, SignerStatus, TrustStore};
         let tmp = tempfile::tempdir().unwrap();
-        let node = SigningKey::from_bytes(&[1u8; 32]);
-        let retired = SigningKey::from_bytes(&[5u8; 32]);
-        let active = SigningKey::from_bytes(&[6u8; 32]);
-        let record = |key: &SigningKey, label: &str, status: SignerStatus| {
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let retired = Ed25519SigningKey::from_seed(&[5u8; 32]);
+        let active = Ed25519SigningKey::from_seed(&[6u8; 32]);
+        let record = |key: &Ed25519SigningKey, label: &str, status: SignerStatus| {
             let mut record = SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 label,
                 SignerRole::Publisher,
                 SignerScope::everywhere(),
@@ -1999,7 +1998,7 @@ mod tests {
             record
         };
         let trust = TrustStore::from_registry(
-            node.verifying_key(),
+            node.public_key(),
             vec![
                 record(&retired, "retired publisher", SignerStatus::Retired),
                 record(&active, "active publisher", SignerStatus::Active),
@@ -2030,8 +2029,8 @@ mod tests {
         let msg = format!("{refused:#}");
         assert!(msg.contains("not trusted"), "{msg}");
         assert!(
-            msg.contains(&lillux::signature::compute_fingerprint(
-                &retired.verifying_key()
+            msg.contains(&ryeos_engine::trust::compute_fingerprint(
+                &retired.public_key()
             )),
             "{msg}"
         );
@@ -2110,8 +2109,8 @@ mod tests {
         _tmp: tempfile::TempDir,
         /// A checkout of it, the runtime's process path.
         checkout: PathBuf,
-        node: SigningKey,
-        operator: SigningKey,
+        node: Ed25519SigningKey,
+        operator: Ed25519SigningKey,
         trust: ryeos_engine::trust::TrustStore,
         app_root: PathBuf,
         digest: String,
@@ -2126,21 +2125,21 @@ mod tests {
             };
             let tmp = tempfile::tempdir().unwrap();
             let checkout = tmp.path().join("checkout");
-            let node = SigningKey::from_bytes(&[1u8; 32]);
-            let operator = SigningKey::from_bytes(&[2u8; 32]);
-            let authoring = SigningKey::from_bytes(&[3u8; 32]);
+            let node = Ed25519SigningKey::from_seed(&[1u8; 32]);
+            let operator = Ed25519SigningKey::from_seed(&[2u8; 32]);
+            let authoring = Ed25519SigningKey::from_seed(&[3u8; 32]);
             let trust = ryeos_engine::trust::TrustStore::from_registry(
-                node.verifying_key(),
+                node.public_key(),
                 vec![
                     SignerRecord::new(
-                        &operator.verifying_key(),
+                        &operator.public_key(),
                         "operator",
                         SignerRole::Operator,
                         Scope::operator_default(),
                         SignerStatus::Active,
                     ),
                     SignerRecord::new(
-                        &authoring.verifying_key(),
+                        &authoring.public_key(),
                         "authoring",
                         SignerRole::Authoring,
                         Scope::authoring_default(),
@@ -2185,8 +2184,8 @@ mod tests {
 
         fn named_project(&self, name: &str) -> ryeos_state::project_identity::ProjectIdentity {
             let owner = ryeos_engine::trust::SuccessionGraph::default()
-                .ownership_of(&lillux::signature::compute_fingerprint(
-                    &self.operator.verifying_key(),
+                .ownership_of(&ryeos_engine::trust::compute_fingerprint(
+                    &self.operator.public_key(),
                 ))
                 .unwrap()
                 .principal;
@@ -2209,13 +2208,13 @@ mod tests {
                 EndorsedItem, EndorsementBody, EndorsementLedger, SignedEndorsement,
                 record_endorsement,
             };
-            let node_vk = self.node.verifying_key();
+            let node_vk = self.node.public_key();
             let head = EndorsementLedger::load(&self.app_root, &node_vk)
                 .unwrap()
                 .head(&node_vk);
             let endorser = format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&self.operator.verifying_key())
+                ryeos_engine::trust::compute_fingerprint(&self.operator.public_key())
             );
             let at = lillux::time::iso8601_now();
             static NEXT_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2271,7 +2270,7 @@ mod tests {
                 &self.node,
                 &self.trust,
                 digest,
-                &lillux::signature::compute_fingerprint(&self.operator.verifying_key()),
+                &ryeos_engine::trust::compute_fingerprint(&self.operator.public_key()),
                 "withdrawn",
                 lillux::time::unix_secs_now(),
             )
@@ -2287,7 +2286,7 @@ mod tests {
         ) -> Vec<TrustedSignerEntry> {
             let ledger = ryeos_engine::trust::EndorsementLedger::load(
                 &self.app_root,
-                &self.node.verifying_key(),
+                &self.node.public_key(),
             )
             .unwrap();
             let index = ryeos_engine::trust::EndorsementIndex::build(&ledger, &self.trust).unwrap();
@@ -2411,7 +2410,7 @@ mod tests {
             &format!(".ryeos/config/{CONFIG_ID}.yaml"),
             &lillux::signature::sign_content(
                 "name: changed\n",
-                &SigningKey::from_bytes(&[3u8; 32]),
+                &Ed25519SigningKey::from_seed(&[3u8; 32]),
                 "#",
                 None,
             ),
