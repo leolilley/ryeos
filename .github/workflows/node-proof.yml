@@ -240,8 +240,9 @@ jobs:
   # job summary; a refusal is recorded, not hidden. Changes the page does not
   # ask for are separate steps whose names start with DEVIATION: runit is
   # always installed (the page states runit only, and a hosted runner has
-  # none); every other deviation runs only after the page's own command was
-  # seen to need it.
+  # none); each other deviation runs at most once, only after the last init
+  # was seen to be refused for it, and init is re-run after each round that
+  # applied one (two rounds, so both can follow each other).
   release-page-proof:
     name: Release page install, as written
     if: ${{ inputs.release_page_version != '' }}
@@ -316,7 +317,7 @@ jobs:
           . "$PAGE_LOG/page.sh"
           page install "sudo bash ryeos-install.sh --version ${PAGE_VERSION}"
 
-      - name: "Page 3: initialise the node, as written"
+      - name: "Page 3: initialise the node, with the page's init lines"
         run: |
           . "$PAGE_LOG/page.sh"
           cmd="$(cat <<'PAGE'
@@ -325,21 +326,26 @@ jobs:
           PAGE
           )"
           page init "$cmd"
+          echo init > "$PAGE_LOG/last-init"
 
-      - name: "DEVIATION: relax unprivileged user namespaces, only if init was refused for them"
-        id: userns
+      - name: "DEVIATION (round 1): relax unprivileged user namespaces, only if the last init was refused for them"
+        id: userns1
         run: |
-          if [[ "$(cat "$PAGE_LOG/init.rc")" != 0 ]] && grep -qi -e 'user namespace' -e 'userns' -e 'sandbox' "$PAGE_LOG/init.log"; then
+          last="$(cat "$PAGE_LOG/last-init")"
+          if [[ ! -f "$PAGE_LOG/userns.applied" && "$(cat "$PAGE_LOG/$last.rc")" != 0 ]] \
+            && grep -qi -e 'user namespace' -e 'userns' -e 'sandbox' "$PAGE_LOG/$last.log"; then
             sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            echo "- DEVIATION: kernel.apparmor_restrict_unprivileged_userns=0 after init was refused" >> "$GITHUB_STEP_SUMMARY"
+            touch "$PAGE_LOG/userns.applied"
+            echo "- DEVIATION: kernel.apparmor_restrict_unprivileged_userns=0 after $last was refused" >> "$GITHUB_STEP_SUMMARY"
             echo "applied=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: "DEVIATION: place the default app root on its own volume, only if init refused the root disk"
-        id: volume
+      - name: "DEVIATION (round 1): place the default app root on its own volume, only if the last init refused the root disk"
+        id: volume1
         run: |
-          log="$PAGE_LOG/init.log"
-          if [[ "$(cat "$PAGE_LOG/init.rc")" != 0 ]] && grep -qi -e 'durable' -e 'root disk' -e 'same filesystem' "$log"; then
+          last="$(cat "$PAGE_LOG/last-init")"
+          if [[ ! -f "$PAGE_LOG/volume.applied" && "$(cat "$PAGE_LOG/$last.rc")" != 0 ]] \
+            && grep -qi -e 'durable' -e 'root disk' -e 'same filesystem' "$PAGE_LOG/$last.log"; then
             volume="$RUNNER_TEMP/app-root.ext4"
             truncate -s 8G "$volume"
             mkfs.ext4 -q -F "$volume"
@@ -348,12 +354,13 @@ jobs:
             mkdir -p "$app"
             sudo -n mount -o loop "$volume" "$app"
             sudo -n chown "$(id -u):$(id -g)" "$app"
-            echo "- DEVIATION: the default app root $app mounted on its own ext4 volume after init refused the root disk" >> "$GITHUB_STEP_SUMMARY"
+            touch "$PAGE_LOG/volume.applied"
+            echo "- DEVIATION: the default app root $app mounted on its own ext4 volume after $last refused the root disk" >> "$GITHUB_STEP_SUMMARY"
             echo "applied=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: "Page 3 again, after a deviation"
-        if: ${{ steps.userns.outputs.applied == 'true' || steps.volume.outputs.applied == 'true' }}
+      - name: "Init again (round 1), only after a deviation this round"
+        if: ${{ steps.userns1.outputs.applied == 'true' || steps.volume1.outputs.applied == 'true' }}
         run: |
           . "$PAGE_LOG/page.sh"
           cmd="$(cat <<'PAGE'
@@ -361,7 +368,51 @@ jobs:
           ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local --substrate-image-digest "sha256:$digest" --substrate-protocol 1
           PAGE
           )"
-          page init-again "$cmd"
+          page init-again-1 "$cmd"
+          echo init-again-1 > "$PAGE_LOG/last-init"
+
+      - name: "DEVIATION (round 2): relax unprivileged user namespaces, only if the last init was refused for them"
+        id: userns2
+        run: |
+          last="$(cat "$PAGE_LOG/last-init")"
+          if [[ ! -f "$PAGE_LOG/userns.applied" && "$(cat "$PAGE_LOG/$last.rc")" != 0 ]] \
+            && grep -qi -e 'user namespace' -e 'userns' -e 'sandbox' "$PAGE_LOG/$last.log"; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            touch "$PAGE_LOG/userns.applied"
+            echo "- DEVIATION: kernel.apparmor_restrict_unprivileged_userns=0 after $last was refused" >> "$GITHUB_STEP_SUMMARY"
+            echo "applied=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "DEVIATION (round 2): place the default app root on its own volume, only if the last init refused the root disk"
+        id: volume2
+        run: |
+          last="$(cat "$PAGE_LOG/last-init")"
+          if [[ ! -f "$PAGE_LOG/volume.applied" && "$(cat "$PAGE_LOG/$last.rc")" != 0 ]] \
+            && grep -qi -e 'durable' -e 'root disk' -e 'same filesystem' "$PAGE_LOG/$last.log"; then
+            volume="$RUNNER_TEMP/app-root.ext4"
+            truncate -s 8G "$volume"
+            mkfs.ext4 -q -F "$volume"
+            app="$HOME/.local/share/ryeos"
+            rm -rf "$app"
+            mkdir -p "$app"
+            sudo -n mount -o loop "$volume" "$app"
+            sudo -n chown "$(id -u):$(id -g)" "$app"
+            touch "$PAGE_LOG/volume.applied"
+            echo "- DEVIATION: the default app root $app mounted on its own ext4 volume after $last refused the root disk" >> "$GITHUB_STEP_SUMMARY"
+            echo "applied=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Init again (round 2), only after a deviation this round"
+        if: ${{ steps.userns2.outputs.applied == 'true' || steps.volume2.outputs.applied == 'true' }}
+        run: |
+          . "$PAGE_LOG/page.sh"
+          cmd="$(cat <<'PAGE'
+          digest="$({ printf 'ryeos/native-substrate/v1\n'; for b in ryeosd ryeos; do printf '%s %s\n' "$b" "$(sha256sum /usr/local/bin/$b | cut -d' ' -f1)"; done; } | sha256sum | cut -d' ' -f1)"
+          ryeos init --non-interactive --source /usr/local/share/ryeos --node-profile standard --host-class local --substrate-image-digest "sha256:$digest" --substrate-protocol 1
+          PAGE
+          )"
+          page init-again-2 "$cmd"
+          echo init-again-2 > "$PAGE_LOG/last-init"
 
       - name: "Page 4: host setup"
         run: |
@@ -383,7 +434,7 @@ jobs:
         run: |
           {
             echo "### Exit codes"
-            for label in fetch install init init-again host-setup start status; do
+            for label in fetch install init init-again-1 init-again-2 host-setup start status; do
               if [[ -f "$PAGE_LOG/$label.rc" ]]; then echo "- $label: $(cat "$PAGE_LOG/$label.rc")"; fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
@@ -397,8 +448,9 @@ jobs:
             echo "- VERDICT: the page as written fails at init" >> "$GITHUB_STEP_SUMMARY"
             failed=1
           }
-          if [[ -f "$PAGE_LOG/init-again.rc" ]]; then
-            echo "- after the recorded deviations, init exited $(cat "$PAGE_LOG/init-again.rc")" >> "$GITHUB_STEP_SUMMARY"
+          last="$(cat "$PAGE_LOG/last-init" 2>/dev/null || echo init)"
+          if [[ "$last" != init ]]; then
+            echo "- after the recorded deviations, the last init ($last) exited $(cat "$PAGE_LOG/$last.rc")" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "${failed:-0}"
 
