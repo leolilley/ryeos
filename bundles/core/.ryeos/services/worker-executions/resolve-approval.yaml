@@ -1,11 +1,13 @@
-# ryeos:signed:2026-11-24T11:14:51Z:9a8a9039a1b36980a66400313985cd9ce3445edfa33c7efbfb7f6b2d74a94619:FW1SLWrFI4HPc3ls0ZxCCYhxsyopzuyaj1pnu3/FU0WP0UhB/rlQ5hKlf4QcVAs8UpVJRJF2Ts2uybnqLUmvAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:bbacd1145afd608a4313e694ac410cd4490e83ff2276f88a295f8675251e3702:lsfx/+jNua62dRlDIUprYIiTqkT6d7PQSOgIEi5ogn0LGpzvB6OsYkXDHZPrqlQ6ZhouETFqwLmJowGohdQUBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: resolve-approval
 kind: service
 endpoint: worker-executions.resolve-approval
+class: operator_only
+issues_authority: false
 description: Resolve one digest- and worker-epoch-fenced execution approval.
 required_caps: ["ryeos.execute.service.worker-executions/resolve-approval"]
-schema: {chain_root_id: string, approval_id: string, request_digest: string, accept: boolean}
+schema: {chain_root_id: string, approval_id: string, request_digest: string, option_set_digest: string, accept: boolean}
 disclosure:
   principal:
     - "/chain_root_id"

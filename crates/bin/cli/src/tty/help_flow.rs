@@ -98,7 +98,7 @@ struct DetailState {
 
 struct DetailContext<'a> {
     snapshot: &'a Option<NodeConfigSnapshot>,
-    app_root: &'a Path,
+    app_root: Option<&'a Path>,
     project_path: &'a str,
     width: u16,
     height: u16,
@@ -134,24 +134,48 @@ pub(crate) fn supported_geometry() -> bool {
 
 pub(crate) async fn run(
     console: &Console,
-    app_root: &Path,
+    help: &crate::help_source::HelpCommands,
+    app_root: Option<&Path>,
     project_path: &str,
     initial_tokens: Option<&[String]>,
 ) -> Result<(), CliError> {
     let initial_target = initial_tokens.map(|tokens| tokens.join(" "));
-    let cached_entries = crate::help::read_cached_descriptor_rows(app_root)
-        .into_iter()
-        .map(HelpEntry::Cached)
-        .collect::<Vec<_>>();
+    // Node features (cache, discovery, status, effective metadata) run only
+    // for an explicitly selected node; otherwise the install's list is used.
     let mut entries = local_entries();
-    entries.extend(cached_entries);
+    match app_root {
+        Some(app_root) => entries.extend(
+            crate::help::read_cached_descriptor_rows(app_root)
+                .into_iter()
+                .map(HelpEntry::Cached),
+        ),
+        None => entries.extend(
+            crate::help::descriptor_rows_from_commands(&help.commands)
+                .into_iter()
+                .map(|row| HelpEntry::Installed(Box::new(row))),
+        ),
+    }
     let (mut width, mut height) = terminal_geometry(console);
     let mut list = ListState::new(to_list_items(entries), list_rows(height));
     let mut filter = TextInput::new(120);
     let mut filtering = false;
     let mut legend = false;
-    let mut node_status = "checking".to_string();
-    let mut verification_status = "verifying commands".to_string();
+    let mut node_status = match (app_root, &help.source) {
+        (Some(_), _) => "checking".to_string(),
+        (None, crate::help_source::HelpSource::Installed(_)) => "no node selected".to_string(),
+        (None, crate::help_source::HelpSource::BuiltinOnly) => {
+            "no node selected; built-in commands only".to_string()
+        }
+    };
+    let mut verification_status = match (app_root, &help.source) {
+        (Some(_), _) => "verifying commands".to_string(),
+        (None, crate::help_source::HelpSource::Installed(_)) => {
+            "verified installed commands".to_string()
+        }
+        (None, crate::help_source::HelpSource::BuiltinOnly) => {
+            crate::help_source::NO_INSTALL_NOTE.to_string()
+        }
+    };
     let mut snapshot = None;
     let mut view = View::Index;
     let mut detail = None;
@@ -160,27 +184,29 @@ pub(crate) async fn run(
     let mut guard = TerminalGuard::enter()?;
     let mut frame = Frame::stdout();
 
-    let discovery_root = app_root.to_path_buf();
-    let mut discovery_task = Some(tokio::task::spawn_blocking(move || {
-        let snapshot = crate::node_descriptors::load_verified_snapshot(&discovery_root)?;
-        let descriptor_rows = crate::help::descriptor_rows(&snapshot);
-        if let Err(error) = crate::help::write_verified_descriptor_cache(
-            &discovery_root,
-            &snapshot,
-            &descriptor_rows,
-        ) {
-            tracing::debug!(error = %error, "could not refresh help descriptor cache");
-        }
-        let entries = descriptor_rows
-            .into_iter()
-            .map(|row| HelpEntry::Installed(Box::new(row)))
-            .collect();
-        Ok::<_, anyhow::Error>(Discovery { snapshot, entries })
-    }));
-    let status_root = app_root.to_path_buf();
-    let mut status_task = Some(tokio::spawn(async move {
-        super::lifecycle_summary(status_root).await.status
-    }));
+    let mut discovery_task = app_root.map(|app_root| {
+        let discovery_root = app_root.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let snapshot = crate::node_descriptors::load_verified_snapshot(&discovery_root)?;
+            let descriptor_rows = crate::help::descriptor_rows(&snapshot);
+            if let Err(error) = crate::help::write_verified_descriptor_cache(
+                &discovery_root,
+                &snapshot,
+                &descriptor_rows,
+            ) {
+                tracing::debug!(error = %error, "could not refresh help descriptor cache");
+            }
+            let entries = descriptor_rows
+                .into_iter()
+                .map(|row| HelpEntry::Installed(Box::new(row)))
+                .collect();
+            Ok::<_, anyhow::Error>(Discovery { snapshot, entries })
+        })
+    });
+    let mut status_task = app_root.map(|app_root| {
+        let status_root = app_root.to_path_buf();
+        tokio::spawn(async move { super::lifecycle_summary(status_root).await.status })
+    });
     let mut resolution_task = None;
 
     if let Some(target) = initial_target.as_deref()
@@ -591,12 +617,13 @@ fn open_detail(
         pager_rows(context.height),
     );
     if !context.resolution_cache.contains_key(entry.tokens())
-        && let (HelpEntry::Installed(row), Some(snapshot)) = (&entry, context.snapshot)
+        && let (HelpEntry::Installed(row), Some(snapshot), Some(app_root)) =
+            (&entry, context.snapshot, context.app_root)
         && row.descriptor.execute_ref().is_some()
     {
         let descriptor = row.descriptor.clone();
         let snapshot = snapshot.clone();
-        let app_root = PathBuf::from(context.app_root);
+        let app_root = PathBuf::from(app_root);
         let project_path = context.project_path.to_string();
         let tokens = entry.tokens().to_string();
         *resolution_task = Some(tokio::task::spawn_blocking(move || {
@@ -631,11 +658,11 @@ fn render(
         format!(
             "  {}                                      {}",
             theme::style("RYEOS HELP", Tone::Neutral, capabilities.color),
-            theme::style(&node_status, Tone::Secondary, capabilities.color)
+            theme::style(&node_status, Tone::Muted, capabilities.color)
         ),
         format!(
             "  {}",
-            theme::style(&verification_status, Tone::Secondary, capabilities.color)
+            theme::style(&verification_status, Tone::Muted, capabilities.color)
         ),
         String::new(),
     ];
@@ -670,7 +697,7 @@ fn render(
                     lines.push(if selected {
                         theme::style(
                             &format!("{prefix}{description}"),
-                            Tone::Active,
+                            Tone::Accent,
                             capabilities.color,
                         )
                     } else {
@@ -850,8 +877,8 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "--json            emit structured status\n--app-root <DIR>  application root",
         ),
         "node host setup" => (
-            "ryeos node host setup --confirm [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
-            "--confirm         confirm administrator-owned host-service provisioning\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
+            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> --controller-reserve-bytes <SIZE> --controller-oom-score-adj <SCORE> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
+            "--confirm         confirm administrator-owned host-service provisioning\n--node-memory-bytes <SIZE>  required: memory ceiling, in bytes or with a unit (8GiB)\n--node-processes <N>        required: task ceiling\n--controller-reserve-bytes <SIZE>  required: memory kept for the daemon inside the ceiling\n--controller-oom-score-adj <SCORE> required: the daemon's oom_score_adj, -999 to -1 (recipes use -500)\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
         ),
         "node host retire" => (
             "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",

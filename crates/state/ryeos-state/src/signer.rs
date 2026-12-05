@@ -116,7 +116,6 @@ impl Default for TestSigner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::Verifier;
 
     #[test]
     fn test_signer_produces_valid_signatures() {
@@ -129,7 +128,7 @@ mod tests {
         let signature =
             lillux::crypto::Signature::from_bytes(&sig.as_slice()[..64].try_into().unwrap());
         assert!(
-            verifying_key.verify(data, &signature).is_ok(),
+            lillux::crypto::verify_ed25519(&verifying_key, data, &signature).is_ok(),
             "Signature must be valid"
         );
     }

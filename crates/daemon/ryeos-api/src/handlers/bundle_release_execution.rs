@@ -15,6 +15,37 @@ use ryeos_app::{handler_context::HandlerContext, state::AppState};
 use serde_json::Value;
 use serde_json::json;
 
+/// Stable code for a per-release recipe that resolved to bytes other than the
+/// ones the publisher authorized.
+pub(crate) const RELEASE_RECIPE_DIGEST_MISMATCH_CODE: &str = "release_recipe_digest_mismatch";
+
+/// A per-release recipe's identity is its ref plus its raw content digest. The
+/// ref names a project-space item, so a file planted at the same ref with other
+/// bytes resolves here and must be refused before it is trusted or used.
+fn ensure_recipe_matches_authorized_digest(
+    recipe_ref: &ryeos_engine::canonical_ref::CanonicalRef,
+    resolved_raw_digest: &str,
+    expected_raw_digest: &str,
+    message: &str,
+) -> anyhow::Result<()> {
+    if resolved_raw_digest == expected_raw_digest {
+        return Ok(());
+    }
+    let mut refusal = ryeos_app::handler_error::typed_refusal(
+        RELEASE_RECIPE_DIGEST_MISMATCH_CODE,
+        409,
+        format!(
+            "{message}: `{recipe_ref}` resolved to {resolved_raw_digest}, expected {expected_raw_digest}"
+        ),
+    );
+    if let ryeos_app::handler_error::HandlerError::Structured { body, .. } = &mut refusal {
+        body["item_ref"] = json!(recipe_ref.to_string());
+        body["resolved_raw_digest"] = json!(resolved_raw_digest);
+        body["expected_raw_digest"] = json!(expected_raw_digest);
+    }
+    Err(anyhow::Error::new(refusal))
+}
+
 /// An immutable release source tree backed by RyeOS's verified ProjectSnapshot
 /// materialization authority. No VCS serialization or mutable pathname is an
 /// identity boundary.
@@ -107,7 +138,11 @@ impl ReleaseSourceGeneration {
             .tempdir()?;
         copy_authoritative_tree(&self.materialization, workspace.path())?;
         let mut directory = workspace.path().to_path_buf();
-        for component in [".ryeos", "config", "bundle-release"] {
+        for component in [
+            ".ryeos",
+            "config",
+            ryeos_bundle::RELEASE_EXECUTION_NAMESPACE,
+        ] {
             directory.push(component);
             match fs::symlink_metadata(&directory) {
                 Ok(metadata) => anyhow::ensure!(
@@ -378,6 +413,18 @@ async fn compose_pinned_release_consumer(
     Ok(())
 }
 
+/// What the thread store says about a release run's root thread, followed
+/// through its continuation successors.
+pub(crate) fn release_run_root_thread(
+    state: &AppState,
+    root_thread_id: &str,
+) -> anyhow::Result<ryeos_app::bundle_publication::release_records::RunRootThread> {
+    ryeos_app::bundle_publication::release_records::release_run_root_thread(
+        &state.threads,
+        root_thread_id,
+    )
+}
+
 pub(crate) async fn execute_pinned_graph(
     request: PinnedGraphExecution,
     context: HandlerContext,
@@ -493,10 +540,12 @@ pub(crate) async fn execute_pinned_graph(
     };
     let recipe_ref = ryeos_engine::canonical_ref::CanonicalRef::parse(recipe_ref)?;
     let resolved_recipe = project_ctx.request_engine.resolve(&plan_ctx, &recipe_ref)?;
-    anyhow::ensure!(
-        resolved_recipe.raw_content_digest == expected_recipe_raw_digest,
-        "admitted native build recipe differs from publisher-authorized bytes"
-    );
+    ensure_recipe_matches_authorized_digest(
+        &recipe_ref,
+        &resolved_recipe.raw_content_digest,
+        &expected_recipe_raw_digest,
+        "admitted native build recipe differs from publisher-authorized bytes",
+    )?;
     project_ctx
         .request_engine
         .verify(&plan_ctx, resolved_recipe)
@@ -573,6 +622,19 @@ pub(crate) async fn execute_pinned_graph(
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
     };
     let acting_principal = context.fingerprint.clone();
+    // The run record names the pre-minted root thread before the launch's
+    // first step, so every step's outputs are rooted by it from the start.
+    let root_thread_id =
+        pre_minted_thread_id.unwrap_or_else(ryeos_app::thread_lifecycle::new_thread_id);
+    let run_records =
+        ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+            &state.config.app_root,
+        );
+    let run_id = run_records.begin_run(
+        ryeos_app::bundle_publication::release_records::PINNED_RELEASE_RUN_OPERATION,
+        &root_thread_id,
+        context.invoking_chain_root(),
+    )?;
     let dispatch_request = ryeos_executor::dispatch::DispatchRequest {
         launch_mode: "wait",
         target_site_id: None,
@@ -590,7 +652,7 @@ pub(crate) async fn execute_pinned_graph(
         } else {
             "graph"
         },
-        pre_minted_thread_id,
+        pre_minted_thread_id: Some(root_thread_id.clone()),
         usage_subject: None,
         usage_subject_asserted_by: None,
         previous_thread_id: None,
@@ -625,6 +687,18 @@ pub(crate) async fn execute_pinned_graph(
             },
         )
     });
+    // The record goes terminal when its root thread does. A thread still
+    // unfinished here leaves the record open for startup reconciliation.
+    let error = result.as_ref().err().map(|error| format!("{error:#}"));
+    if let Err(record_error) = release_run_root_thread(&state, &root_thread_id).and_then(|thread| {
+        run_records.close_run_from_thread(&run_id, thread, None, error.as_deref())
+    }) {
+        tracing::error!(
+            operation_id = %run_id,
+            error = %format!("{record_error:#}"),
+            "failed to close the pinned release run record"
+        );
+    }
     // Captured roots outlive dispatch publication and no longer.
     drop(project_ctx.take_captured_generation());
     drop(workspace);
@@ -778,10 +852,12 @@ pub(crate) async fn execute_protected_qualification(
     };
     let recipe_ref = ryeos_engine::canonical_ref::CanonicalRef::parse(recipe_ref)?;
     let resolved_recipe = overlay.request_engine.resolve(&plan_ctx, &recipe_ref)?;
-    anyhow::ensure!(
-        resolved_recipe.raw_content_digest == expected_recipe_raw_digest,
-        "protected qualifier overlay differs from publisher-authorized recipe"
-    );
+    ensure_recipe_matches_authorized_digest(
+        &recipe_ref,
+        &resolved_recipe.raw_content_digest,
+        &expected_recipe_raw_digest,
+        "protected qualifier overlay differs from publisher-authorized recipe",
+    )?;
     overlay
         .request_engine
         .verify(&plan_ctx, resolved_recipe)
@@ -1163,6 +1239,43 @@ pub(crate) async fn publish_qualification(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_planted_release_execution_recipe_with_another_digest_is_refused_typed() {
+        let recipe_ref = ryeos_engine::canonical_ref::CanonicalRef::parse(
+            ryeos_bundle::release_execution_recipe_ref!("native-build-products"),
+        )
+        .unwrap();
+        let authorized = lillux::sha256_hex(b"signed per-release recipe");
+        let planted = lillux::sha256_hex(b"project-planted recipe at the same ref");
+        super::ensure_recipe_matches_authorized_digest(
+            &recipe_ref,
+            &authorized,
+            &authorized,
+            "recipe differs",
+        )
+        .expect("the authorized bytes are admitted");
+        let error = super::ensure_recipe_matches_authorized_digest(
+            &recipe_ref,
+            &planted,
+            &authorized,
+            "recipe differs",
+        )
+        .expect_err("a planted recipe is refused");
+        match ryeos_app::handler_error::extract_handler_error(&error) {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, super::RELEASE_RECIPE_DIGEST_MISMATCH_CODE);
+                assert_eq!(status, 409);
+                assert_eq!(
+                    body["item_ref"],
+                    "config:release-execution/native-build-products"
+                );
+                assert_eq!(body["resolved_raw_digest"], planted);
+                assert_eq!(body["expected_raw_digest"], authorized);
+            }
+            other => panic!("expected the typed digest refusal, got {other:?}"),
+        }
+    }
+
     use super::{
         normalize_retained_dispatch_terminal, release_stage_launch_id,
         selected_release_graph_child, spawn_protected_qualification_launch_owner,
@@ -1353,7 +1466,7 @@ mod tests {
             "site": "site-a",
             "recorded_service_root": "T-release",
             "overlay_recipes": "c".repeat(64),
-            "recipe_ref": "config:bundle-release/signed-capture-products",
+            "recipe_ref": ryeos_bundle::release_execution_recipe_ref!("signed-capture-products"),
             "qualifier_ref": "tool:ryeos/bundle-release/native-qualify",
             "subject_witness": "d".repeat(64),
             "relationship": "signed_native_bundle_to_release_qualification",

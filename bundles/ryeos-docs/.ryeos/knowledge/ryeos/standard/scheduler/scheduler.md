@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T23:12:59Z:7726b1fa26362821ddcc7309b7adaecc5a3a076755449403e1fee8686d007b11:x2kpkOqf1P7rBurbx70erJSvROOoWsxTLDX4DFGXRBE9Dj7/T7q+vloHkvAvrIZ913vAWMESatwm9qCboHjoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T12:31:32Z:47dcd48a6fe21361834b772ed2672f41f1ba664afbcc16b61654f0db4b1fc702:6sPTT7VCFNpxiqnJ2DQUMJio6h/nH4zvqujK/3hh5NfyXnsGpJiCKCoo/7F4X0rMBaR5u2eLrq+/6xjhZCD0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -26,12 +26,25 @@ their exact capability grants.
 | `scheduler/resume`     | `scheduler.resume`    | Resume a paused schedule       |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | Re-pin a schedule to the owner's current grant generation |
 | `scheduler/explain`     | `scheduler.explain`   | Explain schedule timing and policy |
+| `scheduler/explain_fire` | `scheduler.explain_fire` | Explain one fire from its recorded history |
 | `scheduler/show_fires` | `scheduler.show_fires`| Show fire history for a schedule |
 
 Mutating scheduler services declare the corresponding capability scope
 (e.g., `ryeos.execute.service.scheduler/register`). Inspection descriptors
-for list, explain and show_fires declare no additional required_caps; their
+for list, explain, explain_fire and show_fires declare no additional required_caps; their
 authenticated caller and ownership filtering still follow the service contract.
+
+`scheduler.explain_fire` takes one `fire_id` (`<schedule_id>@<scheduled_at millis>`)
+and answers only from recorded data: why the fire exists (`exists`), the
+schedule authority and project it carries (`origin`), the schedule's misfire and
+overlap policy (`policy`), its status and outcome (`what_happened`), its
+`thread_id`, whether a terminal entry for it is in the schedule's `fires.jsonl`
+(`terminal.durable`), and a `path_class` read from the recorded trigger reason
+(`normal_dispatch`, `misfire_catch_up`, `misfire_skip`, `recovery`,
+`overlap_skip`). Where nothing is recorded the answer is the literal
+`not_recorded`. It writes nothing. A caller who may not see the schedule gets
+the same refusal whether or not the fire exists; a fire retired by a reset is
+not found.
 Ownership is enforced: only the schedule's creator (or an admin) can
 update, pause, resume, or deregister it.
 
@@ -45,6 +58,7 @@ ryeos scheduler pause <id>          # Pause execution
 ryeos scheduler resume <id>         # Resume after pause
 ryeos scheduler reauthorize <id>    # Re-pin to the current grant generation
 ryeos scheduler explain <id>        # Inspect timing and policy
+ryeos scheduler explain-fire <fire_id>  # One fire: why it exists, what happened, which thread
 ryeos scheduler show-fires <id>     # View fire history
 ```
 
@@ -152,6 +166,17 @@ policy spelled, so a signed schedule needs no new field). A tool that cannot be
 given the live project, such as a python or bash runtime tool, refuses the fire
 with `live_project_unavailable_to_sourced_runtime` instead of running against a
 private copy; use `pinned` for those tools.
+
+A schedule whose tool reads content bound to its project (a project-product
+binding) must pin `source.kind: current_head`. A schedule declared inside a
+project cannot name the snapshot that declares it, so a project-synced
+schedule pinned to an explicit snapshot hash names an earlier snapshot, which
+states no project identity at its fire: the fire is refused with
+`external_content_project_identity_absent`, recorded as its outcome, and never
+reaches any project's binding. A schedule registered directly with
+`scheduler.register` while its pinned snapshot is the registrant's current head
+keeps that project identity at each fire, only while the registrant's key still
+speaks for the project's owner.
 
 `live_direct` is never snapshotted implicitly: every fire, including recovery
 of an interrupted fire, resolves the live filesystem again. A pinned fire does

@@ -1,6 +1,8 @@
-# ryeos:signed:2026-12-01T01:30:42Z:67a95bb8a61f88fe125849ad02bfb4eef40fef373e31a27e8ac568f94509d161:W/pZLGRruGPO2PdqD7fFDOfKEOG1sss5qo0ZlnPVsItKv3/G0DrCLocJpzLl0LTdjhiPCPmMoLBlgs9SZmN6Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:03:44Z:bf3c50519248b3c01569601c39d18f38b85adad1a137fd524384d0d243154100:/PslGTBTM63EVs/Vo6UYcOUaVTyJDh3ghdUhCTUSbQ1SXl8+2iAM0KjVTtzSBuysIeMcKerRHfubKL0M9SM6Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.publish
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.publication/publish"]
 schema:
   record: object

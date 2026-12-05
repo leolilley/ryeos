@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:7ee1a14125ce05e459db7f10e0358e8f51ef7a3885f7603b285a23b27d625ac6:rXsk50td9qoPxBz4J5dP1gjbLU2lSMzYDEtZsdUnC8enuQjfTXSKYlDOvlf3ZppSxJfLaVSUiTFdv6JmxoUwDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:593675c86a3fc3633c2da82360a5c9b367e4bb9a61eac2793b1b8ac8f03c94d4:uw4Pr+1aUddp4eI0WB+ZJr+1wZWKxswfcAocDjww2ZpwhvUpCc15xQYMclvFRIrN4uKlll8qgulK2jPWqIXbBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.machine.remove
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.node/machine/remove"]
 schema:
   label: string

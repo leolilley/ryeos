@@ -3514,6 +3514,17 @@ pub enum EffectivePrincipal {
     Delegated(Box<DelegatedPrincipal>),
 }
 
+impl EffectivePrincipal {
+    /// The fingerprint of the key a launch acts for: the local key, or the
+    /// delegated caller's.
+    pub fn acting_fingerprint(&self) -> &str {
+        match self {
+            Self::Local(Principal { fingerprint, .. }) => fingerprint,
+            Self::Delegated(delegated) => &delegated.caller_fingerprint,
+        }
+    }
+}
+
 // ── Execution completion ─────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -3680,6 +3691,12 @@ pub struct ExecutionCompletion {
     pub continuation_request: Option<ContinuationRequest>,
     #[serde(default)]
     pub metadata: Option<Value>,
+    /// The operator-side reason of a launch whose target was never executed
+    /// (`outcome_code` `engine_error`, step `spawn`). Never serialized and
+    /// never part of the thread's error or result: the runner writes it, once
+    /// redacted, only to the thread's failure diagnostics.
+    #[serde(skip)]
+    pub launch_failure_diagnostic: Option<String>,
 }
 
 // ── Budget lease / settlement (daemon-to-daemon) ─────────────────────

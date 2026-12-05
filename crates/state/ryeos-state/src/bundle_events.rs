@@ -4,7 +4,6 @@ use std::path::Path;
 
 use anyhow::Context;
 use base64::Engine as _;
-use lillux::crypto::Verifier as _;
 use serde::{Deserialize, Serialize};
 
 use crate::objects::{
@@ -173,22 +172,21 @@ impl BundleEventCursor {
                 self.event_kind
             );
         }
-        let verifying_key = trust_store
-            .get(&self.signer)
-            .ok_or_else(|| anyhow::anyhow!("bundle event cursor signer is not trusted"))?;
+        let verifying_key = crate::keys::from_trusted(
+            trust_store
+                .get(&self.signer)
+                .ok_or_else(|| anyhow::anyhow!("bundle event cursor signer is not trusted"))?,
+        )?;
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.signature)
             .context("failed to decode bundle event cursor signature")?;
-        let signature =
-            lillux::crypto::Signature::from_slice(&signature_bytes).map_err(|error| {
-                anyhow::anyhow!("failed to parse bundle event cursor signature: {error}")
-            })?;
         let canonical = self.canonical_unsigned()?;
-        verifying_key
-            .verify(canonical.as_bytes(), &signature)
-            .map_err(|error| {
-                anyhow::anyhow!("bundle event cursor signature verification failed: {error}")
-            })
+        crate::keys::verify_bytes(
+            &verifying_key,
+            canonical.as_bytes(),
+            &signature_bytes,
+            "bundle event cursor signature verification failed",
+        )
     }
 
     fn validate_structure(&self, require_signature: bool) -> anyhow::Result<()> {

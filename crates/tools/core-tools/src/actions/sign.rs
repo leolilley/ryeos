@@ -1,7 +1,7 @@
 //! Operator-key signing — validated local sign.
 //!
 //! Used by:
-//! - `ryeos sign <ref>` (CLI verb → tool:ryeos/core/sign → ryeos-core-tools binary)
+//! - `ryeos sign <ref>` (CLI local handler, in the operator's own process)
 //! - `ryeos dev resign <ref>` (dev convenience)
 //! - `ryeos dev build-bundle` (re-signs every YAML it touches)
 //!
@@ -16,7 +16,13 @@
 //!   6. Sign in place (atomic rename) using the operator signing key.
 //!
 //! Does NOT hardcode kinds. Adding a new kind = adding a new
-//! `kind-schema.yaml`; this tool picks it up automatically.
+//! `kind-schema.yaml`; this code picks it up automatically.
+//!
+//! Nothing here reads a key file: every entry point takes the signing key from
+//! its caller, and the operator's CLI is the only process that selects it. This
+//! keeps signing out of tool items, threads and subprocesses; it does not hide
+//! a readable key file from a process that shares the operator's OS user on a
+//! host whose jobs are not enclosed.
 //!
 //! System-source signing is intentionally rejected: bundle items are
 //! signed by the bundle author's key during bundle authoring, never
@@ -33,7 +39,6 @@ use std::sync::Arc;
 
 use ryeos_engine::handlers::HandlerRegistry;
 use ryeos_engine::parsers::{ParserDispatcher, ParserRegistry};
-use ryeos_engine::roots;
 use ryeos_engine::trust::TrustStore;
 
 /// Where to look for the item to sign.
@@ -70,15 +75,14 @@ impl SignSource {
 /// `item_ref` may be a single canonical ref OR a glob pattern in the
 /// bare-id position. Examples:
 ///   * `directive:hello`             — single item
-///   * `tool:ryeos/core/sign`          — single item
+///   * `tool:ryeos/core/fetch`         — single item
 ///   * `tool:ryeos/core/*`             — all tools at one path level
 ///   * `tool:*`                      — every tool recursively
 ///   * `directive:agent/**/*`        — every directive under `agent/`
 ///
 /// `project_path` is required when `source = Project`; ignored
-/// otherwise. The operator signing key is loaded from
-/// `<app_root>/.ryeos/node/operator/signing/private_key.pem`; this runs in the
-/// operator's own process, never in the daemon.
+/// otherwise. `signing_key` is the key the caller selected; it must be a
+/// trusted signer of the node's registered generation.
 ///
 /// Returns a `BatchReport` always — single-item refs produce a one-
 /// element vec. Per-item failures are collected; a failed validator
@@ -88,13 +92,20 @@ pub fn run_sign(
     item_ref: &str,
     project_path: Option<&Path>,
     source: SignSource,
+    signing_key: &SigningKey,
 ) -> Result<BatchReport> {
-    run_sign_batch(app_root, &[item_ref.to_owned()], project_path, source)
+    run_sign_batch(
+        app_root,
+        &[item_ref.to_owned()],
+        project_path,
+        source,
+        signing_key,
+    )
 }
 
 /// Everything an offline authoring run needs from the node at `app_root`: the
 /// retained registered generation's kinds, parsers and trust, and the
-/// operator signing key. The key is read here, in the operator's own process.
+/// signing key the caller selected.
 pub(crate) struct OfflineAuthoring {
     pub(crate) isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
     pub(crate) kinds: KindRegistry,
@@ -103,7 +114,10 @@ pub(crate) struct OfflineAuthoring {
     pub(crate) signing_key: SigningKey,
 }
 
-pub(crate) fn load_offline_authoring(app_root: &Path) -> Result<OfflineAuthoring> {
+pub(crate) fn load_offline_authoring(
+    app_root: &Path,
+    signing_key: &SigningKey,
+) -> Result<OfflineAuthoring> {
     let isolation = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)
         .context("load retained node isolation generation")?;
     let bundle_roots = isolation
@@ -121,8 +135,8 @@ pub(crate) fn load_offline_authoring(app_root: &Path) -> Result<OfflineAuthoring
         &node_trust_store,
         Arc::clone(&isolation),
     )?;
-    let signing_key = load_operator_signing_key(app_root)?;
-    ensure_operator_key_is_trusted(&node_trust_store, &signing_key)?;
+    ensure_operator_key_is_trusted(&node_trust_store, signing_key)?;
+    let signing_key = SigningKey::from_bytes(&signing_key.to_bytes());
     Ok(OfflineAuthoring {
         isolation,
         kinds,
@@ -139,6 +153,7 @@ pub fn run_sign_batch(
     item_refs: &[String],
     project_path: Option<&Path>,
     source: SignSource,
+    signing_key: &SigningKey,
 ) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
@@ -149,7 +164,7 @@ pub fn run_sign_batch(
             return parsed_target.map(|_| unreachable!());
         }
     }
-    let authoring = load_offline_authoring(app_root)?;
+    let authoring = load_offline_authoring(app_root, signing_key)?;
     let resolution_roots = ryeos_engine::item_resolution::ResolutionRoots::from_registered(
         project_path.map(Path::to_path_buf),
         authoring
@@ -1481,33 +1496,6 @@ pub struct SignatureReport {
     pub durability_uncertain: bool,
 }
 
-pub fn load_user_signing_key() -> Result<SigningKey> {
-    let runtime_root =
-        roots::runtime_root().context("cannot resolve app root for operator signing key")?;
-    load_operator_signing_key(runtime_root.as_path())
-}
-
-/// Load the exact operator signing key beneath one already-selected node root.
-/// Only operator-side processes call this; the daemon never holds the key.
-pub fn load_operator_signing_key(runtime_root: &Path) -> Result<SigningKey> {
-    let root = lillux::PinnedDirectory::open(runtime_root)?
-        .ok_or_else(|| anyhow!("operator runtime root is unavailable"))?;
-    let mut parent = root.try_clone()?;
-    for segment in [ryeos_engine::AI_DIR, "node", "operator", "signing"] {
-        parent = parent
-            .open_child_directory(std::ffi::OsStr::new(segment))?
-            .ok_or_else(|| anyhow!("operator signing-key directory is unavailable"))?;
-    }
-    let key = parent
-        .open_pinned_regular(std::ffi::OsStr::new("private_key.pem"), false)?
-        .ok_or_else(|| anyhow!("operator signing key is unavailable"))?;
-    let signing_key = lillux::crypto::load_signing_key_from_pinned_file(&key)
-        .context("load stable operator signing key")?;
-    parent.ensure_path_binding()?;
-    root.ensure_path_binding()?;
-    Ok(signing_key)
-}
-
 fn extract_signature_line(content: &str, prefix: &str) -> Option<String> {
     let needle = format!("{prefix} ryeos:signed:");
     content
@@ -1740,6 +1728,7 @@ mod tests {
             "not-a-ref",
             None,
             SignSource::Project,
+            &SigningKey::generate(&mut OsRng),
         )
         .unwrap_err();
         assert!(
@@ -2038,6 +2027,7 @@ printf '%s\n' fixture
             runtime_authoring: Default::default(),
             standing_endorsement: Default::default(),
             activation: Default::default(),
+            version: None,
         };
 
         assert!(matches!(

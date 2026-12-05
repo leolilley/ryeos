@@ -9,6 +9,25 @@ use ryeos_ui::state::get_ui_state;
 use serde_json::json;
 use std::sync::Arc;
 
+/// Where a key's per-person UI config lives: under the owner principal the
+/// node resolves for the key, never under the key's own fingerprint.
+fn principal_config_file(
+    app_root: &std::path::Path,
+    state: &ryeos_app::state::AppState,
+    principal: &str,
+) -> std::path::PathBuf {
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(principal)
+        .expect("the key resolves to an owner")
+        .principal;
+    app_root
+        .join(".ryeos/principals")
+        .join(owner.storage_component())
+        .join("space/.ryeos/config/ryeos-ui.yaml")
+}
+
 /// A launch whose compiled binding is owned by `user_principal_id`: the
 /// durable principal its user-space store is keyed by.
 fn principal_launch_context(user_principal_id: String) -> ryeos_ui::browser_session::LaunchContext {
@@ -106,14 +125,7 @@ async fn ryeos_config_is_isolated_by_durable_user_principal() {
     .expect("principal B should read default config");
     assert_eq!(loaded_b["theme"], "system");
 
-    let principal_a_key = "aa".repeat(32);
-    assert!(
-        tmp.path()
-            .join(".ryeos/principals")
-            .join(principal_a_key)
-            .join("space/.ryeos/config/ryeos-ui.yaml")
-            .is_file()
-    );
+    assert!(principal_config_file(tmp.path(), &state, &principal_a).is_file());
 }
 
 #[tokio::test]
@@ -142,11 +154,7 @@ async fn a_stored_light_or_dark_theme_reads_as_system_and_can_be_replaced() {
     call(json!({ "theme": "theme:ryeos/gruvbox" }), true)
         .await
         .expect("writes the config file");
-    let file = tmp
-        .path()
-        .join(".ryeos/principals")
-        .join("dd".repeat(32))
-        .join("space/.ryeos/config/ryeos-ui.yaml");
+    let file = principal_config_file(tmp.path(), &state, &principal);
     let text = std::fs::read_to_string(&file).expect("config file");
     std::fs::write(
         &file,
@@ -196,11 +204,7 @@ async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_syst
     update("theme:ryeos/night").await.expect("installed theme");
 
     // A well-formed ref to a theme that is later uninstalled reads as system.
-    let file = tmp
-        .path()
-        .join(".ryeos/principals")
-        .join("ee".repeat(32))
-        .join("space/.ryeos/config/ryeos-ui.yaml");
+    let file = principal_config_file(tmp.path(), &state, &principal);
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(
         &file,

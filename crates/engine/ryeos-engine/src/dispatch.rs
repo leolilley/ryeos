@@ -50,6 +50,7 @@ pub fn execute_plan(
             }
             PlanNode::Complete { .. } => {
                 return Ok(result.unwrap_or(ExecutionCompletion {
+                    launch_failure_diagnostic: None,
                     status: ThreadTerminalStatus::Completed,
                     outcome_code: None,
                     result: None,
@@ -64,6 +65,7 @@ pub fn execute_plan(
     }
 
     Ok(result.unwrap_or(ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: ThreadTerminalStatus::Completed,
         outcome_code: None,
         result: None,
@@ -331,8 +333,39 @@ fn spec_to_request(spec: &PlanSubprocessSpec) -> Result<lillux::SubprocessReques
 
 /// Translate a Lillux SubprocessResult into an ExecutionCompletion.
 fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
+    // The trusted launcher stated, on its status channel after the receipt,
+    // that Lillux never executed the target (or that statement broke the
+    // status grammar). That is a spawn failure: the thread and its answers
+    // carry the code and step only, and the reason goes to the operator-side
+    // diagnostics. Exit status and stderr text are never read for this.
+    if let Some(not_executed) = result.target_not_executed {
+        let reason = match not_executed {
+            Ok(statement) => format!(
+                "the target was not executed: stage={} errno={} {}",
+                statement.stage.as_str(),
+                statement.errno,
+                statement.diagnostic
+            ),
+            Err(refusal) => format!("invalid not-executed status document: {refusal}"),
+        };
+        return ExecutionCompletion {
+            launch_failure_diagnostic: Some(reason),
+            status: ThreadTerminalStatus::Failed,
+            outcome_code: Some("engine_error".to_owned()),
+            result: None,
+            error: Some(serde_json::json!({ "code": "engine_error", "step": "spawn" })),
+            artifacts: Vec::new(),
+            final_cost: None,
+            continuation_request: None,
+            metadata: Some(serde_json::json!({
+                "duration_ms": result.duration_ms,
+                "pid": result.pid,
+            })),
+        };
+    }
     if let Some(exceeded) = result.output_limit_exceeded {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some(format!("output_limit:{}", exceeded.as_str())),
             result: None,
@@ -355,6 +388,7 @@ fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
     }
     if result.timed_out {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Killed,
             outcome_code: Some("timeout".to_owned()),
             result: None,
@@ -436,6 +470,7 @@ pub fn interpret_external_terminal(
         Reason::TargetExited => (ThreadTerminalStatus::Failed, "external_target_signal"),
     };
     ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status,
         outcome_code: Some(outcome.into()),
         // Interrupted output cannot carry a parseable success envelope, even
@@ -466,6 +501,7 @@ fn interpret_terminal_output_with_success(
     // prefix that can stop midway through a traceback.
     if !success {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some(format!("exit:{exit_code}")),
             result: None,
@@ -507,6 +543,7 @@ fn interpret_terminal_output_with_success(
     // subprocess-leaf failure off `error` being non-null.
     if parsed.as_ref().is_some_and(result_reports_failure) {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some(format!("exit:{exit_code}")),
             result: Some(result_value),
@@ -526,6 +563,7 @@ fn interpret_terminal_output_with_success(
     // Genuine success. Keep stderr OUT of the durable record so healthy
     // runs don't spam logs. The execution owner can retain its byte count.
     ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: ThreadTerminalStatus::Completed,
         outcome_code: Some(format!("exit:{exit_code}")),
         result: Some(result_value),
@@ -1178,13 +1216,47 @@ pub(crate) fn subprocess_spawn_error(result: lillux::SubprocessResult) -> Engine
     // Lillux retains the bounded, structured launcher refusal separately from
     // workload stderr. Preserve it just as handler/preparer launch does; the
     // generic stderr placeholder is not an actionable isolation diagnosis.
+    let placeholder_refusal = result
+        .launcher_refusal
+        .as_deref()
+        .and_then(launch_placeholder_refusal);
     EngineError::SubprocessSpawnFailed {
         reason: match result.launcher_refusal {
             Some(refusal) => format!("isolation adapter refused launch: {refusal}"),
             None => format!("subprocess spawn failed: {}", result.stderr),
         },
         aborted_before_attachment: result.aborted_before_attachment,
+        placeholder_refusal,
     }
+}
+
+/// The typed overlay placeholder refusal a launch refusal carries, decoded
+/// strictly: a `launch_refused` diagnostic whose details are exactly the
+/// closed reason and a canonical project-relative path. Any other refusal,
+/// or a malformed one, carries none (it stays the launch refusal's text).
+pub(crate) fn launch_placeholder_refusal(
+    diagnostic: &str,
+) -> Option<lillux::LinuxOverlayPlaceholderRefusal> {
+    let diagnostic: ryeos_isolation_protocol::IsolationDiagnostic =
+        ryeos_isolation_protocol::from_json_str_strict(diagnostic).ok()?;
+    if diagnostic.code != ryeos_isolation_protocol::IsolationDiagnosticCode::LaunchRefused
+        || diagnostic.details.len() != 2
+    {
+        return None;
+    }
+    let reason = lillux::LinuxOverlayPlaceholderReason::from_name(
+        diagnostic
+            .details
+            .get(ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL)?,
+    )?;
+    let path = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL)?;
+    ryeos_state::objects::validate_canonical_project_relative_path(path).ok()?;
+    Some(lillux::LinuxOverlayPlaceholderRefusal {
+        reason,
+        path: path.clone(),
+    })
 }
 
 fn isolation_plan_request(
@@ -1959,6 +2031,70 @@ mod tests {
         assert!(completion.metadata.is_none());
     }
 
+    fn exited_125(
+        stderr: &str,
+        target_not_executed: Option<Result<lillux::TargetNotExecuted, String>>,
+    ) -> lillux::SubprocessResult {
+        lillux::SubprocessResult {
+            success: false,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            exit_code: 125,
+            signal: None,
+            duration_ms: 3.0,
+            pid: 42,
+            timed_out: false,
+            launcher_refusal: None,
+            aborted_before_attachment: None,
+            target_not_executed,
+            output_limit_exceeded: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            process_creation_busy: None,
+        }
+    }
+
+    /// Only the adapter's not-executed statement makes engine_error/spawn;
+    /// the completion carries the code and step and no node text, and the
+    /// reason is kept apart for the operator-side record. An exit 125 whose
+    /// stderr forges that statement's exact words stays a run failure.
+    #[test]
+    fn a_target_never_executed_is_engine_error_spawn_and_exit_125_alone_is_not() {
+        let stderr = "sandbox target was not executed: stage=exec errno=2 target=/run/ryeos/verified-code/abc/tool.py: No such file or directory";
+        let statement = lillux::TargetNotExecuted {
+            stage: lillux::LinuxSandboxLaunchStage::Exec,
+            errno: 2,
+            diagnostic: "target=/run/ryeos/verified-code/abc/tool.py: No such file or directory"
+                .into(),
+        };
+        let completion = translate_result(exited_125(stderr, Some(Ok(statement))));
+        assert_eq!(completion.status, ThreadTerminalStatus::Failed);
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+        assert_eq!(
+            completion.error,
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"}))
+        );
+        assert!(completion.result.is_none());
+        let reason = completion.launch_failure_diagnostic.clone().unwrap();
+        assert!(reason.contains("stage=exec errno=2"), "{reason}");
+        let wire = serde_json::to_string(&completion).unwrap();
+        assert!(!wire.contains("verified-code"), "{wire}");
+        assert!(!wire.contains("launch_failure_diagnostic"), "{wire}");
+
+        let refused = translate_result(exited_125("", Some(Err("duplicate".into()))));
+        assert_eq!(refused.outcome_code.as_deref(), Some("engine_error"));
+        assert!(
+            refused
+                .launch_failure_diagnostic
+                .unwrap()
+                .contains("invalid not-executed status document")
+        );
+
+        let forged = translate_result(exited_125(stderr, None));
+        assert_eq!(forged.outcome_code.as_deref(), Some("exit:125"));
+        assert!(forged.launch_failure_diagnostic.is_none());
+    }
+
     #[test]
     fn local_terminal_translation_retains_native_metadata_and_shared_result_semantics() {
         for (success, exit_code, stdout) in [
@@ -1979,6 +2115,7 @@ mod tests {
                 timed_out: false,
                 launcher_refusal: None,
                 aborted_before_attachment: None,
+                target_not_executed: None,
                 output_limit_exceeded: None,
                 stdout_truncated: false,
                 stderr_truncated: false,
@@ -2016,6 +2153,7 @@ mod tests {
             timed_out: false,
             launcher_refusal: None,
             aborted_before_attachment: None,
+            target_not_executed: None,
             output_limit_exceeded: None,
             stdout_truncated: false,
             stderr_truncated: false,
@@ -2028,6 +2166,46 @@ mod tests {
             .to_owned();
         assert!(retained.starts_with("… (truncated,"));
         assert!(retained.ends_with("FINAL_EXCEPTION"));
+    }
+
+    /// A launch refusal carrying a placeholder refusal decodes to the typed
+    /// refusal; any other or malformed refusal carries none.
+    #[test]
+    fn a_launch_placeholder_refusal_decodes_strictly() {
+        let diagnostic = |code: &str, details: serde_json::Value| {
+            serde_json::json!({"code": code, "message": "m", "details": details}).to_string()
+        };
+        assert_eq!(
+            launch_placeholder_refusal(&diagnostic(
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "component_not_directory", "path": ".ryeos/tools"})
+            )),
+            Some(lillux::LinuxOverlayPlaceholderRefusal {
+                reason: lillux::LinuxOverlayPlaceholderReason::ComponentNotDirectory,
+                path: ".ryeos/tools".into(),
+            })
+        );
+        for (code, details) in [
+            (
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "nope", "path": ".ryeos/x"}),
+            ),
+            (
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "lower_present", "path": "/abs"}),
+            ),
+            (
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "lower_present"}),
+            ),
+            (
+                "workspace_refused",
+                serde_json::json!({"placeholder_refusal": "lower_present", "path": ".ryeos/x"}),
+            ),
+            ("launch_refused", serde_json::json!({})),
+        ] {
+            assert_eq!(launch_placeholder_refusal(&diagnostic(code, details)), None);
+        }
     }
 
     #[test]
@@ -2044,6 +2222,7 @@ mod tests {
                 timed_out: false,
                 launcher_refusal: refusal.clone(),
                 aborted_before_attachment: None,
+                target_not_executed: None,
                 output_limit_exceeded: None,
                 stdout_truncated: false,
                 stderr_truncated: false,
@@ -2074,6 +2253,7 @@ mod tests {
                 timed_out: false,
                 launcher_refusal: Some("fixture refusal".into()),
                 aborted_before_attachment: proof,
+                target_not_executed: None,
                 output_limit_exceeded: None,
                 stdout_truncated: false,
                 stderr_truncated: false,
@@ -2103,6 +2283,7 @@ mod tests {
             timed_out: false,
             launcher_refusal: None,
             aborted_before_attachment: None,
+            target_not_executed: None,
             output_limit_exceeded: Some(lillux::OutputLimitExceeded::Stdout),
             stdout_truncated: true,
             stderr_truncated: false,
@@ -2339,14 +2520,19 @@ mod tests {
         let ctx = test_engine_context();
         let completion = execute_plan(&plan, &ctx).unwrap();
         assert_eq!(completion.status, ThreadTerminalStatus::Failed);
-        assert_eq!(completion.outcome_code.as_deref(), Some("exit:-1"));
-        let error = completion.error.expect("spawn failure carries error");
-        assert_eq!(error["exit_code"], -1);
+        // A binary that was never executed is a spawn failure: the answer
+        // carries the code and step, the reason goes to the operator.
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+        assert_eq!(
+            completion.error,
+            Some(serde_json::json!({ "code": "engine_error", "step": "spawn" }))
+        );
+        let reason = completion
+            .launch_failure_diagnostic
+            .expect("spawn failure records the operator's reason");
         assert!(
-            error["stderr"]
-                .as_str()
-                .is_some_and(|stderr| stderr.contains("Failed to spawn")),
-            "spawn error must be preserved: {error}"
+            reason.contains("stage=exec errno=2"),
+            "the reason states the failed step: {reason}"
         );
 
         let ctx = test_engine_context();

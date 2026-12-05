@@ -990,6 +990,33 @@ pub struct CapturedSignedBundleItemSource {
     pub signed_bytes: Vec<u8>,
 }
 
+/// Whether two paths name one directory: as written, or once both are
+/// resolved. A path that cannot be resolved is compared as written.
+fn same_directory(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (std::fs::canonicalize(left), std::fs::canonicalize(right)),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+/// Refuse a root of `space` at the node-config directory unless it is the
+/// node's own.
+fn refuse_beside_node_config(
+    space: crate::contracts::ItemSpace,
+    node_config_ai_root: &Path,
+) -> Result<(), EngineError> {
+    if space == crate::contracts::ItemSpace::Node {
+        return Ok(());
+    }
+    let mut spaces = [crate::contracts::ItemSpace::Node.as_str(), space.as_str()];
+    spaces.sort_unstable();
+    Err(EngineError::ConfigRootAmbiguous {
+        path: node_config_ai_root.display().to_string(),
+        spaces: spaces.join(", "),
+    })
+}
+
 fn parallel_map_ordered<T, U>(items: &[T], operation: impl Fn(&T) -> U + Sync) -> Vec<U>
 where
     T: Sync,
@@ -1073,6 +1100,15 @@ impl CheckedEngineGeneration<'_> {
         relative_path: &str,
     ) -> Result<Option<Value>, EngineError> {
         self.engine.load_trusted_bundle_config(relative_path)
+    }
+
+    /// See [`Engine::load_trusted_node_over_bundle_config`].
+    pub fn load_trusted_node_over_bundle_config(
+        &self,
+        relative_path: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        self.engine
+            .load_trusted_node_over_bundle_config(relative_path)
     }
 
     pub fn request_engine_generation_identity(&self) -> &str {
@@ -1628,6 +1664,50 @@ impl Engine {
         };
         crate::config_loading::load_and_verify_trusted_config_file(&layer.path, &load_context)
             .map(Some)
+    }
+
+    /// Load one config the way a projectless launch sees it: every installed
+    /// bundle's layer, then the node's own layer over them, deep-merged in
+    /// that order, each verified as trusted. A project file of the same path
+    /// is never a candidate. `Ok(None)` means no layer carries the file.
+    pub fn load_trusted_node_over_bundle_config(
+        &self,
+        relative_path: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        use crate::config_loading::ConfigLoadContext;
+
+        let roots = self.launch_config_roots(&self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        ))?;
+        let load_context = ConfigLoadContext {
+            roots: &roots,
+            parsers: &self.parser_dispatcher,
+            kinds: &self.kinds,
+            trust_store: &self.trust_store,
+            project_authority: None,
+        };
+        let mut merged: Option<Value> = None;
+        for root in roots.ordered.iter().rev().filter(|root| {
+            matches!(
+                root.space,
+                crate::contracts::ItemSpace::Bundle | crate::contracts::ItemSpace::Node
+            )
+        }) {
+            let candidate = root.ai_root.join("config").join(relative_path);
+            if !candidate.exists() {
+                continue;
+            }
+            let layer = crate::config_loading::load_and_verify_trusted_config_file(
+                &candidate,
+                &load_context,
+            )?;
+            merged = Some(match merged {
+                Some(base) => crate::config_loading::deep_merge(base, layer),
+                None => layer,
+            });
+        }
+        Ok(merged)
     }
 
     /// The ids of the Configs that installed bundles ship under `prefix`
@@ -4577,25 +4657,37 @@ impl Engine {
     /// Launch-config lookup keeps the logical project of `roots`: a pinned
     /// launch's project config layers are judged on the project the
     /// generation stands for, never on its checkout.
-    pub fn launch_config_roots(&self, roots: &ResolutionRoots) -> ResolutionRoots {
+    ///
+    /// A root of another space at the node-config directory itself is refused:
+    /// the node's own config files would be read under that space's signer
+    /// scope.
+    pub fn launch_config_roots(
+        &self,
+        roots: &ResolutionRoots,
+    ) -> Result<ResolutionRoots, EngineError> {
         let mut ordered = roots.ordered.clone();
         let Some(node_config_root) = &self.node_config_root else {
-            return ResolutionRoots {
+            return Ok(ResolutionRoots {
                 logical_project: roots.logical_project.clone(),
                 owned_namespaces: roots.owned_namespaces.clone(),
                 ordered,
-            };
+            });
         };
         let node_config_ai_root = node_config_root.join(crate::AI_DIR);
-        if ordered
-            .iter()
-            .any(|root| root.ai_root == node_config_ai_root)
-        {
-            return ResolutionRoots {
+        let mut already_present = false;
+        for root in &ordered {
+            if !same_directory(&root.ai_root, &node_config_ai_root) {
+                continue;
+            }
+            refuse_beside_node_config(root.space, &node_config_ai_root)?;
+            already_present = true;
+        }
+        if already_present {
+            return Ok(ResolutionRoots {
                 logical_project: roots.logical_project.clone(),
                 owned_namespaces: roots.owned_namespaces.clone(),
                 ordered,
-            };
+            });
         }
         let position = ordered
             .iter()
@@ -4611,11 +4703,11 @@ impl Engine {
                 content_root: Some(node_config_root.clone()),
             },
         );
-        ResolutionRoots {
+        Ok(ResolutionRoots {
             logical_project: roots.logical_project.clone(),
             owned_namespaces: roots.owned_namespaces.clone(),
             ordered,
-        }
+        })
     }
 
     /// Composite cache fingerprint over the kind registry and the
@@ -5497,10 +5589,43 @@ formats:
                 .any(|root| root.space == crate::contracts::ItemSpace::Node)
         );
 
-        let launch = engine.launch_config_roots(&ordinary);
+        let launch = engine.launch_config_roots(&ordinary).unwrap();
         assert_eq!(launch.ordered[0].label, "project");
         assert_eq!(launch.ordered[1].label, "node-config");
         assert_eq!(launch.ordered[1].space, crate::contracts::ItemSpace::Node);
+    }
+
+    #[test]
+    fn a_project_at_the_node_config_directory_is_refused() {
+        let own = tempdir();
+        std::fs::create_dir_all(own.join(crate::AI_DIR)).unwrap();
+        let engine = test_engine().with_node_config_root(own.clone());
+        let launch = |project: PathBuf| {
+            engine.launch_config_roots(&engine.resolution_roots(
+                Some(project),
+                LogicalProject::Absent(crate::contracts::LogicalProjectAbsence::NotRegistered),
+            ))
+        };
+
+        let refused = launch(own.clone()).unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                EngineError::ConfigRootAmbiguous { spaces, .. } if spaces == "node, project"
+            ),
+            "{refused}"
+        );
+
+        // The daemon's own workspaces are projects under the node's `.ryeos`:
+        // allowed, and the node's files are still the node's.
+        for project in [
+            own.join(".ryeos/state/cache/executions/one"),
+            PathBuf::from("/project"),
+        ] {
+            let roots = launch(project).unwrap();
+            assert_eq!(roots.ordered[0].label, "project");
+            assert_eq!(roots.ordered[1].space, crate::contracts::ItemSpace::Node);
+        }
     }
 
     #[test]

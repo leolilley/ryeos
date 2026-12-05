@@ -280,7 +280,7 @@ fn worker_source() -> Result<BTreeMap<String, Vec<u8>>> {
         "route_sets": {"session": ["session.inspect", "session.resume", "session.start"]},
         "routes": [start, inspect, resume],
         "notifications": [],
-        "ignored_notifications": {},
+        "ignored_notifications": [],
         "server_requests": []
     }))?;
     Ok(BTreeMap::from([
@@ -378,6 +378,8 @@ version: "1.0.0"
 executor_id: "@subprocess"
 description: "Session worker that receives one delivered secret."
 execution_protocol: protocol:ryeos/core/structured_session
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/structured_session", depth: structured }}
 external_product_slots: []
 supported_target:
   os: linux

@@ -1353,6 +1353,7 @@ async fn handle_finalize(
         &params.warnings,
     );
     let completion = ryeos_engine::contracts::ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: params.status,
         outcome_code: params.outcome_code,
         result: params.result,
@@ -2339,6 +2340,10 @@ fn handle_get_facets(params: &serde_json::Value, state: &AppState) -> Result<ser
 }
 
 #[cfg(test)]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn a_delegate_read_is_unrestricted_and_not_a_chain_read() {
@@ -2739,6 +2744,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: false,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 )
                 .with_test_profile(
@@ -2749,6 +2755,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: true,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 ),
         );
@@ -2834,6 +2841,7 @@ mod tests {
                     ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                     ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+                    ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
                     Arc::new(
                         ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy(
                         ),
@@ -2841,6 +2849,7 @@ mod tests {
                 ]),
             ),
             provider_env: Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+            route_handlers: Default::default(),
             vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
@@ -3454,6 +3463,7 @@ mod tests {
             "threads.list",
             "threads.children",
             "threads.chain",
+            "threads.run_chains",
             // V5.2 cleanup: all runtime-internal bare methods removed
             "threads.create",
             "threads.mark_running",
@@ -3772,6 +3782,7 @@ mod tests {
             .finalize_from_completion_with_project_snapshot(
                 "T-project",
                 &ryeos_engine::contracts::ExecutionCompletion {
+                    launch_failure_diagnostic: None,
                     status: ryeos_engine::contracts::ThreadTerminalStatus::Completed,
                     outcome_code: Some("success".to_string()),
                     result: Some(json!({"ok": true})),
@@ -4876,6 +4887,99 @@ mod tests {
             env["result"]["child_result"],
             json!({ "answer": 42 }),
             "envelope carries the persisted child result"
+        );
+    }
+
+    #[test]
+    fn reconcile_follow_recovery_keeps_the_persisted_canonical_envelope() {
+        on_daemon_worker_stack(
+            reconcile_follow_recovery_keeps_the_persisted_canonical_envelope_body,
+        );
+    }
+
+    async fn reconcile_follow_recovery_keeps_the_persisted_canonical_envelope_body() {
+        // The child's terminal is persisted WITH its canonical envelope, and the
+        // follow reconcile reaches the waiter before the finalize callback
+        // records it (a crash, or the periodic pass under load). The parent must
+        // get what the finalize callback would have stored: the graph's authored
+        // return, not a degraded failure.
+        let (_tmp, _state_owner, state) = setup_app_state();
+        state
+            .threads
+            .create_thread_for_test(&make_create_params("T-Ccanon", "T-Ccanon"))
+            .unwrap();
+        state.threads.mark_running("T-Ccanon").unwrap();
+        let graph_result = completed_graph_child_result_returning(json!({ "verdict": "rejected" }));
+        let canonical = ryeos_app::thread_lifecycle::managed_runtime_envelope(
+            "T-Ccanon",
+            "completed",
+            Some(&graph_result),
+            None,
+            None,
+            &Value::Null,
+            &[],
+        );
+        state
+            .state_store
+            .finalize_thread(
+                "T-Ccanon",
+                &ryeos_app::state_store::FinalizeThreadRecord {
+                    status: "completed".to_string(),
+                    outcome_code: Some("success".to_string()),
+                    result_json: Some(graph_result),
+                    error_json: None,
+                    artifacts: vec![],
+                    final_cost: None,
+                    managed_envelope: Some(canonical),
+                    result_project_snapshot_hash: None,
+                    result_workspace_output_capture_hash: None,
+                },
+            )
+            .unwrap();
+        arm_waiting_follow(&state, "wk-canon", "T-Ccanon");
+        assert!(
+            state
+                .state_store
+                .get_thread_terminal_authority("T-Ccanon")
+                .unwrap()
+                .unwrap()
+                .managed_envelope
+                .is_some(),
+            "precondition: the terminal carries its canonical envelope"
+        );
+
+        let actions = crate::reconcile::reconcile_follow(&state).unwrap();
+        assert!(
+            actions.iter().any(|a| matches!(
+                a,
+                crate::reconcile::FollowReconcileAction::Resume { follow_key } if follow_key == "wk-canon"
+            )),
+            "the recovered waiter must be collected for a resume, got {actions:?}"
+        );
+        let waiter = state
+            .state_store
+            .get_follow_waiter_by_key("wk-canon")
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiter.phase, ryeos_app::runtime_db::follow_phase::READY);
+        let env = waiter.children[0]
+            .terminal_envelope
+            .as_ref()
+            .expect("recovered waiter must carry a terminal envelope");
+        // A waiter stores the compact form of the child's terminal (child,
+        // status, the followed item's projected return, cost), never warnings or
+        // outputs. The recovered envelope must be exactly that form of the
+        // persisted canonical envelope, whole: what the finalize callback stores.
+        let expected = ryeos_runtime::envelope::encode_follow_terminal_envelope(
+            "T-Ccanon",
+            ryeos_runtime::envelope::RuntimeResultStatus::Completed,
+            json!({ "verdict": "rejected" }),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            env, &expected,
+            "recovery did not store the persisted canonical envelope's compact form"
         );
     }
 
@@ -7341,14 +7445,12 @@ mod tests {
         use ryeos_app::callback_token::{
             THREAD_CEILING_ALLOWED_RUNTIME_METHODS, THREAD_CEILING_REFUSED_RUNTIME_METHODS,
         };
-        // Production half of this file: everything before the test module.
-        let source = include_str!("server.rs");
-        let production = source
-            .split("\nmod tests {")
-            .next()
-            .expect("split yields a first part");
+        // This file's production text: every `#[cfg(test)]` item blanked, by
+        // the shared helper every source guard uses.
+        let production =
+            super::rust_source_text::production_text("uds/server.rs", include_str!("server.rs"));
         let mut named = std::collections::BTreeSet::new();
-        let mut rest = production;
+        let mut rest = production.as_str();
         while let Some(start) = rest.find("\"runtime.") {
             let after = &rest[start + 1..];
             let end = after

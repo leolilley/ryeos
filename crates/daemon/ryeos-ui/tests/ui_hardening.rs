@@ -182,16 +182,21 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
     let state = Arc::new(state);
     let ctx = HandlerContext::new("session:missing".into(), vec!["ui.read".into()], false);
 
-    let threads = (ryeos_ui::handlers::ui_threads::DESCRIPTOR.handler)(
+    // A session principal is not a key: the core thread list reads it no
+    // thread, whatever the session.
+    let threads = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
         json!({"limit": 1}),
         ctx.clone(),
         state.clone(),
     )
-    .await;
-    assert!(
-        threads.is_err(),
-        "threads list must reject invalid sessions"
+    .await
+    .expect("an empty answer, not an error");
+    assert_eq!(
+        threads["rows"],
+        json!([]),
+        "a session principal reads no thread"
     );
+    assert!(threads["page"]["next_cursor"].is_null());
 
     #[cfg(feature = "scheduling")]
     {
@@ -377,7 +382,7 @@ async fn items_list_applies_filters_and_accepts_include_shadowed() {
             json!({
                 "kind": "tool",
                 "space": "bundle",
-                "query": "core/sign",
+                "query": "core/fetch",
                 "limit": 1,
                 "include_shadowed": true
             }),
@@ -390,7 +395,7 @@ async fn items_list_applies_filters_and_accepts_include_shadowed() {
 
     let items = result["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "summary: {:?}", &result["counts"]);
-    assert_eq!(items[0]["canonical_ref"], "tool:ryeos/core/sign");
+    assert_eq!(items[0]["canonical_ref"], "tool:ryeos/core/fetch");
     assert_eq!(items[0]["item_kind"], "tool");
     assert_eq!(items[0]["space"], "bundle");
 }

@@ -112,6 +112,15 @@ impl Signer {
         })
     }
 
+    /// This key's public half as `ed25519:<base64>`, the form a node admits.
+    pub fn public_key(&self) -> String {
+        format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD
+                .encode(self.signing_key.verifying_key().as_bytes())
+        )
+    }
+
     /// Sign raw bytes with this key and return the base64 signature. The caller
     /// owns what the bytes mean; this is how a principal signs a statement of
     /// its own, such as a remote delegation, without exposing the key.

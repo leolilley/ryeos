@@ -12,22 +12,11 @@ use std::collections::HashMap;
 use ryeos_client_base::ui::timeline::{
     TimelineText, TimelineTextLine, merge_timeline_window, timeline_text,
 };
-use ryeos_client_base::ui::view_model::RyeOsTone;
 use serde_json::Value;
 
 use crate::tty::{Tone, style};
 
 const INDENT: &str = "  ";
-
-fn tone(tone: RyeOsTone) -> Tone {
-    match tone {
-        RyeOsTone::Good => Tone::Success,
-        RyeOsTone::Warn => Tone::Warning,
-        RyeOsTone::Danger => Tone::Failure,
-        RyeOsTone::Accent => Tone::Active,
-        RyeOsTone::Neutral => Tone::Neutral,
-    }
-}
 
 /// One line as the terminal shows it: indented by depth, coloured by tone
 /// when `color` is set, with control characters replaced.
@@ -36,7 +25,7 @@ pub(crate) fn render_line(line: &TimelineTextLine, color: bool) -> String {
     format!(
         "{}{}",
         INDENT.repeat(usize::from(line.indent)),
-        style(&text, tone(line.tone), color)
+        style(&text, Tone::from(line.tone), color)
     )
 }
 
@@ -208,7 +197,8 @@ mod tests {
         let text = timeline_text(&response(vec![item], 3));
         let line = &text.lines[0];
         assert!(!render_line(line, false).contains('\x1b'));
-        assert!(render_line(line, true).contains("\x1b[1;38;2;251;73;52m"));
+        // Danger is the terminal's own red, bold.
+        assert!(render_line(line, true).contains("\x1b[1;31m"));
     }
 
     #[test]

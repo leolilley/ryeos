@@ -1,6 +1,8 @@
-# ryeos:signed:2026-12-01T01:15:38Z:8416c79d76847e7ab98091ebaba758619ee5c90a0a947012fb21ef01f7e66cce:jPwn1yg370Urvym7OQUnNfBTt2p06GkY6en9ndEbASizLshVboCN0M0r34lKiXTPBwmo0vPh3N3rCCEgGN5ZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:03:44Z:fd4807feaa62b4c51c935bdf0380e77c94fee03b4eafcf8534ea446353bffc53:dpVrzjFK7uO2vyFcKxFWHsuQjCmYM/ANiJd3fgNgjKMbi7OrMXkGAZigm1Po4HZPlsWMuWFc7bROXAm6njOwAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.bundle/pull"]
 schema:
   source: string
@@ -9,5 +11,7 @@ schema:
   from: string?
   allow_internal: boolean?
   resolve_only: boolean?
-description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. The publisher must already be trusted on this node; the pull never adds trust. When the registry lists <set>@<channel> as a catalog channel pointer, the pointer must be signed by the catalog publisher this node's policy names for its namespace and must not be older than the last one this node admitted for that channel; the exact coordinate it names is fetched keylessly, verified and staged (native_install_staged), and the channel itself is never pinned. resolve_only (for a channel) prints the coordinate and writes nothing."
+  replace: boolean?
+  allow_rollback: boolean?
+description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. The publisher must already be trusted on this node; the pull never adds trust. With replace: true, a pull by name is an update of the publication-lane bundle this node already holds under that name: before any payload is fetched the update rules judge it against the installed bundle's lane marker (same publisher key and serving node, an index no older, one version one record, a version above the installed one unless allow_rollback: true), and an update that would leave another installed bundle's requirements unmet is refused. A target that is the installed record answers already_current and stages nothing. The stage replaces nothing by itself: it takes effect through a signed apply-plan stage with replace at the next start. A natively installed or absent name with replace is refused. allow_rollback needs replace. When the registry lists <set>@<channel> as a catalog channel pointer, the pointer must be signed by the catalog publisher this node's policy names for its namespace and must not be older than the last one this node admitted for that channel; the exact coordinate it names is fetched keylessly, verified and staged (native_install_staged), and the channel itself is never pinned. resolve_only (for a channel) prints the coordinate and writes nothing."
 disclosure: {}

@@ -37,6 +37,7 @@ pub(super) fn thread_detail_from_committed_snapshot(
         result_project_snapshot_hash: snapshot.result_project_snapshot_hash,
         result_workspace_output_capture_hash: snapshot.result_workspace_output_capture_hash,
         lifecycle_authority,
+        recording_depth: snapshot.recording_depth,
         admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
         created_at: snapshot.created_at,
         updated_at: snapshot.updated_at,
@@ -102,6 +103,9 @@ impl StateStore {
         let result_workspace_output_capture_hash = snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.result_workspace_output_capture_hash.clone());
+        let recording_depth = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.recording_depth.clone());
         let project_authority = snapshot.map(|snapshot| snapshot.project_authority);
 
         let successor_thread_id = if is_terminal_status(&thread_row.status) {
@@ -128,6 +132,7 @@ impl StateStore {
             result_project_snapshot_hash,
             result_workspace_output_capture_hash,
             lifecycle_authority,
+            recording_depth,
             admitted_launch_capsule_hash: thread_row.admitted_launch_capsule_hash,
             created_at: thread_row.created_at,
             updated_at: thread_row.updated_at,
@@ -724,28 +729,31 @@ impl StateStore {
                 after,
             )?
         };
-        Ok(rows
-            .into_iter()
-            .map(|row| ThreadListItem {
-                thread_id: row.thread_id,
-                chain_root_id: row.chain_root_id,
-                kind: row.kind,
-                status: row.status,
-                item_ref: row.item_ref,
-                launch_mode: row.launch_mode,
-                current_site_id: row.current_site_id,
-                origin_site_id: row.origin_site_id,
-                upstream_thread_id: row.upstream_thread_id,
-                successor_thread_id: None,
-                requested_by: row.requested_by,
-                project_root: row.project_root,
-                project_authority: Some(row.project_authority),
-                lifecycle_authority: None,
-                admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-            })
-            .collect())
+        Ok(rows.into_iter().map(Self::candidate_list_item).collect())
+    }
+
+    /// One projection row as a signed-first listing candidate: no projected
+    /// continuation facts, which the caller never displays unchecked.
+    pub(super) fn candidate_list_item(row: queries::ThreadRow) -> ThreadListItem {
+        ThreadListItem {
+            thread_id: row.thread_id,
+            chain_root_id: row.chain_root_id,
+            kind: row.kind,
+            status: row.status,
+            item_ref: row.item_ref,
+            launch_mode: row.launch_mode,
+            current_site_id: row.current_site_id,
+            origin_site_id: row.origin_site_id,
+            upstream_thread_id: row.upstream_thread_id,
+            successor_thread_id: None,
+            requested_by: row.requested_by,
+            project_root: row.project_root,
+            project_authority: Some(row.project_authority),
+            lifecycle_authority: None,
+            admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
     }
 
     /// Bounded execution closure containing continuation and cross-chain spawn
@@ -1122,6 +1130,7 @@ impl StateStore {
                     .map(|metadata| metadata.lifecycle_authority())
                     .transpose()?
                     .flatten(),
+                recording_depth: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -1173,6 +1182,7 @@ impl StateStore {
                     .map(|metadata| metadata.lifecycle_authority())
                     .transpose()?
                     .flatten(),
+                recording_depth: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -1183,6 +1193,139 @@ impl StateStore {
             });
         }
         Ok(threads)
+    }
+
+    /// Every chain of the run that `start_thread_id` belongs to: its chain,
+    /// then, breadth-first, each chain whose root was linked as a child of a
+    /// thread in a chain already read. Children are found through the runtime
+    /// child links of every member of a chain; a linked child in the same chain
+    /// is a member of that chain, not a new one, and a linked child with no
+    /// recorded thread yet names no chain.
+    ///
+    /// `admit_root_owner` receives the stored requester of the root chain's
+    /// root thread and decides whether the walk runs at all. `None` when the
+    /// start thread is unknown or the owner is not admitted: the two are
+    /// deliberately the same answer.
+    ///
+    /// A descendant chain whose root thread was requested by anyone other than
+    /// the root chain's requester is listed with `other_owner` set, carries no
+    /// head and no spawn event, and is not descended into.
+    ///
+    /// Snapshot: the whole walk, every chain's head and every spawn event, is
+    /// read under one hold of this store's lock, so no store write lands
+    /// between the first read and the last and every head belongs to the same
+    /// state of the store. Heads and spawn events are read from the thread
+    /// projection's event rows, the rows `events.chain_replay` serves.
+    ///
+    /// At most `max_chains` chains are read, the root chain included;
+    /// `truncated` is set when a further chain was reached.
+    pub fn run_chains(
+        &self,
+        start_thread_id: &str,
+        max_chains: usize,
+        admit_root_owner: impl FnOnce(Option<&str>) -> bool,
+    ) -> Result<Option<RunChains>> {
+        if max_chains == 0 {
+            bail!("a run chain walk needs a chain limit of at least one");
+        }
+        let g = self.lock()?;
+        let projection = g.state_db.projection();
+        let Some(start) = g.state_db.get_thread(start_thread_id)? else {
+            return Ok(None);
+        };
+        let root_chain_id = start.chain_root_id;
+        let root_thread = g.state_db.get_thread(&root_chain_id)?.ok_or_else(|| {
+            anyhow!("chain {root_chain_id} of thread {start_thread_id} has no root thread")
+        })?;
+        let root_owner = root_thread.requested_by;
+        if !admit_root_owner(root_owner.as_deref()) {
+            return Ok(None);
+        }
+
+        let head_of = |chain_root_id: &str| -> Result<Option<ChainEventRef>> {
+            Ok(
+                queries::chain_live_head(projection, chain_root_id)?.map(|row| ChainEventRef {
+                    chain_root_id: row.chain_root_id,
+                    seq: row.chain_seq,
+                    event_hash: row.event_hash,
+                }),
+            )
+        };
+
+        let mut chains = vec![RunChainRow {
+            chain_root_id: root_chain_id.clone(),
+            link: None,
+            other_owner: false,
+            head: head_of(&root_chain_id)?,
+        }];
+        let mut seen = HashSet::from([root_chain_id.clone()]);
+        let mut queue = std::collections::VecDeque::from([root_chain_id.clone()]);
+        let mut truncated = false;
+        'walk: while let Some(chain_root_id) = queue.pop_front() {
+            for member in queries::list_threads_by_chain(projection, &chain_root_id)? {
+                for (child_thread_id, relation) in g.runtime_db.child_links_of(&member.thread_id)? {
+                    let Some(child) = g.state_db.get_thread(&child_thread_id)? else {
+                        continue;
+                    };
+                    if child.chain_root_id == chain_root_id || seen.contains(&child.chain_root_id) {
+                        continue;
+                    }
+                    if chains.len() >= max_chains {
+                        truncated = true;
+                        break 'walk;
+                    }
+                    let child_chain_id = child.chain_root_id;
+                    seen.insert(child_chain_id.clone());
+                    let child_root_owner = if child_chain_id == child.thread_id {
+                        child.requested_by
+                    } else {
+                        g.state_db
+                            .get_thread(&child_chain_id)?
+                            .ok_or_else(|| {
+                                anyhow!(
+                                    "chain {child_chain_id} of thread {child_thread_id} has no root thread"
+                                )
+                            })?
+                            .requested_by
+                    };
+                    let other_owner = child_root_owner != root_owner;
+                    let (spawned_event, head) = if other_owner {
+                        (None, None)
+                    } else {
+                        let spawned_event = queries::thread_spawn_event(
+                            projection,
+                            &member.thread_id,
+                            &child_thread_id,
+                        )?
+                        .map(|row| ChainEventRef {
+                            chain_root_id: row.chain_root_id,
+                            seq: row.chain_seq,
+                            event_hash: row.event_hash,
+                        });
+                        (spawned_event, head_of(&child_chain_id)?)
+                    };
+                    chains.push(RunChainRow {
+                        chain_root_id: child_chain_id.clone(),
+                        link: Some(RunChainLink {
+                            parent_chain_root_id: chain_root_id.clone(),
+                            parent_thread_id: member.thread_id.clone(),
+                            relation,
+                            spawned_event,
+                        }),
+                        other_owner,
+                        head,
+                    });
+                    if !other_owner {
+                        queue.push_back(child_chain_id);
+                    }
+                }
+            }
+        }
+        Ok(Some(RunChains {
+            root_chain_id,
+            chains,
+            truncated,
+        }))
     }
 
     pub fn list_chain_edges(&self, chain_root_id: &str) -> Result<Vec<ThreadEdgeRecord>> {
@@ -1242,6 +1385,7 @@ impl StateStore {
                     .map(|metadata| metadata.lifecycle_authority())
                     .transpose()?
                     .flatten(),
+                recording_depth: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,

@@ -20,7 +20,7 @@
 //! coordinate it names is still served, is judged by the catalog reader.
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::publication::{is_bundle_version, is_publication_hash, is_publication_name};
@@ -329,8 +329,7 @@ impl SignedCatalogChannelPointer {
             .map_err(|_| ChannelPointerRefusal::BadSignature)?;
         let signature =
             Signature::from_slice(&raw).map_err(|_| ChannelPointerRefusal::BadSignature)?;
-        publisher_key
-            .verify(&pointer.signing_bytes()?, &signature)
+        lillux::crypto::verify_ed25519(publisher_key, &pointer.signing_bytes()?, &signature)
             .map_err(|_| ChannelPointerRefusal::BadSignature)?;
         Ok(pointer)
     }

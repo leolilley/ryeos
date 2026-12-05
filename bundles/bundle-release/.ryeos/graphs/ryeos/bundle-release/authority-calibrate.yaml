@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-30T00:54:19Z:a6c5624b70a6aa2f900db56084a556e4c95adc3c9488441fbd212fbf1fa27af9:wXVCB73STuL05WsWsTPd0UTRKEn3Gpfiq0PYe2MdfnzmVPqhjpZ3ikWrD/Yl+WU6EU7oHV4sZwdKXsXvVfxjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:32:26Z:44c6e0558b1897c91a75991a645e3fc084fd9dc6821c6653450298c2d95d4970:QgbaQiLujGBHH75mlGCiPbz1t5mUjkqwv/FB2Qn97ih7mkK0xsNcSzVwtO5++6JkJ/DrufgccB4BKo+Tf3TiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.1.0"
 category: ryeos/bundle-release
 description: Run the bounded pre-policy authority calibration against one verified RyeOS ProjectSnapshot without contacting a catalog or publisher.
@@ -6,17 +6,17 @@ effects: live
 requires:
   capabilities:
     declared:
-      - ryeos.execute.config.bundle-release/core-seed-build-products
-      - ryeos.execute.config.bundle-release/core-seed-capture-products
       - ryeos.execute.config.bundle-release/execution-environment-products
       - ryeos.execute.config.bundle-release/execution-tool-products
-      - ryeos.execute.config.bundle-release/native-build-products
       - ryeos.execute.config.bundle-release/native-qualification
-      - ryeos.execute.config.bundle-release/portable-build-products
       - ryeos.execute.config.bundle-release/portable-qualification
-      - ryeos.execute.config.bundle-release/portable-signed-capture-products
-      - ryeos.execute.config.bundle-release/signed-capture-products
-      - ryeos.execute.config.bundle-release/substrate-build-products
+      - ryeos.execute.config.release-execution/core-seed-build-products
+      - ryeos.execute.config.release-execution/core-seed-capture-products
+      - ryeos.execute.config.release-execution/native-build-products
+      - ryeos.execute.config.release-execution/portable-build-products
+      - ryeos.execute.config.release-execution/portable-signed-capture-products
+      - ryeos.execute.config.release-execution/signed-capture-products
+      - ryeos.execute.config.release-execution/substrate-build-products
       - ryeos.execute.service.bundle-release/authority-calibrate
       - ryeos.execute.service.external-content/launch-product-qualification
       - ryeos.execute.tool.ryeos/bundle-release/core-seed-build

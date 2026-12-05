@@ -15,7 +15,14 @@ use serde::{Deserialize, Serialize};
 use crate::{ControllerAccount, PinnedDirectory};
 
 mod installation;
+mod resources;
 mod runit;
+
+pub use resources::{
+    MAXIMUM_CONTROLLER_OOM_SCORE_ADJ, MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources,
+    NodeHostResourcesRefusal,
+};
+pub use runit::HostServiceLogDirectoryRefused;
 
 /// Exact host-selected process image for one supervised service. This is an
 /// administrator-only host-maintenance input, never node policy or a worker
@@ -77,6 +84,21 @@ pub fn provision_host_service(name: &str, launch: &HostServiceLaunch) -> Result<
     runit::provision(name, launch)
 }
 
+/// How the host's log root came to be recorded: created by Lillux, or found
+/// already present and admitted after the exact owner and mode check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogRootAdmission {
+    Created,
+    Found,
+}
+
+/// What the host recorded about its log root, for setup's receipt; `None`
+/// when nothing is recorded or this host has no native service directory.
+pub fn host_log_root_admission() -> Result<Option<LogRootAdmission>> {
+    runit::log_root_admission()
+}
+
 /// One native service association found by enumeration. Enumeration reads
 /// only the recorded launch; it never validates that the launch can still run,
 /// so an association whose client is gone is still named.
@@ -88,6 +110,9 @@ pub struct HostServiceAssociation {
     pub launch: std::result::Result<HostServiceLaunch, String>,
     /// Whether the service manager is currently set to supervise it.
     pub activated: bool,
+    /// Whether the service's log directory exists with exactly the owner and
+    /// mode provisioning sets, or what is wrong with it. Doctor reports it.
+    pub log_directory: std::result::Result<(), String>,
 }
 
 /// Enumerate native service associations whose name starts with `prefix`.

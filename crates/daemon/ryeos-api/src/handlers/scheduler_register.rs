@@ -302,6 +302,11 @@ pub async fn handle(
     )?;
     let authority =
         authenticated_schedule_authority(&ctx, state.as_ref(), registration_request_hash)?;
+    let sealed_project = ryeos_executor::execution::project_source::sealed_schedule_project(
+        state.as_ref(),
+        authority.principal_id(),
+        &req.execution_policy,
+    );
 
     let source_record = ScheduleSourceRecord {
         spec_version: 2,
@@ -325,6 +330,7 @@ pub async fn handle(
             limits: req.limits.clone(),
             max_fires: req.max_fires,
             expires_at: req.expires_at.clone(),
+            sealed_project,
         },
         managed_by: None,
         paused_reason: None,

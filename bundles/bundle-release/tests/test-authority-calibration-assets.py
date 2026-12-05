@@ -28,11 +28,11 @@ class AuthorityCalibrationAssets(unittest.TestCase):
         self.assertIn("execution_environment: object", service)
         for capability in (
             "ryeos.execute.config.bundle-release/execution-environment-products",
-            "ryeos.execute.config.bundle-release/native-build-products",
+            "ryeos.execute.config.release-execution/native-build-products",
             "ryeos.execute.config.bundle-release/native-qualification",
-            "ryeos.execute.config.bundle-release/portable-build-products",
+            "ryeos.execute.config.release-execution/portable-build-products",
             "ryeos.execute.config.bundle-release/portable-qualification",
-            "ryeos.execute.config.bundle-release/portable-signed-capture-products",
+            "ryeos.execute.config.release-execution/portable-signed-capture-products",
             "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
         ):
             self.assertIn(capability, profile)
@@ -108,7 +108,10 @@ class AuthorityCalibrationAssets(unittest.TestCase):
             with self.subTest(asset=relative):
                 body = (bundle / relative).read_text()
                 for name in names:
-                    self.assertIn(f"ryeos.execute.config.bundle-release/{name}", body)
+                    # Build and capture recipes are overlaid per release under
+                    # release-execution; qualification policies stay bundle-release's.
+                    namespace = "release-execution" if name.endswith("-products") else "bundle-release"
+                    self.assertIn(f"ryeos.execute.config.{namespace}/{name}", body)
                 descriptor = yaml.safe_load(body)
                 caps = (
                     descriptor["requires"]["capabilities"]["declared"]
@@ -134,7 +137,9 @@ class AuthorityCalibrationAssets(unittest.TestCase):
                 calibration = yaml.safe_load(
                     (configs / f"calibration-{lane}-build-products.yaml").read_text()
                 )
-                release = yaml.safe_load((configs / f"{lane}-build-products.yaml").read_text())
+                release = yaml.safe_load(
+                    (bundle / "config/release-execution" / f"{lane}-build-products.yaml").read_text()
+                )
                 relationships = {
                     relation["name"]: relation
                     for relation in calibration["product_relationships"]["relationships"]
@@ -182,7 +187,7 @@ class AuthorityCalibrationAssets(unittest.TestCase):
                     )
                     self.assertEqual(
                         slots["unsigned_bundle"]["relationship_ref"],
-                        f"config:bundle-release/{lane}-build-products",
+                        f"config:release-execution/{lane}-build-products",
                     )
 
     def test_release_catalog_admission_remains_intact(self) -> None:

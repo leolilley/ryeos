@@ -89,6 +89,19 @@ impl StateStore {
                 storage_class: "indexed".to_string(),
                 payload: json!({}),
             });
+            // A launched thread this node did not birth (a successor adopted
+            // from another node) is attested here, by the node that runs it,
+            // in the commit that lets it run. A thread attested at birth is
+            // never signed twice.
+            if !thread_has_job_attestation(&g, &thread_row.chain_root_id, thread_id)? {
+                initial_events.extend(job_attestation_event(
+                    &self.state_authority,
+                    permit.cas_guard(),
+                    g.signer.as_ref(),
+                    &updated_snapshot,
+                    runtime.launch_metadata.as_ref(),
+                )?);
+            }
             vec![SnapshotUpdate {
                 thread_id: thread_id.to_string(),
                 new_snapshot: updated_snapshot,
@@ -772,6 +785,11 @@ impl StateStore {
         });
         updated_snapshot.artifacts = artifacts_json;
         updated_snapshot.managed_runtime_terminal = managed_runtime_terminal;
+        crate::recording_observation::require_unrecorded(
+            updated_snapshot.recording_depth.as_ref(),
+        )?;
+        updated_snapshot.recording_depth =
+            settled_recording_depth(g, &self.state_authority.cas_store()?, &updated_snapshot)?;
         updated_snapshot.facets = facets;
         updated_snapshot
             .result_project_snapshot_hash
@@ -869,23 +887,13 @@ impl StateStore {
             cas_mutation_guard,
         )?);
 
-        // The child's terminal state settles its link when the link carries no
-        // spend draw. A link with a draw is left alone here: it settles only
-        // when the spend unit releases the draw, after the child's accounting
-        // settlement is durable, so a terminal child with an unsettled draw
-        // keeps counting until then. The terminal is already committed, so a
-        // failure here is logged and never fails the finalize; startup
-        // reconcile settles whatever this misses.
+        // The child's terminal state settles its link. The terminal is
+        // already committed, so a failure here is logged and never fails the
+        // finalize; startup reconcile settles whatever this misses.
         let settle = g
             .runtime_db
-            .child_link_spend(thread_id)
-            .and_then(|spend| match spend {
-                Some(spend) if spend.draw.is_none() => g
-                    .runtime_db
-                    .settle_child_link(thread_id, lillux::time::timestamp_millis())
-                    .map(|_| ()),
-                _ => Ok(()),
-            });
+            .settle_child_link(thread_id, lillux::time::timestamp_millis())
+            .map(|_| ());
         if let Err(error) = settle {
             tracing::warn!(
                 thread_id = %thread_id,
@@ -968,7 +976,11 @@ impl StateStore {
         if successor_with_upstream.upstream_thread_id.is_none() {
             successor_with_upstream.upstream_thread_id = Some(source_thread_id.to_string());
         }
-        let (successor_snapshot, source_snapshot_before) = attach_continuation_launch_capsule(
+        let AttachedContinuation {
+            successor: successor_snapshot,
+            source: source_snapshot_before,
+            attested,
+        } = attach_continuation_launch_capsule(
             &self.state_authority,
             &self.bundle_admission_trust,
             permit.cas_guard(),
@@ -1031,6 +1043,7 @@ impl StateStore {
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();
@@ -1254,4 +1267,40 @@ pub(super) fn terminal_event_type(status: &str) -> Result<&'static str> {
         "continued" => Ok("thread_continued"),
         other => bail!("invalid terminal event status: {other}"),
     }
+}
+
+/// The depth the run's admitted protocol declared, against what the daemon
+/// counted among the thread's stored events. `declared` comes from the signed
+/// descriptor in the admitted launch capsule, never from the live registry
+/// (a bundle change after launch cannot change what a run declared) and
+/// `observed` from the daemon's own stored events, never from the runtime's
+/// report. A run with no admitted capsule has no protocol and records none.
+fn settled_recording_depth(
+    g: &Inner,
+    cas: &lillux::CasStore,
+    snapshot: &ThreadSnapshot,
+) -> Result<Option<ryeos_state::objects::RecordingDepthRecord>> {
+    let Some(capsule_hash) = snapshot.admitted_launch_capsule_hash.as_deref() else {
+        return Ok(None);
+    };
+    let value = cas
+        .get_object_bounded(
+            capsule_hash,
+            ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES as u64,
+        )?
+        .ok_or_else(|| anyhow!("admitted launch capsule {capsule_hash} is absent at settle"))?;
+    let capsule = ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(value)?;
+    let document = capsule.execution_closure.protocol_descriptor_document();
+    let descriptor: ryeos_engine::protocols::ProtocolDescriptor =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(document))
+            .context("decode the admitted protocol descriptor at settle")?;
+    let counts = ryeos_state::queries::count_thread_events_by_type(
+        g.state_db.projection(),
+        &snapshot.chain_root_id,
+        &snapshot.thread_id,
+    )?;
+    Ok(Some(ryeos_state::objects::RecordingDepthRecord {
+        declared: descriptor.recording_depth.name().to_owned(),
+        observed: crate::recording_observation::observe(&counts),
+    }))
 }
