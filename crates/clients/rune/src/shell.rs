@@ -2050,7 +2050,7 @@ mod tests {
                 }
             }
         }
-        assert!(theme::HERO_SHADE_LEFT > theme::HERO_SHADE_THIRD);
-        assert!(theme::HERO_SHADE_CLEAR > 0.33 && theme::HERO_SHADE_CLEAR < 0.75);
+        const { assert!(theme::HERO_SHADE_LEFT > theme::HERO_SHADE_THIRD) };
+        const { assert!(theme::HERO_SHADE_CLEAR > 0.33 && theme::HERO_SHADE_CLEAR < 0.75) };
     }
 }
