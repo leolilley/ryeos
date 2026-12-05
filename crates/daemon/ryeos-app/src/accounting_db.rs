@@ -11780,13 +11780,13 @@ fn refuse_earlier_accounting_schema(conn: &Connection, path: &Path) -> Result<()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if application_id == ACCOUNTING_APP_ID && (1..ACCOUNTING_SCHEMA_VERSION).contains(&version) {
-        return Err(anyhow::Error::new(
-            crate::accounting_version::LedgerVersionUnsupported::new(
+        return Err(
+            anyhow::Error::new(crate::accounting_version::LedgerVersionUnsupported::new(
                 version,
                 ACCOUNTING_SCHEMA_VERSION,
-            ),
-        )
-        .context(format!("accounting ledger {}", path.display())));
+            ))
+            .context(format!("accounting ledger {}", path.display())),
+        );
     }
     Ok(())
 }
@@ -11796,13 +11796,13 @@ fn assert_current_version(conn: &Connection, path: &Path) -> Result<()> {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if version != ACCOUNTING_SCHEMA_VERSION {
-        return Err(anyhow::Error::new(
-            crate::accounting_version::LedgerVersionUnsupported::new(
+        return Err(
+            anyhow::Error::new(crate::accounting_version::LedgerVersionUnsupported::new(
                 version,
                 ACCOUNTING_SCHEMA_VERSION,
-            ),
-        )
-        .context(format!("accounting ledger {}", path.display())));
+            ))
+            .context(format!("accounting ledger {}", path.display())),
+        );
     }
     Ok(())
 }
@@ -16885,6 +16885,9 @@ mod tests {
         let message = format!("{error:#}");
         assert!(message.contains("ledger_version_unsupported"), "{message}");
         assert!(message.contains("schema version 7"), "{message}");
-        assert!(message.contains("ryeos node reset accounting-ledger"), "{message}");
+        assert!(
+            message.contains("ryeos node reset accounting-ledger"),
+            "{message}"
+        );
     }
 }

@@ -120,7 +120,10 @@ pub fn parse_ledger_header(header: &[u8]) -> Result<LedgerHeader> {
 /// log is non-empty (see [`wal_is_empty`]).
 pub fn read_ledger_header(runtime: &lillux::PinnedDirectory) -> Result<Option<LedgerHeader>> {
     let Some(mut file) = runtime
-        .open_regular(OsStr::new(crate::accounting_db::ACCOUNTING_DB_FILENAME), false)
+        .open_regular(
+            OsStr::new(crate::accounting_db::ACCOUNTING_DB_FILENAME),
+            false,
+        )
         .context("open the accounting ledger file")?
     else {
         return Ok(None);
@@ -207,7 +210,8 @@ mod tests {
         let mut bytes = header(0x5259_4143, 3);
         bytes.resize(4096, 0);
         std::fs::write(
-            dir.path().join(crate::accounting_db::ACCOUNTING_DB_FILENAME),
+            dir.path()
+                .join(crate::accounting_db::ACCOUNTING_DB_FILENAME),
             &bytes,
         )
         .unwrap();

@@ -208,7 +208,9 @@ fn ledger_sha256(runtime: &lillux::PinnedDirectory) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
-        let count = file.read(&mut buffer).context("hash the accounting ledger")?;
+        let count = file
+            .read(&mut buffer)
+            .context("hash the accounting ledger")?;
         if count == 0 {
             break;
         }
@@ -278,8 +280,9 @@ fn read_log(runtime: &lillux::PinnedDirectory) -> Result<Vec<ResetRecord>> {
     raw.split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
         .map(|line| {
-            serde_json::from_slice(line)
-                .map_err(|error| anyhow::anyhow!("an accounting reset record is unreadable: {error}"))
+            serde_json::from_slice(line).map_err(|error| {
+                anyhow::anyhow!("an accounting reset record is unreadable: {error}")
+            })
         })
         .collect()
 }
@@ -386,7 +389,10 @@ pub fn reset_accounting_ledger(
     let _namespace = runtime
         .lock_exclusive()
         .context("lock runtime state namespace for the accounting ledger reset")?;
-    let record_path = runtime_dir.join(ACCOUNTING_RESETS_LOG).display().to_string();
+    let record_path = runtime_dir
+        .join(ACCOUNTING_RESETS_LOG)
+        .display()
+        .to_string();
 
     // A request whose record was written before an interruption: finish.
     if let Some(done) = read_log(&runtime)?
@@ -481,9 +487,8 @@ pub fn reset_accounting_ledger(
     };
     // The record is durable before anything is removed; a failed write
     // removes nothing.
-    append_record(&runtime, &record).context(
-        "write the accounting reset record; nothing was removed",
-    )?;
+    append_record(&runtime, &record)
+        .context("write the accounting reset record; nothing was removed")?;
     remove_files(&runtime)?;
     Ok(receipt_of(&record.body, record_path))
 }
@@ -631,8 +636,11 @@ mod tests {
         }
 
         fn plant(&self, version: i32) {
-            std::fs::write(self.path(ACCOUNTING_DB_FILENAME), header(version, ACCOUNTING_APP_ID))
-                .unwrap();
+            std::fs::write(
+                self.path(ACCOUNTING_DB_FILENAME),
+                header(version, ACCOUNTING_APP_ID),
+            )
+            .unwrap();
             std::fs::write(self.path("accounting.sqlite3-shm"), b"shm").unwrap();
             std::fs::write(self.path(ACCOUNTING_INITIALIZED_FILENAME), b"marker").unwrap();
             std::fs::write(self.path("accounting.credential-binding-key"), b"k").unwrap();
@@ -683,7 +691,9 @@ mod tests {
     }
 
     fn code(error: &anyhow::Error) -> &'static str {
-        AccountingResetRefusal::find(error).expect("typed refusal").code
+        AccountingResetRefusal::find(error)
+            .expect("typed refusal")
+            .code
     }
 
     #[test]
@@ -699,7 +709,13 @@ mod tests {
             assert_eq!(receipt.held, format!("held: not read (schema {version})"));
             assert_eq!(receipt.credential_binding_key, "kept");
             assert_eq!(receipt.ledger_sha256, consent.ledger_sha256);
-            assert!(matches!(receipt.anchor, AnchorEvidence::Record { financial_high_water: 0, .. }));
+            assert!(matches!(
+                receipt.anchor,
+                AnchorEvidence::Record {
+                    financial_high_water: 0,
+                    ..
+                }
+            ));
             for name in [
                 "accounting.sqlite3",
                 "accounting.sqlite3-wal",
@@ -708,7 +724,10 @@ mod tests {
                 "accounting.financial-anchor",
             ] {
                 assert!(!fixture.exists(name), "{name} removed");
-                assert!(receipt.files_removed.iter().any(|f| f == name), "{name} reported");
+                assert!(
+                    receipt.files_removed.iter().any(|f| f == name),
+                    "{name} reported"
+                );
             }
             assert!(fixture.exists("accounting.credential-binding-key"));
             assert!(fixture.exists(ACCOUNTING_RESETS_LOG));
@@ -722,7 +741,10 @@ mod tests {
         let consent = fixture.consent();
         let receipt = fixture.reset(9, &consent).unwrap();
         assert_eq!((receipt.old_schema, receipt.expected_schema), (8, 9));
-        assert_eq!(receipt.anchor, AnchorEvidence::Unreadable("anchor unreadable".into()));
+        assert_eq!(
+            receipt.anchor,
+            AnchorEvidence::Unreadable("anchor unreadable".into())
+        );
         assert!(!fixture.exists("accounting.sqlite3"));
     }
 
@@ -755,10 +777,19 @@ mod tests {
     fn an_absent_or_foreign_file_is_refused() {
         let fixture = Fixture::new(7);
         std::fs::write(fixture.path(ACCOUNTING_DB_FILENAME), header(7, 1234)).unwrap();
-        let consent = Consent { stored_schema: 7, ledger_sha256: "0".repeat(64) };
-        assert_eq!(code(&fixture.reset(8, &consent).unwrap_err()), "ledger_not_accounting");
+        let consent = Consent {
+            stored_schema: 7,
+            ledger_sha256: "0".repeat(64),
+        };
+        assert_eq!(
+            code(&fixture.reset(8, &consent).unwrap_err()),
+            "ledger_not_accounting"
+        );
         std::fs::remove_file(fixture.path(ACCOUNTING_DB_FILENAME)).unwrap();
-        assert_eq!(code(&fixture.reset(8, &consent).unwrap_err()), "ledger_absent");
+        assert_eq!(
+            code(&fixture.reset(8, &consent).unwrap_err()),
+            "ledger_absent"
+        );
     }
 
     #[test]
@@ -766,8 +797,8 @@ mod tests {
         let fixture = Fixture::new(7);
         fixture.plant_anchor();
         let consent = fixture.consent();
-        let _held = lillux::ExclusiveFileLock::acquire(&fixture.path(ACCOUNTING_ANCHOR_FILENAME))
-            .unwrap();
+        let _held =
+            lillux::ExclusiveFileLock::acquire(&fixture.path(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
         let error = fixture.reset(8, &consent).unwrap_err();
         assert_eq!(code(&error), "ledger_in_use");
         assert!(fixture.exists("accounting.sqlite3"));
@@ -823,7 +854,8 @@ mod tests {
         let record = &records[0];
         assert_eq!(record.body.operator_fingerprint, fp(&fixture.operator));
         assert_eq!(record.body.old_schema, 7);
-        let canonical = lillux::canonical_json(&serde_json::to_value(&record.body).unwrap()).unwrap();
+        let canonical =
+            lillux::canonical_json(&serde_json::to_value(&record.body).unwrap()).unwrap();
         let node_key = fixture.node.verifying_key();
         let operator_key = fixture.operator.verifying_key();
         let operator_fp = fp(&fixture.operator);
@@ -845,24 +877,29 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(established.operator_fingerprint, Some(fp(&fixture.operator)));
+        assert_eq!(
+            established.operator_fingerprint,
+            Some(fp(&fixture.operator))
+        );
         let mut forged = record.body.clone();
         forged.old_schema = 1;
         let forged = lillux::canonical_json(&serde_json::to_value(&forged).unwrap()).unwrap();
-        assert!(verify(
-            forged.as_bytes(),
-            &record.signature,
-            &record.body.authority,
-            record.request.as_ref(),
-            &Acceptance {
-                node_key: &node_key,
-                operator_key: &lookup,
-                operations: &[OP],
-                allow_node_alone: false,
-                claimed_operator: &record.body.operator_fingerprint,
-            },
-        )
-        .is_err());
+        assert!(
+            verify(
+                forged.as_bytes(),
+                &record.signature,
+                &record.body.authority,
+                record.request.as_ref(),
+                &Acceptance {
+                    node_key: &node_key,
+                    operator_key: &lookup,
+                    operations: &[OP],
+                    allow_node_alone: false,
+                    claimed_operator: &record.body.operator_fingerprint,
+                },
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -874,10 +911,20 @@ mod tests {
         std::fs::write(fixture.path(ACCOUNTING_DB_FILENAME), changed).unwrap();
         let error = fixture.reset(8, &consent).unwrap_err();
         assert_eq!(code(&error), "ledger_changed_since_consent");
-        assert_eq!(AccountingResetRefusal::find(&error).unwrap().fields["field"], "ledger_sha256");
-        std::fs::write(fixture.path(ACCOUNTING_DB_FILENAME), header(6, ACCOUNTING_APP_ID)).unwrap();
+        assert_eq!(
+            AccountingResetRefusal::find(&error).unwrap().fields["field"],
+            "ledger_sha256"
+        );
+        std::fs::write(
+            fixture.path(ACCOUNTING_DB_FILENAME),
+            header(6, ACCOUNTING_APP_ID),
+        )
+        .unwrap();
         let error = fixture.reset(8, &consent).unwrap_err();
-        assert_eq!(AccountingResetRefusal::find(&error).unwrap().fields["field"], "stored_schema");
+        assert_eq!(
+            AccountingResetRefusal::find(&error).unwrap().fields["field"],
+            "stored_schema"
+        );
         assert!(fixture.exists("accounting.sqlite3"));
         assert!(!fixture.exists(ACCOUNTING_RESETS_LOG));
     }

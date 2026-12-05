@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-26T01:04:20Z:5e5b3d144cfd43675dfc3c8fe4a867a4d92e66340fb7fb9218f5d7cad8e585be:Z1TBaDEz0EZjo1Qw1bZO2C+TucrEnX6FU+mxNfOI0ze4kUezFfJAAcIo/9ZdziF/1cnfKFLtlE26JYC4KLM+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T07:38:03Z:4991d6adbc6c252c9789991517c6c54649c00b46d4e1667a0b51c85596d47461:3p8gBd5FaZHpkRPYDEFF/E8fI0BSA8B0u3rebOvxhxTR5tBFhU1FW2V/Q6wgdYPt5pG3IR6R/OIkunwuMjRXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "persistence-schema-evolution"

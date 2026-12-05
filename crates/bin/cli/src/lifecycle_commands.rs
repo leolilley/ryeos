@@ -1501,7 +1501,10 @@ fn run_node_accounting_ledger_reset_command(
         crate::tty::Row::key_value("files removed", receipt.files_removed.join(", ")),
         crate::tty::Row::key_value("old anchor", anchor),
         crate::tty::Row::key_value("held funds", receipt.held.clone()),
-        crate::tty::Row::key_value("credential binding key", receipt.credential_binding_key.clone()),
+        crate::tty::Row::key_value(
+            "credential binding key",
+            receipt.credential_binding_key.clone(),
+        ),
         crate::tty::Row::key_value("record", receipt.record_path.clone()),
     ];
     console.success(&status)?;
