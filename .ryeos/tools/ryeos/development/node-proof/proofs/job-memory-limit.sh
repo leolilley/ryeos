@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T11:59:27Z:23e0406033f00b01f0547b688de40b31d9a797b606fda74d157bdec938ba662d:PA2F5FooGMNjvrQ6CNPhstC+XRoeP8cvpYV5/J5OVQou2TEqNlOY0Nshj+QSkC4sDPitKt4XsAHdEkiLcHbyBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T13:29:22Z:c67303b5dfe4dd0e932614fa7327521b1d8c30213d103b378a8bf0782b188ffe:MOoy0hYoUwBV6WQgEeRkdfW5omOMWUVnHJku55JIFitm4gBtixflYfA3YWllR6MfpsGF3oFCiOExwhk4BP/dCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -33,9 +33,10 @@ install -d "$project/.ryeos/tools/jobmemory"
 fail() { printf 'FAIL node 1 (%s): %s\n' "$bind" "$1"; exit 1; }
 run() { RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" "$@"; }
 
-# The daemon's pid and start time, from its own status answer.
+# The daemon's pid and start time, from its lifecycle status answer
+# (`ryeos node status`, not the project's change status).
 daemon_identity() {
-    run status --json >"$work/status.json" 2>"$work/status.err" || true
+    run node status --json --app-root "$app_root" >"$work/status.json" 2>"$work/status.err" || true
     printf 'status: %s\n' "$(head -c 600 "$work/status.json")" >&2
     python3 -I - "$work/status.json" <<'PY'
 import json, sys
