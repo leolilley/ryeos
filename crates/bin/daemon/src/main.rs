@@ -4069,6 +4069,13 @@ async fn run(
         return Ok(());
     }
 
+    // The daemon holds unlocked node keys in memory. Clear dumpability before
+    // any key is read or unlocked so no other process of this account can read
+    // its memory or attach to it. A child forked from here stays
+    // non-dumpable until it execs.
+    lillux::process_control::make_current_process_non_dumpable()
+        .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
+
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
     // A node whose app root holds only the superseded control directory is

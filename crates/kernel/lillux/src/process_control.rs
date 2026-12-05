@@ -260,6 +260,8 @@ pub use pid_namespace::{
     PidNamespaceIdentity, PinnedPidNamespace, cached_pid_namespace_containment_probe,
     pid_namespace_proof_source, probe_pid_namespace_containment,
 };
+mod dumpable;
+pub use dumpable::{current_process_dumpable, make_current_process_non_dumpable};
 mod scope;
 pub use host_capability::{
     ACCOUNTING, CapabilityEvidence, CapabilityRequirement, CapabilityRequirementSpec, CgroupFacts,

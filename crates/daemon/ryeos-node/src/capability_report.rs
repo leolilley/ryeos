@@ -34,6 +34,10 @@ pub const PROVIDER_ENV_PROVIDER: &str = "provider_env";
 /// that enrolls or uses a credential profile names it when its credential
 /// must survive the node process with no deadline the host provider imposes.
 pub const CREDENTIAL_PRIVATE_HOME: &str = "credential:private_home";
+/// The daemon cleared its own dumpable flag at start, so a process of the
+/// same account can neither read its memory through `/proc/<pid>/mem` nor
+/// attach to it. Measured in the daemon process the report describes.
+pub const PROCESS_DAEMON_DUMPABLE: &str = "process:daemon_dumpable";
 const REPORT_FILE: &str = "node-capability-report.json";
 const MAX_REPORT_BYTES: u64 = 1024 * 1024;
 
@@ -512,6 +516,10 @@ impl NodeCapabilityReport {
         );
         add_provider_environment(&mut view, inputs.provider_environment);
         add_credential_home(&mut view, &credential_home, established.as_deref());
+        add_daemon_dumpability(
+            &mut view,
+            lillux::process_control::current_process_dumpable(),
+        );
         let mut capacity = BTreeMap::new();
         if let Some(limit) = &host.cgroup.memory_max
             && let Ok(bytes) = limit.value.parse::<u64>()
@@ -1027,6 +1035,29 @@ fn add_provider_environment(
     );
 }
 
+/// Grade the daemon's own dumpability from what the kernel reports for the
+/// current process, which is the daemon when the report is assembled.
+fn add_daemon_dumpability(view: &mut HostCapabilities, dumpable: Result<bool, String>) {
+    match dumpable {
+        Ok(false) => view.provide(
+            PROCESS_DAEMON_DUMPABLE,
+            ProofSource::Measured,
+            HOST_PROVIDER,
+            "daemon_dumpable: false: the daemon cleared dumpability at start; a same-uid \
+             process cannot read its memory or attach",
+        ),
+        Ok(true) => view.refuse(
+            PROCESS_DAEMON_DUMPABLE,
+            "daemon_dumpable: true: the daemon is dumpable, so a same-uid process can read \
+             its memory or attach",
+        ),
+        Err(reason) => view.refuse(
+            PROCESS_DAEMON_DUMPABLE,
+            format!("daemon dumpability could not be read: {reason}"),
+        ),
+    }
+}
+
 /// Grade the credential home this node holds, from what it observes. It
 /// needs the credential home root, walked from the app root, to be private
 /// to the node's account, and the app root to hold durable state. Its grade
@@ -1362,6 +1393,27 @@ mod tests {
         CapabilityRequirementSpec, DirectoryStepFacts, HOST_PROVIDER, MAX_CAPABILITY_ENTRIES,
         MAX_CAPABILITY_NAME_BYTES, MAX_CAPABILITY_TEXT_BYTES,
     };
+
+    #[test]
+    fn daemon_dumpability_is_provided_only_when_cleared() {
+        let mut cleared = HostCapabilities::default();
+        add_daemon_dumpability(&mut cleared, Ok(false));
+        let evidence = cleared
+            .provided
+            .get(PROCESS_DAEMON_DUMPABLE)
+            .expect("provided when cleared");
+        assert_eq!(evidence.source, ProofSource::Measured);
+        assert!(evidence.basis.starts_with("daemon_dumpable: false:"));
+
+        let mut dumpable = HostCapabilities::default();
+        add_daemon_dumpability(&mut dumpable, Ok(true));
+        assert!(!dumpable.provided.contains_key(PROCESS_DAEMON_DUMPABLE));
+        assert!(dumpable.missing[PROCESS_DAEMON_DUMPABLE].starts_with("daemon_dumpable: true:"));
+
+        let mut unread = HostCapabilities::default();
+        add_daemon_dumpability(&mut unread, Err("no prctl".to_owned()));
+        assert!(unread.missing[PROCESS_DAEMON_DUMPABLE].contains("no prctl"));
+    }
 
     fn view(provided: &[&str], missing: &[(&str, &str)]) -> HostCapabilities {
         let mut view = HostCapabilities::default();
