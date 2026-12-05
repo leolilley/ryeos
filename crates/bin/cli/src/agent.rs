@@ -740,7 +740,7 @@ mod tests {
                 .code(),
             "wallet_domain_unknown"
         );
-        state.handle(Request::Lock, &peer(), now);
+        assert!(state.handle(Request::Lock, &peer(), now).0.is_ok());
         assert_eq!(
             sign(&mut state, &fx, HTTP_REQUEST_DOMAIN, None, now)
                 .unwrap_err()
