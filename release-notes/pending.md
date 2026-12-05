@@ -54,6 +54,30 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### version crates/engine/ryeos-engine/src/authority/trust/principal_record.rs::PRINCIPAL_EVENT_SCHEMA
+
+Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Move the pinned records aside: `<app>/.ryeos/node/trust/principals/`.
+3. Start the node, then have each person issue their principal record again with this release and pin it with `ryeos trust principal pin`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs::PRINCIPAL_PIN_SCHEMA
+
+The node's principal pins now record the pinned record's head as `sha256:<hex>` (`ryeos/principal-pin/v2`, store version 2). A pin written by an earlier release is refused with `principal_pin_schema_retired`, and `ryeos trust principal pin --expect-head` takes the tagged head only (a bare head is refused with `principal_head_untagged`). Principal records themselves are re-issued in the same release (the principal-event v2 entry above), so every pin is made again anyway.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Move the pins aside: `<app>/.ryeos/node/trust/principals/`.
+3. Start the node and pin each re-issued record again with `ryeos trust principal pin`, passing the head as `sha256:<hex>`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs::STORE_SCHEMA_VERSION
+
+The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a version 1 pin or tombstone is refused with `principal_pin_schema_retired`.
+
+Operator steps:
+1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
 
 ### version crates/engine/ryeos-isolation-protocol/src/lib.rs::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA
 
