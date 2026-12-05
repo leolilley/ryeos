@@ -152,8 +152,8 @@ Operator steps:
 
 The documentation bundle is re-signed for this release's documentation changes. Among them, the trust commands page describes the new `ryeos bundle resign` command. It re-signs every item of a bundle source tree under a replacement publisher key and rebuilds the bundle's manifest, for a publisher that is rotating its key.
 - The key is taken only from an explicit absolute `--signing-key` path, and `--fingerprint` must name that key; a mismatch is refused before anything is written.
-- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs that root's parser binaries as you, so name only roots you trust.
-- A source inside, holding or beside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
+- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs that root's parser binaries as you, as child processes that can read what you can, the new signing key included, so name only roots you trust.
+- A source that is, holds or sits inside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": documentation only. Publishers rotating a key use `ryeos bundle resign`; nothing changes for nodes.
