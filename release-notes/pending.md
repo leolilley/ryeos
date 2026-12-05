@@ -20,7 +20,8 @@ manifests no longer decode or verify), `D3b` (installed bundles differ from the
 new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
 policy generation was built from a profile whose shipped content changed), `D5`
 (native substrate identity of the installed binaries differs), `D6` (runtime
-operator schema epoch), joined with `, `; or `fresh-install-only`; or
+operator schema epoch), `D7` (the publication store holds a document of an
+older schema), joined with `, `; or `fresh-install-only`; or
 `none: <reason>` when the cut needs nothing on an existing node. A release that
 crosses a minor or major version as a clean cut (every node reinstalls fresh)
 may instead carry one entry whose id is `clean-cut`, with the reinstall steps.

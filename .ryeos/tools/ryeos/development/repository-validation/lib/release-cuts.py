@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:07:08Z:b7f499704bb2346e845a22b397808d07ae66ef2b91c253da9c338430d2afc4a1:zXmTaTVoNhI3ic9747L+PT4EwTl115wvQhlOlkAbwr7FUw/IQN1/DatoQ2c6J4TZR2GUYw4NJDjgg2FynfwxDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:16:10Z:a286a95fbbcf7841ff24e3420067638091e3bb36deaf7fc76b98b96e6854b661:e/slfIe4PcUIeu9mw1r9l7J969cUVONKNTQR7iYYZ8DjzGhoR1nCEmaZwO5q7m7lap20sT04aIBbf50vR4z3DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -36,7 +36,7 @@ issues, are free text and never read as entries). An entry is a heading `### <id
 `Detector:` line and an `Operator steps:` line followed by at least one step
 (`- ...` or `1. ...`, or text on the same line). "None: <reason>" is a valid
 step. The `Detector:` line names how `ryeos node upgrade` detects the cut on an
-existing node: one or more of D2, D3, D3b, D4, D4b, D5, D6 separated by ", ",
+existing node: one or more of D2, D3, D3b, D4, D4b, D5, D6, D7 separated by ", ",
 or `fresh-install-only`, or `none: <reason>` (the cut needs nothing on an
 existing node; the reason is free text and not empty). `check` exits 1 naming
 each cut with no entry, no steps or no valid detector; `report` lists the same
@@ -72,7 +72,7 @@ BUNDLE = re.compile(r"^bundles/([^/]+)/")
 PENDING = "release-notes/pending.md"
 CUTS_SECTION = "Cuts"
 CLEAN_CUT = "clean-cut"
-DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "fresh-install-only")
+DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "fresh-install-only")
 DETECTOR_HELP = (", ".join(DETECTORS) + ", or `none: <reason>` (a non-empty reason); "
                  "several may be joined with \", \" except `none:`")
 NOTES_DIR = "release-notes"
