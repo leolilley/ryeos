@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use lillux::crypto::{DecodePrivateKey, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 
 static HANDLER_BINS_BUILD: OnceLock<()> = OnceLock::new();
 
@@ -92,10 +92,10 @@ fn walk_files(dir: &Path, out: &mut BTreeMap<String, String>, base: &Path) {
     }
 }
 
-fn load_dev_signing_key() -> SigningKey {
+fn load_dev_signing_key() -> Ed25519SigningKey {
     let pem = std::fs::read_to_string(dev_key_path())
         .expect("dev signing key not found — run from workspace root");
-    SigningKey::from_pkcs8_pem(&pem).expect("parse dev signing key")
+    Ed25519SigningKey::from_pkcs8_pem(&pem).expect("parse dev signing key")
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) {
@@ -251,12 +251,12 @@ fn stage_real_core_binaries(bundle: &Path) {
 
 fn run_publish_once(
     bundle_dir: &Path,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
 ) -> ryeos_core_tools::actions::publish::PublishReport {
     let opts = ryeos_core_tools::actions::publish::PublishOptions {
         bundle_source: bundle_dir.to_path_buf(),
         registry_roots: vec![bundle_dir.to_path_buf()], // core is its own registry
-        signing_key: key.clone(),
+        signing_key: key,
         base_trust_store: None,
         owner: "test".to_string(),
         name: None,
@@ -349,7 +349,7 @@ fn publish_rotates_bundle_manifest_before_source_unit_validation() {
     // The checked-in core generation belongs to the development publisher.
     // A distinct key models the official release publisher without admitting
     // the predecessor into its node trust.
-    let replacement_key = SigningKey::from_bytes(&[99u8; 32]);
+    let replacement_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
     let tmp = tempfile::tempdir().unwrap();
     let bundle = tmp.path().join("core");
     copy_dir_recursive(&source, &bundle);
@@ -374,6 +374,6 @@ fn publish_rotates_bundle_manifest_before_source_unit_validation() {
     .expect("published manifest signature");
     assert_eq!(
         signature.signer_fingerprint,
-        lillux::signature::compute_fingerprint(&replacement_key.verifying_key())
+        replacement_key.fingerprint().to_hex()
     );
 }

@@ -19,11 +19,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use lillux::cas::CasStore;
-pub use lillux::crypto::SigningKey;
-use lillux::signature::{compute_fingerprint, sign_content};
+pub use lillux::crypto::Ed25519SigningKey;
+use lillux::signature::sign_content;
+use ryeos_engine::trust::compute_fingerprint;
 
 /// Helper: load a signing key from a PEM file (delegates to lillux).
-pub fn load_signing_key(path: &Path) -> Result<SigningKey> {
+pub fn load_signing_key(path: &Path) -> Result<Ed25519SigningKey> {
     lillux::crypto::load_signing_key(path)
 }
 use ryeos_state::objects::{ItemSource, SourceManifest};
@@ -46,7 +47,7 @@ pub struct RebuildReport {
 /// SourceManifest in CAS.
 pub fn rebuild_bundle_manifest(
     bundle_root: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<RebuildReport> {
     super::publisher_transaction::with_staged_bundle_generation(bundle_root, |staging| {
         rebuild_bundle_manifest_in_place(staging, signing_key)
@@ -60,7 +61,7 @@ pub fn rebuild_bundle_manifest(
 /// its own outer transaction and uses this helper to avoid nested copies.
 pub(super) fn rebuild_bundle_manifest_in_place(
     bundle_root: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<RebuildReport> {
     require_real_directory(bundle_root, "bundle root")?;
     let ai_root = bundle_root.join(".ryeos");
@@ -94,7 +95,7 @@ pub(super) fn rebuild_bundle_manifest_in_place(
 
     let cas = CasStore::new(cas_root);
 
-    let fp = compute_fingerprint(&signing_key.verifying_key());
+    let fp = compute_fingerprint(&signing_key.public_key());
 
     let mut all_entries: HashMap<String, String> = HashMap::new();
     let mut report_entries: Vec<RebuiltEntry> = Vec::new();
@@ -262,7 +263,7 @@ fn atomic_write_str(path: &Path, content: &str) -> Result<()> {
 fn rebuild_picture_manifest(
     bundle_root: &Path,
     cas: &CasStore,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<()> {
     let ai_root = bundle_root.join(ryeos_engine::AI_DIR);
     let refs_path = ryeos_bundle::pictures::picture_manifest_ref_path(&ai_root);
@@ -315,14 +316,14 @@ fn already_signed_manifest_ref(
     existing: &str,
     domain: &str,
     expected_manifest_hash: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> bool {
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = compute_fingerprint(&verifying_key);
     ryeos_engine::executor_resolution::verify_signed_manifest_ref_in_domain(
         existing,
         domain,
-        |candidate| (candidate == fingerprint).then_some(verifying_key),
+        |candidate| (candidate == fingerprint).then(|| verifying_key.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .is_ok_and(|verified| {
@@ -462,8 +463,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[47; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[47; 32])
     }
 
     #[test]
@@ -572,8 +573,7 @@ mod tests {
         let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
             &signed_ref,
             |candidate| {
-                (candidate == compute_fingerprint(&key.verifying_key()))
-                    .then_some(key.verifying_key())
+                (candidate == compute_fingerprint(&key.public_key())).then_some(key.public_key())
             },
             ryeos_engine::resolution::TrustClass::TrustedBundle,
         )
@@ -600,7 +600,7 @@ mod tests {
     /// bundle root and the blob hash.
     fn picture_bundle(
         tmp: &Path,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         source_url: &str,
         licence: &str,
     ) -> (std::path::PathBuf, String) {
@@ -624,10 +624,10 @@ mod tests {
         (bundle, sha)
     }
 
-    fn trust_of(key: &SigningKey) -> ryeos_engine::trust::TrustStore {
+    fn trust_of(key: &Ed25519SigningKey) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: compute_fingerprint(&key.verifying_key()),
-            verifying_key: key.verifying_key(),
+            fingerprint: compute_fingerprint(&key.public_key()),
+            verifying_key: key.public_key(),
             label: None,
         }])
     }
@@ -730,7 +730,7 @@ mod tests {
         fs::write(&blob, WEBP_16X10).unwrap();
 
         // A node that does not trust the signer verifies nothing.
-        let other = SigningKey::from_bytes(&[48; 32]);
+        let other = Ed25519SigningKey::from_seed(&[48; 32]);
         assert!(
             ryeos_bundle::pictures::verify_bundle_pictures(&bundle, &trust_of(&other), false)
                 .is_err()

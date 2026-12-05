@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::Serialize;
 
 use crate::actions::publish::{declared_manifest_name, generate_and_sign_manifest_in_place};
@@ -37,7 +37,7 @@ pub struct ManifestSignReport {
 pub fn manifest_sign(
     bundle_source: &Path,
     name: Option<&str>,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<ManifestSignReport> {
     let live_root = bundle_source.to_path_buf();
     let canonical_live_root = std::fs::canonicalize(bundle_source).with_context(|| {
@@ -63,7 +63,7 @@ pub fn manifest_sign(
 fn manifest_sign_in_place(
     bundle_source: &Path,
     effective_name: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<ManifestSignReport> {
     if !bundle_source.is_dir() {
         anyhow::bail!(
@@ -80,7 +80,7 @@ fn manifest_sign_in_place(
         generate_and_sign_manifest_in_place(bundle_source, effective_name, signing_key)
             .context("manifest generation failed")?;
 
-    let author_fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+    let author_fingerprint = signing_key.fingerprint().to_hex();
 
     Ok(ManifestSignReport {
         bundle_source: bundle_source.to_path_buf(),
@@ -93,15 +93,15 @@ fn manifest_sign_in_place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
     fn write(path: &Path, body: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, body).unwrap();
     }
 
-    fn test_key() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
+    fn test_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[7u8; 32])
     }
 
     #[test]

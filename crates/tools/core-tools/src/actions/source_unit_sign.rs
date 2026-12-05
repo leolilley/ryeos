@@ -29,7 +29,7 @@ pub(super) fn sign_owner_signed_source_unit(
     expected_source_digest: &str,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     executor_policy: Option<&ExecutorSourcePolicy>,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<Option<SourceUnitSignResult>> {
     let Some(contract) = kind_schema
         .execution()
@@ -166,7 +166,7 @@ fn preflight_plan(
     root_entry: &str,
     max_file_bytes: u64,
     max_total_bytes: u64,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<BTreeMap<String, PlannedSourceFile>> {
     if candidate.manifest.entries.len() != candidate.blobs.len() {
         bail!("source capture returned an incoherent entry/blob set");
@@ -301,14 +301,14 @@ fn valid_signature_for_owner(
     content: &str,
     canonical_body: &str,
     envelope: &ryeos_engine::contracts::SignatureEnvelope,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> bool {
     let Some(header) = ryeos_engine::item_resolution::parse_signature_header(content, envelope)
     else {
         return false;
     };
-    let verifying_key = signing_key.verifying_key();
-    let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+    let verifying_key = signing_key.public_key();
+    let fingerprint = verifying_key.fingerprint().to_hex();
     lillux::signature::is_valid_signature_for(
         &header.content_hash,
         &header.signature_b64,
@@ -324,15 +324,15 @@ fn verify_published_unit(
     request: &SourceRootRequest,
     kind_schema: &KindSchema,
     plan: &BTreeMap<String, PlannedSourceFile>,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<()> {
     if candidate.manifest.entries.len() != candidate.blobs.len()
         || candidate.manifest.entries.len() != plan.len()
     {
         bail!("source unit changed while signatures were being published");
     }
-    let verifying_key = signing_key.verifying_key();
-    let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+    let verifying_key = signing_key.public_key();
+    let fingerprint = verifying_key.fingerprint().to_hex();
     let mut seen = BTreeMap::new();
     for (entry, blob) in candidate.manifest.entries.iter().zip(&candidate.blobs) {
         if entry.root != request.id || entry.blob_hash != blob.blob_hash {
@@ -441,7 +441,6 @@ fn require_expected_root_digest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
     use ryeos_engine::contracts::{SignatureEnvelope, ValueShape};
     use ryeos_engine::kind_registry::{ExecutionSchema, ExtensionSpec};
     use ryeos_engine::source_closure::{ExecutorSourceLocation, SourceMaterialization};
@@ -525,7 +524,7 @@ mod tests {
     fn assert_signed_by(
         path: &Path,
         envelope: &SignatureEnvelope,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) {
         let content = std::fs::read_to_string(path).unwrap();
         let (body, header) = lillux::signature::strip_canonical_signature_with_envelope(
@@ -536,13 +535,13 @@ mod tests {
         )
         .unwrap();
         let header = header.unwrap();
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = key.fingerprint().to_hex();
         assert!(lillux::signature::is_valid_signature_for(
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &key.verifying_key(),
+            &key.public_key(),
             &fingerprint,
         ));
     }
@@ -559,7 +558,7 @@ mod tests {
         std::fs::write(&helper, "#!/usr/bin/python3\nVALUE = 1\n").unwrap();
         std::fs::write(&ignored, "VALUE = 2\n").unwrap();
         let owner_digest = lillux::sha256_hex(&std::fs::read(&owner).unwrap());
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let schema = schema(4096, 16 * 1024);
 
         let result = sign_owner_signed_source_unit(
@@ -589,7 +588,7 @@ mod tests {
         let owner = namespace.join("program.yaml");
         let original = "name: program\n";
         std::fs::write(&owner, original).unwrap();
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
 
         let result = sign_owner_signed_source_unit(
             temp.path(),
@@ -618,7 +617,7 @@ mod tests {
         let helper_body = "VALUE = 1\n";
         std::fs::write(&owner, owner_body).unwrap();
         std::fs::write(&helper, helper_body).unwrap();
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let ceiling = owner_body.len().max(helper_body.len()) as u64;
 
         let error = sign_owner_signed_source_unit(
@@ -650,7 +649,7 @@ mod tests {
         let owner_body = "name: program\n";
         let retained_body = "VALUE = 1\n";
         let new_body = "VALUE = 2\n";
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let long_timestamp = "x".repeat(1024);
         let owner_signed = lillux::signature::sign_content_at_with_options(
             owner_body,
@@ -709,7 +708,7 @@ mod tests {
         std::fs::write(&owner, owner_body).unwrap();
         std::fs::write(&sibling, sibling_body).unwrap();
         std::fs::write(&helper, helper_body).unwrap();
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
 
         let error = sign_owner_signed_source_unit(
             temp.path(),

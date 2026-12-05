@@ -10,7 +10,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_node_runtime::item_revision::{
     self, ActorRole, ChainItem, Change, REVISION_KIND, Recorded,
@@ -21,7 +21,7 @@ use serde::Serialize;
 /// as the change left it, `None` for a removal.
 pub(crate) fn record_operator_change(
     project_root: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     item_ref: &str,
     file_path: &Path,
     before: Option<&[u8]>,
@@ -84,7 +84,7 @@ pub fn run_item_remove(
     app_root: &Path,
     item_ref: &str,
     project_path: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<ItemRemoveReport> {
     let authoring = super::sign::load_offline_authoring(app_root, signing_key)?;
     remove_item(
@@ -99,7 +99,7 @@ pub fn run_item_remove(
 /// operator key the caller holds.
 pub fn remove_item(
     kinds: &ryeos_engine::kind_registry::KindRegistry,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     item_ref: &str,
     project_path: &Path,
 ) -> Result<ItemRemoveReport> {
