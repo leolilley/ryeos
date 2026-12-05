@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T21:07:57Z:58146bce0ad64940eb02fd350ce2694ccb487c32f9080c6895171e986f9c21db:tV7dqfT4yPN4p/h/czls7lrWepJMuZsdMHLaYe90S9kMD2cD/iyMcivh9T8s6KbNTHn/Y4mUwx/VM6n9AZbZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:22:30Z:6494e3cc33499a03aec462d6636625084ce49c77251c873b43a26642381ff237:6oO2iA9w/VpAckSqdKDGT1p3kzFIIyV4TBMoXDuxOuJ3pV2Dhl72cXvwtICRY+z5LYzzrkwqnNwpY/86LyM/DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -215,7 +215,8 @@ Once, after `ryeos init`, the account that will run the node associates it with
 a native host service:
 
 ```bash
-ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500
 ```
 
 The two values are the finite memory and task ceilings that enclose the node

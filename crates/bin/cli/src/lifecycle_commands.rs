@@ -346,6 +346,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "succession-statement"],
+        summary: "Write the statement that replaces a publisher key by a new one, signed by the old key you name by path; touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["trust", "principal", "pin"],
         summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
         category: "maintenance",
@@ -651,7 +656,12 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
+        (
+            "trust",
+            Some(
+                verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed" | "succession-statement"),
+            ),
+        ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
@@ -777,6 +787,17 @@ struct NodeHostSetupArgs {
     #[arg(long)]
     node_processes: u32,
 
+    /// Memory kept for the daemon inside the node's memory ceiling, in bytes
+    /// or with a unit. No job is given more than the ceiling less this.
+    #[arg(long, value_parser = parse_byte_size)]
+    controller_reserve_bytes: u64,
+
+    /// The daemon's oom_score_adj, -999 to -1, set while its start is still
+    /// privileged. Jobs start above it and can lower themselves no further
+    /// than it. The install recipes use -500.
+    #[arg(long, allow_hyphen_values = true)]
+    controller_oom_score_adj: i16,
+
     /// The publisher's signing key: owned by the node's account, mode 0600.
     /// The five publisher flags come together or not at all; with them, the
     /// `ryeos-bundle-publisher` beside this installation's binaries runs as a
@@ -897,7 +918,7 @@ fn require_publisher_paths_outside_projects(
 fn host_provision_arguments(
     app_root: &Path,
     account: &lillux::ControllerAccount,
-    node_resources: &lillux::ProcessScopeResourceLimits,
+    node_resources: &lillux::NodeHostResources,
     bundle_publisher: Option<&ryeos_node::supervision::BundlePublisherDeclaration>,
 ) -> Result<Vec<std::ffi::OsString>> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
@@ -907,7 +928,7 @@ fn host_provision_arguments(
         "--controller-account-json".into(),
         serde_json::to_string(account)?.into(),
         "--node-resources-json".into(),
-        serde_json::to_string(node_resources)?.into(),
+        node_resources.to_json().map_err(anyhow::Error::msg)?.into(),
     ];
     if let Some(declaration) = bundle_publisher {
         arguments.push("--bundle-publisher-json".into());
@@ -962,11 +983,19 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     if !args.confirm {
         anyhow::bail!("host setup requires --confirm");
     }
-    let node_resources = lillux::ProcessScopeResourceLimits {
+    let init = lillux::host_floor::init_system();
+    if !init.has_host_service_adapter() {
+        return Err(host_service_init_unsupported(init));
+    }
+    let node_resources = lillux::NodeHostResources {
         maximum_memory_bytes: args.node_memory_bytes,
         maximum_processes: args.node_processes,
+        controller_reserve_bytes: args.controller_reserve_bytes,
+        controller_oom_score_adj: args.controller_oom_score_adj,
     };
-    node_resources.validate().map_err(anyhow::Error::msg)?;
+    node_resources
+        .validate()
+        .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
@@ -2417,6 +2446,9 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
 
+    // Before anything is written: a host below the floor is refused by name.
+    require_host_floor()?;
+
     let substrate_identity = match (args.substrate_image_digest, args.substrate_protocol) {
         (Some(digest), Some(protocol)) => Some(ryeos_node::SubstrateIdentity::new(
             digest,
@@ -2449,6 +2481,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         invalidate_bindings: args.invalidate_bindings,
         skip_preflight: false,
     };
+
+    // Init itself needs no host service: a class that will need one where this
+    // init system has no adapter is only told so here.
+    if let Err(error) =
+        ryeos_node::preflight_host_service_adapter(&opts, lillux::host_floor::init_system())
+        && format!("{error:#}").starts_with("host_service_init_unsupported")
+    {
+        console.warning(&crate::tty::Diagnostic::warning(format!(
+            "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
+        )))?;
+    }
 
     // A supplied operator key needs no onboarding ceremony: its identity is
     // the operator's already.
@@ -3457,6 +3500,8 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             serde_json::json!({ "note": "not initialized" }),
         ));
     }
+
+    checks.push(host_floor_check(&lillux::host_floor::observe()));
 
     // The complete signed policy generation, compiled as the daemon compiles
     // it. A section this release newly requires is named with its cure.
@@ -6931,6 +6976,64 @@ struct IsolationPolicyInspection {
     status: &'static str,
 }
 
+/// The distributions the host floor is met on, for the refusal's words.
+const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE \
+    kernel, Fedora, Arch and Void";
+
+/// A node whose host class needs process scopes runs under a host service, and
+/// only runit has an adapter: refuse where that service is about to be used.
+fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
+    let init = lillux::host_floor::init_system();
+    if init.has_host_service_adapter() {
+        return Ok(());
+    }
+    let runtime = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)?;
+    if matches!(
+        runtime.inspection().process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    ) {
+        return Err(host_service_init_unsupported(init));
+    }
+    Ok(())
+}
+
+fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
+    anyhow::anyhow!(
+        "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
+         only runit has one. Use a host class without process scopes, or a runit host",
+        init.name()
+    )
+}
+
+fn require_host_floor() -> Result<()> {
+    lillux::host_floor::judge(&lillux::host_floor::observe())
+        .map_err(|refused| anyhow::anyhow!("{refused}\nsupported: {SUPPORTED_DISTROS}"))
+}
+
+/// The doctor row for the host floor: what was found, and the refusal if the
+/// host is below it.
+fn host_floor_check(
+    facts: &lillux::host_floor::HostFloorFacts,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    let found = serde_json::json!({
+        "kernel_floor": lillux::host_floor::KERNEL_FLOOR,
+        "glibc_floor": lillux::host_floor::GLIBC_FLOOR.to_string(),
+        "glibc": facts.glibc.map(|version| version.to_string()),
+        "init_system": lillux::host_floor::init_system().name(),
+    });
+    match lillux::host_floor::judge(facts) {
+        Ok(()) => check("host_floor", OK, found),
+        Err(refused) => {
+            let mut detail = found;
+            detail["code"] = refused.code().into();
+            detail["error"] = refused.to_string().into();
+            detail["fix"] = format!("run the node on a supported host: {SUPPORTED_DISTROS}").into();
+            check("host_floor", FAIL, detail)
+        }
+    }
+}
+
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
@@ -6975,11 +7078,31 @@ fn node_policy_failure_detail(
     app_root: &std::path::Path,
     error: anyhow::Error,
 ) -> serde_json::Value {
+    let error = ryeos_node::name_policy_generation_cure(app_root, error);
+    let mut detail = node_policy_cause_detail(&error);
+    // The recorded substrate identity is what a reset's refusal names. It is
+    // shown for comparison only: the reset never reads it as the digest.
+    if let (Ok(recorded), Some(object)) = (
+        ryeos_node::load_recorded_substrate_identity(app_root),
+        detail.as_object_mut(),
+    ) {
+        object.insert(
+            "recorded_substrate_identity_unverified".to_owned(),
+            serde_json::json!({
+                "image_digest": recorded.image_digest,
+                "protocol": recorded.protocol,
+                "compare_with": "the digest of the release image being installed",
+            }),
+        );
+    }
+    detail
+}
+
+fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
     use ryeos_node_runtime::node_policy::generation::{
         NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
     };
-    let error = ryeos_node::name_policy_generation_cure(app_root, error);
-    if let Some(detail) = stale_section_schema_detail(&error) {
+    if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
     match error
@@ -7147,6 +7270,7 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     };
     apply_offline_operations_before_start(args.app_root.clone(), console);
     let env = LocalLifecycleEnv::load(args.app_root)?;
+    require_host_service_adapter_for_node(&env.config().app_root)?;
     let controller = LifecycleController::from_env(env);
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
@@ -8507,6 +8631,10 @@ mod tests {
                 "268435456",
                 "--node-processes",
                 "64",
+                "--controller-reserve-bytes",
+                "67108864",
+                "--controller-oom-score-adj",
+                "-500",
             ]
             .into_iter()
             .chain(extra.iter().copied()),
@@ -8553,9 +8681,11 @@ mod tests {
             serde_json::json!({"implementation": "unix", "uid": 1000, "gid": 1000}),
         )
         .unwrap();
-        let resources = lillux::ProcessScopeResourceLimits {
+        let resources = lillux::NodeHostResources {
             maximum_memory_bytes: 268435456,
             maximum_processes: 64,
+            controller_reserve_bytes: 67108864,
+            controller_oom_score_adj: -500,
         };
         let plain =
             host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
@@ -9161,10 +9291,102 @@ mod tests {
             "8GiB",
             "--node-processes",
             "512",
+            "--controller-reserve-bytes",
+            "512MiB",
+            "--controller-oom-score-adj",
+            "-500",
         ])
         .unwrap();
         assert_eq!(args.node_memory_bytes, 8 << 30);
         assert_eq!(args.node_processes, 512);
+        assert_eq!(args.controller_reserve_bytes, 512 << 20);
+        assert_eq!(args.controller_oom_score_adj, -500);
+    }
+
+    #[test]
+    fn host_setup_requires_the_reserve_and_oom_score() {
+        use clap::Parser as _;
+        for missing in ["--controller-reserve-bytes", "--controller-oom-score-adj"] {
+            let mut argv = vec![
+                "--confirm",
+                "--node-memory-bytes",
+                "1GiB",
+                "--node-processes",
+                "512",
+                "--controller-reserve-bytes",
+                "128MiB",
+                "--controller-oom-score-adj",
+                "-500",
+            ];
+            let at = argv.iter().position(|arg| *arg == missing).unwrap();
+            argv.drain(at..at + 2);
+            assert!(
+                NodeHostSetupArgs::try_parse_from(argv).is_err(),
+                "{missing}"
+            );
+        }
+    }
+
+    /// The administrator step's argv keeps the exact shape the installed
+    /// sudoers rule admits: `host-provision --app-root <root>
+    /// --controller-account-json <one token> --node-resources-json <one
+    /// token>`, with the optional publisher token last. Every JSON value is one
+    /// token with no spaces, and no other argument is added.
+    #[test]
+    fn host_provision_argv_keeps_the_sudoers_shape() {
+        let account: lillux::ControllerAccount = serde_json::from_value(
+            serde_json::json!({"implementation": "unix", "uid": 1000, "gid": 998}),
+        )
+        .unwrap();
+        let resources = lillux::NodeHostResources {
+            maximum_memory_bytes: 4294967296,
+            maximum_processes: 512,
+            controller_reserve_bytes: 536870912,
+            controller_oom_score_adj: -500,
+        };
+        let argv = host_provision_arguments(
+            Path::new("/home/leo/ryeos-rm/probe/app"),
+            &account,
+            &resources,
+            None,
+        )
+        .unwrap();
+        let argv: Vec<&str> = argv.iter().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(
+            [argv[0], argv[1], argv[2], argv[3], argv[5]],
+            [
+                "host-provision",
+                "--app-root",
+                "/home/leo/ryeos-rm/probe/app",
+                "--controller-account-json",
+                "--node-resources-json",
+            ]
+        );
+        assert_eq!(argv.len(), 7);
+        for token in [argv[4], argv[6]] {
+            assert!(
+                !token.is_empty() && !token.contains(char::is_whitespace),
+                "{token}"
+            );
+        }
+        assert_eq!(
+            lillux::NodeHostResources::from_json(argv[6]).unwrap(),
+            resources
+        );
+    }
+
+    #[test]
+    fn host_setup_refuses_an_oom_score_outside_the_range_typed() {
+        let resources = lillux::NodeHostResources {
+            maximum_memory_bytes: 1073741824,
+            maximum_processes: 512,
+            controller_reserve_bytes: 134217728,
+            controller_oom_score_adj: -1000,
+        };
+        assert_eq!(
+            resources.validate().unwrap_err().code(),
+            "node_resources_oom_score_outside_range"
+        );
     }
 
     fn policy_generation_reset_args(confirm: bool) -> NodePolicyGenerationResetArgs {

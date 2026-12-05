@@ -66,6 +66,7 @@ pub mod ignore;
 #[path = "io/mod.rs"]
 pub mod io;
 pub mod item_revised;
+pub(crate) mod keys;
 pub mod kind_profiles;
 pub mod launch_metadata;
 pub mod launch_stage_timings;
@@ -108,6 +109,7 @@ pub mod qualification_consumer_input;
 mod qualification_consumer_observation;
 pub mod qualification_workspace_custody;
 pub mod reads_projection;
+pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
 pub mod remote_consumer_launch;

@@ -26,13 +26,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
+use lillux::crypto::VerifyingKey;
 
 mod acting_operator;
 mod bundle_lane;
 mod endorsement;
 mod holdings;
 mod key_link;
+mod keys;
 mod known_public;
 mod ownership;
 mod principal_pin;
@@ -147,18 +148,19 @@ impl PublisherTrustDoc {
 
     /// Decode the `ed25519:<base64>` public key into a `VerifyingKey`.
     pub fn decode_verifying_key(&self) -> Result<VerifyingKey, EngineError> {
-        let b64 = self.public_key.strip_prefix("ed25519:").ok_or_else(|| {
-            EngineError::Internal("public_key must be ed25519:<base64> format".to_string())
+        let key = keys::tagged(&self.public_key, "trusted signer").map_err(|error| {
+            EngineError::Internal(match error {
+                keys::KeyRead::NotAdmitted(d) => {
+                    format!("public_key must be ed25519:<base64> format: {d}")
+                }
+                keys::KeyRead::Base64(d) => format!("invalid base64 in public_key: {d}"),
+                keys::KeyRead::Length(n) => format!("public_key must decode to 32 bytes, got {n}"),
+                keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
+            })
         })?;
-        let bytes: Vec<u8> = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| EngineError::Internal(format!("invalid base64 in public_key: {e}")))?;
-        let len = bytes.len();
-        let arr: [u8; 32] = bytes.try_into().map_err(|_| {
-            EngineError::Internal(format!("public_key must decode to 32 bytes, got {len}"))
-        })?;
-        VerifyingKey::from_bytes(&arr)
-            .map_err(|e| EngineError::Internal(format!("invalid Ed25519 public key: {e}")))
+        key.as_ed25519()
+            .copied()
+            .ok_or_else(|| EngineError::Internal("invalid Ed25519 public key".to_string()))
     }
 
     /// Render to TOML text suitable for writing to disk.
@@ -416,18 +418,19 @@ impl TrustStore {
                 path: PathBuf::from(format!("{}.yaml", entry.fingerprint)),
                 reason,
             };
-            let encoded = entry
-                .public_key
-                .strip_prefix("ed25519:")
-                .ok_or_else(|| refusal("public_key must be ed25519:<base64>".to_string()))?;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|e| refusal(format!("public_key is not valid base64: {e}")))?;
-            let array: [u8; 32] = bytes
-                .try_into()
-                .map_err(|_| refusal("public_key must decode to 32 bytes".to_string()))?;
-            let key = VerifyingKey::from_bytes(&array)
-                .map_err(|e| refusal(format!("public_key is not an Ed25519 key: {e}")))?;
+            let key = keys::tagged(&entry.public_key, "trusted signer").map_err(|error| {
+                refusal(match error {
+                    keys::KeyRead::NotAdmitted(d) => {
+                        format!("public_key must be ed25519:<base64>: {d}")
+                    }
+                    keys::KeyRead::Base64(d) => format!("public_key is not valid base64: {d}"),
+                    keys::KeyRead::Length(_) => "public_key must decode to 32 bytes".to_string(),
+                    keys::KeyRead::Invalid(d) => format!("public_key is not an Ed25519 key: {d}"),
+                })
+            })?;
+            let key = *key
+                .as_ed25519()
+                .ok_or_else(|| refusal("public_key is not an Ed25519 key".to_string()))?;
             if compute_fingerprint(&key) != entry.fingerprint {
                 return Err(refusal(
                     "public_key does not hash to the declared fingerprint".to_string(),
@@ -1431,10 +1434,10 @@ pub fn verify_item_signature_with_hash(
             reason: format!("invalid base64 in signature: {e}"),
         })?;
 
-    let signature = Signature::from_slice(&sig_bytes).map_err(|e| {
+    let signature = lillux::crypto::KeySignature::from_bytes(&sig_bytes).map_err(|e| {
         EngineError::SignatureVerificationFailed {
             canonical_ref: String::new(),
-            reason: format!("invalid Ed25519 signature bytes: {e}"),
+            reason: format!("invalid Ed25519 signature bytes: {}: {e}", e.code()),
         }
     })?;
 
@@ -1450,12 +1453,15 @@ pub fn verify_item_signature_with_hash(
     match trust_store.get(fingerprint) {
         Some(signer) => {
             // Verify: signature is over the content_hash hex string
-            signer
-                .verifying_key
-                .verify(header.content_hash.as_bytes(), &signature)
-                .map_err(|_| EngineError::SignatureVerificationFailed {
+            keys::from_trusted(&signer.verifying_key)
+                .map_err(|reason| EngineError::SignatureVerificationFailed {
                     canonical_ref: String::new(),
-                    reason: "Ed25519 signature verification failed".into(),
+                    reason: format!("signer key refused: {reason}"),
+                })?
+                .verify(header.content_hash.as_bytes(), &signature)
+                .map_err(|error| EngineError::SignatureVerificationFailed {
+                    canonical_ref: String::new(),
+                    reason: format!("Ed25519 signature verification failed: {}", error.code()),
                 })?;
 
             // A retired signer whose retirement binds holdings verifies only
@@ -1647,6 +1653,7 @@ pub(crate) fn patch_canonical_ref(err: EngineError, canonical_ref: &str) -> Engi
 mod tests {
     use super::*;
     use crate::contracts::SignatureEnvelope;
+    use lillux::crypto::Signature;
     use lillux::crypto::{Signer, SigningKey};
 
     fn sha256_hex(data: &[u8]) -> String {
@@ -3144,6 +3151,39 @@ mod tests {
         SuccessionStatement::parse_and_verify(&good, &old_record).unwrap();
         let forged = statement.render_signed(&other_sk).unwrap();
         assert!(SuccessionStatement::parse_and_verify(&forged, &old_record).is_err());
+    }
+
+    #[test]
+    fn succession_statement_round_trips_and_refuses_unsigned_or_edited_text() {
+        let (old_sk, old_vk, _) = gen_key();
+        let (_, new_vk, _) = gen_key3();
+        let old_record = publisher_record(&old_vk, SignerStatus::Active);
+        let statement =
+            SuccessionStatement::new(&old_record.fingerprint, &new_vk, "2026-11-13T00:00:00Z");
+        let signed = statement.render_signed(&old_sk).unwrap();
+
+        let parsed = SuccessionStatement::parse_and_verify(&signed, &old_record).unwrap();
+        assert_eq!(parsed, statement);
+        assert_eq!(
+            SuccessionStatement::parse_unverified(&signed).unwrap(),
+            statement
+        );
+        assert_eq!(
+            parsed.new_verifying_key().unwrap().as_bytes(),
+            new_vk.as_bytes()
+        );
+
+        let unsigned = serde_yaml::to_string(&statement).unwrap();
+        let error = SuccessionStatement::parse_and_verify(&unsigned, &old_record).unwrap_err();
+        assert!(error.contains("unsigned"), "{error}");
+
+        let edited = signed.replacen("issued_at: ", "issued_at: 9", 1);
+        assert_ne!(edited, signed);
+        let error = SuccessionStatement::parse_and_verify(&edited, &old_record).unwrap_err();
+        assert!(error.contains("edited after signing"), "{error}");
+
+        let other = publisher_record(&new_vk, SignerStatus::Active);
+        assert!(SuccessionStatement::parse_and_verify(&signed, &other).is_err());
     }
 
     // ── Content-hash tests ──────────────────────────────────────────

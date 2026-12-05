@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:aef7422750a667bbeba098e5f6f46baaa2f4f25acc1fbe26c74206eec55c594f:YD6aBEZvUagqx2iLO+gDrgFuLDcFMoO8TisGMv7hyFKV6VYGvdk99+OVFzomgzV0fk0IFEK582qWzXvAcOJSDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:a901d7b5380a171d19466e4edffada13beb0dc2ad55260f1b170de7799f09726:ZtJF/Goa7USI1z8nIESDPg3brMHvQ6/BAnmU8jWVgzdfiACx1evuNXWN1uvm4vg2FOM7XPJgW7nBVI41p7cBDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-build
 version: "1.0.0"
@@ -13,7 +13,7 @@ availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
-  - ryeos.execute.config.bundle-release/substrate-build-products
+  - ryeos.execute.config.release-execution/substrate-build-products
   - ryeos.execute.service.bundle-release/substrate-build
   - ryeos.execute.tool.ryeos/bundle-release/substrate-build
 schema:
