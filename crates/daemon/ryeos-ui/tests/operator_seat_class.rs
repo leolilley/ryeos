@@ -135,11 +135,13 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
     let state = Arc::new(state);
 
     let own_answer = approvals(&state, &own).await;
+    eprintln!("approvals own: {own_answer}");
     assert!(
         !own_answer.contains("refused") && !own_answer.contains("operator required"),
         "the operator's own seat passes the operator check: {own_answer}"
     );
     let hosted_answer = approvals(&state, &hosted).await;
+    eprintln!("approvals hosted: {hosted_answer}");
     assert!(
         hosted_answer.contains("refused"),
         "a hosted-lane seat minted with the operator's key is refused: {hosted_answer}"
@@ -351,11 +353,13 @@ async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
     .expect("a hosted-lane seat of the operator's key");
     let state = Arc::new(state);
     let own_answer = decline(&state, &own).await;
+    eprintln!("decline own: {own_answer}");
     assert!(
         !own_answer.contains("refused") && !own_answer.contains("operator required"),
         "the operator's own Decline reaches the resolver: {own_answer}"
     );
     let hosted_answer = decline(&state, &hosted).await;
+    eprintln!("decline hosted: {hosted_answer}");
     assert!(
         hosted_answer.contains("refused"),
         "a hosted-lane seat's Decline is refused: {hosted_answer}"
