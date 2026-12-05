@@ -5021,6 +5021,22 @@ async fn prepare_managed_launch_authority_in_mode(
                     "validate admitted protocol descriptor: {error}"
                 ))
             })?;
+            // A resume, continuation or recovery re-admits the depth against the
+            // runtime retained in the same closure, before anything is spawned.
+            // A runtime that delegates its depth to the launched worker is
+            // admitted against the worker retained in the prepared launch below.
+            if selected_runtime.yaml.recording_depth_judged_by.is_none() {
+                ryeos_engine::protocols::admit_recording_depth(
+                    protocol_ref,
+                    &descriptor,
+                    &selected_runtime.yaml.recording_depths,
+                )
+                .map_err(|error| {
+                    BuildAndLaunchError::from(DispatchError::RecordingDepthUnavailable {
+                        reason: error.to_string(),
+                    })
+                })?;
+            }
             let verified_protocol = ryeos_engine::protocols::VerifiedProtocol {
                 canonical_ref: protocol_ref.clone(),
                 raw_content_digest: protocol_content_hash.clone(),
@@ -5044,6 +5060,12 @@ async fn prepare_managed_launch_authority_in_mode(
                         "decode admitted prepared runtime launch: {error}"
                     ))
                 })?;
+            super::launch_preparation::admit_prepared_worker_depth(
+                &selected_runtime.yaml,
+                &engine.protocols,
+                &prepared,
+            )
+            .map_err(BuildAndLaunchError::from)?;
             (selected_runtime, verified_protocol, Some(prepared), None)
         } else {
             let selection = ryeos_app::thread_lifecycle::managed_runtime_identity::resolve_current_managed_runtime_selection(
@@ -6357,6 +6379,11 @@ fn read_launch_secret_env(
         &params.state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: params.acting_principal,
+            lineage: if params.parent_execution_context.is_none() {
+                ryeos_app::vault::RecipientLineage::RootExecution
+            } else {
+                ryeos_app::vault::RecipientLineage::Child
+            },
         },
         &secret_names,
         params.provenance.project_authority(),
@@ -6371,6 +6398,15 @@ fn read_launch_secret_env(
             BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
+                binding: None,
+            }))
+        }
+        // A recipient that may not receive the node's own secrets is refused
+        // by its own code, never given an empty value.
+        error @ VaultReadError::PrincipalVaultUnavailable { .. } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
                 binding: None,
             }))
         }

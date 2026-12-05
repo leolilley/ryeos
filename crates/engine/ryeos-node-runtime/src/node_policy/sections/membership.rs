@@ -277,6 +277,10 @@ impl TypedNodePolicy for MembershipPolicy {
 pub struct MembershipPolicySection;
 
 impl NodePolicySection for MembershipPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[2]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

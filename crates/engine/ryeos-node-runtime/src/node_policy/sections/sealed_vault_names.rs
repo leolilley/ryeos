@@ -98,6 +98,10 @@ impl TypedNodePolicy for SealedVaultNamesPolicy {
 pub struct SealedVaultNamesPolicySection;
 
 impl NodePolicySection for SealedVaultNamesPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[SEALED_VAULT_NAMES_POLICY_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

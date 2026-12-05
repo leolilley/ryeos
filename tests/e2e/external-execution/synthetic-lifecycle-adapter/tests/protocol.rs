@@ -5945,7 +5945,12 @@ async fn run_production_tls_candidate(
         Some(&completion_fence),
     )
     .await
-    .unwrap();
+    .unwrap_or_else(|error| {
+        panic!(
+            "session termination failed: {error:#}; adapter_failures={}",
+            adapter_failure_evidence(provider_state.path())
+        )
+    });
     if publication == PublicationScenario::StaleBase {
         eprintln!("stale-base fixture: termination returned, awaiting import");
     }
@@ -7281,7 +7286,14 @@ fn exercise_activation_fault(fault: &str) {
         "maximum_copy_depth": 8,
         "maximum_copy_entries": 1000,
         "schema": 1,
-        "startup_timeout_ms": 2000,
+        // The adapter waits this long for the detached occurrence server to
+        // publish ready.json. Under the whole suite's parallel load the server
+        // (which measures the unstripped fixture binaries) has taken longer
+        // than two seconds, and the late ready.json showed the wait itself
+        // had expired. The bound stays well below the 30 s operation
+        // allowance below so a real hang still fails as the adapter's own
+        // typed timeout.
+        "startup_timeout_ms": 25_000,
         "state_root": state.path(),
     });
     let settings = lillux::canonical_json(&settings_value)
@@ -7653,6 +7665,7 @@ fn exercise_activation_fault(fault: &str) {
     )
     .unwrap_err();
     package.discard().unwrap();
+    let activation_error = format!("{error:#}");
     assert!(
         error
             .to_string()
@@ -7781,16 +7794,31 @@ fn exercise_activation_fault(fault: &str) {
         assert!(!occurrence_path.join("terminal.json").exists());
         return;
     }
-    let marker: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            state
-                .path()
-                .join(&occurrence.occurrence_id)
-                .join("fault-activation-response-lost.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let occurrence_dir = state.path().join(&occurrence.occurrence_id);
+    // The adapter process has exited, so the marker is either there or the
+    // activation failed before the fault point. Name the state it stopped in.
+    let marker_bytes = std::fs::read(occurrence_dir.join("fault-activation-response-lost.json"))
+        .unwrap_or_else(|error| {
+            let mut entries: Vec<String> = std::fs::read_dir(&occurrence_dir)
+                .map(|dir| {
+                    dir.flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            entries.sort();
+            let phase = std::fs::read(occurrence_dir.join("activation.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .map(|document| document["phase"].to_string());
+            panic!(
+                "activation exited without the response-loss marker ({error}); \
+                 occurrence entries {entries:?}, activation phase {phase:?}, \
+                 harness error {activation_error}, adapter failure records {}",
+                adapter_failure_evidence(state.path())
+            )
+        });
+    let marker: serde_json::Value = serde_json::from_slice(&marker_bytes).unwrap();
     assert_eq!(marker["fault"], "lose_first_activation_response");
     assert_eq!(
         marker["request_digest"],

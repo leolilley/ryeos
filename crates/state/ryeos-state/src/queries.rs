@@ -1243,6 +1243,37 @@ pub fn execution_tree(
     })
 }
 
+/// How many events of each type are stored for one thread. A single grouped
+/// count: it needs no bound, so it cannot answer partially.
+pub fn count_thread_events_by_type(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> anyhow::Result<std::collections::BTreeMap<String, u64>> {
+    db.with_sql(|connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_type, COUNT(*) FROM events \
+                 WHERE chain_root_id = ?1 AND thread_id = ?2 GROUP BY event_type",
+            )
+            .context("prepare count_thread_events_by_type")?;
+        let rows = statement
+            .query_map(rusqlite::params![chain_root_id, thread_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .context("query count_thread_events_by_type")?;
+        let mut counts = std::collections::BTreeMap::new();
+        for row in rows {
+            let (event_type, count) = row.context("read count_thread_events_by_type row")?;
+            counts.insert(
+                event_type,
+                u64::try_from(count).context("event count is negative")?,
+            );
+        }
+        Ok(counts)
+    })
+}
+
 pub fn replay_events(
     db: &ProjectionDb,
     chain_root_id: &str,

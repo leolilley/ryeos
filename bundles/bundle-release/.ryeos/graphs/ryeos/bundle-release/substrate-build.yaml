@@ -1,11 +1,11 @@
-# ryeos:signed:2026-09-23T04:20:49Z:f7b3da596e2a38aef0646c2a66deaef3c6b900b04f26b41cc8ed39f64895c1c6:eKhius4pr8iRl8wyk4A9lPoXQ+MI6W8aCqWbxIPSmLRv2fH8sFDe9Jhfx6JdyBYKnAnjr/M3nr+I9cnHncj/Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:00fb92a63c881ae1c08741d60e6be3cf00248ff036e9f36e5234ecf759e719ef:YUz49eQJm4tncLXdPkoRS8KWswQi5+RtghpF5HTh3Ht+4zvDOlNrhooh+7ATDiZlvL1wdQ0YJMHi/X97waB2CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Produce one captured receipt binding a measured host image to its qualified Core generation.
 effects: live
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_substrate_build, kind: tree, mount_root: execution_runtime, mount: python-gnu}
-product_recipe: config:bundle-release/substrate-build-products
+product_recipe: config:release-execution/substrate-build-products
 requires:
   capabilities:
     declared:
