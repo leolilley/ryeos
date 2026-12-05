@@ -58,6 +58,7 @@ const CHECK_FAILED_KINDS: &[&str] = &[
     "profile_identity_invalid",
     "profile_identity_unverifiable",
     "substrate_identity_unreadable",
+    "policy_generation_unreadable",
     "bundle_check_failed",
 ];
 
@@ -103,6 +104,11 @@ pub struct Facts {
     /// verified. Init profiles live outside every bundle directory, so the
     /// bundle identities do not cover them.
     pub shipped_profile_digest: Observed<Option<String>>,
+    /// The node's policy sections set against the shipped profile a policy
+    /// replacement would install, or why the shipped profile could not be
+    /// read. Read whether or not the drift detectors run, so a replacement
+    /// planned for any reason can name the sections it changes.
+    pub policy_sections: Observed<PolicySections>,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
     /// The sections the operator named to keep or reset on this command line.
@@ -258,6 +264,24 @@ fn relate_bundle(
     }
 }
 
+/// What reading the node's policy sections against the shipped profile found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicySections {
+    /// No shipped profile is named, so there is nothing to compare with.
+    NoProfile,
+    /// The node's current policy generation could not be read, so its
+    /// sections cannot be listed.
+    GenerationUnreadable { reason: String },
+    /// The sections the node holds that the shipped profile does not carry
+    /// as the node has them.
+    Listed {
+        /// Whether the generation carries the record of operator-applied
+        /// sections.
+        operator_record: bool,
+        own_sections: Vec<OwnSection>,
+    },
+}
+
 /// A policy section the node holds that the shipped profile does not carry
 /// as the node has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,10 +363,6 @@ pub enum ProfileDrift {
         node_profile: String,
         recorded_digest: String,
         shipped_digest: String,
-        /// Whether the generation carries the record of operator-applied
-        /// sections.
-        operator_record: bool,
-        own_sections: Vec<OwnSection>,
     },
 }
 
@@ -706,8 +726,6 @@ pub fn build_plan(facts: &Facts) -> Plan {
             node_profile,
             recorded_digest,
             shipped_digest,
-            operator_record,
-            own_sections,
         } => {
             findings.push(format!(
                 "policy generation: built from profile `{node_profile}` whose shipped content changed ({recorded_digest} -> {shipped_digest})"
@@ -717,64 +735,6 @@ pub fn build_plan(facts: &Facts) -> Plan {
             init_notes.push(format!(
                 "the policy generation is replaced from the shipped profile `{node_profile}`; sections recorded as applied by the operator are carried over and every other section is retaken from the profile"
             ));
-            if !operator_record {
-                init_notes.push(
-                    "this generation predates the record of operator-applied sections, so the replacement is refused until each differing section is named to keep or reset"
-                        .to_owned(),
-                );
-            }
-            if !own_sections.is_empty() {
-                // Sections without a judge come first, then the ones judged
-                // wider, then the rest.
-                let mut ordered: Vec<&OwnSection> = own_sections.iter().collect();
-                ordered.sort_by_key(|section| match section.judgement {
-                    Judgement::NotJudged => 0,
-                    Judgement::Wider => 1,
-                    Judgement::NotWider => 2,
-                });
-                let list = ordered
-                    .iter()
-                    .map(|section| {
-                        let how = match section.difference {
-                            SectionDifference::NotInProfile => "not in the profile",
-                            SectionDifference::DiffersFromProfile => "differs from the profile",
-                        };
-                        let who = match section.applied_by_operator {
-                            Some(true) => "; applied by the operator",
-                            Some(false) => "; retaken from the profile",
-                            None => "; origin not recorded",
-                        };
-                        format!(
-                            "{} ({how}{who}; {}; node value: {}; shipped value: {})",
-                            section.name,
-                            section.verdict_text(),
-                            section.node_value,
-                            section
-                                .shipped_value
-                                .as_deref()
-                                .unwrap_or("none, the profile has no such section")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                init_notes.push(format!(
-                    "policy sections of this node that differ from the shipped profile, sections without a judge first: {list}"
-                ));
-            }
-            // Every changed section needs a choice unless it is judged not
-            // wider: a carried one in the node-against-shipped direction, a
-            // retaken one (including one the profile drops) in the
-            // shipped-against-node direction. A generation with no operator
-            // record also needs one for every section that differs from the
-            // profile, as `ryeos init` requires.
-            for section in own_sections {
-                let init_needs =
-                    !operator_record && section.difference == SectionDifference::DiffersFromProfile;
-                let ruled = section.judgement != Judgement::NotWider;
-                if (init_needs || ruled) && !facts.section_choices.decided(&section.name) {
-                    section_choices_needed.push(section.name.clone());
-                }
-            }
         }
     }
     match (&facts.recorded_substrate, &facts.new_substrate_digest) {
@@ -842,6 +802,41 @@ pub fn build_plan(facts: &Facts) -> Plan {
             kind: "upgrade_section_choice_conflict",
             detail: format!("section `{both}` is named both to keep and to reset"),
         });
+    }
+    if replace_policy {
+        match &facts.policy_sections {
+            // An unreadable shipped profile is blocked below.
+            Err(_) | Ok(PolicySections::NoProfile) => {}
+            Ok(PolicySections::GenerationUnreadable { reason }) => {
+                if matches!(facts.policy, Health::NeedsReplacement { .. }) {
+                    init_notes.push(format!(
+                        "the node's current policy generation cannot be read ({reason}), so the sections you applied yourself cannot be listed here; `ryeos init` decides from the generation's signed files what it carries and refuses to proceed if it needs a section named to keep or reset"
+                    ));
+                } else {
+                    findings.push(format!(
+                        "policy generation: unreadable for the section comparison ({reason})"
+                    ));
+                    blockers.push(Blocker {
+                        kind: "policy_generation_unreadable",
+                        detail: format!(
+                            "the node's current policy generation could not be read to compare its sections with the shipped profile: {reason}"
+                        ),
+                    });
+                }
+            }
+            Ok(PolicySections::Listed {
+                operator_record,
+                own_sections,
+            }) => {
+                section_notes_and_choices(
+                    facts,
+                    *operator_record,
+                    own_sections,
+                    &mut init_notes,
+                    &mut section_choices_needed,
+                );
+            }
+        }
     }
     if !replace_policy {
         section_choices_needed.clear();
@@ -1397,6 +1392,75 @@ fn compact_value(value: &serde_json::Value) -> String {
     cut
 }
 
+/// Notes for the sections a policy replacement changes, and the sections the
+/// operator must still name to keep or reset.
+fn section_notes_and_choices(
+    facts: &Facts,
+    operator_record: bool,
+    own_sections: &[OwnSection],
+    init_notes: &mut Vec<String>,
+    section_choices_needed: &mut Vec<String>,
+) {
+    if !operator_record {
+        init_notes.push(
+            "this generation predates the record of operator-applied sections, so the replacement is refused until each differing section is named to keep or reset"
+                .to_owned(),
+        );
+    }
+    if !own_sections.is_empty() {
+        // Sections without a judge come first, then the ones judged
+        // wider, then the rest.
+        let mut ordered: Vec<&OwnSection> = own_sections.iter().collect();
+        ordered.sort_by_key(|section| match section.judgement {
+            Judgement::NotJudged => 0,
+            Judgement::Wider => 1,
+            Judgement::NotWider => 2,
+        });
+        let list = ordered
+            .iter()
+            .map(|section| {
+                let how = match section.difference {
+                    SectionDifference::NotInProfile => "not in the profile",
+                    SectionDifference::DiffersFromProfile => "differs from the profile",
+                };
+                let who = match section.applied_by_operator {
+                    Some(true) => "; applied by the operator",
+                    Some(false) => "; retaken from the profile",
+                    None => "; origin not recorded",
+                };
+                format!(
+                    "{} ({how}{who}; {}; node value: {}; shipped value: {})",
+                    section.name,
+                    section.verdict_text(),
+                    section.node_value,
+                    section
+                        .shipped_value
+                        .as_deref()
+                        .unwrap_or("none, the profile has no such section")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        init_notes.push(format!(
+            "policy sections of this node that differ from the shipped profile, sections without a judge first: {list}"
+        ));
+    }
+    // Every changed section needs a choice unless it is judged not
+    // wider: a carried one in the node-against-shipped direction, a
+    // retaken one (including one the profile drops) in the
+    // shipped-against-node direction. A generation with no operator
+    // record also needs one for every section that differs from the
+    // profile, as `ryeos init` requires.
+    for section in own_sections {
+        let init_needs =
+            !operator_record && section.difference == SectionDifference::DiffersFromProfile;
+        let ruled = section.judgement != Judgement::NotWider;
+        if (init_needs || ruled) && !facts.section_choices.decided(&section.name) {
+            section_choices_needed.push(section.name.clone());
+        }
+    }
+}
+
 /// The sections of the node's generation that the shipped profile does not
 /// carry as the node has them: absent from the profile, or with other content.
 fn own_sections(
@@ -1492,15 +1556,21 @@ fn detect_profile_record_only(
     }
 }
 
-/// The digest of the shipped profile a policy replacement would install: the
-/// profile the recorded substrate identity names, else the profile record.
-/// `Ok(None)` when no profile is named; an error when the named profile cannot
-/// be read or does not verify under the node's trust.
-fn detect_shipped_profile_digest(
+/// The shipped profile a policy replacement would install, with the trust
+/// that verified it: the profile the recorded substrate identity names, else
+/// the profile record, for the recorded host class. `Ok(None)` when no profile
+/// is named; an error when the named profile cannot be read or does not
+/// verify under the node's trust.
+fn load_named_shipped_profile(
     app_root: &Path,
     source: &Path,
     substrate: &Observed<RecordedSubstrate>,
-) -> Observed<Option<String>> {
+) -> Observed<
+    Option<(
+        ryeos_node::ShippedNodeProfile,
+        ryeos_engine::trust::TrustStore,
+    )>,
+> {
     let recorded = substrate.as_ref().ok();
     let name = match recorded.and_then(|r| r.node_profile.clone()) {
         Some(name) => name,
@@ -1513,8 +1583,53 @@ fn detect_shipped_profile_digest(
         .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
     let host_class = recorded.and_then(|r| r.host_class.as_deref());
     ryeos_node::load_shipped_node_profile(app_root, source, &name, host_class, &trust)
-        .map(|profile| Some(profile.digest))
+        .map(|profile| Some((profile, trust)))
         .map_err(|error| format!("the shipped profile `{name}`: {error:#}"))
+}
+
+/// The digest of the shipped profile a policy replacement would install.
+fn detect_shipped_profile_digest(
+    app_root: &Path,
+    source: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> Observed<Option<String>> {
+    load_named_shipped_profile(app_root, source, substrate)
+        .map(|loaded| loaded.map(|(profile, _)| profile.digest))
+}
+
+/// The node's policy sections set against the shipped profile a replacement
+/// would install.
+fn detect_policy_sections(
+    app_root: &Path,
+    source: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> Observed<PolicySections> {
+    let Some((shipped, trust)) = load_named_shipped_profile(app_root, source, substrate)? else {
+        return Ok(PolicySections::NoProfile);
+    };
+    let generation = ryeos_node_runtime::node_policy::generation::load_optional_policy_generation(
+        app_root,
+        &trust,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    );
+    Ok(match generation {
+        Ok(Some(generation)) => PolicySections::Listed {
+            operator_record: generation.operator_sections().is_some(),
+            own_sections: own_sections(
+                generation.policies(),
+                generation.operator_sections(),
+                &shipped.policies,
+            ),
+        },
+        // A node with no generation has no sections of its own.
+        Ok(None) => PolicySections::Listed {
+            operator_record: true,
+            own_sections: Vec::new(),
+        },
+        Err(error) => PolicySections::GenerationUnreadable {
+            reason: format!("{error:#}"),
+        },
+    })
 }
 
 /// D4b: the record of the profile the policy generation was built from,
@@ -1568,28 +1683,10 @@ fn detect_profile_drift(
     if shipped.digest == record.profile_digest {
         return ProfileDrift::Unchanged;
     }
-    let generation = ryeos_node_runtime::node_policy::generation::load_policy_generation(
-        app_root,
-        &trust,
-        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
-    );
-    let (operator_record, own) = match &generation {
-        Ok(generation) => (
-            generation.operator_sections().is_some(),
-            own_sections(
-                generation.policies(),
-                generation.operator_sections(),
-                &shipped.policies,
-            ),
-        ),
-        Err(_) => (true, Vec::new()),
-    };
     ProfileDrift::Changed {
         node_profile: record.node_profile,
         recorded_digest: record.profile_digest,
         shipped_digest: shipped.digest,
-        operator_record,
-        own_sections: own,
     }
 }
 
@@ -1598,6 +1695,7 @@ fn detect_profile_drift(
 /// stays a failed check, since reading it needs no comparison.
 fn neutralise_drift(facts: &mut Facts) {
     facts.bundle_drift = Ok(BundleDrift::default());
+    facts.policy_sections = Ok(PolicySections::NoProfile);
     if !matches!(facts.profile_drift, ProfileDrift::Invalid { .. }) {
         facts.profile_drift = ProfileDrift::Unchanged;
     }
@@ -1723,6 +1821,7 @@ async fn observe(
             &source,
             &recorded_substrate,
         ),
+        policy_sections: detect_policy_sections(&app_root, &source, &recorded_substrate),
         recorded_substrate,
         section_choices,
         new_substrate_digest: detect_new_substrate(&source),
@@ -2598,6 +2697,10 @@ mod tests {
             profile_drift: ProfileDrift::Unchanged,
             policy_generation: Ok(Some("sha256:generation-a".to_owned())),
             shipped_profile_digest: Ok(Some("sha256:profile-a".to_owned())),
+            policy_sections: Ok(PolicySections::Listed {
+                operator_record: true,
+                own_sections: Vec::new(),
+            }),
             recorded_substrate: Ok(recorded()),
             section_choices: SectionChoices::default(),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
@@ -3417,7 +3520,7 @@ mod tests {
         facts.bundles = Health::NeedsReplacement {
             reason: "bad".to_owned(),
         };
-        facts.profile_drift = changed_profile(Vec::new());
+        facts.profile_drift = changed_profile();
         let plan = build_plan(&facts);
         let inits: Vec<_> = plan.steps.iter().filter(|s| s.kind == "init").collect();
         assert_eq!(inits.len(), 1);
@@ -3444,14 +3547,19 @@ mod tests {
         );
     }
 
-    fn changed_profile(own_sections: Vec<OwnSection>) -> ProfileDrift {
+    fn changed_profile() -> ProfileDrift {
         ProfileDrift::Changed {
             node_profile: "standard".to_owned(),
             recorded_digest: OLD_DIGEST.to_owned(),
             shipped_digest: NEW_DIGEST.to_owned(),
-            operator_record: true,
-            own_sections,
         }
+    }
+
+    fn listed(sections: Vec<OwnSection>, operator_record: bool) -> Observed<PolicySections> {
+        Ok(PolicySections::Listed {
+            operator_record,
+            own_sections: sections,
+        })
     }
 
     #[test]
@@ -3462,7 +3570,7 @@ mod tests {
             unverified: vec![("web".to_owned(), "unsigned".to_owned())],
             ..BundleDrift::default()
         });
-        facts.profile_drift = changed_profile(Vec::new());
+        facts.profile_drift = changed_profile();
         assert!(first_upgrade_finding(&build_plan(&facts)).is_some());
         neutralise_drift(&mut facts);
         assert!(build_plan(&facts).is_empty());
@@ -3526,24 +3634,28 @@ mod tests {
     #[test]
     fn a_changed_shipped_profile_plans_the_policy_replacement() {
         let mut facts = settled();
-        facts.profile_drift = changed_profile(vec![
-            OwnSection {
-                name: "external_content".to_owned(),
-                difference: SectionDifference::DiffersFromProfile,
-                judgement: Judgement::NotJudged,
-                node_value: "{\"a\":2}".to_owned(),
-                shipped_value: Some("{\"a\":1}".to_owned()),
-                applied_by_operator: Some(true),
-            },
-            OwnSection {
-                name: "extra".to_owned(),
-                difference: SectionDifference::NotInProfile,
-                judgement: Judgement::NotJudged,
-                node_value: "{\"a\":3}".to_owned(),
-                shipped_value: None,
-                applied_by_operator: None,
-            },
-        ]);
+        facts.profile_drift = changed_profile();
+        facts.policy_sections = listed(
+            vec![
+                OwnSection {
+                    name: "external_content".to_owned(),
+                    difference: SectionDifference::DiffersFromProfile,
+                    judgement: Judgement::NotJudged,
+                    node_value: "{\"a\":2}".to_owned(),
+                    shipped_value: Some("{\"a\":1}".to_owned()),
+                    applied_by_operator: Some(true),
+                },
+                OwnSection {
+                    name: "extra".to_owned(),
+                    difference: SectionDifference::NotInProfile,
+                    judgement: Judgement::NotJudged,
+                    node_value: "{\"a\":3}".to_owned(),
+                    shipped_value: None,
+                    applied_by_operator: None,
+                },
+            ],
+            true,
+        );
         facts.section_choices.keep = ["external_content".to_owned(), "extra".to_owned()].into();
         let plan = build_plan(&facts);
         assert!(plan.blockers.is_empty());
@@ -3647,13 +3759,8 @@ mod tests {
 
     fn with_sections(sections: Vec<OwnSection>, operator_record: bool) -> Facts {
         let mut facts = settled();
-        facts.profile_drift = ProfileDrift::Changed {
-            node_profile: "standard".to_owned(),
-            recorded_digest: OLD_DIGEST.to_owned(),
-            shipped_digest: NEW_DIGEST.to_owned(),
-            operator_record,
-            own_sections: sections,
-        };
+        facts.profile_drift = changed_profile();
+        facts.policy_sections = listed(sections, operator_record);
         facts
     }
 
@@ -3689,6 +3796,7 @@ mod tests {
 
         let mut reset = settled();
         reset.profile_drift = facts.profile_drift.clone();
+        reset.policy_sections = facts.policy_sections.clone();
         reset.section_choices.reset.insert("isolation".to_owned());
         let reset = build_plan(&reset);
         assert!(apply_preconditions(&reset, everything_allowed()).is_ok());
@@ -3738,6 +3846,82 @@ mod tests {
         assert!(build_plan(&chosen).section_choices_needed.is_empty());
     }
 
+    /// A node with no profile record whose substrate changed, so the policy
+    /// replacement is planned for that reason alone.
+    fn substrate_replacement(sections: Vec<OwnSection>, operator_record: bool) -> Facts {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::NotChecked {
+            reason: "profile digest not recorded".to_owned(),
+        };
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        facts.policy_sections = listed(sections, operator_record);
+        facts
+    }
+
+    #[test]
+    fn a_substrate_replacement_without_a_profile_record_still_needs_a_choice_for_a_retaken_section()
+    {
+        let mut facts = substrate_replacement(
+            vec![section("isolation", Judgement::NotJudged, Some(false))],
+            true,
+        );
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_SECTION_CHOICE_REQUIRED);
+        assert!(refusal.detail.contains("isolation"));
+        facts.section_choices.reset.insert("isolation".to_owned());
+        let named = build_plan(&facts);
+        assert!(named.section_choices_needed.is_empty());
+        assert!(apply_preconditions(&named, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn a_substrate_replacement_without_a_profile_record_and_no_operator_record_needs_a_choice() {
+        let plan = build_plan(&substrate_replacement(
+            vec![section("isolation", Judgement::NotWider, None)],
+            false,
+        ));
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+    }
+
+    #[test]
+    fn a_substrate_replacement_carrying_a_not_wider_section_needs_no_choice() {
+        let plan = build_plan(&substrate_replacement(
+            vec![section("isolation", Judgement::NotWider, Some(true))],
+            true,
+        ));
+        assert!(plan.section_choices_needed.is_empty());
+        assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn an_unreadable_generation_blocks_a_replacement_unless_the_policy_does_not_load() {
+        let mut facts = substrate_replacement(Vec::new(), true);
+        facts.policy_sections = Ok(PolicySections::GenerationUnreadable {
+            reason: "unsigned".to_owned(),
+        });
+        let plan = build_plan(&facts);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|b| b.kind == "policy_generation_unreadable")
+        );
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
+
+        facts.policy = Health::NeedsReplacement {
+            reason: "unsigned".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert!(plan.blockers.is_empty());
+        assert!(
+            plan.steps[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("cannot be listed here"))
+        );
+    }
+
     #[test]
     fn a_section_named_to_keep_and_to_reset_blocks_the_plan() {
         let mut facts = with_sections(Vec::new(), true);
@@ -3780,7 +3964,7 @@ mod tests {
                 .any(|n| n == "new installs: scheduling, extra")
         );
         // With the profile carried, only its bundles are installed.
-        facts.profile_drift = changed_profile(Vec::new());
+        facts.profile_drift = changed_profile();
         let plan = build_plan(&facts);
         assert!(
             plan.steps[0]
