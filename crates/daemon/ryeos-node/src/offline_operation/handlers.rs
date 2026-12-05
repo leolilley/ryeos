@@ -655,6 +655,14 @@ pub struct TrustFingerprintArguments {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TrustReleaseNamespaceArguments {
+    pub fingerprint: String,
+    /// The bundle-id first segment the record stops claiming.
+    pub segment: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustSucceedArguments {
     pub old_fingerprint: String,
 }
@@ -815,6 +823,17 @@ impl TrustScopeArguments {
     }
 }
 
+impl TrustReleaseNamespaceArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(is_digest(&self.fingerprint), "fingerprint is not a digest");
+        ensure!(
+            !self.segment.is_empty() && !self.segment.contains(['/', ' ']),
+            "segment is not one bundle-id first segment"
+        );
+        Ok(())
+    }
+}
+
 impl TrustFingerprintArguments {
     pub fn validate(&self) -> Result<()> {
         ensure!(is_digest(&self.fingerprint), "fingerprint is not a digest");
@@ -949,6 +968,18 @@ pub(super) fn trust_scope_change(ctx: &HandlerContext<'_>) -> Result<Value> {
         crate::trust_registry::Change::Scope {
             fingerprint: arguments.fingerprint,
             scope,
+        },
+    )
+}
+
+pub(super) fn trust_release_namespace(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: TrustReleaseNamespaceArguments = ctx.arguments()?;
+    arguments.validate()?;
+    run_trust_change(
+        ctx,
+        crate::trust_registry::Change::ReleaseNamespace {
+            fingerprint: arguments.fingerprint,
+            segment: arguments.segment,
         },
     )
 }

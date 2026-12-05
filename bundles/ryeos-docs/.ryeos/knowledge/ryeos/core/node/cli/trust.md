@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:11:38Z:7019495fd95ff7f4e5b9ff645b87660e265043d5c1e113880e6d8ea77a23e8cf:O1o6cdY5smcwzNbOb7Nc6drwjK6qFvN/VaClVW0MxYWQoPDDfnxq3jSF5O+SgNJ4jLaRKbhwRK7lDPkAAvMjDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:16:20Z:5c33b61165d9d8f191645427e97c459cd164f14dda63d5cc8096bb9c42255178:5vNJDx7nkAYA5rsARUbqNHi7acRrQSIESspE/G5OHWnDl/3TuqOUof9gqqJWU3aKFLTnwL+FJkLrH5n9f7OUBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -20,6 +20,7 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 |---|---|
 | `ryeos trust pin (--from <PUBLISHER_TRUST.toml> \| --key <base64>) --publisher fp:<hex> --role publisher\|operator\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>] [--restart]` | Pin a signer with the given role and scope. `--publisher` is the fingerprint you expect the key to have, obtained from the signer out of band; the pin is refused (`trust_pin_fingerprint_mismatch`) and nothing is signed unless the key hashes to it. On a stopped node it applies now; on a running node it is signed with the operator key and queued for the next restart (publisher role, bundle space only), and `--restart` also queues `node.allow-restart`. Project entries are owner+name identities, never paths |
 | `ryeos trust scope <fp> [--space <space>] [--kind <kind>] [--project pid:v1:<owner>/<name>\|own:<name>]... [--any-project]` | Replace a signer's scope. Adding the project space needs `--project` or `--any-project`; leaving it drops the projects. For an authoring key it takes no flags and restores the authoring scope; endorsements, not scope, trust what it signs |
+| `ryeos trust release-namespace <fp> --segment <segment>` | Release one bundle namespace from a publisher record, whatever its state. A retired or revoked publisher keeps its claims, and a fresh pin of another key is refused those segments (`bundle_namespace_claimed_by_other`); this recorded, explicit act is the only way a claim ends. Refused with `trust_namespace_not_held` when the record does not claim the segment. The record's state does not change |
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
 | `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
@@ -27,8 +28,9 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 | `ryeos trust list` | List signer records (read-only) |
 | `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 
-`list` and `show` work on a running or stopped node. The five mutating
+`list` and `show` work on a running or stopped node. The six mutating
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
+`node.trust.release-namespace`,
 `node.trust.retire`, `node.trust.revoke`, `node.trust.succeed`; local signer
 only). On a running node every verb but `pin` refuses with `node_running_trust_change`; `pin` queues instead. Cure
 by stopping the node, or by `ryeos node offline-operation submit --stop`

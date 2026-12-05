@@ -154,6 +154,28 @@ fn scope_projects(args: &ScopeArgs, current: &[String]) -> Vec<String> {
 
 #[derive(Parser, Debug)]
 #[command(
+    name = "ryeos trust release-namespace",
+    about = "Release one bundle namespace from a publisher's record, whatever its state",
+    long_about = "A publisher record keeps its namespace claims through retirement and revocation, so no other key can claim the segment. This explicit, recorded act names the record and the segment and ends that claim; the record's state does not change.",
+    no_binary_name = true
+)]
+struct ReleaseNamespaceArgs {
+    /// Fingerprint of the publisher record that holds the claim.
+    fingerprint: String,
+
+    /// The bundle-id first segment to release.
+    #[arg(long = "segment")]
+    segment: String,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser, Debug)]
+#[command(
     name = "ryeos trust retire",
     about = "Retire a pinned signer: it still verifies existing items",
     no_binary_name = true
@@ -403,6 +425,7 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
         "scope" => run_scope(argv, console),
         "retire" => run_fingerprint::<RetireArgs>(argv, console, "retire", "node.trust.retire"),
         "revoke" => run_fingerprint::<RevokeArgs>(argv, console, "revoke", "node.trust.revoke"),
+        "release-namespace" => run_release_namespace(argv, console),
         "succeed" => run_succeed(argv, console),
         "succession-statement" => run_succession_statement(argv, console),
         other => bail!("unknown trust verb `{other}`"),
@@ -933,6 +956,28 @@ fn run_fingerprint<A: FingerprintArgs>(
         BTreeMap::new(),
     )?;
     report(console, args.json(), verb, &applied.result)
+}
+
+fn run_release_namespace(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<ReleaseNamespaceArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    refuse_running(&app_root)?;
+    let arguments = ryeos_node::offline_operation::handlers::TrustReleaseNamespaceArguments {
+        fingerprint: args.fingerprint.clone(),
+        segment: args.segment.clone(),
+    };
+    arguments.validate()?;
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.trust.release-namespace",
+        serde_json::to_value(arguments)?,
+        BTreeMap::new(),
+        BTreeMap::new(),
+    )?;
+    report(console, args.json, "release-namespace", &applied.result)
 }
 
 fn run_succeed(argv: &[String], console: &crate::tty::Console) -> Result<()> {

@@ -1241,6 +1241,34 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.trust.release-namespace",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_TRUST_REGISTRY],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::TrustReleaseNamespaceArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::trust_release_namespace),
+        recovery: Recovery {
+            record: "the key event whose request digest is the request's",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "an event carrying this request's digest means the namespace was released; a rerun writes only a record that event names but the volume lacks",
+        },
+    },
+    OperationSpec {
         id: "node.trust.retire",
         authority_bearing: true,
         local_signer_only: true,
@@ -1878,6 +1906,7 @@ mod tests {
             "node.credentials.backup",
             "node.trust.pin",
             "node.trust.scope",
+            "node.trust.release-namespace",
             "node.trust.retire",
             "node.trust.revoke",
             "node.trust.succeed",
@@ -1893,7 +1922,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 44);
+        assert_eq!(operations().len(), 45);
     }
 
     #[test]
@@ -1949,6 +1978,7 @@ mod tests {
                 "node.credentials.backup",
                 "node.trust.pin",
                 "node.trust.scope",
+                "node.trust.release-namespace",
                 "node.trust.retire",
                 "node.trust.revoke",
                 "node.trust.succeed",
@@ -1969,6 +1999,7 @@ mod tests {
         for id in [
             "node.trust.pin",
             "node.trust.scope",
+            "node.trust.release-namespace",
             "node.trust.retire",
             "node.trust.revoke",
             "node.trust.succeed",

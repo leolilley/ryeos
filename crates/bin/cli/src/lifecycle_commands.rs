@@ -331,6 +331,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "release-namespace"],
+        summary: "Release one bundle namespace from a publisher's record on a stopped node, naming the segment",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["trust", "retire"],
         summary: "Retire a pinned signer on a stopped node; it still verifies existing items",
         category: "maintenance",
@@ -659,7 +664,13 @@ pub async fn try_dispatch(
         (
             "trust",
             Some(
-                verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed" | "succession-statement"),
+                verb @ ("pin"
+                | "scope"
+                | "release-namespace"
+                | "retire"
+                | "revoke"
+                | "succeed"
+                | "succession-statement"),
             ),
         ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;

@@ -1090,6 +1090,90 @@ fn signer_status(fx: &Fixture, key_fp: &str) -> ryeos_engine::trust::SignerStatu
         .status
 }
 
+/// Pin `key` as a publisher claiming `alpha` through `node.trust.pin`.
+fn pin_publisher_on_alpha(fx: &Fixture, key: &SigningKey) {
+    let (mut body, document) = trust_pin_body(fx, key);
+    body.arguments = json!({
+        "role": "publisher",
+        "expected_fingerprint": fingerprint(key),
+        "namespaces": ["alpha"],
+    });
+    fx.drop_input(&document);
+    fx.drop_request(&fx.sign(body));
+    assert_eq!(fx.run().applied.len(), 1, "the publisher pin applies");
+}
+
+fn release_request(fx: &Fixture, fingerprint: &str, segment: &str) -> SignedRequest {
+    fx.sign(fx.body(
+        "node.trust.release-namespace",
+        json!({ "fingerprint": fingerprint, "segment": segment }),
+    ))
+}
+
+fn publisher_claims(fx: &Fixture, fingerprint: &str) -> Vec<String> {
+    ryeos_engine::trust::TrustStore::load_node_registry(fx.path())
+        .unwrap()
+        .signer(fingerprint)
+        .unwrap()
+        .scope
+        .namespaces
+        .clone()
+}
+
+#[test]
+fn trust_release_namespace_applies_and_records_the_event() {
+    let fx = fixture();
+    fx.node
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
+        .unwrap();
+    let publisher = SigningKey::generate(&mut rand::rngs::OsRng);
+    let publisher_fp = fingerprint(&publisher);
+    pin_publisher_on_alpha(&fx, &publisher);
+    assert_eq!(
+        publisher_claims(&fx, &publisher_fp),
+        vec!["alpha".to_owned()]
+    );
+
+    let request = release_request(&fx, &publisher_fp, "alpha");
+    let digest = request.digest().unwrap();
+    let receipt = stop_receipt(&fx, &request);
+    assert_eq!(receipt["events_written"], 1, "{receipt}");
+    assert!(publisher_claims(&fx, &publisher_fp).is_empty());
+    let view = crate::trust_registry::load_view(fx.path()).unwrap();
+    let event = view.chain.last().unwrap();
+    assert_eq!(
+        event.kind,
+        ryeos_engine::trust::TrustEventKind::ScopeChanged
+    );
+    assert_eq!(event.signer, publisher_fp);
+    assert_eq!(event.request_digest, digest);
+}
+
+#[test]
+fn trust_release_namespace_refuses_a_segment_the_record_does_not_hold() {
+    let fx = fixture();
+    fx.node
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
+        .unwrap();
+    let publisher = SigningKey::generate(&mut rand::rngs::OsRng);
+    let publisher_fp = fingerprint(&publisher);
+    pin_publisher_on_alpha(&fx, &publisher);
+    let digest_before = fx.facts()[FACT_TRUST_REGISTRY].clone();
+
+    fx.drop_request(&release_request(&fx, &publisher_fp, "beta"));
+    match fx.run().stopped {
+        Some(StopReason::HandlerFailed { error, .. }) => {
+            assert!(error.contains("trust_namespace_not_held"), "{error}");
+        }
+        other => panic!("the handler did not refuse the release: {other:?}"),
+    }
+    assert_eq!(fx.facts()[FACT_TRUST_REGISTRY], digest_before);
+    assert_eq!(
+        publisher_claims(&fx, &publisher_fp),
+        vec!["alpha".to_owned()]
+    );
+}
+
 #[test]
 fn trust_revoke_revokes_the_signers_grants() {
     let fx = fixture();
