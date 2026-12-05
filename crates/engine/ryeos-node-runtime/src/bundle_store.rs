@@ -147,6 +147,74 @@ pub fn verify_registered_path(app_root: &Path, path: &Path) -> Result<String, St
     Ok(digest)
 }
 
+/// One folder of the store and who holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreEntry {
+    pub digest: String,
+    /// Bundle names whose registration names this folder.
+    pub registered_as: Vec<String>,
+}
+
+impl StoreEntry {
+    /// No registration holds the folder. Nothing removes it yet: a collector
+    /// must also consult the capsules, retained sessions and scheduled
+    /// launches that pin an install, and none is built.
+    pub fn is_unreferenced(&self) -> bool {
+        self.registered_as.is_empty()
+    }
+}
+
+/// Every digest-named folder of the store, with the registrations that hold
+/// it, in digest order. Dot-named entries are install staging and are not
+/// listed. A registration whose folder is missing is not an entry here: the
+/// loader refuses it.
+pub fn inventory(app_root: &Path) -> Result<Vec<StoreEntry>> {
+    let mut held: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let registrations = registration_file(app_root, "x");
+    if let Some(dir) = registrations.parent() {
+        if let Ok(read) = std::fs::read_dir(dir) {
+            for entry in read {
+                let path = entry?.path();
+                let Some(name) = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".yaml"))
+                else {
+                    continue;
+                };
+                if let Ok(root) = installed_bundle_root(app_root, name)
+                    && let Ok(digest) = digest_named_by(app_root, &root)
+                {
+                    held.entry(digest).or_default().push(name.to_owned());
+                }
+            }
+        }
+    }
+    let mut digests = std::collections::BTreeSet::new();
+    if let Ok(read) = std::fs::read_dir(store_root(app_root)) {
+        for entry in read {
+            let entry = entry?;
+            if let Some(name) = entry.file_name().to_str()
+                && is_digest(name)
+                && entry.file_type()?.is_dir()
+            {
+                digests.insert(name.to_owned());
+            }
+        }
+    }
+    Ok(digests
+        .into_iter()
+        .map(|digest| {
+            let mut registered_as = held.remove(&digest).unwrap_or_default();
+            registered_as.sort();
+            StoreEntry {
+                digest,
+                registered_as,
+            }
+        })
+        .collect())
+}
+
 /// Move an already-built tree into its digest-named store folder and return
 /// the folder. For fixtures and tests that assemble a bundle by hand; the
 /// install paths place trees through the bundle transaction.

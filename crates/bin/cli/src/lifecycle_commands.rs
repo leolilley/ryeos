@@ -5966,6 +5966,31 @@ fn bundle_publisher_service_check(
 /// entries from before the cut), unscoped project-space signers other than the
 /// operator and the authoring key, and endorsements whose project this node
 /// neither has a registration for nor holds a head of.
+/// The `bundle_store` row: every folder of the content-addressed install
+/// store with the bundle names that hold it, or `unreferenced` when none does.
+/// Nothing is collected yet, so an unreferenced folder is only listed.
+fn bundle_store_check(app_root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    match ryeos_node_runtime::bundle_store::inventory(app_root) {
+        Ok(entries) => check(
+            "bundle_store",
+            OK,
+            serde_json::json!({
+                "folders": entries.iter().map(|entry| serde_json::json!({
+                    "digest": entry.digest,
+                    "held_by": entry.registered_as,
+                    "unreferenced": entry.is_unreferenced(),
+                })).collect::<Vec<_>>(),
+            }),
+        ),
+        Err(error) => check(
+            "bundle_store",
+            FAIL,
+            serde_json::json!({ "error": format!("{error:#}") }),
+        ),
+    }
+}
+
 /// The `known_public_trust` row: a known-public key (the development
 /// publisher key) trusted beside a profile or bundle signed by an official
 /// publisher key is a mixed node and fails, with the same code start and
@@ -6118,6 +6143,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         }
     };
     rows.push(known_public_trust_check(app_root, &records));
+    rows.push(bundle_store_check(app_root));
     let unscoped: Vec<serde_json::Value> = records
         .iter()
         .filter(|record| {

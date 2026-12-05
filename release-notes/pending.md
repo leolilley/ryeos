@@ -25,7 +25,10 @@ as known issues, are free text.
 0.5.x to 0.6.0: fresh install required; nothing carries over. This covers every
 cut between `v0.5.19` and `v0.6.0`. No node identity, key, grant, vault value,
 remote pin, installed bundle, thread, snapshot, product or schedule moves from a
-0.5.x node to 0.6.0, and there is no upgrade command.
+0.5.x node to 0.6.0, and there is no upgrade command. Installed bundles now
+live in content-addressed folders, `.ryeos/bundle-store/<tree digest>`, which
+each registration names; the `.ryeos/bundles/<name>` folders of 0.5.x are not
+read, so this layout change is fresh-install-only.
 
 Operator steps:
 1. On the 0.5.x node, with its own `ryeos`, write down what you will re-create. These commands list it; none exports values: `ryeos vault list` (secret names only; keep the values where they came from), `ryeos remote list` (ask each remote's operator for a fresh 0.6 descriptor), `ryeos bundle list`, `ryeos scheduler list`.

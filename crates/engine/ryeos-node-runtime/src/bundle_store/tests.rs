@@ -81,3 +81,33 @@ fn a_symlink_planted_as_the_store_folder_is_refused() {
         PATH_OUTSIDE_STORE
     );
 }
+
+#[test]
+fn the_inventory_lists_each_folder_with_the_names_that_hold_it() {
+    let app = tempfile::tempdir().unwrap();
+    let (held, held_digest) = stored(app.path());
+    // A second folder no registration names, and install staging beside them.
+    let loose = store_root(app.path()).join("b".repeat(64));
+    std::fs::create_dir_all(&loose).unwrap();
+    std::fs::create_dir_all(store_root(app.path()).join(".core.staging")).unwrap();
+    let registrations = app.path().join(".ryeos/node/bundles");
+    std::fs::create_dir_all(&registrations).unwrap();
+    for name in ["alias", "core"] {
+        std::fs::write(
+            registrations.join(format!("{name}.yaml")),
+            format!("kind: node\npath: {}\n", held.display()),
+        )
+        .unwrap();
+    }
+
+    let entries = inventory(app.path()).unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let entry = entries.iter().find(|e| e.digest == held_digest).unwrap();
+    assert_eq!(entry.registered_as, ["alias", "core"]);
+    assert!(!entry.is_unreferenced());
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.digest == "b".repeat(64) && e.is_unreferenced())
+    );
+}
