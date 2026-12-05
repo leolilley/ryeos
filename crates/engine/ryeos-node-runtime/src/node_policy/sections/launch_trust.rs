@@ -161,9 +161,20 @@ impl NodePolicySection for NodeLaunchTrustPolicySection {
     }
 }
 
+/// Whether `body` reads as this section.
+pub fn parses(body: &Value) -> bool {
+    serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone()).is_ok()
+}
+
+/// The body of a section that admits nothing beyond each kind's default.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({"schema": 1, "admit": {}})
+}
+
 /// Whether `node` admits any (kind, class) pair that `shipped` does not. A
 /// body that does not read as this section is judged wider, so a section that
-/// cannot be compared is never passed as safe.
+/// cannot be compared is never passed as safe; [`parses`] tells that case
+/// apart.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
     let read = |body: &Value| serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone()).ok();
     let (Some(shipped), Some(node)) = (read(shipped), read(node)) else {
@@ -220,6 +231,16 @@ mod tests {
         assert!(!super::widens(&shipped, &none));
         assert!(!super::widens(&shipped, &shipped));
         assert!(super::widens(&shipped, &serde_json::json!({"schema": 1})));
+    }
+
+    #[test]
+    fn the_grants_nothing_body_parses_and_a_bare_schema_does_not() {
+        assert!(super::parses(&super::grants_nothing()));
+        assert!(!super::parses(&serde_json::json!({"schema": 1})));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
     }
 
     #[test]

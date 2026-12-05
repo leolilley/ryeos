@@ -42,6 +42,7 @@ pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
 /// judge, or that `ryeos init` cannot decide alone, has no `--keep-section` or
 /// `--reset-section` choice.
 pub const CODE_SECTION_CHOICE_REQUIRED: &str = "upgrade_section_choice_required";
+pub const CODE_SECTION_CHOICE_INVALID: &str = "upgrade_section_choice_invalid";
 /// Refusal code: another apply holds the node's upgrade lock.
 pub const CODE_UPGRADE_IN_PROGRESS: &str = ryeos_node::upgrade_lock::CODE_UPGRADE_IN_PROGRESS;
 
@@ -293,9 +294,15 @@ pub struct OwnSection {
     /// more than the shipped profile. A section the replacement retakes from
     /// the profile is judged shipped-against-node: does the shipped value
     /// grant more than the node has now. A section the profile lacks is not
-    /// judged.
+    /// judged. A section only the shipped profile carries (new in this
+    /// release) is judged shipped-against-nothing: does it grant anything.
     pub judgement: Judgement,
-    /// The node's current body, as compact canonical JSON, truncated.
+    /// The section type has a judge but a body it compares does not read as
+    /// that section; the wider verdict is then "could not be judged", not a
+    /// finding about what the body grants.
+    pub unparsed: bool,
+    /// The node's current body, as compact canonical JSON, truncated; `absent`
+    /// for a section new in this release.
     pub node_value: String,
     /// The shipped profile's body in the same form; `None` when the profile
     /// has no such section.
@@ -323,7 +330,17 @@ impl OwnSection {
     }
 
     fn verdict_text(&self) -> &'static str {
+        if self.unparsed {
+            return "could not be judged: the body does not parse";
+        }
         match (self.judgement, self.retaken(), self.difference) {
+            (Judgement::Wider, _, SectionDifference::NewInRelease) => {
+                "the shipped value is WIDER than having no such section"
+            }
+            (Judgement::NotWider, _, SectionDifference::NewInRelease) => {
+                "not wider than having no such section"
+            }
+            (Judgement::NotJudged, _, SectionDifference::NewInRelease) => "not judged for widening",
             (Judgement::Wider, true, _) => "the shipped value is WIDER than the node's",
             (Judgement::Wider, false, _) => "WIDER than the shipped profile",
             (Judgement::NotWider, _, _) => "not wider",
@@ -339,6 +356,9 @@ impl OwnSection {
 pub enum SectionDifference {
     NotInProfile,
     DiffersFromProfile,
+    /// Only the shipped profile carries it: the replacement adds a section
+    /// the node does not have.
+    NewInRelease,
 }
 
 /// Whether the profile the policy generation was built from still ships the
@@ -844,6 +864,18 @@ pub fn build_plan(facts: &Facts) -> Plan {
                     &mut init_notes,
                     &mut section_choices_needed,
                 );
+                for section in own_sections.iter().filter(|section| {
+                    section.difference == SectionDifference::NewInRelease
+                        && facts.section_choices.keep.contains(&section.name)
+                }) {
+                    blockers.push(Blocker {
+                        kind: CODE_SECTION_CHOICE_INVALID,
+                        detail: format!(
+                            "section `{}` is new in this release, so the node has nothing to keep; name it with --reset-section to adopt the shipped value",
+                            section.name
+                        ),
+                    });
+                }
             }
         }
     }
@@ -1436,11 +1468,15 @@ fn section_notes_and_choices(
                 let how = match section.difference {
                     SectionDifference::NotInProfile => "not in the profile",
                     SectionDifference::DiffersFromProfile => "differs from the profile",
+                    SectionDifference::NewInRelease => {
+                        "new in this release, taken from the profile"
+                    }
                 };
-                let who = match section.applied_by_operator {
-                    Some(true) => "; applied by the operator",
-                    Some(false) => "; retaken from the profile",
-                    None => "; origin not recorded",
+                let who = match (section.difference, section.applied_by_operator) {
+                    (SectionDifference::NewInRelease, _) => "",
+                    (_, Some(true)) => "; applied by the operator",
+                    (_, Some(false)) => "; retaken from the profile",
+                    (_, None) => "; origin not recorded",
                 };
                 format!(
                     "{} ({how}{who}; {}; node value: {}; shipped value: {})",
@@ -1459,6 +1495,9 @@ fn section_notes_and_choices(
             "policy sections of this node that differ from the shipped profile, sections without a judge first: {list}"
         ));
     }
+    // A section new in this release is adopted from the profile, and the
+    // acknowledgement is --reset-section; naming it to keep is refused
+    // elsewhere because the node has nothing to keep.
     // Every changed section needs a choice unless it is judged not
     // wider: a carried one in the node-against-shipped direction, a
     // retaken one (including one the profile drops) in the
@@ -1469,61 +1508,96 @@ fn section_notes_and_choices(
         let init_needs =
             !operator_record && section.difference == SectionDifference::DiffersFromProfile;
         let ruled = section.judgement != Judgement::NotWider;
-        if (init_needs || ruled) && !facts.section_choices.decided(&section.name) {
+        let decided = if section.difference == SectionDifference::NewInRelease {
+            facts.section_choices.reset.contains(&section.name)
+        } else {
+            facts.section_choices.decided(&section.name)
+        };
+        if (init_needs || ruled) && !decided {
             section_choices_needed.push(section.name.clone());
         }
     }
 }
 
-/// The sections of the node's generation that the shipped profile does not
-/// carry as the node has them: absent from the profile, or with other content.
+/// A section type's verdict on a change from `base` to `candidate`, and
+/// whether the verdict is only "could not be judged" because a body does not
+/// read as the section. A type with no judge is not judged.
+fn judge_change(
+    name: &str,
+    base: &serde_json::Value,
+    candidate: &serde_json::Value,
+) -> (Judgement, bool) {
+    let Some(judge) = ryeos_node_runtime::node_policy::sections::section_judge(name) else {
+        return (Judgement::NotJudged, false);
+    };
+    let unparsed = !(judge.parses)(base) || !(judge.parses)(candidate);
+    if (judge.widens)(base, candidate) {
+        (Judgement::Wider, unparsed)
+    } else {
+        (Judgement::NotWider, unparsed)
+    }
+}
+
+/// The sections the replacement changes or adds: those of the node's
+/// generation that the shipped profile does not carry as the node has them
+/// (absent from the profile, or with other content), then those only the
+/// shipped profile carries.
 fn own_sections(
     installed: &std::collections::BTreeMap<String, serde_json::Value>,
     operator_applied: Option<&std::collections::BTreeSet<String>>,
     shipped: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Vec<OwnSection> {
-    installed
-        .iter()
-        .filter_map(|(name, body)| {
-            let applied_by_operator = operator_applied.map(|applied| applied.contains(name));
-            let retaken = applied_by_operator == Some(false);
-            let (difference, judgement) = match shipped.get(name) {
-                None => (SectionDifference::NotInProfile, Judgement::NotJudged),
-                Some(profile_body) if profile_body != body => {
-                    // The judge takes (base, candidate) and says whether the
-                    // candidate grants more. A carried section keeps the node's
-                    // body and the profile is the base; a retaken section
-                    // changes from the node's body to the shipped one.
-                    let judgement =
-                        match ryeos_node_runtime::node_policy::sections::widening_judge(name) {
-                            None => Judgement::NotJudged,
-                            Some(widens) => {
-                                let wider = if retaken {
-                                    widens(body, profile_body)
-                                } else {
-                                    widens(profile_body, body)
-                                };
-                                if wider {
-                                    Judgement::Wider
-                                } else {
-                                    Judgement::NotWider
-                                }
-                            }
-                        };
-                    (SectionDifference::DiffersFromProfile, judgement)
-                }
-                Some(_) => return None,
-            };
-            Some(OwnSection {
-                name: name.clone(),
-                difference,
-                judgement,
-                node_value: compact_value(body),
-                shipped_value: shipped.get(name).map(compact_value),
-                applied_by_operator,
-            })
+    let held = installed.iter().filter_map(|(name, body)| {
+        let applied_by_operator = operator_applied.map(|applied| applied.contains(name));
+        let retaken = applied_by_operator == Some(false);
+        let (difference, judgement, unparsed) = match shipped.get(name) {
+            None => (SectionDifference::NotInProfile, Judgement::NotJudged, false),
+            Some(profile_body) if profile_body != body => {
+                // The judge takes (base, candidate) and says whether the
+                // candidate grants more. A carried section keeps the node's
+                // body and the profile is the base; a retaken section
+                // changes from the node's body to the shipped one.
+                let (judgement, unparsed) = if retaken {
+                    judge_change(name, body, profile_body)
+                } else {
+                    judge_change(name, profile_body, body)
+                };
+                (SectionDifference::DiffersFromProfile, judgement, unparsed)
+            }
+            Some(_) => return None,
+        };
+        Some(OwnSection {
+            name: name.clone(),
+            difference,
+            judgement,
+            unparsed,
+            node_value: compact_value(body),
+            shipped_value: shipped.get(name).map(compact_value),
+            applied_by_operator,
         })
-        .collect()
+    });
+    // A section only the shipped profile carries goes from absent to on; it
+    // is judged against the section's grants-nothing body.
+    let new = shipped
+        .iter()
+        .filter(|(name, _)| !installed.contains_key(*name))
+        .map(|(name, body)| {
+            let (judgement, unparsed) =
+                match ryeos_node_runtime::node_policy::sections::section_judge(name) {
+                    Some(judge) => judge_change(name, &(judge.grants_nothing)(), body),
+                    None => (Judgement::NotJudged, false),
+                };
+            OwnSection {
+                name: name.clone(),
+                difference: SectionDifference::NewInRelease,
+                judgement,
+                unparsed,
+                node_value: "absent".to_owned(),
+                shipped_value: Some(compact_value(body)),
+                applied_by_operator: None,
+            }
+        });
+    held.chain(new).collect()
 }
 
 /// The node-signed record of the profile the policy generation was built
@@ -3673,6 +3747,7 @@ mod tests {
                     name: "external_content".to_owned(),
                     difference: SectionDifference::DiffersFromProfile,
                     judgement: Judgement::NotJudged,
+                    unparsed: false,
                     node_value: "{\"a\":2}".to_owned(),
                     shipped_value: Some("{\"a\":1}".to_owned()),
                     applied_by_operator: Some(true),
@@ -3681,6 +3756,7 @@ mod tests {
                     name: "extra".to_owned(),
                     difference: SectionDifference::NotInProfile,
                     judgement: Judgement::NotJudged,
+                    unparsed: false,
                     node_value: "{\"a\":3}".to_owned(),
                     shipped_value: None,
                     applied_by_operator: None,
@@ -3757,6 +3833,7 @@ mod tests {
                     name: "changed".to_owned(),
                     difference: SectionDifference::DiffersFromProfile,
                     judgement: Judgement::NotJudged,
+                    unparsed: false,
                     node_value: "{\"a\":2}".to_owned(),
                     shipped_value: Some("{\"a\":1}".to_owned()),
                     applied_by_operator: Some(true),
@@ -3765,15 +3842,26 @@ mod tests {
                     name: "extra".to_owned(),
                     difference: SectionDifference::NotInProfile,
                     judgement: Judgement::NotJudged,
+                    unparsed: false,
                     node_value: "{\"a\":3}".to_owned(),
                     shipped_value: None,
                     applied_by_operator: Some(false),
+                },
+                OwnSection {
+                    name: "new".to_owned(),
+                    difference: SectionDifference::NewInRelease,
+                    judgement: Judgement::NotJudged,
+                    unparsed: false,
+                    node_value: "absent".to_owned(),
+                    shipped_value: Some("{\"a\":9}".to_owned()),
+                    applied_by_operator: None,
                 },
             ]
         );
         assert!(
             own_sections(&installed, None, &shipped)
                 .iter()
+                .filter(|section| section.difference != SectionDifference::NewInRelease)
                 .all(|section| section.applied_by_operator.is_none())
         );
     }
@@ -3783,6 +3871,7 @@ mod tests {
             name: name.to_owned(),
             difference: SectionDifference::DiffersFromProfile,
             judgement,
+            unparsed: false,
             node_value: "{\"n\":1}".to_owned(),
             shipped_value: Some("{\"s\":1}".to_owned()),
             applied_by_operator,
@@ -4146,6 +4235,167 @@ mod tests {
         // The same pair on a carried section is judged the other way round.
         let carried = one_section("launch_trust", node, Some(shipped), true);
         assert_eq!(carried[0].judgement, Judgement::Wider);
+    }
+
+    #[test]
+    fn an_unparseable_judged_body_is_wider_needs_a_choice_and_says_it_was_not_judged() {
+        let sections = one_section(
+            "launch_trust",
+            json!({"schema": 1}),
+            Some(launch_trust_body(json!({}))),
+            true,
+        );
+        assert_eq!(sections[0].judgement, Judgement::Wider);
+        assert!(sections[0].unparsed);
+        assert_eq!(
+            sections[0].verdict_text(),
+            "could not be judged: the body does not parse"
+        );
+        let mut facts = with_sections(sections, true);
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["launch_trust"]);
+        assert!(
+            plan.steps[0]
+                .notes
+                .join("\n")
+                .contains("could not be judged: the body does not parse")
+        );
+        facts.section_choices.keep.insert("launch_trust".to_owned());
+        assert!(build_plan(&facts).section_choices_needed.is_empty());
+
+        // A body that parses is judged and says so.
+        let parsed = one_section(
+            "launch_trust",
+            launch_trust_body(json!({})),
+            Some(launch_trust_body(json!({}))),
+            true,
+        );
+        assert!(parsed.is_empty());
+    }
+
+    fn only_in_profile(name: &str, shipped: serde_json::Value) -> Vec<OwnSection> {
+        own_sections(
+            &std::collections::BTreeMap::new(),
+            Some(&BTreeSet::new()),
+            &[(name.to_owned(), shipped)].into_iter().collect(),
+        )
+    }
+
+    #[test]
+    fn a_new_unjudged_section_refuses_until_it_is_reset_and_cannot_be_kept() {
+        let sections = only_in_profile("isolation", json!({"a": 1}));
+        assert_eq!(sections[0].difference, SectionDifference::NewInRelease);
+        assert_eq!(sections[0].judgement, Judgement::NotJudged);
+        assert_eq!(sections[0].node_value, "absent");
+        assert_eq!(sections[0].shipped_value.as_deref(), Some("{\"a\":1}"));
+        let mut facts = with_sections(sections, true);
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+        assert!(
+            plan.steps[0].notes.join("\n").contains(
+                "isolation (new in this release, taken from the profile; not judged for widening; node value: absent; shipped value: {\"a\":1})"
+            )
+        );
+        assert_eq!(
+            apply_preconditions(&plan, everything_allowed())
+                .unwrap_err()
+                .code,
+            CODE_SECTION_CHOICE_REQUIRED
+        );
+
+        facts.section_choices.reset.insert("isolation".to_owned());
+        let named = build_plan(&facts);
+        assert!(named.section_choices_needed.is_empty());
+        assert!(named.blockers.is_empty());
+        assert!(
+            named.steps[0]
+                .argv
+                .join(" ")
+                .ends_with("--reset-section isolation")
+        );
+        assert!(apply_preconditions(&named, everything_allowed()).is_ok());
+
+        facts.section_choices.reset.clear();
+        facts.section_choices.keep.insert("isolation".to_owned());
+        let kept = build_plan(&facts);
+        assert!(
+            kept.blockers
+                .iter()
+                .any(|b| b.kind == CODE_SECTION_CHOICE_INVALID)
+        );
+        assert_eq!(kept.section_choices_needed, ["isolation"]);
+    }
+
+    #[test]
+    fn a_new_judged_section_is_wider_than_nothing_only_when_it_grants_something() {
+        let grants = only_in_profile(
+            "launch_trust",
+            launch_trust_body(json!({"tool": ["untrusted_project"]})),
+        );
+        assert_eq!(grants[0].judgement, Judgement::Wider);
+        assert!(!grants[0].unparsed);
+        assert!(
+            grants[0]
+                .verdict_text()
+                .contains("WIDER than having no such section")
+        );
+        assert_eq!(
+            build_plan(&with_sections(grants, true)).section_choices_needed,
+            ["launch_trust"]
+        );
+
+        let nothing = only_in_profile("launch_trust", launch_trust_body(json!({})));
+        assert_eq!(nothing[0].judgement, Judgement::NotWider);
+        let plan = build_plan(&with_sections(nothing, true));
+        assert!(plan.section_choices_needed.is_empty());
+        assert!(
+            plan.steps[0]
+                .notes
+                .join("\n")
+                .contains("launch_trust (new in this release, taken from the profile; not wider than having no such section")
+        );
+        assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+
+        let unparsed = only_in_profile("launch_trust", json!({"schema": 1}));
+        assert!(unparsed[0].unparsed);
+        assert_eq!(
+            build_plan(&with_sections(unparsed, true)).section_choices_needed,
+            ["launch_trust"]
+        );
+    }
+
+    #[test]
+    fn a_stale_generation_listed_meaning_blind_still_needs_a_choice_for_a_retaken_section() {
+        use ryeos_node_runtime::node_policy::generation::InstalledPolicyBodies;
+        // What `read_installed_policy_bodies` returns for a generation whose
+        // sections no longer load under this release: raw bodies and the
+        // operator record, which `policy_sections_of` hands to `own_sections`.
+        let installed = InstalledPolicyBodies {
+            policies: [("isolation".to_owned(), json!({"schema": 1, "old": true}))]
+                .into_iter()
+                .collect(),
+            operator_sections: Some(BTreeSet::new()),
+        };
+        let shipped = [("isolation".to_owned(), json!({"schema": 2}))]
+            .into_iter()
+            .collect();
+        let sections = own_sections(
+            &installed.policies,
+            installed.operator_sections.as_ref(),
+            &shipped,
+        );
+        assert!(sections[0].retaken());
+        let mut facts = with_sections(sections, true);
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+        assert_eq!(
+            apply_preconditions(&plan, everything_allowed())
+                .unwrap_err()
+                .code,
+            CODE_SECTION_CHOICE_REQUIRED
+        );
+        facts.section_choices.reset.insert("isolation".to_owned());
+        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
     }
 
     #[test]

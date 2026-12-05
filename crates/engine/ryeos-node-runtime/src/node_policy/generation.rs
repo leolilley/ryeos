@@ -2089,6 +2089,75 @@ mod tests {
     }
 
     #[test]
+    fn installed_bodies_list_a_generation_the_strict_loader_refuses() {
+        let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
+        let fixture = CarryFixture::new();
+        let mut installed = fixture.profile.policies().clone();
+        let body = installed.get_mut(section).unwrap();
+        body["schema"] = serde_json::json!(5);
+        body.as_object_mut().unwrap().remove("max_art_grants");
+        fixture.install(&installed, Some(&[section]));
+
+        // The strict loader refuses the stale section.
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-5 section does not load");
+        assert!(
+            error
+                .downcast_ref::<NodePolicySectionSchemaStale>()
+                .is_some()
+        );
+
+        // The meaning-blind read lists every section and the operator record.
+        let listed = read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .unwrap()
+            .expect("the node has a generation");
+        assert_eq!(listed.policies, installed);
+        assert_eq!(listed.operator_sections, Some(sections(&[section])));
+
+        // A generation without the record lists it as absent.
+        fixture.install(&installed, None);
+        let listed = read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .unwrap()
+            .unwrap();
+        assert_eq!(listed.operator_sections, None);
+
+        // A node with no generation directory lists nothing.
+        std::fs::remove_dir_all(policy_directory(fixture.root.path())).unwrap();
+        assert!(
+            read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn installed_bodies_refuse_a_member_changed_after_signing() {
+        let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
+        let fixture = CarryFixture::new();
+        let mut installed = fixture.profile.policies().clone();
+        installed.get_mut(section).unwrap()["schema"] = serde_json::json!(5);
+        fixture.install(&installed, Some(&[section]));
+        read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .expect("the untouched generation reads");
+
+        let path = policy_directory(fixture.root.path()).join(format!("{section}.yaml"));
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&path, text).unwrap();
+        read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .expect_err("a member changed after signing is refused");
+
+        // The operator record is a signed member too.
+        fixture.install(&installed, Some(&[section]));
+        let path = policy_directory(fixture.root.path()).join(OPERATOR_SECTIONS_FILE);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&path, text).unwrap();
+        read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .expect_err("an operator record changed after signing is refused");
+    }
+
+    #[test]
     fn a_replacement_takes_a_newly_required_section_from_the_profile() {
         let fixture = CarryFixture::new();
         let section = crate::node_policy::sections::event_storage::SECTION_NAME;

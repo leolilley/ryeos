@@ -114,38 +114,51 @@ impl NodePolicySection for CommandRegistrationPolicySection {
 /// with one) absent from the shipped body. A body that does not read as this
 /// section is judged wider.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
-    fn items<'a>(body: &'a Value, field: &str) -> Option<&'a Vec<Value>> {
-        body.get(field)?.as_array()
-    }
-    fn bundles(body: &Value) -> Option<&serde_json::Map<String, Value>> {
-        body.get("bundle_source_caps")?.as_object()
-    }
-    let (Some(shipped_rules), Some(node_rules)) =
-        (items(shipped, "claim_rules"), items(node, "claim_rules"))
-    else {
+    let (Some(shipped), Some(node)) = (read_grants(shipped), read_grants(node)) else {
         return true;
     };
-    let (Some(shipped_system), Some(node_system)) = (
-        items(shipped, "system_source_caps"),
-        items(node, "system_source_caps"),
-    ) else {
-        return true;
-    };
-    let (Some(shipped_bundles), Some(node_bundles)) = (bundles(shipped), bundles(node)) else {
-        return true;
-    };
-    if node_rules.iter().any(|rule| !shipped_rules.contains(rule))
-        || node_system.iter().any(|cap| !shipped_system.contains(cap))
+    if node.rules.iter().any(|rule| !shipped.rules.contains(rule))
+        || node.system.iter().any(|cap| !shipped.system.contains(cap))
     {
         return true;
     }
-    node_bundles.iter().any(|(name, caps)| {
+    node.bundles.iter().any(|(name, caps)| {
         let Some(caps) = caps.as_array() else {
             return true;
         };
-        let known = shipped_bundles.get(name).and_then(Value::as_array);
+        let known = shipped.bundles.get(name).and_then(Value::as_array);
         caps.iter()
             .any(|cap| !known.is_some_and(|known| known.contains(cap)))
+    })
+}
+
+/// The three grant lists of a body, as the judge compares them.
+struct Grants<'a> {
+    rules: &'a Vec<Value>,
+    system: &'a Vec<Value>,
+    bundles: &'a serde_json::Map<String, Value>,
+}
+
+fn read_grants(body: &Value) -> Option<Grants<'_>> {
+    Some(Grants {
+        rules: body.get("claim_rules")?.as_array()?,
+        system: body.get("system_source_caps")?.as_array()?,
+        bundles: body.get("bundle_source_caps")?.as_object()?,
+    })
+}
+
+/// Whether `body` has the three grant lists the judge compares.
+pub fn parses(body: &Value) -> bool {
+    read_grants(body).is_some()
+}
+
+/// The body of a section that grants no registration authority.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({
+        "schema": 1,
+        "claim_rules": [],
+        "system_source_caps": [],
+        "bundle_source_caps": {}
     })
 }
 
@@ -184,6 +197,16 @@ mod tests {
         assert!(!super::widens(&shipped, &body(&[], &[("core", &[])])));
         assert!(!super::widens(&shipped, &shipped));
         assert!(super::widens(&shipped, &json!({"schema": 1})));
+    }
+
+    #[test]
+    fn the_grants_nothing_body_parses_and_a_bare_schema_does_not() {
+        assert!(super::parses(&super::grants_nothing()));
+        assert!(!super::parses(&json!({"schema": 1})));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
     }
 
     #[test]
