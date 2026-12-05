@@ -132,6 +132,12 @@ covers = ["ryeos-bundle", "ryeos-directive-definition", "ryeos-engine", "ryeos-g
 covers = ["ryeos-bundle", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-bundle/src/installed.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
 
+[tests.bundle_release_bootstrap_e2e]
+covers = ["ryeos-api", "ryeos-app"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs"]
+bundle_set = "release-authority"
+isolation = "process_scope"
+
 [tests.bundle_staging_apply_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-api/src/handlers/bundle_list.rs", "crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs"]
@@ -182,6 +188,10 @@ paths = ["crates/daemon/ryeos-app/src/cascade.rs"]
 [tests.cli_execute_stream_e2e]
 covers = ["ryeos-cli", "ryeos-client-transport", "ryeos-http-egress"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
+
+[tests.codex_session_e2e]
+covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session"]
+paths = ["bundles/codex/.ryeos/config/codex/environments/default.yaml", "bundles/codex/.ryeos/worker-executions/codex/session.yaml", "bundles/codex/.ryeos/workers/codex/**", "crates/bin/daemon/tests/launch/codex_app_server_double.py", "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/source_closure_admission.rs"]
 
 [tests.compiled_service_handlers_guard]
 covers = []
@@ -240,6 +250,10 @@ paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos
 [tests.directive_runtime_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
+
+[tests.published_directive_caller_e2e]
+covers = ["ryeos-accounting", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/limits.rs", "crates/daemon/ryeos-app/src/runtime_capability_admission.rs"]
 
 [tests.dispatch_pin]
 covers = ["ryeos-engine", "ryeos-executor"]
@@ -447,6 +461,10 @@ covers = ["ryeos-api", "ryeos-effect-contract", "ryeos-node", "ryeos-node-runtim
 paths = ["crates/daemon/ryeos-app/src/remote_consumer_launch.rs"]
 authority = true
 
+[tests.not_executed_spawn_e2e]
+covers = ["lillux", "ryeos-executor", "ryeos-isolation-protocol", "ryeos-lillux-isolation-adapter"]
+paths = ["crates/engine/ryeos-engine/src/dispatch.rs", "crates/engine/ryeos-executor/src/execution/runner.rs"]
+
 [tests.objects_read_scope_e2e]
 covers = ["ryeos-api", "ryeos-knowledge-runtime", "ryeos-project-capture"]
 paths = ["crates/state/ryeos-state/src/object_closure/**", "crates/state/ryeos-state/src/objects/**"]
@@ -598,6 +616,10 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs", "crates
 [tests.scheduler_e2e]
 covers = ["ryeos-effect-contract", "ryeos-expression", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/scheduler_boundary.rs"]
+
+[tests.secret_floor_every_sink_e2e]
+covers = ["ryeos-api", "ryeos-directive-runtime", "ryeos-vault"]
+paths = ["crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/secret_floor.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs", "crates/engine/ryeos-executor/src/executor.rs", "crates/engine/ryeos-runtime/src/workload_client.rs"]
 
 [tests.service_data_e2e]
 covers = ["ryeos-client-base", "ryeos-core-tools", "ryeos-knowledge-runtime", "ryeos-timeline", "ryeos-ui"]

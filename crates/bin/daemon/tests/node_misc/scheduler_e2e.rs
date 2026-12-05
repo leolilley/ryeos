@@ -542,6 +542,177 @@ async fn scheduler_at_schedule_fires() {
     );
 }
 
+// ── scheduler.explain_fire: one fire, from what was recorded ───────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduler_explain_fire_reports_the_recorded_fire() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start daemon");
+    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
+        lillux::time::timestamp_millis() + 6_000,
+    )
+    .unwrap();
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/register",
+        json!({
+            "schedule_id": "explain-fire-test",
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "at",
+            "expression": fire_at_str,
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+        }),
+    )
+    .await;
+    unwrap_result(status, &body, "scheduler.register at");
+    let fire = poll_for_fires(&h, "explain-fire-test", 1, Duration::from_secs(10))
+        .await
+        .expect("expected a fire within 10s");
+    let fire = await_dispatch_handoff(&h, "explain-fire-test", fire).await;
+    let fire_id = fire["fire_id"].as_str().expect("fire id").to_owned();
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": fire_id}),
+    )
+    .await;
+    let explained = unwrap_result(status, &body, "scheduler.explain_fire");
+    assert_eq!(explained["fire_id"], fire["fire_id"]);
+    assert_eq!(explained["schedule_id"], "explain-fire-test");
+    assert_eq!(explained["exists"]["scheduled_at"], fire["scheduled_at"]);
+    assert_eq!(
+        explained["exists"]["trigger_reason"],
+        fire["trigger_reason"]
+    );
+    assert_eq!(explained["what_happened"]["status"], fire["status"]);
+    assert_eq!(explained["thread_id"], fire["thread_id"]);
+    assert_eq!(explained["path_class"], "normal_dispatch");
+    assert_eq!(explained["policy"]["misfire_policy"], "skip");
+    assert_eq!(explained["policy"]["recorded_for_current_spec"], true);
+    assert_eq!(
+        explained["terminal"]["durable"].as_bool(),
+        Some(matches!(
+            fire["status"].as_str(),
+            Some("completed" | "failed" | "cancelled" | "skipped")
+        )),
+        "durability is read from a terminal journal entry: {explained}"
+    );
+
+    // A fire that was never recorded under a schedule that exists.
+    let (status, _) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": "explain-fire-test@1"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    // A schedule that does not exist.
+    let (status, _) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": "no-such-schedule@1"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    // Malformed ids.
+    for bad in [
+        "explain-fire-test",
+        "explain-fire-test@x",
+        "explain-fire-test@-1",
+        "@1",
+    ] {
+        let (status, _) = exec(
+            &h,
+            "service:scheduler/explain_fire",
+            json!({"fire_id": bad}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+/// A boundary missed while the daemon was stopped is recorded as a skipped
+/// fire when it starts again, and `explain_fire` names it as a misfire skip
+/// with a durable terminal entry and no thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduler_explain_fire_names_a_misfire_after_a_stop() {
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start daemon");
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/register",
+        json!({
+            "schedule_id": "explain-misfire",
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "interval",
+            "expression": "2",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 1,
+            "enabled": true,
+        }),
+    )
+    .await;
+    unwrap_result(status, &body, "scheduler.register interval");
+    poll_for_fires(&h, "explain-misfire", 1, Duration::from_secs(10))
+        .await
+        .expect("a fire before the stop");
+
+    h.stop_gracefully().await.expect("stop the daemon");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    h.respawn_with(|_| {})
+        .await
+        .expect("start the daemon again");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let skipped = loop {
+        let (status, body) = exec(
+            &h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": "explain-misfire", "limit": 100}),
+        )
+        .await;
+        let listed = unwrap_result(status, &body, "show_fires after the restart");
+        if let Some(fire) = listed["fires"].as_array().and_then(|fires| {
+            fires
+                .iter()
+                .find(|fire| fire["trigger_reason"] == "misfire_skip")
+        }) {
+            break fire.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no misfire skip was recorded after the restart: {listed:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": skipped["fire_id"]}),
+    )
+    .await;
+    let explained = unwrap_result(status, &body, "scheduler.explain_fire on a misfire skip");
+    assert_eq!(explained["path_class"], "misfire_skip", "{explained:#}");
+    assert_eq!(explained["what_happened"]["status"], "skipped");
+    assert_eq!(explained["thread_id"], "not_recorded", "{explained:#}");
+    assert_eq!(explained["terminal"]["durable"], true, "{explained:#}");
+    assert_eq!(explained["terminal"]["status"], "skipped");
+}
+
 // ── Timer dispatch: interval schedule fires ────────────────────────────────
 //
 // Register a 2-second interval. Poll for the first fire within 5 seconds.

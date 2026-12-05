@@ -337,6 +337,10 @@ impl TypedNodePolicy for NodeNativeCapacityPolicy {
 pub struct NodeNativeCapacityPolicySection;
 
 impl NodePolicySection for NodeNativeCapacityPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[6, 7]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

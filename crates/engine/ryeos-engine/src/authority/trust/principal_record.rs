@@ -27,7 +27,7 @@
 use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, SigningKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
@@ -302,23 +302,13 @@ pub enum PrincipalHeadRelation {
     Fork { seq: u64 },
 }
 
-fn verifying_key(encoded: &str, expected_fp: &str) -> Option<VerifyingKey> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
-    let array: [u8; 32] = bytes.try_into().ok()?;
-    let key = VerifyingKey::from_bytes(&array).ok()?;
-    (format!("fp:{}", lillux::signature::compute_fingerprint(&key)) == expected_fp).then_some(key)
+fn verifying_key(encoded: &str, expected_fp: &str) -> Option<lillux::crypto::PublicKey> {
+    let key = super::keys::untagged_ed25519(encoded).ok()?;
+    (format!("fp:{}", key.fingerprint().to_hex()) == expected_fp).then_some(key)
 }
 
-fn check_signature(key: &VerifyingKey, signature: &str, bytes: &[u8]) -> bool {
-    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(signature) else {
-        return false;
-    };
-    let Ok(signature) = Signature::from_slice(&raw) else {
-        return false;
-    };
-    key.verify(bytes, &signature).is_ok()
+fn check_signature(key: &lillux::crypto::PublicKey, signature: &str, bytes: &[u8]) -> bool {
+    super::keys::verify_base64(key, bytes, signature).is_ok()
 }
 
 /// A record that passed [`PrincipalRecord::verify`].
@@ -433,14 +423,14 @@ impl PrincipalRecord {
             .principal
             .parse()
             .map_err(|_| R::Malformed("principal is not a `pid:v1:` id".into()))?;
-        let root_bytes = base64::engine::general_purpose::STANDARD
-            .decode(&self.root_public)
-            .ok()
-            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-            .ok_or_else(|| R::Malformed("root_public is not a base64 Ed25519 key".into()))?;
-        let root_key = VerifyingKey::from_bytes(&root_bytes)
-            .map_err(|_| R::Malformed("root_public is not a valid Ed25519 key".into()))?;
-        let root_fp = format!("fp:{}", lillux::signature::compute_fingerprint(&root_key));
+        let root_key =
+            super::keys::untagged_ed25519(&self.root_public).map_err(|error| match error {
+                super::keys::KeyRead::Base64(_) | super::keys::KeyRead::Length(_) => {
+                    R::Malformed("root_public is not a base64 Ed25519 key".into())
+                }
+                _ => R::Malformed("root_public is not a valid Ed25519 key".into()),
+            })?;
+        let root_fp = format!("fp:{}", root_key.fingerprint().to_hex());
         let expected = PrincipalId::solo(&root_fp).map_err(|error| {
             R::RootMismatch(format!("root key has no solo principal: {error:#}"))
         })?;

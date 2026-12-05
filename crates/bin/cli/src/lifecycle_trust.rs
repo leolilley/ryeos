@@ -1,4 +1,4 @@
-//! `ryeos trust {pin,scope,retire,revoke,succeed}` and `ryeos trust principal
+//! `ryeos trust {pin,scope,retire,revoke,succeed,succession-statement}` and `ryeos trust principal
 //! {pin,unpin}`: request builders for the signed offline trust operations.
 //!
 //! Each verb turns its flags into an operation, arguments and inputs and
@@ -150,6 +150,108 @@ struct SucceedArgs {
     json: bool,
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos trust succession-statement",
+    about = "Write the statement that replaces a publisher key by a new one, signed by the old key",
+    long_about = "Signs a ryeos/trust-succession/v1 statement naming the new public key with the old private key, and writes it to --out, which must not exist. The old key is taken from the file you name and must hash to --old-fingerprint; no node key or operator key is read, and no node is needed. A puller applies the statement with `ryeos trust succeed --from <file> --old <fingerprint>`.",
+    no_binary_name = true
+)]
+struct SuccessionStatementArgs {
+    /// The old publisher's private key file (PEM).
+    #[arg(long = "old-key")]
+    old_key: PathBuf,
+
+    /// Fingerprint (64 hex) the old key file must have; anything else is refused.
+    #[arg(long = "old-fingerprint")]
+    old_fingerprint: String,
+
+    /// The new key: its PUBLISHER_TRUST.toml, or `ed25519:<base64 public key>`.
+    #[arg(long = "new-key")]
+    new_key: String,
+
+    /// Where to write the signed statement; refused when the file exists.
+    #[arg(long)]
+    out: PathBuf,
+}
+
+/// The new key named by `--new-key`: an inline `ed25519:<base64>` public key,
+/// or a publisher trust document read from the path.
+fn read_new_key(source: &str) -> Result<lillux::crypto::VerifyingKey> {
+    if let Some(encoded) = source.strip_prefix("ed25519:") {
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
+            .context("--new-key is not valid base64")?;
+        let array: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("--new-key must decode to 32 bytes"))?;
+        return lillux::crypto::VerifyingKey::from_bytes(&array)
+            .map_err(|error| anyhow::anyhow!("--new-key is not an ed25519 public key: {error}"));
+    }
+    let bytes = crate::offline_apply::read_input(
+        std::path::Path::new(source),
+        "new key trust document",
+        DOCUMENT_MAX_BYTES,
+    )?;
+    let text = String::from_utf8(bytes).context("the new key trust document is not UTF-8")?;
+    ryeos_engine::trust::PublisherTrustDoc::parse(&text)
+        .and_then(|doc| doc.decode_verifying_key())
+        .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+/// Sign the succession of `old_key` by `new_key`, after checking that the old
+/// key is the one the caller named.
+fn render_succession_statement(
+    old_key: &lillux::crypto::SigningKey,
+    old_fingerprint: &str,
+    new_key: &lillux::crypto::VerifyingKey,
+    issued_at: &str,
+) -> Result<String> {
+    let actual = ryeos_engine::trust::compute_fingerprint(&old_key.verifying_key());
+    if actual != old_fingerprint {
+        bail!(
+            "the old key file has fingerprint {actual}, not the named {old_fingerprint};              nothing was signed"
+        );
+    }
+    if ryeos_engine::trust::compute_fingerprint(new_key) == actual {
+        bail!("the new key is the old key; nothing was signed");
+    }
+    ryeos_engine::trust::SuccessionStatement::new(&actual, new_key, issued_at)
+        .render_signed(old_key)
+        .map_err(|reason| anyhow::anyhow!("sign the succession statement: {reason}"))
+}
+
+fn run_succession_statement(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<SuccessionStatementArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let old_key = lillux::crypto::load_signing_key(&args.old_key)
+        .with_context(|| format!("read the old key file {}", args.old_key.display()))?;
+    let new_key = read_new_key(&args.new_key)?;
+    let statement = render_succession_statement(
+        &old_key,
+        &args.old_fingerprint,
+        &new_key,
+        &lillux::time::iso8601_now(),
+    )?;
+    if lillux::inspect_optional_entry_no_follow(&args.out)?.is_some() {
+        bail!(
+            "{} already exists; it is not overwritten",
+            args.out.display()
+        );
+    }
+    lillux::atomic_write(&args.out, statement.as_bytes())
+        .with_context(|| format!("write {}", args.out.display()))?;
+    console.text(&format!(
+        "wrote {}: {} succeeded by {}\napply it with `ryeos trust succeed --from {} --old {}`\n",
+        args.out.display(),
+        args.old_fingerprint,
+        ryeos_engine::trust::compute_fingerprint(&new_key),
+        args.out.display(),
+        args.old_fingerprint,
+    ))?;
+    Ok(())
+}
+
 /// Largest principal record the verb reads; the operation's input slot allows
 /// the same.
 const PRINCIPAL_RECORD_MAX_BYTES: u64 = 1024 * 1024;
@@ -249,6 +351,7 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
         "retire" => run_fingerprint::<RetireArgs>(argv, console, "retire", "node.trust.retire"),
         "revoke" => run_fingerprint::<RevokeArgs>(argv, console, "revoke", "node.trust.revoke"),
         "succeed" => run_succeed(argv, console),
+        "succession-statement" => run_succession_statement(argv, console),
         other => bail!("unknown trust verb `{other}`"),
     }
 }
@@ -611,6 +714,101 @@ mod tests {
         assert!(
             ScopeArgs::try_parse_from(["fp", "--any-project", "--project", "own:beta"]).is_err()
         );
+    }
+
+    fn throwaway(byte: u8) -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    }
+
+    #[test]
+    fn succession_statement_refuses_a_key_with_another_fingerprint() {
+        let (old, other, new) = (throwaway(61), throwaway(62), throwaway(63));
+        let other_fp = ryeos_engine::trust::compute_fingerprint(&other.verifying_key());
+        let error = render_succession_statement(
+            &old,
+            &other_fp,
+            &new.verifying_key(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("not the named"), "{error}");
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        let error = render_succession_statement(
+            &old,
+            &old_fp,
+            &old.verifying_key(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("is the old key"), "{error}");
+    }
+
+    #[test]
+    fn succession_statement_output_is_what_succeed_verifies() {
+        let (old, new) = (throwaway(64), throwaway(65));
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        let text = render_succession_statement(
+            &old,
+            &old_fp,
+            &new.verifying_key(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap();
+        let record = ryeos_engine::trust::SignerRecord::new(
+            &old.verifying_key(),
+            "old",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        let parsed =
+            ryeos_engine::trust::SuccessionStatement::parse_and_verify(&text, &record).unwrap();
+        assert_eq!(parsed.old_fingerprint, old_fp);
+        assert_eq!(
+            parsed.new_fingerprint,
+            ryeos_engine::trust::compute_fingerprint(&new.verifying_key())
+        );
+    }
+
+    #[test]
+    fn succession_statement_reads_the_new_key_inline_or_from_a_trust_document() {
+        use base64::Engine as _;
+        let new = throwaway(66);
+        let encoded = format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(new.verifying_key().as_bytes())
+        );
+        assert_eq!(read_new_key(&encoded).unwrap(), new.verifying_key());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("PUBLISHER_TRUST.toml");
+        let doc = ryeos_engine::trust::PublisherTrustDoc {
+            public_key: encoded,
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&new.verifying_key()),
+            owner: "t".to_owned(),
+        };
+        std::fs::write(&path, doc.to_toml()).unwrap();
+        assert_eq!(
+            read_new_key(path.to_str().unwrap()).unwrap(),
+            new.verifying_key()
+        );
+        assert!(read_new_key("ed25519:AAAA").is_err());
+    }
+
+    #[test]
+    fn succession_statement_arguments_parse() {
+        let args = SuccessionStatementArgs::try_parse_from([
+            "--old-key",
+            "old.pem",
+            "--old-fingerprint",
+            "ab",
+            "--new-key",
+            "new.toml",
+            "--out",
+            "s.yaml",
+        ])
+        .unwrap();
+        assert_eq!(args.old_fingerprint, "ab");
+        assert!(SuccessionStatementArgs::try_parse_from(["--old-key", "old.pem"]).is_err());
     }
 
     #[test]
