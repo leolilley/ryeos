@@ -107,7 +107,7 @@ async fn live_presentation_in_project(
 }
 
 /// A presentation whose one initial Surface is `surface_ref`, minted
-/// projectless by the seat `mint_as` names, with `user_principal_id` as the
+/// by the seat `mint_as` names (in `project`, if given), with `user_principal_id` as the
 /// launch states it (`None` for a key's own seat, `Some` for the hosted lane),
 /// and its producer claimed. Returns the coordinate of that Surface, or the
 /// mint's refusal.
@@ -116,6 +116,7 @@ pub async fn live_surface_presentation_as(
     mint_as: ryeos_app::handler_context::HandlerContext,
     surface_ref: &str,
     user_principal_id: Option<String>,
+    project: Option<&std::path::Path>,
 ) -> anyhow::Result<(
     String,
     ryeos_app::handler_context::HandlerContext,
@@ -137,7 +138,7 @@ pub async fn live_surface_presentation_as(
         crate::handlers::ui_launch_mint::Request {
             ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
             root_ref: format!("config:{config_name}"),
-            project_path: None,
+            project_path: project.map(|path| path.display().to_string()),
             user_principal_id,
             scopes: None,
         },

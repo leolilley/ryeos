@@ -79,14 +79,16 @@ fn operator_seat_field(state: &ryeos_app::state::AppState, session_id: &str) -> 
 async fn only_the_operators_own_seat_passes_the_operator_check() {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let operator = test_state::operator_launch_context(&state);
-    let own = test_state::live_surface_presentation_as(&state, operator.clone(), ASSISTANT, None)
-        .await
-        .expect("the operator mints its own seat");
+    let own =
+        test_state::live_surface_presentation_as(&state, operator.clone(), ASSISTANT, None, None)
+            .await
+            .expect("the operator mints its own seat");
     let hosted = test_state::live_surface_presentation_as(
         &state,
         operator.clone(),
         ASSISTANT,
         Some(operator.fingerprint.clone()),
+        None,
     )
     .await
     .expect("the operator's key mints a hosted-lane seat");
@@ -99,7 +101,8 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
     );
-    let device = test_state::live_surface_presentation_as(&state, other, ASSISTANT, None).await;
+    let device =
+        test_state::live_surface_presentation_as(&state, other, ASSISTANT, None, None).await;
 
     assert!(
         operator_seat_field(&state, &own.0),
@@ -161,7 +164,7 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         &[],
     );
     let operator = test_state::operator_launch_context(&state);
-    let own = test_state::live_surface_presentation_as(&state, operator, ASSISTANT, None)
+    let own = test_state::live_surface_presentation_as(&state, operator, ASSISTANT, None, None)
         .await
         .expect("the operator mints its own seat");
     let state = Arc::new(state);
@@ -191,6 +194,7 @@ async fn a_hosted_lane_seat_of_the_operators_key_may_not_register_a_folder() {
         operator.clone(),
         NODE,
         Some(operator.fingerprint.clone()),
+        None,
     )
     .await
     .expect("the operator's key mints a hosted-lane seat");
@@ -211,4 +215,89 @@ async fn a_hosted_lane_seat_of_the_operators_key_may_not_register_a_folder() {
         text.contains("local_operator_required"),
         "register-host-folder is the operator's own seat's alone: {text}"
     );
+}
+
+/// No producer puts a vault value into its answer: a random value planted in
+/// the node's vault is absent from the operator-tier answers the operator's
+/// own seat now receives (the file read, the thread inspection, the raw
+/// timeline, the item inspection and the presentation config).
+#[tokio::test]
+async fn a_planted_vault_value_is_absent_from_the_operators_answers() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
+    state.vault = Arc::new(ryeos_app::vault::SealedEnvelopeVault::new(
+        state
+            .config
+            .app_root
+            .join(".ryeos/state/test-ui-planted-secrets.enc"),
+        lillux::vault::VaultSecretKey::generate(),
+    ));
+    let planted = format!("planted-{}", uuid::Uuid::new_v4().simple());
+    state
+        .vault
+        .set_secret("UI_LOOK_PLANTED_KEY", &planted)
+        .expect("plant the secret");
+    let project = test_state::fixture_project_root(&state);
+    std::fs::write(project.join("notes.md"), "a note with no secret in it\n").unwrap();
+
+    let operator = test_state::operator_launch_context(&state);
+    let lens = test_state::live_surface_presentation_as(
+        &state,
+        operator.clone(),
+        "surface:ryeos/ui/lens",
+        None,
+        Some(&project),
+    )
+    .await
+    .expect("the operator's own seat on lens");
+    let node = test_state::live_surface_presentation_as(&state, operator, NODE, None, None)
+        .await
+        .expect("the operator's own seat on the Node Surface");
+    assert!(operator_seat_field(&state, &lens.0) && operator_seat_field(&state, &node.0));
+    let seat_thread = lens.2.thread_id.as_str().to_owned();
+    let state = Arc::new(state);
+
+    let reads = [
+        (
+            &lens,
+            json!({"kind": "source", "view_ref": "surface:ryeos/ui/lens", "channel": "theme_preference"}),
+            json!({}),
+        ),
+        (
+            &lens,
+            json!({"kind": "source", "view_ref": "surface:ryeos/ui/lens", "channel": "file_read"}),
+            json!({"root": "project", "project_path": project.display().to_string(), "path": "notes.md"}),
+        ),
+        (
+            &lens,
+            json!({"kind": "source", "view_ref": "view:ryeos/threads/detail", "channel": "detail"}),
+            json!({"thread_id": seat_thread}),
+        ),
+        (
+            &lens,
+            json!({"kind": "source", "view_ref": "view:ryeos/thread/transcript", "channel": "raw"}),
+            json!({"chain_root_id": seat_thread, "from_chain_seq": "", "to_chain_seq": ""}),
+        ),
+        (
+            &node,
+            json!({"kind": "source", "view_ref": "view:ryeos/item/inspector", "channel": "default"}),
+            json!({"canonical_ref": "view:ryeos/node/status", "include_raw": false, "include_effective": true}),
+        ),
+    ];
+    for (seat, target, params) in reads {
+        let answer = dispatch(
+            &state,
+            seat,
+            target.clone(),
+            json!({"kind": "source_parameters", "params": params}),
+        )
+        .await;
+        let text = match answer {
+            Ok(value) => value.to_string(),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(
+            !text.contains(&planted),
+            "{target}: a vault value reached an answer"
+        );
+    }
 }
