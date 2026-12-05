@@ -291,6 +291,35 @@ pub async fn live_shipped_presentation_in_project(
     claim_minted_presentation(state, &minted).await
 }
 
+/// [`live_shipped_presentation_in_project`] as the operator's own seat: the
+/// launch names no hosted principal, so the seat holds the local operator
+/// class at dispatch (it may register a host folder, for one).
+pub async fn live_shipped_operator_seat_in_project(
+    state: &AppState,
+    project_root: &std::path::Path,
+) -> (
+    String,
+    ryeos_app::handler_context::HandlerContext,
+    ryeos_client_base::ui::UiPresentationProducer,
+    crate::browser_session::BindingAttachmentCoordinate,
+) {
+    let operator = operator_launch_context(state);
+    let minted = crate::handlers::ui_launch_mint::handle(
+        crate::handlers::ui_launch_mint::Request {
+            ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
+            root_ref: "config:ryeos/ui/presentation".into(),
+            project_path: Some(project_root.display().to_string()),
+            user_principal_id: None,
+            scopes: None,
+        },
+        operator,
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect("compile the shipped shared Config in a project");
+    claim_minted_presentation(state, &minted).await
+}
+
 /// A projectless presentation under the shipped shared Config, for a verified
 /// non-operator principal. Its dialogs carry the real project registry
 /// affordances, and nothing in it names a project.
