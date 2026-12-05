@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:03:59Z:7019495fd95ff7f4e5b9ff645b87660e265043d5c1e113880e6d8ea77a23e8cf:O1o6cdY5smcwzNbOb7Nc6drwjK6qFvN/VaClVW0MxYWQoPDDfnxq3jSF5O+SgNJ4jLaRKbhwRK7lDPkAAvMjDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T08:25:38Z:3cb006bc8577fb456627d9786a2451d7286284e5cdf25e8865f0950e730cd300:DAqvHUZ1n+HX/HPFO+e9zo0TcAbUU1Ubc9lokCxOuNu6bjdmWPpEEuxv+n7+IEolOwejbrTNXB30lsCr3OiEAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -24,6 +24,7 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
 | `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
 | `ryeos trust succession-statement --old-key <private key file> --old-fingerprint <hex> --new-key <PUBLISHER_TRUST.toml\|ed25519:<base64>> --out <file>` | Write the succession statement a publisher signs with the old key it holds; refuses when the key file's fingerprint is not the one named or `--out` exists; reads no node or operator key, needs no node; apply the file with `trust succeed`. A key is succeeded at most once: `succeed` refuses an old key that is not active with `trust_succession_old_key_not_active` |
+| `ryeos bundle resign --source <dir> --signing-key <path> --fingerprint <hex> --registry-root <dir> [--registry-root <dir>]...` | Re-sign every item of a bundle source tree and rebuild its manifest under a replacement publisher key. The key comes only from the explicit absolute `--signing-key` path (mode 0600, not inside any node's `.ryeos/node` or `.ryeos/bundles`); a key whose fingerprint is not the one named is refused with nothing written. It reads no node: each `--registry-root` supplies kind schemas and parsers, and its `PUBLISHER_TRUST.toml` at the root, as publish writes it, is the trust for them: naming a registry root trusts the publisher in its own PUBLISHER_TRUST.toml for this signing only, and runs that root's parser binaries as you, as child processes of this command that can read what you can, the signing key included: name only roots you trust. It writes the source tree and, in the source's parent directory, a `.<name>.publish-staging` directory and `.publisher-locks/`. A source inside, holding or beside a node's state or installed bundles is refused `bundle_resign_source_in_node_state` |
 | `ryeos trust list` | List signer records (read-only) |
 | `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 

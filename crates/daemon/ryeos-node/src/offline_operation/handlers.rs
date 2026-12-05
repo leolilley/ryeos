@@ -838,6 +838,10 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         "signer trust document",
     )?)
     .map_err(|error| anyhow::anyhow!("{error}"))?;
+    // The key enters a signer role: judge its algorithm from the key-role
+    // table, keeping the typed refusal.
+    lillux::crypto::admit_tagged(&doc.public_key, role.as_str())
+        .map_err(|refusal| crate::trust_registry::TrustChangeError::KeyNotAdmitted { refusal })?;
     let key = doc
         .decode_verifying_key()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -2029,11 +2033,14 @@ pub struct PrincipalPinArguments {
 
 impl PrincipalPinArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            is_digest(&self.expected_head_digest),
-            "expected_head_digest is not a lowercase SHA-256 digest"
-        );
-        Ok(())
+        match lillux::Sha256Digest::parse(&self.expected_head_digest) {
+            Ok(_) => Ok(()),
+            Err(lillux::DigestParseError::Untagged) => bail!(
+                "principal_head_untagged: pass the head as sha256:<hex>, the form the pin \
+                 preview and `ryeos trust principal list` print"
+            ),
+            Err(error) => bail!("expected_head_digest: {error}"),
+        }
     }
 }
 
@@ -2074,15 +2081,22 @@ pub fn principal_key_state_name(state: ryeos_engine::trust::PrincipalKeyState) -
     }
 }
 
-/// A principal record read from request input: bounded JSON, verified.
+/// A principal record read from request input: bounded JSON, verified under
+/// the row its owner takes on the node at `app_root`, as the pin write and
+/// the pin read judge it.
 pub fn parse_principal_record(
     bytes: &[u8],
+    app_root: &std::path::Path,
 ) -> Result<(
     ryeos_engine::trust::PrincipalRecord,
     ryeos_engine::trust::VerifiedPrincipalRecord,
 )> {
     let record: ryeos_engine::trust::PrincipalRecord = read_json(bytes, "principal record")?;
-    let verified = record.verify()?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let facts = ryeos_engine::trust::PrincipalOwnerFacts::load(app_root, &node_key)
+        .map_err(|error| anyhow::anyhow!("load the node's operator signers: {error}"))?;
+    let verified = record.verify_owned(&facts)?;
     Ok((record, verified))
 }
 
@@ -2107,7 +2121,7 @@ pub fn principal_pin_plan(
 pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: PrincipalPinArguments = ctx.arguments()?;
     arguments.validate()?;
-    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?)?;
+    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?, ctx.app_root)?;
     ensure!(
         verified.head_digest() == arguments.expected_head_digest,
         // The record's own head is not shown, so it is never copied into a

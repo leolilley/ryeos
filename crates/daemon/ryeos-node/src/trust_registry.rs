@@ -35,16 +35,41 @@ use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 #[derive(Debug)]
 pub enum TrustChangeError {
     NodeRunning,
-    Unknown { fingerprint: String },
-    ExistsDifferentScope { fingerprint: String },
-    Retired { fingerprint: String },
-    NodeKey { fingerprint: String },
-    ScopeInvalid { reason: String },
-    SuccessionInvalid { reason: String },
-    AuthoringScopeRetired { fingerprint: String },
-    SuccessionFromPublicKey { fingerprint: String },
-    SuccessionOldKeyNotActive { fingerprint: String },
-    SuccessionReplacementNotNew { fingerprint: String },
+    Unknown {
+        fingerprint: String,
+    },
+    ExistsDifferentScope {
+        fingerprint: String,
+    },
+    Retired {
+        fingerprint: String,
+    },
+    NodeKey {
+        fingerprint: String,
+    },
+    ScopeInvalid {
+        reason: String,
+    },
+    SuccessionInvalid {
+        reason: String,
+    },
+    AuthoringScopeRetired {
+        fingerprint: String,
+    },
+    SuccessionFromPublicKey {
+        fingerprint: String,
+    },
+    /// The key's algorithm is not admitted for the signer role it would
+    /// take; the refusal carries `key_algorithm_not_admitted_for_role`.
+    KeyNotAdmitted {
+        refusal: lillux::crypto::RoleKeyRefusal,
+    },
+    SuccessionOldKeyNotActive {
+        fingerprint: String,
+    },
+    SuccessionReplacementNotNew {
+        fingerprint: String,
+    },
 }
 
 impl std::fmt::Display for TrustChangeError {
@@ -91,6 +116,7 @@ impl std::fmt::Display for TrustChangeError {
                  `ryeos trust scope {fingerprint}` with no scope flags to restore the \
                  authoring scope"
             ),
+            TrustChangeError::KeyNotAdmitted { refusal } => write!(f, "{refusal}"),
             TrustChangeError::SuccessionFromPublicKey { fingerprint } => write!(
                 f,
                 "trust_succession_from_public_key: signer {fingerprint} is a key whose private \
@@ -128,6 +154,7 @@ impl TrustChangeError {
             TrustChangeError::SuccessionInvalid { .. } => "trust_succession_invalid",
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
+            TrustChangeError::KeyNotAdmitted { refusal } => refusal.code(),
             TrustChangeError::SuccessionOldKeyNotActive { .. } => {
                 "trust_succession_old_key_not_active"
             }
@@ -446,10 +473,16 @@ fn plan(
                 }
                 .into());
             }
+            // The successor key enters the old key's signer role: judge its
+            // algorithm from the key-role table before anything else.
+            let named = SuccessionStatement::parse_unverified(statement)
+                .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
+            lillux::crypto::admit_tagged(&named.new_public_key, old.role.as_str())
+                .map_err(|refusal| TrustChangeError::KeyNotAdmitted { refusal })?;
             let parsed = SuccessionStatement::parse_and_verify(statement, old)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_key = parsed
-                .new_verifying_key()
+                .new_verifying_key(old.role)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_record = SignerRecord::new(
                 &new_key,
