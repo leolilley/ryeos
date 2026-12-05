@@ -146,16 +146,21 @@ impl PublisherTrustDoc {
 
     /// Decode the `ed25519:<base64>` public key into a `VerifyingKey`.
     pub fn decode_verifying_key(&self) -> Result<VerifyingKey, EngineError> {
-        let key = keys::tagged(&self.public_key, "trusted signer").map_err(|error| {
-            EngineError::Internal(match error {
-                keys::KeyRead::NotAdmitted(d) => {
-                    format!("public_key must be ed25519:<base64> format: {d}")
-                }
-                keys::KeyRead::Base64(d) => format!("invalid base64 in public_key: {d}"),
-                keys::KeyRead::Length(n) => format!("public_key must decode to 32 bytes, got {n}"),
-                keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
-            })
-        })?;
+        // A publisher trust document names no signer role, and the key it
+        // carries is a publisher's, so it is judged under the publisher row.
+        let key =
+            keys::tagged(&self.public_key, lillux::crypto::role::PUBLISHER).map_err(|error| {
+                EngineError::Internal(match error {
+                    keys::KeyRead::NotAdmitted(d) => {
+                        format!("public_key must be ed25519:<base64> format: {d}")
+                    }
+                    keys::KeyRead::Base64(d) => format!("invalid base64 in public_key: {d}"),
+                    keys::KeyRead::Length(n) => {
+                        format!("public_key must decode to 32 bytes, got {n}")
+                    }
+                    keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
+                })
+            })?;
         key.as_ed25519()
             .copied()
             .ok_or_else(|| EngineError::Internal("invalid Ed25519 public key".to_string()))
@@ -426,16 +431,25 @@ impl TrustStore {
                 path: PathBuf::from(format!("{}.yaml", entry.fingerprint)),
                 reason,
             };
-            let key = keys::tagged(&entry.public_key, "trusted signer").map_err(|error| {
-                refusal(match error {
-                    keys::KeyRead::NotAdmitted(d) => {
-                        format!("public_key must be ed25519:<base64>: {d}")
-                    }
-                    keys::KeyRead::Base64(d) => format!("public_key is not valid base64: {d}"),
-                    keys::KeyRead::Length(_) => "public_key must decode to 32 bytes".to_string(),
-                    keys::KeyRead::Invalid(d) => format!("public_key is not an Ed25519 key: {d}"),
-                })
-            })?;
+            // A launch-envelope signer entry carries a scope but no signer
+            // role, so its key is judged under the publisher row; every
+            // signer row admits the same algorithms.
+            let key = keys::tagged(&entry.public_key, lillux::crypto::role::PUBLISHER).map_err(
+                |error| {
+                    refusal(match error {
+                        keys::KeyRead::NotAdmitted(d) => {
+                            format!("public_key must be ed25519:<base64>: {d}")
+                        }
+                        keys::KeyRead::Base64(d) => format!("public_key is not valid base64: {d}"),
+                        keys::KeyRead::Length(_) => {
+                            "public_key must decode to 32 bytes".to_string()
+                        }
+                        keys::KeyRead::Invalid(d) => {
+                            format!("public_key is not an Ed25519 key: {d}")
+                        }
+                    })
+                },
+            )?;
             let key = *key
                 .as_ed25519()
                 .ok_or_else(|| refusal("public_key is not an Ed25519 key".to_string()))?;
@@ -3503,7 +3517,10 @@ mod tests {
             statement
         );
         assert_eq!(
-            parsed.new_verifying_key().unwrap().as_bytes(),
+            parsed
+                .new_verifying_key(old_record.role)
+                .unwrap()
+                .as_bytes(),
             new_vk.as_bytes()
         );
 
