@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T00:41:07Z:6781038f8ff8402e2bce76ab372172b6c45b05230d723166a04ceaeec3fc2516:usulw2ce9JpetsLxQ8ebpOoyfLuYJu00cWqwOg6hymd07BWF+fAFi+hmkb1rak5ll5/2vDwkvFWNx9n6PDP8DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:59:35Z:26b811a0e7f111383378b3344ca722ab822757c53fb8f6b91919a90c46f8ae12:eRLY/TWOp566XPvCr4PEWxU0Nmgvxnwe/o+ubGnRB0uHYfj4/bsDbntTFYAIpNpTfdyc9KKqK+EY8LZukWfADw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -288,6 +288,24 @@ After the merge-back and the unfreeze:
 git ls-remote --heads origin next main "release/X.Y.Z[-rc.N]"
 git ls-remote --tags origin "vX.Y.Z[-rc.N]"
 ```
+
+### Taking the release on an existing node
+
+Nothing upgrades a node on its own: a new package or binary changes nothing on
+an initialized node until its operator acts. The steps for each release are in
+that release's notes (`release-notes/v<version>.md`), under `## Cuts`, and
+there is no single upgrade command yet. In outline:
+
+1. stop the node;
+2. run `ryeos init` over it with the new bundle source, adding the replace
+   flags and the new substrate image digest where the notes say so;
+3. if the host-service binding schema moved, retire the host association and
+   set it up again (`ryeos node host retire`, then `ryeos node host setup`);
+4. start it;
+5. run `ryeos node doctor`.
+
+Follow the release notes' entries in order rather than this outline whenever
+they differ.
 
 ## Interrupted release recovery
 
