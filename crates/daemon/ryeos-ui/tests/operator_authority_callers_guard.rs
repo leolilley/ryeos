@@ -17,7 +17,7 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 111),
+    ("require_admitted_operator(", 112),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
@@ -43,6 +43,12 @@ struct Caller {
 /// One row per group of caller files; every file that calls a function in
 /// `EXPECTED` is in exactly one row, and every file in a row calls one.
 const CALLERS: &[Caller] = &[
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/usage_window.rs"],
+        class: "DATA",
+        unlocks: "node-wide usage totals across every subject (scope node); a member reads only its own",
+        test: "crates/daemon/ryeos-api/tests/usage_window_scope.rs::a_member_asking_for_node_is_refused_with_a_typed_code",
+    },
     Caller {
         files: &[
             "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",

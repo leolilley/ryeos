@@ -854,6 +854,10 @@ filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects(", "authorize_
 handler_fns = ["handle"]
 filter = ["asserted_by = Some(ctx.fingerprint"]
 
+[services."threads/usage/window"]
+handler_fns = ["handle", "handle_at"]
+filter = ["asserted_by = match req.scope", "Scope::Own => Some(ctx.fingerprint"]
+
 [services."tool/env-check"]
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
