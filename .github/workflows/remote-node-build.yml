@@ -279,7 +279,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # base=bookworm: prove the packed binaries start on a bare Debian 12
-      # image (no dev libraries) and that none needs a glibc newer than 2.36.
+      # image (no dev libraries) and that none needs a glibc newer than the
+      # node's floor, read from GLIBC_FLOOR in host_floor.rs.
       - name: Verify the binaries start on bookworm
         if: ${{ inputs.base == 'bookworm' }}
         env:
@@ -288,14 +289,11 @@ jobs:
         run: |
           set -euo pipefail
           sha12="$(git rev-parse --short=12 HEAD)"
-          for f in "$STAGE"/target/release/*; do
-            floor="$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1 || true)"
-            echo "$(basename "$f") needs glibc <= ${floor:-none}"
-            if [[ -n "$floor" && "$(printf '%s\n2.36\n' "$floor" | sort -V | tail -1)" != 2.36 ]]; then
-              echo "$f needs glibc $floor, newer than bookworm's 2.36" >&2
-              exit 1
-            fi
-          done
+          # shellcheck source=scripts/pkg/bundle-sets.sh
+          source scripts/pkg/bundle-sets.sh
+          floor="$(ryeos_glibc_floor "$GITHUB_WORKSPACE")"
+          ryeos_assert_glibc_floor "$floor" "$GITHUB_WORKSPACE/bundles" \
+            "$STAGE/target/release/ryeosd" "$STAGE/target/release/ryeos"
           cat > "$RUNNER_TEMP/bookworm-verify.sh" <<'INNER'
           set -euo pipefail
           ldd --version | sed -n 1p
