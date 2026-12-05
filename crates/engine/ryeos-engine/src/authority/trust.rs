@@ -1915,6 +1915,65 @@ mod tests {
     }
 
     #[test]
+    fn principal_record_extend_a_registry_load_never_puts_back_a_revoked_key() {
+        let (node_sk, node_vk, _) = gen_key();
+        let root = tempfile::tempdir().unwrap();
+        write_identity(root.path(), &node_vk);
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let (rk, k2, k3) = (key(1), key(2), key(3));
+        let add = PrincipalEventKind::AddKey;
+        let pinned = principal_record_for_tests(&rk, &[(add, &rk, &k2), (add, &rk, &k3)]);
+        let digest = |n: u8| lillux::sha256_hex(&[n]);
+        write_principal_pin(root.path(), &node_sk, &pinned, &digest(1)).unwrap();
+        // The start-time load fills the shared holder.
+        TrustStore::load_node_registry(root.path()).unwrap();
+        let revoked = principal_record_for_tests(
+            &rk,
+            &[
+                (add, &rk, &k2),
+                (add, &rk, &k3),
+                (PrincipalEventKind::RevokeKey, &k2, &k3),
+            ],
+        );
+
+        // Registry loads run while the revoking extension is pinned.
+        let path = root.path().to_owned();
+        let loader = std::thread::spawn(move || {
+            for _ in 0..100 {
+                TrustStore::load_node_registry(&path).unwrap();
+            }
+        });
+        let submitter = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&k2.verifying_key())
+        );
+        extend_principal_pin(
+            root.path(),
+            &node_sk,
+            &revoked,
+            &submitter,
+            None,
+            &digest(2),
+        )
+        .unwrap();
+        loader.join().unwrap();
+
+        // A store from a fresh load after the race holds the new head and
+        // refuses the revoked key.
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        let view = store.principal_pin_view().unwrap();
+        assert_eq!(view.current_pins()[0].record.head_seq(), 3);
+        let k3_fp = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&k3.verifying_key())
+        );
+        assert_eq!(
+            store.owner_for(&k3_fp).unwrap_err().code(),
+            "owner_key_not_active"
+        );
+    }
+
+    #[test]
     fn missing_registry_directory_trusts_only_the_node_key() {
         let (_, node_vk, node_fp) = gen_key();
         let root = tempfile::tempdir().unwrap();
