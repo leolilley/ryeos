@@ -557,10 +557,29 @@ fn settle_dead_identity(
         Err(error) => return DeadIdentitySettlement::ClearFailed(format!("{error:#}")),
     }
     let mut killed_at_limit = None;
-    if let Some(outcome) = memory
-        && let Some(Some(limit_bytes)) = outcome.killed_at_limit()
-    {
-        killed_at_limit = Some((limit_bytes, outcome.events));
+    if let Some(outcome) = memory {
+        match outcome.verdict() {
+            lillux::ScopeMemoryVerdict::NotKilled => {}
+            lillux::ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes } => {
+                killed_at_limit = Some((limit_bytes, outcome.events));
+            }
+            lillux::ScopeMemoryVerdict::KilledByEnclosingOom => {
+                tracing::warn!(
+                    oom_kill = outcome.events.oom_kill,
+                    oom_group_kill = outcome.events.oom_group_kill,
+                    "dead scope was killed for memory by an enclosing limit, not its own; \
+                     reconciling as an ordinary dead thread"
+                );
+            }
+            lillux::ScopeMemoryVerdict::KilledWithoutOwnLimit => {
+                tracing::warn!(
+                    oom_kill = outcome.events.oom_kill,
+                    oom_group_kill = outcome.events.oom_group_kill,
+                    "dead scope was killed for memory but recorded no limit of its own; \
+                     reconciling as an ordinary dead thread"
+                );
+            }
+        }
     }
     // Every process is gone and the evidence is read: remove the leaf.
     let retire_error = evidence.retire().err();
@@ -5174,6 +5193,21 @@ mod tests {
                 "oom_group_kill": 0,
             })
         );
+    }
+
+    #[test]
+    fn a_kill_raised_by_an_enclosing_limit_is_not_killed_at_limit() {
+        let mut record = outcome(1);
+        record.events.oom = 0;
+        let (result, log) = settle(Some(Ok(record)), Ok(true));
+        assert_eq!(log, ["read", "clear", "retire"]);
+        assert!(matches!(
+            result,
+            DeadIdentitySettlement::Cleared {
+                killed_at_limit: None,
+                ..
+            }
+        ));
     }
 
     #[test]

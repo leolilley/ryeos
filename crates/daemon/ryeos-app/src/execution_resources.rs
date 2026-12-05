@@ -242,6 +242,23 @@ pub const JOB_MEMORY_LIMIT_EXCEEDED: &str = "job_memory_limit_exceeded";
 /// be read; the exit-derived outcome then stands unchanged.
 pub const MEMORY_EVENTS_UNAVAILABLE: &str = "memory_events_unavailable";
 
+/// Completion metadata key: the kernel killed in the job's scope for a limit
+/// that was not the job's own (an enclosing cgroup's, or a global OOM).
+pub const MEMORY_KILLED_BY_ENCLOSING_OOM: &str = "memory_killed_by_enclosing_oom";
+
+fn insert_metadata(
+    completion: &mut ryeos_engine::contracts::ExecutionCompletion,
+    key: &str,
+    value: serde_json::Value,
+) {
+    let metadata = completion
+        .metadata
+        .get_or_insert_with(|| serde_json::json!({}));
+    if let Some(object) = metadata.as_object_mut() {
+        object.insert(key.to_owned(), value);
+    }
+}
+
 /// Judge an ended job from its scope's kernel memory record, never from its
 /// exit status. A kill at the scope's own limit replaces the outcome with
 /// `job_memory_limit_exceeded` naming that limit. A failed read keeps the
@@ -252,8 +269,31 @@ pub fn apply_job_memory_outcome(
 ) {
     match outcome {
         Ok(outcome) => {
-            let Some(Some(limit_bytes)) = outcome.killed_at_limit() else {
-                return;
+            let limit_bytes = match outcome.verdict() {
+                lillux::ScopeMemoryVerdict::NotKilled => return,
+                lillux::ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes } => limit_bytes,
+                lillux::ScopeMemoryVerdict::KilledByEnclosingOom => {
+                    insert_metadata(
+                        completion,
+                        MEMORY_KILLED_BY_ENCLOSING_OOM,
+                        serde_json::json!({
+                            "oom_kill": outcome.events.oom_kill,
+                            "oom_group_kill": outcome.events.oom_group_kill,
+                        }),
+                    );
+                    return;
+                }
+                lillux::ScopeMemoryVerdict::KilledWithoutOwnLimit => {
+                    insert_metadata(
+                        completion,
+                        MEMORY_EVENTS_UNAVAILABLE,
+                        serde_json::Value::String(
+                            "the scope was killed for memory but recorded no limit of its own"
+                                .to_owned(),
+                        ),
+                    );
+                    return;
+                }
             };
             completion.status = ryeos_engine::contracts::ThreadTerminalStatus::Failed;
             completion.outcome_code = Some(JOB_MEMORY_LIMIT_EXCEEDED.to_owned());
@@ -269,17 +309,11 @@ pub fn apply_job_memory_outcome(
                 "oom_group_kill": outcome.events.oom_group_kill,
             }));
         }
-        Err(reason) => {
-            let metadata = completion
-                .metadata
-                .get_or_insert_with(|| serde_json::json!({}));
-            if let Some(object) = metadata.as_object_mut() {
-                object.insert(
-                    MEMORY_EVENTS_UNAVAILABLE.to_owned(),
-                    serde_json::Value::String(reason),
-                );
-            }
-        }
+        Err(reason) => insert_metadata(
+            completion,
+            MEMORY_EVENTS_UNAVAILABLE,
+            serde_json::Value::String(reason),
+        ),
     }
 }
 
@@ -1376,10 +1410,29 @@ mod tests {
         apply_job_memory_outcome(&mut clean, Ok(outcome(0, Some(7 << 30))));
         assert_eq!(clean.outcome_code.as_deref(), Some("exit_1"));
 
-        // A kill with no limit of the scope's own is not this failure.
+        // A kill with no limit of the scope's own is not this failure; the
+        // exit stands and the metadata says why.
         let mut unbounded = completion(ThreadTerminalStatus::Failed);
         apply_job_memory_outcome(&mut unbounded, Ok(outcome(1, None)));
         assert_eq!(unbounded.outcome_code.as_deref(), Some("exit_1"));
+        assert_eq!(
+            unbounded.metadata.as_ref().unwrap()[MEMORY_EVENTS_UNAVAILABLE],
+            "the scope was killed for memory but recorded no limit of its own"
+        );
+
+        // A kill raised by an enclosing limit (the scope's own `oom` is 0)
+        // keeps the exit and records the counters.
+        let mut enclosing = completion(ThreadTerminalStatus::Failed);
+        let mut record = outcome(1, Some(7 << 30));
+        record.events.oom = 0;
+        apply_job_memory_outcome(&mut enclosing, Ok(record));
+        assert_eq!(enclosing.outcome_code.as_deref(), Some("exit_1"));
+        let metadata = enclosing.metadata.as_ref().unwrap();
+        assert_eq!(metadata[MEMORY_KILLED_BY_ENCLOSING_OOM]["oom_kill"], 1);
+        assert_eq!(
+            metadata[MEMORY_KILLED_BY_ENCLOSING_OOM]["oom_group_kill"],
+            0
+        );
 
         // An unreadable record never guesses an OOM.
         let mut unread = completion(ThreadTerminalStatus::Completed);

@@ -793,11 +793,36 @@ pub struct ScopeMemoryOutcome {
     pub limit_bytes: Option<u64>,
 }
 
+/// How the kernel's memory record of one ended scope reads against the limit
+/// the scope itself ran under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeMemoryVerdict {
+    /// The kernel killed nothing in the scope for memory.
+    NotKilled,
+    /// The scope reached its own `memory.max` and the kernel killed for it.
+    KilledAtOwnLimit { limit_bytes: u64 },
+    /// The kernel killed in the scope but the scope never reached its own
+    /// limit: an enclosing cgroup's limit or a global out-of-memory raised it.
+    KilledByEnclosingOom,
+    /// The scope reached its own limit but recorded none (`memory.max` read
+    /// as unbounded), so the kill cannot be attributed to a ceiling.
+    KilledWithoutOwnLimit,
+}
+
 impl ScopeMemoryOutcome {
-    /// The limit the kernel killed the scope for, or None when it killed
-    /// nothing for memory.
-    pub fn killed_at_limit(&self) -> Option<Option<u64>> {
-        self.events.killed_for_memory().then_some(self.limit_bytes)
+    /// Classify the record: a kill counts as the scope's own only when the
+    /// scope itself ran out of memory (`events.oom`) under a recorded limit.
+    pub fn verdict(&self) -> ScopeMemoryVerdict {
+        if !self.events.killed_for_memory() {
+            return ScopeMemoryVerdict::NotKilled;
+        }
+        if self.events.oom == 0 {
+            return ScopeMemoryVerdict::KilledByEnclosingOom;
+        }
+        match self.limit_bytes {
+            Some(limit_bytes) => ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes },
+            None => ScopeMemoryVerdict::KilledWithoutOwnLimit,
+        }
     }
 }
 
@@ -3644,6 +3669,99 @@ mod tests {
         }
     }
 
+    fn memory_record(oom: u64, oom_kill: u64, limit_bytes: Option<u64>) -> ScopeMemoryOutcome {
+        ScopeMemoryOutcome {
+            events: ScopeMemoryEvents {
+                max: oom,
+                oom,
+                oom_kill,
+                oom_group_kill: 0,
+            },
+            limit_bytes,
+        }
+    }
+
+    #[test]
+    fn memory_verdict_separates_own_limit_enclosing_and_unbounded_kills() {
+        assert_eq!(
+            memory_record(0, 0, Some(64)).verdict(),
+            ScopeMemoryVerdict::NotKilled
+        );
+        assert_eq!(
+            memory_record(1, 1, Some(64)).verdict(),
+            ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes: 64 }
+        );
+        assert_eq!(
+            memory_record(1, 1, None).verdict(),
+            ScopeMemoryVerdict::KilledWithoutOwnLimit
+        );
+        assert_eq!(
+            memory_record(0, 1, Some(64)).verdict(),
+            ScopeMemoryVerdict::KilledByEnclosingOom
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_parent_limit_kill_is_not_the_jobs_own_limit() {
+        // The delegation directory itself carries a low limit; the job's own
+        // limit is high, so the kernel kills for the enclosing limit.
+        if super::super::cgroup::tests::run_in_disposable_delegation_with_parent_memory_max(
+            "process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit",
+            Some(64 * 1024 * 1024),
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let limit: u64 = 1024 * 1024 * 1024;
+        let scope = provider
+            .reserve(
+                &format!("oom-{:032x}", rand::random::<u128>()),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(ProcessScopeResourceLimits {
+                maximum_memory_bytes: limit,
+                maximum_processes: 16,
+            })
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let request = native_shell_request(
+            "exec /usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"",
+            &[],
+        );
+        let completed = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap()
+            .wait();
+        assert!(
+            !completed.success,
+            "the allocating job must not finish normally: {}",
+            completed.stderr
+        );
+
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.events.oom, 0, "{outcome:?}");
+        assert_eq!(outcome.limit_bytes, Some(limit));
+        assert_eq!(outcome.verdict(), ScopeMemoryVerdict::KilledByEnclosingOom);
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
@@ -3705,7 +3823,10 @@ mod tests {
         let outcome = ended.memory_outcome().unwrap();
         assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
         assert_eq!(outcome.limit_bytes, Some(limit));
-        assert_eq!(outcome.killed_at_limit(), Some(Some(limit)));
+        assert_eq!(
+            outcome.verdict(),
+            ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes: limit }
+        );
 
         assert!(
             sibling.try_wait().unwrap().is_none(),

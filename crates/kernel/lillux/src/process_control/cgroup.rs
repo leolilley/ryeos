@@ -3508,6 +3508,17 @@ pub(super) mod tests {
     /// qualification itself runs as the invoking non-root user, in a separate
     /// controller leaf beside execution leaves. No installed node is involved.
     pub(crate) fn run_in_disposable_delegation(test_name: &str) -> bool {
+        run_in_disposable_delegation_with_parent_memory_max(test_name, None)
+    }
+
+    /// As `run_in_disposable_delegation`, with an optional `memory.max` set on
+    /// the delegation directory itself before the test child starts, so the
+    /// child can exercise a limit raised by an enclosing cgroup. The directory
+    /// is discarded afterwards.
+    pub(crate) fn run_in_disposable_delegation_with_parent_memory_max(
+        test_name: &str,
+        parent_memory_max: Option<u64>,
+    ) -> bool {
         if unsafe { libc::geteuid() } != 0 {
             return false;
         }
@@ -3527,6 +3538,10 @@ pub(super) mod tests {
         let bootstrap = provision_controller(&root.path().join(&name), uid, gid).unwrap();
         let parent = &bootstrap.parent;
         let parent_fd = parent.try_clone_descriptor().unwrap();
+        if let Some(bytes) = parent_memory_max {
+            let control = open_control(&parent_fd, c"memory.max", libc::O_WRONLY).unwrap();
+            write_control(&control, bytes.to_string().as_bytes()).unwrap();
+        }
         eprintln!(
             "disposable qualification delegation: {}",
             parent.path().display()
