@@ -23,5 +23,6 @@ mod retired_publisher_e2e;
 mod revoked_bundle_signer_e2e;
 mod root_admission_e2e;
 mod route_principal_authority_e2e;
+mod self_enrolment_e2e;
 mod threads_list_read_e2e;
 mod trust_registry_e2e;

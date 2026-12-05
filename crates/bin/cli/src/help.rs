@@ -367,6 +367,10 @@ fn build_top_level_help(
             "node reset policy-generation",
             "Replace an obsolete node-policy generation",
         ),
+        crate::tty::Row::key_value(
+            "node reset accounting-ledger",
+            "Remove an older-format accounting ledger and its anchor under a signed record",
+        ),
     ];
     document.sections.push(lifecycle);
     document.sections.push(
@@ -1056,6 +1060,11 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos node authorization revoke",
             "Revoke a grant on a stopped node, leaving a tombstone",
             "ryeos node authorization revoke --fingerprint <FINGERPRINT> --reason <TEXT> [--keep-delegates] [--json] [--app-root <DIR>]",
+        ),
+        "node reset accounting-ledger" => (
+            "ryeos node reset accounting-ledger",
+            "Remove an accounting ledger of an older format, with its financial anchor, under a signed record",
+            "ryeos node reset accounting-ledger --confirm [--json] [--app-root <DIR>]",
         ),
         "node reset replay-indexes" => (
             "ryeos node reset replay-indexes",
