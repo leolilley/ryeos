@@ -772,6 +772,22 @@ pub struct ScopeMemoryEvents {
     pub oom_group_kill: u64,
 }
 
+/// What the kernel recorded about one ended scope's memory: its events and
+/// the `memory.max` it ran under (None where it was unbounded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScopeMemoryOutcome {
+    pub events: ScopeMemoryEvents,
+    pub limit_bytes: Option<u64>,
+}
+
+impl ScopeMemoryOutcome {
+    /// The limit the kernel killed the scope for, or None when it killed
+    /// nothing for memory.
+    pub fn killed_at_limit(&self) -> Option<Option<u64>> {
+        self.events.killed_for_memory().then_some(self.limit_bytes)
+    }
+}
+
 impl ScopeMemoryEvents {
     /// Whether the kernel killed anything in the scope for its memory limit.
     pub fn killed_for_memory(&self) -> bool {
@@ -2440,6 +2456,24 @@ impl ProcessScope {
                 self.launch_available = false;
                 Err((self.recovery.clone(), error))
             }
+        }
+    }
+
+    /// The scope's memory events with the limit it ran under, read together
+    /// while its cgroup still exists.
+    pub fn memory_outcome(&self) -> Result<ScopeMemoryOutcome, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ScopeBackend::LinuxCgroupV2(scope) => Ok(ScopeMemoryOutcome {
+                events: scope.memory_events()?,
+                limit_bytes: scope.memory_max()?,
+            }),
+            #[cfg(target_os = "linux")]
+            ScopeBackend::PidNamespaceInit(_) => {
+                Err("PID-namespace containment carries no memory events".to_owned())
+            }
+            #[cfg(not(target_os = "linux"))]
+            _ => Err("process scope memory events are unavailable on this OS".to_owned()),
         }
     }
 

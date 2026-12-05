@@ -7239,6 +7239,9 @@ pub async fn run_and_wait(
     .await
     {
         Ok(mut c) => {
+            if let Some(outcome) = wait_settlement.scope_memory_outcome() {
+                ryeos_app::execution_resources::apply_job_memory_outcome(&mut c, outcome);
+            }
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
@@ -8827,6 +8830,7 @@ async fn dispatch_detached_bg_task(
         wait_workspace_lifeline,
     )
     .await;
+    let memory_outcome = detached_settlement.scope_memory_outcome();
     if let Err(error) = detached_settlement.settle_after_reap() {
         tracing::error!(thread_id = %bg_thread_id, %error, "detached process settlement refused; no capture or publication");
         let failure = detached_settlement.into_unsettled_failure(error);
@@ -8842,6 +8846,9 @@ async fn dispatch_detached_bg_task(
     let bg_exec_dir_path = bg_temp_dir.as_ref().and_then(|g| g.path());
     match wait_result {
         Ok(mut completion) => {
+            if let Some(outcome) = memory_outcome {
+                ryeos_app::execution_resources::apply_job_memory_outcome(&mut completion, outcome);
+            }
             record_deadline_cut(&mut completion, bg_deadline_cut);
             // The whole process tree settled above (settle_after_reap).
             let candidate_integration_completion = match settle_candidate_integration_completion(

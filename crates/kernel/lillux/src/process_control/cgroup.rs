@@ -1677,6 +1677,13 @@ impl ProcessCgroup {
         parse_memory_events(&read_control(&events)?)
     }
 
+    /// This scope's own `memory.max`: None when it reads `max`.
+    pub(crate) fn memory_max(&self) -> Result<Option<u64>, String> {
+        let directory = self.directory.try_clone_descriptor().map_err(display)?;
+        let control = open_control(&directory, c"memory.max", libc::O_RDONLY)?;
+        parse_memory_max(&read_control(&control)?)
+    }
+
     pub(crate) fn clone_kill_descriptor(&self) -> Result<File, String> {
         self.kill
             .try_clone()

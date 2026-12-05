@@ -191,6 +191,23 @@ impl AttachedProcessGuard {
         })
     }
 
+    /// The kernel's memory record of this execution's cgroup scope, read
+    /// after the wait and while the scope still exists. None where the
+    /// execution held no cgroup scope (no scope, or a PID-namespace init).
+    pub(crate) fn scope_memory_outcome(
+        &self,
+    ) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>> {
+        let recovery = self.identity.process_scope.as_ref()?;
+        if recovery.is_pid_namespace_init() {
+            return None;
+        }
+        Some(
+            recovery
+                .recover(recovery.control_timeout())
+                .and_then(|scope| scope.memory_outcome()),
+        )
+    }
+
     /// Call only after owned wait/reap. The existing group-absence check also
     /// refuses wait/cleanup errors whose SubprocessResult carries no reap proof.
     pub(crate) fn settle_after_reap(&mut self) -> Result<()> {

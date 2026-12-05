@@ -196,6 +196,55 @@ impl std::fmt::Display for JobMemoryLimitUnavailable {
 
 impl std::error::Error for JobMemoryLimitUnavailable {}
 
+/// The structured code a thread fails with when the kernel killed its job
+/// scope for exceeding the scope's own memory ceiling.
+pub const JOB_MEMORY_LIMIT_EXCEEDED: &str = "job_memory_limit_exceeded";
+
+/// The metadata field recording that an ended job's memory events could not
+/// be read; the exit-derived outcome then stands unchanged.
+pub const MEMORY_EVENTS_UNAVAILABLE: &str = "memory_events_unavailable";
+
+/// Judge an ended job from its scope's kernel memory record, never from its
+/// exit status. A kill at the scope's own limit replaces the outcome with
+/// `job_memory_limit_exceeded` naming that limit. A failed read keeps the
+/// exit outcome and records why in the completion's metadata.
+pub fn apply_job_memory_outcome(
+    completion: &mut ryeos_engine::contracts::ExecutionCompletion,
+    outcome: Result<lillux::ScopeMemoryOutcome, String>,
+) {
+    match outcome {
+        Ok(outcome) => {
+            let Some(Some(limit_bytes)) = outcome.killed_at_limit() else {
+                return;
+            };
+            completion.status = ryeos_engine::contracts::ThreadTerminalStatus::Failed;
+            completion.outcome_code = Some(JOB_MEMORY_LIMIT_EXCEEDED.to_owned());
+            completion.result = None;
+            completion.error = Some(serde_json::json!({
+                "code": JOB_MEMORY_LIMIT_EXCEEDED,
+                "limit_bytes": limit_bytes,
+                "message": format!(
+                    "the job exceeded its memory ceiling of {limit_bytes} bytes and the kernel \
+                     killed its whole scope"
+                ),
+                "oom_kill": outcome.events.oom_kill,
+                "oom_group_kill": outcome.events.oom_group_kill,
+            }));
+        }
+        Err(reason) => {
+            let metadata = completion
+                .metadata
+                .get_or_insert_with(|| serde_json::json!({}));
+            if let Some(object) = metadata.as_object_mut() {
+                object.insert(
+                    MEMORY_EVENTS_UNAVAILABLE.to_owned(),
+                    serde_json::Value::String(reason),
+                );
+            }
+        }
+    }
+}
+
 /// Install the node's per-job limits on an unused scope (memory.max, swap 0,
 /// pids.max and the whole-scope OOM kill, each read back) before anything
 /// runs in it.
@@ -1184,6 +1233,66 @@ fn matched_facts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn completion(
+        status: ryeos_engine::contracts::ThreadTerminalStatus,
+    ) -> ryeos_engine::contracts::ExecutionCompletion {
+        serde_json::from_value(serde_json::json!({
+            "status": status,
+            "outcome_code": "exit_1",
+            "error": {"message": "exited 137"},
+        }))
+        .unwrap()
+    }
+
+    fn outcome(oom_kill: u64, limit_bytes: Option<u64>) -> lillux::ScopeMemoryOutcome {
+        lillux::ScopeMemoryOutcome {
+            events: lillux::ScopeMemoryEvents {
+                max: oom_kill,
+                oom: oom_kill,
+                oom_kill,
+                oom_group_kill: 0,
+            },
+            limit_bytes,
+        }
+    }
+
+    #[test]
+    fn a_kill_at_the_scope_limit_is_the_typed_failure_never_the_exit() {
+        use ryeos_engine::contracts::ThreadTerminalStatus;
+        let mut killed = completion(ThreadTerminalStatus::Failed);
+        apply_job_memory_outcome(&mut killed, Ok(outcome(1, Some(7 << 30))));
+        assert_eq!(
+            killed.outcome_code.as_deref(),
+            Some(JOB_MEMORY_LIMIT_EXCEEDED)
+        );
+        assert_eq!(
+            killed.error.as_ref().unwrap()["code"],
+            JOB_MEMORY_LIMIT_EXCEEDED
+        );
+        assert_eq!(killed.error.as_ref().unwrap()["limit_bytes"], 7_u64 << 30);
+        assert!(matches!(killed.status, ThreadTerminalStatus::Failed));
+
+        // No kill: the exit-derived outcome stands, whatever the exit was.
+        let mut clean = completion(ThreadTerminalStatus::Failed);
+        apply_job_memory_outcome(&mut clean, Ok(outcome(0, Some(7 << 30))));
+        assert_eq!(clean.outcome_code.as_deref(), Some("exit_1"));
+
+        // A kill with no limit of the scope's own is not this failure.
+        let mut unbounded = completion(ThreadTerminalStatus::Failed);
+        apply_job_memory_outcome(&mut unbounded, Ok(outcome(1, None)));
+        assert_eq!(unbounded.outcome_code.as_deref(), Some("exit_1"));
+
+        // An unreadable record never guesses an OOM.
+        let mut unread = completion(ThreadTerminalStatus::Completed);
+        apply_job_memory_outcome(&mut unread, Err("scope gone".to_owned()));
+        assert_eq!(unread.outcome_code.as_deref(), Some("exit_1"));
+        assert!(matches!(unread.status, ThreadTerminalStatus::Completed));
+        assert_eq!(
+            unread.metadata.as_ref().unwrap()[MEMORY_EVENTS_UNAVAILABLE],
+            "scope gone"
+        );
+    }
     use ryeos_engine::contracts::{ExecutionResourceAllocation, ExecutionTargetLimits};
 
     fn descriptor() -> NodeExecutionResourceDescriptor {
