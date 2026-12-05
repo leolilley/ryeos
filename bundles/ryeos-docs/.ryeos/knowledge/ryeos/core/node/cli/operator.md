@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:03:59Z:c7cde63b4b145e4df42076a8c2be45ce2a83e52639f0cf2a01b717ec02c14c62:gkYbQfQWNUrspVzApsGqbqUyLTbbL3at7hoytAwyU46fOihOtnbMHkDriOkln1nYzY/Rlp1Hp28UqOlo7KpiBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:11:38Z:c7cde63b4b145e4df42076a8c2be45ce2a83e52639f0cf2a01b717ec02c14c62:gkYbQfQWNUrspVzApsGqbqUyLTbbL3at7hoytAwyU46fOihOtnbMHkDriOkln1nYzY/Rlp1Hp28UqOlo7KpiBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, operator, endorsement]

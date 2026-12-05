@@ -27,8 +27,8 @@ use ryeos_engine::trust::{
     RetiredHoldings, RuntimeAuthorityKind, SignerRecord, SignerRole, SignerScope, SignerStatus,
     SuccessionStatement, TRUST_EVENT_SCHEMA, TrustEvent, TrustEventKind, TrustStore,
     cross_check_records_against_events, events_dir, holdings_dir, key_pinned_at,
-    load_event_chain_timed, load_node_verifying_key,
-    load_signer_records, registry_digest, signers_dir,
+    load_event_chain_timed, load_node_verifying_key, load_signer_records, registry_digest,
+    signers_dir,
 };
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 
@@ -66,11 +66,16 @@ pub enum TrustChangeError {
     SuccessionReplacementNotNew {
         fingerprint: String,
     },
-    /// A namespace the change claims is already held by another pinned,
-    /// non-revoked publisher.
+    /// A namespace the change claims is already held by the record of another
+    /// publisher, in any state: active, retired or revoked.
     NamespaceClaimedByOther {
         segment: String,
         holder: String,
+    },
+    /// A release names a segment the record does not hold.
+    NamespaceNotHeld {
+        fingerprint: String,
+        segment: String,
     },
     /// The change removes a namespace or runtime-authority kind that
     /// installed bundles of this publisher rely on.
@@ -119,9 +124,18 @@ impl std::fmt::Display for TrustChangeError {
             TrustChangeError::NamespaceClaimedByOther { segment, holder } => write!(
                 f,
                 "bundle_namespace_claimed_by_other: namespace `{segment}` is already claimed by \
-                 pinned publisher {holder}. A segment has one publisher on this node; change \
-                 that publisher's pin with `ryeos trust scope {holder} ...` first, or choose \
-                 another segment"
+                 the record of publisher {holder}, whatever its state. A segment has one \
+                 publisher on this node, and a claim outlives retirement and revocation: it is \
+                 released only by an explicit release of that segment from {holder}'s record, \
+                 or choose another segment"
+            ),
+            TrustChangeError::NamespaceNotHeld {
+                fingerprint,
+                segment,
+            } => write!(
+                f,
+                "trust_namespace_not_held: {fingerprint} does not claim namespace `{segment}`, \
+                 so there is nothing to release"
             ),
             TrustChangeError::PinNarrowsInstalled {
                 fingerprint,
@@ -188,6 +202,7 @@ impl TrustChangeError {
             TrustChangeError::SuccessionInvalid { .. } => "trust_succession_invalid",
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustChangeError::NamespaceClaimedByOther { .. } => "bundle_namespace_claimed_by_other",
+            TrustChangeError::NamespaceNotHeld { .. } => "trust_namespace_not_held",
             TrustChangeError::PinNarrowsInstalled { .. } => "trust_pin_narrows_installed",
             TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
             TrustChangeError::SuccessionOldKeyNotActive { .. } => {
@@ -238,6 +253,14 @@ pub enum Change {
     Succeed {
         old_fingerprint: String,
         statement: String,
+    },
+    /// Release one namespace segment from a publisher's record, whatever the
+    /// record's state. This is the only way a claim ends: retiring or
+    /// revoking a key keeps its claims. The release is recorded as a scope
+    /// change event naming the operator.
+    ReleaseNamespace {
+        fingerprint: String,
+        segment: String,
     },
 }
 
@@ -375,7 +398,8 @@ fn require_role_claims(
     checked.map_err(|reason| TrustChangeError::ScopeInvalid { reason })
 }
 
-/// Refuse a claim on a segment another pinned, non-revoked publisher holds.
+/// Refuse a claim on a segment another publisher's record holds. Active,
+/// retired and revoked records all hold their claims.
 fn require_namespaces_unclaimed(
     records: &[SignerRecord],
     fingerprint: &str,
@@ -385,7 +409,6 @@ fn require_namespaces_unclaimed(
         if let Some(holder) = records.iter().find(|record| {
             record.fingerprint != fingerprint
                 && record.role == SignerRole::Publisher
-                && record.status != SignerStatus::Revoked
                 && record.scope.namespaces.contains(segment)
         }) {
             return Err(TrustChangeError::NamespaceClaimedByOther {
@@ -470,7 +493,14 @@ fn plan(
     principal_pins: &[ryeos_engine::trust::PrincipalPinEntry],
     installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
 ) -> Result<Vec<Step>, anyhow::Error> {
-    plan_claims(change, records, node_fingerprint, principal_pins, installed, true)
+    plan_claims(
+        change,
+        records,
+        node_fingerprint,
+        principal_pins,
+        installed,
+        true,
+    )
 }
 
 /// [`plan`] with the choice of whether a publisher pin must name a namespace.
@@ -567,6 +597,32 @@ fn plan_claims(
                 predecessor: None,
                 kind: TrustEventKind::ScopeChanged,
                 record: replaced(existing, Some(scope.clone()), None),
+            }])
+        }
+        Change::ReleaseNamespace {
+            fingerprint,
+            segment,
+        } => {
+            let existing = find(records, fingerprint).ok_or_else(|| TrustChangeError::Unknown {
+                fingerprint: fingerprint.clone(),
+            })?;
+            if existing.role != SignerRole::Publisher
+                || !existing.scope.namespaces.contains(segment)
+            {
+                return Err(TrustChangeError::NamespaceNotHeld {
+                    fingerprint: fingerprint.clone(),
+                    segment: segment.clone(),
+                }
+                .into());
+            }
+            let mut scope = existing.scope.clone();
+            scope.namespaces.retain(|held| held != segment);
+            scope.runtime_authority.remove(segment);
+            require_no_installed_narrowing(existing, &scope, installed)?;
+            Ok(vec![Step {
+                predecessor: None,
+                kind: TrustEventKind::ScopeChanged,
+                record: replaced(existing, Some(scope), None),
             }])
         }
         Change::Retire { fingerprint } => {
@@ -2331,33 +2387,178 @@ composed_value_contract:
         .unwrap();
     }
 
-    #[test]
-    fn a_revoked_publishers_namespace_can_be_claimed_again() {
-        let (root, node) = node_setup();
-        let l = lock(root.path());
+    /// Every file under the registry's records and events, by name and bytes,
+    /// plus the registry digest: what a refused change must leave untouched.
+    fn registry_snapshot(root: &Path) -> (String, Vec<(String, Vec<u8>)>) {
+        let mut files = Vec::new();
+        for dir in [signers_dir(root), events_dir(root)] {
+            let mut names: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            names.sort();
+            for path in names {
+                files.push((path.display().to_string(), std::fs::read(&path).unwrap()));
+            }
+        }
+        (current_digest(root).unwrap(), files)
+    }
+
+    /// Pin publisher 21 on `alpha` and bring it to `state`.
+    fn holder_in_state(
+        root: &Path,
+        node: &SigningKey,
+        l: &StateLock,
+        state: SignerStatus,
+    ) -> String {
         apply_change(
-            root.path(),
-            &l,
-            &actor(&node, "r1"),
+            root,
+            l,
+            &actor(node, "h1"),
             &publisher_change(21, &["alpha"], &[]),
         )
         .unwrap();
-        apply_change(
-            root.path(),
-            &l,
-            &actor(&node, "r2"),
-            &Change::Revoke {
-                fingerprint: fingerprint_of(21),
-            },
-        )
-        .unwrap();
-        apply_change(
-            root.path(),
-            &l,
-            &actor(&node, "r3"),
-            &publisher_change(22, &["alpha"], &[]),
-        )
-        .unwrap();
+        let fingerprint = fingerprint_of(21);
+        match state {
+            SignerStatus::Active => {}
+            SignerStatus::Retired => {
+                apply_change(
+                    root,
+                    l,
+                    &actor(node, "h2"),
+                    &Change::Retire {
+                        fingerprint: fingerprint.clone(),
+                    },
+                )
+                .unwrap();
+            }
+            SignerStatus::Revoked => {
+                apply_change(
+                    root,
+                    l,
+                    &actor(node, "h2"),
+                    &Change::Revoke {
+                        fingerprint: fingerprint.clone(),
+                    },
+                )
+                .unwrap();
+            }
+        }
+        fingerprint
+    }
+
+    #[test]
+    fn a_fresh_pin_of_another_key_is_refused_a_segment_held_in_any_state() {
+        for state in [
+            SignerStatus::Active,
+            SignerStatus::Retired,
+            SignerStatus::Revoked,
+        ] {
+            let (root, node) = node_setup();
+            let l = lock(root.path());
+            let holder = holder_in_state(root.path(), &node, &l, state);
+            let before = registry_snapshot(root.path());
+            let error = apply_change(
+                root.path(),
+                &l,
+                &actor(&node, "c1"),
+                &publisher_change(22, &["alpha"], &[]),
+            )
+            .unwrap_err();
+            let refusal = error.downcast_ref::<TrustChangeError>().expect("typed");
+            assert_eq!(
+                refusal.code(),
+                "bundle_namespace_claimed_by_other",
+                "{state:?}"
+            );
+            assert!(error.to_string().contains(&holder), "{state:?}: {error}");
+            assert_eq!(
+                registry_snapshot(root.path()),
+                before,
+                "a refused pin wrote nothing ({state:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn revocation_alone_does_not_release_a_claim() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let holder = holder_in_state(root.path(), &node, &l, SignerStatus::Revoked);
+        let view = load_view(root.path()).unwrap();
+        let record = find(&view.records, &holder).unwrap();
+        assert_eq!(record.status, SignerStatus::Revoked);
+        assert_eq!(record.scope.namespaces, vec!["alpha".to_owned()]);
+    }
+
+    #[test]
+    fn a_claim_is_released_only_by_an_explicit_recorded_act_naming_the_segment() {
+        for state in [
+            SignerStatus::Active,
+            SignerStatus::Retired,
+            SignerStatus::Revoked,
+        ] {
+            let (root, node) = node_setup();
+            let l = lock(root.path());
+            let holder = holder_in_state(root.path(), &node, &l, state);
+
+            // A segment the record does not hold cannot be released, and the
+            // refusal writes nothing.
+            let before = registry_snapshot(root.path());
+            let error = apply_change(
+                root.path(),
+                &l,
+                &actor(&node, "r0"),
+                &Change::ReleaseNamespace {
+                    fingerprint: holder.clone(),
+                    segment: "beta".into(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                error
+                    .downcast_ref::<TrustChangeError>()
+                    .map(TrustChangeError::code),
+                Some("trust_namespace_not_held"),
+                "{state:?}: {error:#}"
+            );
+            assert_eq!(registry_snapshot(root.path()), before, "{state:?}");
+
+            // The release names the segment and is recorded as one event.
+            let events_before = load_view(root.path()).unwrap().chain.len();
+            let outcome = apply_change(
+                root.path(),
+                &l,
+                &actor(&node, "r1"),
+                &Change::ReleaseNamespace {
+                    fingerprint: holder.clone(),
+                    segment: "alpha".into(),
+                },
+            )
+            .unwrap();
+            assert_eq!(outcome.events_written, 1, "{state:?}");
+            let view = load_view(root.path()).unwrap();
+            assert_eq!(view.chain.len(), events_before + 1);
+            let event = view.chain.last().unwrap();
+            assert_eq!(event.kind, TrustEventKind::ScopeChanged);
+            assert_eq!(event.signer, holder);
+            assert_eq!(event.request_digest, "r1");
+            let record = find(&view.records, &holder).unwrap();
+            assert_eq!(
+                record.status, state,
+                "the release does not change the state"
+            );
+            assert!(record.scope.namespaces.is_empty());
+
+            // Only now may another key claim the segment.
+            apply_change(
+                root.path(),
+                &l,
+                &actor(&node, "r2"),
+                &publisher_change(22, &["alpha"], &[]),
+            )
+            .unwrap();
+        }
     }
 
     #[test]
