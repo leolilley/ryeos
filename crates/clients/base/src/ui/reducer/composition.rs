@@ -4,17 +4,17 @@
 
 use std::collections::BTreeSet;
 
-use super::model::{InputBufferKey, RyeOsCore};
+use super::model::{InputBufferKey, RyeosCore};
 use crate::ui::composition_replay::UiCompositionReplay;
 use crate::ui::seat::SeatEventKind;
 
-impl RyeOsCore {
+impl RyeosCore {
     /// Fence an exact MOVE source or the old addressed route of an unsettled
     /// replacement or lens operation.
     /// Its local completion is still write-ahead, not publication or release.
     pub(crate) fn route_write_fenced_by_composition(
         &self,
-        instance: &crate::ids::RyeOsViewInstanceKey,
+        instance: &crate::ids::RyeosViewInstanceKey,
     ) -> bool {
         if self.move_freeze_restricts_instance(instance) {
             return true;
@@ -107,7 +107,7 @@ impl RyeOsCore {
     pub(crate) fn prepare_composition_mutation(
         &mut self,
         mutation: crate::ui::composition_operation::CompositionMutation,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
         let Some(surface) = self.active_surface() else {
             return Vec::new();
         };
@@ -120,9 +120,9 @@ impl RyeOsCore {
 
     pub(crate) fn prepare_subject_operation(
         &mut self,
-        mount: crate::ids::RyeOsViewInstanceKey,
+        mount: crate::ids::RyeosViewInstanceKey,
         attachment: crate::ui::attachment::SelectionAttachment,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
         use crate::ui::presentation_state::MountRef;
         let Some(presentation) = self.presentation.as_ref() else {
             return Vec::new();
@@ -160,7 +160,7 @@ impl RyeOsCore {
         &mut self,
         mutation: crate::ui::composition_operation::CompositionMutation,
         owner: crate::ui::composition_operation::CompositionOwner,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
         use crate::ui::admission_operation::{
             UiPreparedPresentationOperation, UiPreparedPresentationOperationBody,
         };
@@ -248,7 +248,7 @@ impl RyeOsCore {
             }
             Err(reason) => self.notice(
                 format!("Composition edit not prepared: {reason}"),
-                crate::ui::view_model::RyeOsTone::Warn,
+                crate::ui::view_model::RyeosTone::Warn,
             ),
         }
         Vec::new()
@@ -316,7 +316,7 @@ impl RyeOsCore {
     /// further effects; no synthetic selection or allocation events are made.
     pub(crate) fn reconcile_acknowledged_composition(
         &mut self,
-    ) -> Result<BTreeSet<crate::ids::RyeOsViewInstanceKey>, String> {
+    ) -> Result<BTreeSet<crate::ids::RyeosViewInstanceKey>, String> {
         let replay = self.acknowledged_composition_replay()?;
         self.reconcile_acknowledged_composition_with_replay(replay)
     }
@@ -324,7 +324,7 @@ impl RyeOsCore {
     pub(crate) fn reconcile_acknowledged_composition_with_replay(
         &mut self,
         mut replay: UiCompositionReplay,
-    ) -> Result<BTreeSet<crate::ids::RyeOsViewInstanceKey>, String> {
+    ) -> Result<BTreeSet<crate::ids::RyeosViewInstanceKey>, String> {
         let cache_replay = self
             .acknowledged_composition_cache
             .is_none()
@@ -398,7 +398,7 @@ impl RyeOsCore {
                 continue;
             };
             use crate::ui::composition_operation::{CompositionMutation, CompositionPlacement};
-            use crate::ui::view_model::{RyeOsMotionEventVm, RyeOsSplitAxisVm};
+            use crate::ui::view_model::{RyeosMotionEventVm, RyeosSplitAxisVm};
             match &request.mutation {
                 CompositionMutation::InsertView {
                     tab_id, placement, ..
@@ -425,15 +425,15 @@ impl RyeOsCore {
                             .filter(|(tile_id, _)| !old.tiles.contains_key(*tile_id))
                         {
                             if let CompositionPlacement::Split { target, axis, .. } = placement {
-                                let event = RyeOsMotionEventVm::TileSplit {
+                                let event = RyeosMotionEventVm::TileSplit {
                                     source_tile_id: target.0.to_string(),
                                     new_tile_id: tile_id.0.to_string(),
                                     axis: match axis {
                                         crate::layout::SplitAxis::Horizontal => {
-                                            RyeOsSplitAxisVm::Horizontal
+                                            RyeosSplitAxisVm::Horizontal
                                         }
                                         crate::layout::SplitAxis::Vertical => {
-                                            RyeOsSplitAxisVm::Vertical
+                                            RyeosSplitAxisVm::Vertical
                                         }
                                     },
                                 };
@@ -441,7 +441,7 @@ impl RyeOsCore {
                                     completed_motion.push(event);
                                 }
                             }
-                            let event = RyeOsMotionEventVm::TileEnter {
+                            let event = RyeosMotionEventVm::TileEnter {
                                 tile_id: tile_id.0.to_string(),
                             };
                             if !completed_motion.contains(&event) {
@@ -459,7 +459,7 @@ impl RyeOsCore {
                         .view_sets()
                         .any(|(_, set)| set.tiles.contains_key(tile_id));
                     if existed && !remains {
-                        let event = RyeOsMotionEventVm::TileExit {
+                        let event = RyeosMotionEventVm::TileExit {
                             tile_id: tile_id.0.to_string(),
                         };
                         if !completed_motion.contains(&event) {
@@ -701,7 +701,7 @@ impl RyeOsCore {
         {
             return Err("causal presentation has no authenticated membership".into());
         }
-        let staged: &mut RyeOsCore = self;
+        let staged: &mut RyeosCore = self;
         for (old, new, buffer) in remapped_buffers {
             staged.input_buffers.remove(&old);
             staged.input_buffers.insert(new, buffer);
@@ -805,7 +805,7 @@ impl RyeOsCore {
         }
         // Switching a Surface or tab does not steal interaction focus from a
         // surviving shared mount. An explicit View/group focus edit still does.
-        let preserves_shared_focus = |key: &crate::ids::RyeOsViewInstanceKey| {
+        let preserves_shared_focus = |key: &crate::ids::RyeosViewInstanceKey| {
             !explicit_focus_change
                 && matches!(
                     key.mount_owner(),
@@ -884,8 +884,8 @@ impl RyeOsCore {
     /// preparation or the first ACK; callers invoke this after publication.
     pub(crate) fn refresh_settled_subjects(
         &mut self,
-        changed: &BTreeSet<crate::ids::RyeOsViewInstanceKey>,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
+        changed: &BTreeSet<crate::ids::RyeosViewInstanceKey>,
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
         let targets = changed
             .iter()
             .filter_map(|instance| {
@@ -917,7 +917,7 @@ impl RyeOsCore {
 #[cfg(test)]
 mod motion_tests {
     use crate::ui::reducer::test_support::*;
-    use crate::ui::view_model::RyeOsMotionEventVm;
+    use crate::ui::view_model::RyeosMotionEventVm;
 
     #[test]
     fn tile_motion_is_published_once_at_completion_ack_only() {
@@ -937,7 +937,7 @@ mod motion_tests {
             core.ui
                 .motion
                 .iter()
-                .filter(|event| matches!(event, RyeOsMotionEventVm::TileEnter { .. }))
+                .filter(|event| matches!(event, RyeosMotionEventVm::TileEnter { .. }))
                 .count(),
             1
         );
@@ -945,7 +945,7 @@ mod motion_tests {
             core.ui
                 .motion
                 .iter()
-                .filter(|event| matches!(event, RyeOsMotionEventVm::TileSplit { .. }))
+                .filter(|event| matches!(event, RyeosMotionEventVm::TileSplit { .. }))
                 .count(),
             1
         );
@@ -962,10 +962,10 @@ mod motion_tests {
             core.ui
                 .motion
                 .iter()
-                .filter(|event| matches!(event, RyeOsMotionEventVm::TileExit { .. }))
+                .filter(|event| matches!(event, RyeosMotionEventVm::TileExit { .. }))
                 .cloned()
                 .collect::<Vec<_>>(),
-            vec![RyeOsMotionEventVm::TileExit {
+            vec![RyeosMotionEventVm::TileExit {
                 tile_id: added.0.to_string()
             }]
         );

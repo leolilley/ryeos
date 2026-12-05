@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 
 use super::binding::{UiPresentationMembership, UiPresentationProducer};
-use super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::model::{InputBufferKey, RyeOsCore};
+use super::effect::{RyeosEffect, RyeosEffectKind};
+use super::model::{InputBufferKey, RyeosCore};
 use super::seat::SeatEvent;
-use super::source_key::{RyeOsSourceInstanceKey, RyeOsSurfaceSourceKey};
-use crate::ids::RyeOsViewInstanceKey;
+use super::source_key::{RyeosSourceInstanceKey, RyeosSurfaceSourceKey};
+use crate::ids::RyeosViewInstanceKey;
 
 #[derive(Debug, Clone)]
 pub struct AuthenticatedReproofGuard {
@@ -22,7 +22,7 @@ pub struct AuthenticatedReproofGuard {
     seat_tip: Option<SeatEvent>,
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     fn reproof_membership(&self) -> Result<&UiPresentationMembership, String> {
         let presentation = self.presentation.as_ref().ok_or("presentation absent")?;
         let session = self.data.session.as_ref().ok_or("session absent")?;
@@ -77,9 +77,9 @@ impl RyeOsCore {
     /// silently dropping or duplicating that obligation.
     pub fn promote_authenticated_reproof(
         &mut self,
-        mut candidate: RyeOsCore,
+        mut candidate: RyeosCore,
         guard: &AuthenticatedReproofGuard,
-    ) -> Result<Vec<RyeOsEffect>, String> {
+    ) -> Result<Vec<RyeosEffect>, String> {
         let current = self.begin_authenticated_reproof()?;
         if current.session_id != guard.session_id
             || current.membership != guard.membership
@@ -112,8 +112,8 @@ impl RyeOsCore {
             return Err("reproof candidate is not a completed exact seat".into());
         }
         if candidate.pending_effects.values().any(|kind| match kind {
-            RyeOsEffectKind::FetchSource { .. } => false,
-            RyeOsEffectKind::InvokePresentationOperation { operation } => {
+            RyeosEffectKind::FetchSource { .. } => false,
+            RyeosEffectKind::InvokePresentationOperation { operation } => {
                 self.presentation_operations
                     .prepared
                     .get(&operation.operation_id)
@@ -142,10 +142,10 @@ impl RyeOsCore {
             .pending_effects
             .values()
             .filter_map(|kind| match kind {
-                RyeOsEffectKind::FetchSource { tile_id, .. } => {
-                    let changed_subject = RyeOsSourceInstanceKey::decode(tile_id)
+                RyeosEffectKind::FetchSource { tile_id, .. } => {
+                    let changed_subject = RyeosSourceInstanceKey::decode(tile_id)
                         .is_some_and(|key| changed.contains(&key.view_instance))
-                        || RyeOsSurfaceSourceKey::decode(tile_id).is_some_and(|key| {
+                        || RyeosSurfaceSourceKey::decode(tile_id).is_some_and(|key| {
                             !guard.membership.surfaces.iter().any(|surface| {
                                 surface.surface_instance_id == key.surface_instance_id.as_str()
                             })
@@ -320,7 +320,7 @@ impl RyeOsCore {
             {
                 continue;
             }
-            let RyeOsEffectKind::FetchSource { tile_id, .. } = &kind else {
+            let RyeosEffectKind::FetchSource { tile_id, .. } = &kind else {
                 unreachable!("filtered cold fetches only")
             };
             let tile_id = tile_id.clone();
@@ -349,7 +349,7 @@ impl RyeOsCore {
     }
 }
 
-fn same_mount_subject(old: &RyeOsCore, new: &RyeOsCore, instance: &RyeOsViewInstanceKey) -> bool {
+fn same_mount_subject(old: &RyeosCore, new: &RyeosCore, instance: &RyeosViewInstanceKey) -> bool {
     let old_mount = old.presentation.as_ref().and_then(|p| p.mount(instance));
     let new_mount = new.presentation.as_ref().and_then(|p| p.mount(instance));
     match (old_mount, new_mount) {
@@ -364,7 +364,7 @@ fn same_mount_subject(old: &RyeOsCore, new: &RyeOsCore, instance: &RyeOsViewInst
     }
 }
 
-fn contact_observed(core: &RyeOsCore, operation_id: &str, action: &str) -> bool {
+fn contact_observed(core: &RyeosCore, operation_id: &str, action: &str) -> bool {
     if action == "cancel_freeze" {
         return core
             .authenticated_cancellation_proofs
@@ -387,7 +387,7 @@ mod tests {
     use super::*;
     use crate::ui::reducer::test_support;
 
-    fn guarded() -> (RyeOsCore, AuthenticatedReproofGuard, RyeOsCore) {
+    fn guarded() -> (RyeosCore, AuthenticatedReproofGuard, RyeosCore) {
         let mut live = test_support::core(test_support::session());
         test_support::claim_fixture_producer(&mut live);
         let guard = live.begin_authenticated_reproof().unwrap();
@@ -480,7 +480,7 @@ mod tests {
                 .insert(coordinate.binding_attachment_id, retained);
             live.input_buffers.insert(
                 key.storage_key(),
-                super::super::model::RyeOsInputState {
+                super::super::model::RyeosInputState {
                     text: "éλ".into(),
                     cursor: 4,
                     filter_field: 0,
@@ -532,12 +532,12 @@ mod tests {
     fn promotion_retains_live_producer_effect_identity_and_failure_state() {
         let (mut live, guard, candidate) = guarded();
         let producer = live.presentation_operations.producer.clone();
-        let pending = live.emit(RyeOsEffectKind::SetLocationHash {
+        let pending = live.emit(RyeosEffectKind::SetLocationHash {
             hash: "#live".into(),
         });
         live.ui.effect_failures.insert(
             pending.id,
-            super::super::effect::RyeOsUiError::definite("observed_refusal", "keep exact failure"),
+            super::super::effect::RyeosUiError::definite("observed_refusal", "keep exact failure"),
         );
         live.contacted_transfer_actions
             .insert(("operation".into(), "commit".into()));
@@ -558,7 +558,7 @@ mod tests {
     #[test]
     fn candidate_write_effect_is_not_dropped_or_reissued() {
         let (mut live, guard, mut candidate) = guarded();
-        candidate.emit(RyeOsEffectKind::SetLocationHash {
+        candidate.emit(RyeosEffectKind::SetLocationHash {
             hash: "#cold".into(),
         });
         let original = live.seat.events().to_vec();

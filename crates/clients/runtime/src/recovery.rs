@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use ryeos_client_base::ui::{
-    RyeOsCore, RyeOsEffect, UiObservedPresentationProducer, UiPresentationProducerObservation,
+    RyeosCore, RyeosEffect, UiObservedPresentationProducer, UiPresentationProducerObservation,
     UiSeatControlPredecessor,
 };
 
@@ -117,9 +117,9 @@ fn append_failure(failure: AppendFailure) -> RuntimeError {
 /// record can go. Nothing retained is cleared unless the daemon confirmed it.
 pub async fn reconcile_pending<P: Platform>(
     shared: &Rc<SeatShared<P>>,
-    core: &mut RyeOsCore,
+    core: &mut RyeosCore,
     policy: RetryPolicy,
-) -> Result<Vec<RyeOsEffect>, RuntimeError> {
+) -> Result<Vec<RyeosEffect>, RuntimeError> {
     let platform = &*shared.platform;
     let (coordinate, root, key, session_id) = {
         let delivery = shared.delivery.borrow();
@@ -214,13 +214,13 @@ pub async fn reconcile_pending<P: Platform>(
 /// replacement choices it supports.
 pub async fn observe_for_reconnect<P: Platform>(
     shared: &Rc<SeatShared<P>>,
-    core: &mut RyeOsCore,
+    core: &mut RyeosCore,
     policy: RetryPolicy,
 ) -> Result<
     (
         UiPresentationProducerObservation,
         Vec<ReconnectChoice>,
-        Vec<RyeOsEffect>,
+        Vec<RyeosEffect>,
     ),
     RuntimeError,
 > {
@@ -310,7 +310,7 @@ pub fn ensure_settled_without_core<P: Platform>(
 /// local work is never discarded, even for an independent presentation.
 pub fn ensure_settled<P: Platform>(
     shared: &Rc<SeatShared<P>>,
-    core: &RyeOsCore,
+    core: &RyeosCore,
 ) -> Result<(), RuntimeError> {
     let delivery = shared.delivery.borrow();
     let retained = delivery
