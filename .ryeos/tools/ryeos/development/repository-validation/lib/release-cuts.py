@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T01:36:48Z:bb65e3ecd7043e3731771ca44286a6b661f5c6ce8eff637863b0fd74eafa0d9d:YukVSN+s88PjFh1h/G1hZKBvEM1yX+XeHzH5iViPeGjbE4PW4LdrcdWIJw0kPqhZb0cnsIHqFamwppYCHOAJBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:38:27Z:00517e11e51593a6f47ba481627b5ab53cf29f5d0cc55f5c8499c50a97411a5c:4bpYOx8J0U+zgIHSfBTJvbR5xFldx9y0fSCtuuCvirDnkKTtgfAWGoSMiOQyLcGuuBVlawWgC4Y5rtjG3+x5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -124,7 +124,8 @@ def start_tag(to: str, version: str | None) -> str:
 # ----------------------------------------------------------------- cut readers
 
 RAW_STRING = re.compile(r'b?r(#*)"')
-TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+CFG_ATTR = re.compile(r"#\[cfg\(")
+MOD_HEAD = re.compile(r"\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 SCOPE_KEYWORD = re.compile(r"\b(impl|mod|trait|fn)\b")
 
 
@@ -186,19 +187,58 @@ def mask_literals(text: str) -> str:
     return "".join(out)
 
 
+def split_args(text: str) -> list[str]:
+    args, depth, cur = [], 0, []
+    for ch in text:
+        if ch == "," and not depth:
+            args.append("".join(cur))
+            cur = []
+            continue
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        cur.append(ch)
+    args.append("".join(cur))
+    return [a.strip() for a in args if a.strip()]
+
+
+def requires_test(predicate: str) -> bool:
+    """Whether a cfg predicate holds only when `test` is set: `test`, an `all(...)`
+    with such a member; never `any(...)` (it can hold without test) or `not(...)`."""
+    predicate = predicate.strip()
+    if predicate == "test":
+        return True
+    call = re.fullmatch(r"(all|any|not)\s*\((.*)\)", predicate, re.S)
+    if not call:
+        return False
+    args = split_args(call.group(2))
+    if call.group(1) == "all":
+        return any(requires_test(a) for a in args)
+    if call.group(1) == "any":
+        return bool(args) and all(requires_test(a) for a in args)
+    return False
+
+
 def strip_test_code(masked: str) -> str:
-    """Blank (same length) every `#[cfg(test)] mod name { ... }` block of masked source."""
+    """Blank (same length) every `#[cfg(<predicate requiring test>)] mod name { ... }`
+    block of masked source."""
     out, i = list(masked), 0
     while True:
-        match = TEST_MOD.search(masked, i)
+        match = CFG_ATTR.search(masked, i)
         if not match:
             return "".join(out)
         depth, j = 1, match.end()
         while j < len(masked) and depth:
-            depth += {"{": 1, "}": -1}.get(masked[j], 0)
+            depth += {"(": 1, ")": -1}.get(masked[j], 0)
             j += 1
-        blank(out, match.start(), j)
-        i = j
+        module = MOD_HEAD.match(masked, j)
+        if not module or not requires_test(masked[match.end():j - 1]):
+            i = match.end()
+            continue
+        depth, k = 1, module.end()
+        while k < len(masked) and depth:
+            depth += {"{": 1, "}": -1}.get(masked[k], 0)
+            k += 1
+        blank(out, match.start(), k)
+        i = k
 
 
 def strip_generics(text: str) -> str:

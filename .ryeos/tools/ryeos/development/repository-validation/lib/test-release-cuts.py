@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T01:36:48Z:35f364f8a6cb45e6b8da67cacfb740556543451feaef05eedf645a01dab5330d:6nLBlJcD7SuUZtpXtJ8ie7KeMG3LoU63AH1jrT8u6e/G5pb2YtlU9USKLglu8Zm6MfTmRUlFAxJCCQPPdwDTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:38:27Z:a38a80efaba9cedd3b05f3159a1cd78c60575723e0d9005d31d427089fa79c91:3dBlkl7+WkVdmy/HJBTSWulfDVdpSaczjVFRPesgI0HcCLif6mOonNxsz89KWpQaghrc1MJBox+Kz1zviMAAAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -376,6 +376,22 @@ class ReleaseCuts(unittest.TestCase):
         self.assertIn(f"{self.scoped_id('Real::FORMAT_VERSION')}: NO ENTRY (1->2)", out)
         self.assertIn(f"{self.scoped_id('TOP_EPOCH')}: NO ENTRY (1->2)", out)
         self.assertNotIn("Fake", out)
+
+    def test_cfg_predicates_requiring_test_are_stripped_and_others_kept(self):
+        def module(cfg: str, name: str) -> str:
+            return f"#[cfg({cfg})]\nmod {name} {{ const {name.upper()}_SCHEMA_VERSION: u32 = 1; }}\n"
+        body = (module("test", "plain") + module('all(test, target_os = "linux")', "first")
+                + module('all(target_os = "linux", test)', "last")
+                + module("any(test, feature = \"x\")", "either") + module("not(test)", "outside"))
+        self.repo.write(self.SCOPED, body)
+        self.repo.commit("mods", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, body.replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('either::EITHER_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('outside::OUTSIDE_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        for name in ("PLAIN", "FIRST", "LAST"):
+            self.assertNotIn(name, out)
 
 
     def test_stale_entry_is_reported_not_refused(self):
