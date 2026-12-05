@@ -105,6 +105,17 @@ fn trusting(keys: &[&SigningKey]) -> ryeos_engine::trust::TrustStore {
     ryeos_engine::trust::TrustStore::from_signer_entries(&entries).unwrap()
 }
 
+/// Every file under `root` with its bytes.
+fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    all_files(root)
+        .into_iter()
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect()
+}
+
 fn all_files(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -163,7 +174,10 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
     .unwrap();
 
     let app_root = tmp.path().join("app");
-    std::fs::create_dir_all(&app_root).unwrap();
+    let node_state = app_root.join(".ryeos").join("node");
+    std::fs::create_dir_all(node_state.join("identity")).unwrap();
+    std::fs::write(node_state.join("identity/public.txt"), b"node").unwrap();
+    let read_only_before = (snapshot(&app_root), snapshot(&registry));
 
     // The first generation is signed by A, as a publisher's current tree is.
     let first = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
@@ -204,6 +218,21 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
     )
     .unwrap();
     assert_eq!(verified.signer_fingerprint, fp_b);
+
+    // The app root (with its node state) and the registry root are unchanged,
+    // and the only thing left beside the source is the publisher lock
+    // namespace in its parent directory.
+    assert_eq!(
+        (snapshot(&app_root), snapshot(&registry)),
+        read_only_before,
+        "the app root and the registry root must be byte-for-byte unchanged"
+    );
+    let mut beside: Vec<String> = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    beside.sort();
+    assert_eq!(beside, [".publisher-locks", "app", "core", "fixture"]);
 
     // No file of the tree still names the old key.
     for file in all_files(&bundle) {

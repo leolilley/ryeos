@@ -101,6 +101,34 @@ fn load_named_key(
     Ok(key)
 }
 
+/// Refuse a source that is, holds, or sits beside the node's own state.
+///
+/// The signer stages its generation, and keeps its lock and recovery marker,
+/// in the source's parent directory. A source inside the node's state (or one
+/// whose parent is) would put those files there, and a source that contains
+/// the node's state would re-sign the node's own files.
+fn refuse_node_state_source(app_root: &Path, source: &Path) -> Result<()> {
+    let Ok(node_state) = std::fs::canonicalize(app_root.join(ryeos_engine::AI_DIR).join("node"))
+    else {
+        return Ok(());
+    };
+    let Ok(real) = std::fs::canonicalize(source) else {
+        return Ok(());
+    };
+    let parent_inside = real
+        .parent()
+        .is_some_and(|parent| parent.starts_with(&node_state));
+    if real.starts_with(&node_state) || parent_inside || node_state.starts_with(&real) {
+        bail!(
+            "bundle_resign_source_in_node_state: --source {} is, contains or sits inside the \
+             node's own state {}; nothing was written",
+            real.display(),
+            node_state.display()
+        );
+    }
+    Ok(())
+}
+
 /// Re-sign the tree at `source` with the key at `key_path` after checking it
 /// against `named`, trusting `base_trust` for the dependency roots.
 pub(crate) fn resign_with_trust(
@@ -111,6 +139,7 @@ pub(crate) fn resign_with_trust(
     named: &str,
     base_trust: &TrustStore,
 ) -> Result<ResignOutcome> {
+    refuse_node_state_source(app_root, source)?;
     let key = load_named_key(app_root, key_path, named)?;
     let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
     let report = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
@@ -177,7 +206,9 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root)?.app_root;
-    // Check the key first, so a refused key never reads the node's registry.
+    // Check the source and the key first, so a refusal never reads the node's
+    // registry.
+    refuse_node_state_source(&app_root, &args.source)?;
     load_named_key(&app_root, &args.signing_key, &args.fingerprint)?;
     let base_trust = ryeos_core_tools::actions::sign_bundle::registry_root_trust(&app_root)?;
     let outcome = resign_with_trust(
@@ -281,6 +312,40 @@ mod tests {
         );
         assert!(error.contains(&fingerprint_of(&key_b)), "{error}");
         assert_eq!(snapshot(work.path()), before, "nothing may be written");
+    }
+
+    #[test]
+    fn a_source_in_the_nodes_state_is_refused_and_the_app_root_is_unchanged() {
+        let keys = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let app_root = app.path().to_path_buf();
+        let node_state = app_root.join(".ryeos").join("node");
+        std::fs::create_dir_all(node_state.join("identity")).unwrap();
+        std::fs::write(node_state.join("identity/public.txt"), b"node").unwrap();
+        let (path, key) = throwaway_key(keys.path(), "b.pem");
+        let inside = source_tree(&node_state);
+        let beside = node_state.join("beside");
+        std::fs::create_dir_all(beside.join(ryeos_engine::AI_DIR)).unwrap();
+        let before = snapshot(&app_root);
+
+        for source in [inside, beside, node_state.clone(), app_root.clone()] {
+            let error = resign_with_trust(
+                &app_root,
+                &source,
+                Vec::new(),
+                &path,
+                &fingerprint_of(&key),
+                &TrustStore::empty(),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.starts_with("bundle_resign_source_in_node_state"),
+                "{}: {error}",
+                source.display()
+            );
+        }
+        assert_eq!(snapshot(&app_root), before, "the app root must not change");
     }
 
     #[test]
