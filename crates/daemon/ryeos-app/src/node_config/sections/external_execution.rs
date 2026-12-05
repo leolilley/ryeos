@@ -722,12 +722,18 @@ impl RetainedExternalExecutionBinding {
             "retained placement signed source is invalid"
         );
         self.document.validate()?;
-        let verifying_key = lillux::crypto::VerifyingKey::from_bytes(&self.signer_verifying_key)
-            .context("retained placement signer key is invalid")?;
+        let signer_key = crate::keys::raw_key(
+            &self.signer_verifying_key,
+            "retained placement signer key is invalid",
+        )?;
         ensure!(
-            lillux::signature::compute_fingerprint(&verifying_key) == self.signer,
+            signer_key.fingerprint().to_hex() == self.signer,
             "retained placement signer key changed"
         );
+        let verifying_key = signer_key
+            .as_ed25519()
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         let (body, _) = lillux::signature::strip_canonical_signature_with_envelope(
             &self.signed_source,
             "#",

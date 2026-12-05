@@ -208,7 +208,7 @@ fn compose_banner(
     report: &QualificationBindingReport,
 ) -> crate::tty::StatusBanner {
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         format!("QUALIFICATION SESSION BINDING COMPOSED: {}", report.id),
     );
     for (key, value) in [

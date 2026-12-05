@@ -16,7 +16,6 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, AuthorizedKeySubject};
 use serde_json::Value;
 
@@ -27,12 +26,11 @@ use ryeos_executor::executor::ServiceAvailability;
 
 const CLAIM_MAX_AGE_SECS: u64 = 300;
 const ADMISSION_CLAIM_PROTOCOL_VERSION: u32 = 3;
-/// Admission token format this node reads. Any other version is refused as
-/// stale, because the class of a token's grant is part of the stored format.
-const ADMISSION_TOKEN_FORMAT_VERSION: u32 =
-    ryeos_core_tools::actions::authorize::ADMISSION_TOKEN_FORMAT_VERSION;
+// Admission token format this node reads. Any other version is refused as
+// stale, because the class of a token's grant is part of the stored format.
+use ryeos_node_runtime::admission_token::{ADMISSION_TOKEN_FORMAT_VERSION, admission_tokens_dir};
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// Exact admission claim protocol. Version 3 binds the grant class and
@@ -308,95 +306,8 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     serde_json::to_value(response).map_err(|e| HandlerError::Internal(e.to_string()))
 }
 
-fn admission_tokens_dir(app_root: &Path) -> PathBuf {
-    app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("node")
-        .join("admission")
-        .join("tokens")
-}
-
 fn admission_token_path(app_root: &Path, token_hash: &str) -> PathBuf {
     admission_tokens_dir(app_root).join(format!("{token_hash}.toml"))
-}
-
-/// What request authentication reads from a claimed token file: its format,
-/// its hash and the membership class it kept.
-#[derive(serde::Deserialize)]
-struct RetainedTokenRecord {
-    version: u32,
-    token_hash: String,
-    #[serde(default)]
-    membership_class: Option<String>,
-}
-
-/// The membership class retained on the claimed admission token that a
-/// grant's `granted_by` (`admission:<first 12 hex of the token hash>`) names.
-/// Exactly one claimed token file must carry that hash prefix, signed by this
-/// node, in the current token format, with its stored hash matching its file name and a class.
-/// Anything else is refused with the reason, so a missing, altered, ambiguous
-/// or classless record never yields a class.
-pub(crate) fn retained_membership_class(
-    app_root: &Path,
-    granted_by: &str,
-    node_identity: &ryeos_node_runtime::identity::NodeIdentity,
-) -> Result<String, String> {
-    let prefix = granted_by
-        .strip_prefix("admission:")
-        .filter(|prefix| !prefix.is_empty() && prefix.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or_else(|| format!("grant issuer `{granted_by}` does not name an admission token"))?;
-    let entries = std::fs::read_dir(admission_tokens_dir(app_root))
-        .map_err(|_| format!("no claimed admission token `{prefix}` is retained"))?;
-    let mut named = Vec::new();
-    for entry in entries {
-        let path = entry
-            .map_err(|error| format!("read the retained admission tokens: {error}"))?
-            .path();
-        let is_named = path
-            .extension()
-            .is_some_and(|extension| extension == "claimed")
-            && path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .is_some_and(|stem| stem.starts_with(prefix));
-        if is_named {
-            named.push(path);
-        }
-    }
-    let [path] = named.as_slice() else {
-        return Err(if named.is_empty() {
-            format!("no claimed admission token `{prefix}` is retained")
-        } else {
-            format!("more than one claimed admission token carries the hash prefix `{prefix}`")
-        });
-    };
-    let raw = std::fs::read_to_string(path)
-        .map_err(|error| format!("read the claimed admission token `{prefix}`: {error}"))?;
-    let body = ryeos_node_runtime::identity::verify_node_signed_toml(&raw, node_identity).map_err(
-        |error| {
-            format!("the claimed admission token `{prefix}` is not signed by this node: {error}")
-        },
-    )?;
-    let record: RetainedTokenRecord = toml::from_str(&body).map_err(|error| {
-        format!("the claimed admission token `{prefix}` is unreadable: {error}")
-    })?;
-    if record.version != ADMISSION_TOKEN_FORMAT_VERSION {
-        return Err(format!(
-            "the claimed admission token `{prefix}` is format version {}, which predates membership classes",
-            record.version
-        ));
-    }
-    if path.file_stem().and_then(|stem| stem.to_str()) != Some(record.token_hash.as_str()) {
-        return Err(format!(
-            "the claimed admission token `{prefix}` does not match its file name"
-        ));
-    }
-    match record.membership_class {
-        Some(class) if !class.is_empty() => Ok(class),
-        _ => Err(format!(
-            "the claimed admission token `{prefix}` records no membership class"
-        )),
-    }
 }
 
 fn read_token_file(
@@ -670,20 +581,22 @@ fn enforce_hosted_policy_token_ttl(
     Ok(())
 }
 
-fn parse_public_key(input: &str) -> HandlerResult<(String, VerifyingKey, String)> {
-    let key_b64 = input.strip_prefix("ed25519:").ok_or_else(|| {
-        HandlerError::BadRequest("public_key must be in 'ed25519:<base64>' format".into())
-    })?;
-    let key_bytes = base64::engine::general_purpose::STANDARD
-        .decode(key_b64)
-        .map_err(|e| HandlerError::BadRequest(format!("invalid base64 in public_key: {e}")))?;
-    let key_bytes: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| HandlerError::BadRequest("ed25519 public key must be 32 bytes".into()))?;
-    let verifying_key = VerifyingKey::from_bytes(&key_bytes)
-        .map_err(|e| HandlerError::BadRequest(format!("invalid ed25519 public key: {e}")))?;
-    let fingerprint = lillux::sha256_hex(&key_bytes);
-    Ok((key_b64.to_string(), verifying_key, fingerprint))
+fn parse_public_key(input: &str) -> HandlerResult<(String, lillux::crypto::PublicKey, String)> {
+    use crate::signature_check::KeyRefusal;
+    let key =
+        crate::signature_check::tagged_ed25519(input, "admitted member").map_err(|refusal| {
+            HandlerError::BadRequest(match refusal {
+                KeyRefusal::NotAdmitted(detail) => {
+                    format!("public_key must be in 'ed25519:<base64>' format: {detail}")
+                }
+                KeyRefusal::Base64 => "invalid base64 in public_key".to_string(),
+                KeyRefusal::Length => "ed25519 public key must be 32 bytes".to_string(),
+                KeyRefusal::Invalid(detail) => format!("invalid ed25519 public key: {detail}"),
+            })
+        })?;
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(key.raw_bytes());
+    let fingerprint = key.fingerprint().to_hex();
+    Ok((key_b64, key, fingerprint))
 }
 
 fn normalize_scopes(scopes: &[String], context: &str) -> HandlerResult<Vec<String>> {
@@ -746,7 +659,7 @@ fn verify_claim_signature(
     req: &Request,
     token_hash: &str,
     scopes: &[String],
-    verifying_key: &VerifyingKey,
+    verifying_key: &lillux::crypto::PublicKey,
     state: &AppState,
 ) -> HandlerResult<String> {
     let claim = claim_string(
@@ -760,14 +673,16 @@ fn verify_claim_signature(
         &req.nonce,
     );
     let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
-    let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&req.signature)
-        .map_err(|_| HandlerError::BadRequest("invalid signature encoding".into()))?;
-    let signature = Signature::from_slice(&signature_bytes)
-        .map_err(|_| HandlerError::BadRequest("invalid signature".into()))?;
-    verifying_key
-        .verify(content_hash.as_bytes(), &signature)
-        .map_err(|_| HandlerError::Forbidden("invalid admission claim signature".into()))?;
+    crate::signature_check::verify_base64(verifying_key, content_hash.as_bytes(), &req.signature)
+        .map_err(|refusal| match refusal {
+        crate::signature_check::SignatureCheck::Encoding => {
+            HandlerError::BadRequest("invalid signature encoding".into())
+        }
+        other => HandlerError::Forbidden(other.text(
+            "invalid signature encoding",
+            "invalid admission claim signature",
+        )),
+    })?;
     Ok(content_hash)
 }
 
@@ -793,6 +708,101 @@ pub fn claim_string(
         signed_at,
         nonce,
     )
+}
+
+/// What the operator hands a person to be admitted: the fields of a minted
+/// admission token (`identity/mint-admission-token`'s result) that a claim
+/// carries. Other fields of the minted result are not read.
+#[derive(Debug, serde::Deserialize)]
+pub struct MintedToken {
+    pub token: String,
+    pub class: AuthorizedKeyPrincipalClass,
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Why a claim could not be built from a minted token.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocalClaimRefusal {
+    /// The token admits a remote class, which needs the origin site and (for
+    /// `remote_principal`) a node co-signature: those are claimed with
+    /// `ryeos remote admit`.
+    ClassNotLocal(AuthorizedKeyPrincipalClass),
+    /// The token names no scope.
+    NoScopes,
+}
+
+impl LocalClaimRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ClassNotLocal(_) => "admission_claim_class_not_local",
+            Self::NoScopes => "admission_claim_token_without_scopes",
+        }
+    }
+}
+
+impl std::fmt::Display for LocalClaimRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ClassNotLocal(class) => write!(
+                f,
+                "{}: the token admits a `{}` grant; claim a remote class with `ryeos remote admit`",
+                self.code(),
+                class.as_str()
+            ),
+            Self::NoScopes => write!(f, "{}: the token names no scope", self.code()),
+        }
+    }
+}
+
+/// The signed `local_client` claim of `minted` for the key `public_key`
+/// (`ed25519:<base64>`), addressed to the node whose principal id is
+/// `audience`. `sign` signs bytes with that key and returns base64. The claim
+/// carries exactly the token's class, scopes and label: a claimant asks for
+/// nothing the token does not already name, and the node's verifier decides.
+pub fn signed_local_claim(
+    audience: &str,
+    minted: &MintedToken,
+    public_key: &str,
+    sign: impl FnOnce(&[u8]) -> String,
+    signed_at: u64,
+    nonce: &str,
+) -> Result<Request, LocalClaimRefusal> {
+    if minted.class != AuthorizedKeyPrincipalClass::LocalClient {
+        return Err(LocalClaimRefusal::ClassNotLocal(minted.class));
+    }
+    let mut scopes = minted.scopes.clone();
+    scopes.sort();
+    scopes.dedup();
+    if scopes.is_empty() {
+        return Err(LocalClaimRefusal::NoScopes);
+    }
+    let claim = claim_string(
+        audience,
+        &token_hash(&minted.token),
+        minted.class,
+        public_key,
+        None,
+        &scopes,
+        signed_at,
+        nonce,
+    );
+    let signature = sign(lillux::cas::sha256_hex(claim.as_bytes()).as_bytes());
+    Ok(Request {
+        protocol_version: ADMISSION_CLAIM_PROTOCOL_VERSION,
+        token: minted.token.clone(),
+        public_key: public_key.to_owned(),
+        principal_class: minted.class,
+        origin_site_id: None,
+        forwarding_key_id: None,
+        forwarding_signature: None,
+        label: minted.label.clone(),
+        scopes,
+        signed_at,
+        nonce: nonce.to_owned(),
+        signature,
+    })
 }
 
 fn token_hash(token: &str) -> String {

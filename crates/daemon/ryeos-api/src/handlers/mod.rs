@@ -143,6 +143,8 @@ pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_explain;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_explain_fire;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_list;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_pause;
@@ -172,6 +174,7 @@ pub mod threads_run_chains;
 pub mod threads_set_facet;
 pub mod threads_tail;
 pub mod threads_timeline;
+pub mod threads_tree;
 pub mod tool_env_check;
 pub mod trace_branch;
 pub mod trace_inspect;
@@ -226,6 +229,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_cancel::DESCRIPTOR,
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
+    threads_tree::DESCRIPTOR,
     threads_get::DESCRIPTOR,
     threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
@@ -364,6 +368,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_release::CATALOG_REQUEST_PUBLICATION,
     bundle_release::CATALOG_REMOTE_PUBLISH,
     bundle_release::SUBMIT,
+    bundle_release::BOOTSTRAP,
     bundle_release::STATUS,
     bundle_smoke::DESCRIPTOR,
     bundle_verify::DESCRIPTOR,
@@ -401,6 +406,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_deregister::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_explain::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_explain_fire::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

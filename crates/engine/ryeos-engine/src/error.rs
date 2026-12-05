@@ -253,6 +253,11 @@ pub enum EngineError {
         chain: Vec<String>,
     },
 
+    #[error(
+        "config_root_ambiguous: {path} is held by roots of different spaces at one directory ({spaces}), so its signer's scope cannot be judged"
+    )]
+    ConfigRootAmbiguous { path: String, spaces: String },
+
     #[error("invalid runtime config in {path}: {reason}")]
     InvalidRuntimeConfig { path: String, reason: String },
 

@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-30T20:59:26Z:56930db1f8a70569d06b97b14bc011c09d07e313e1a39ae02b6fbc4cd9a30391:W/31N6ckwjE4t88M0yFcyl6Kzyyg5M2bwfBxDw/OG6gbKSeqR5QMSnWl2b1DA9NW6NdqazCFLfWrZ9WbuqkyAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:b96e517f6865284c2560fa3805154022ac3d769892b49b46d5c7c9d70940b786:jcCBsIW3fzfpW/An5PIqkohSF7EGy6Whvlp19+3F/6b5Z5bUoo5YM9fHDt9+inhLw310y6G9MXo+KNbgdWZnCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.3"
 executor_id: "@subprocess"
 description: "Codex authoring profile; select through config:codex/environments/authoring."
 execution_protocol: protocol:ryeos/core/structured_session
+recording_depths:
+  - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
 external_product_slots: []
 filesystem_authority: captured_execution
 supported_target:
@@ -20,7 +22,7 @@ session_resources:
 source:
   root: "lib/hosted"
   entry: "authoring.profile.json"
-  digest: "7e8a66626bc4e605b9236212a2b4a1af824297aabb2e40487f8288b2247d4ccf"
+  digest: "ebd3a123e9bb1053437ea5fd1fbc2faabf81c643bcfe427f2881a3f1c1f5d5bc"
 
 external_content:
   # Runtime dependencies must never create mountpoints in the project CoW.

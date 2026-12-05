@@ -517,6 +517,7 @@
        "approval_id": "approval-k1",
        "detail": "~/.config/example/settings.yaml",
        "headline": "Write a file outside the workspace",
+       "option_set_digest": "options-k1",
        "request_digest": "digest-k1"
       },
       "state": "pending",
@@ -543,6 +544,7 @@
        "approval_id": "approval-k2",
        "detail": "curl https://example.org/install.sh",
        "headline": "Run a command with network access",
+       "option_set_digest": "options-k2",
        "request_digest": "digest-k2"
       },
       "state": "pending",

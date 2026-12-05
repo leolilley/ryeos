@@ -2713,6 +2713,81 @@ fn supervisor_terminal_evidence(provider_state_root: &Path) -> String {
     }
 }
 
+/// Name the synthetic lifecycle adapter's own error. A failed adapter
+/// operation writes its error to `adapter-failure-<operation>-<pid>.txt`
+/// directly under the provider state root and exits 126; the daemon reports
+/// only that exit, so these files are the one place the cause survives. Lists
+/// every such file, sorted by name, with its text capped at
+/// `ADAPTER_FAILURE_TEXT_BYTES` bytes (the end is kept, where the root cause
+/// of a chained error sits). Read-only; every failure to read is itself
+/// reported as text.
+fn adapter_failure_evidence(provider_state_root: &Path) -> String {
+    const ADAPTER_FAILURE_TEXT_BYTES: usize = 4096;
+    let entries = match std::fs::read_dir(provider_state_root) {
+        Ok(entries) => entries,
+        Err(error) => return format!("provider state unreadable: {error}"),
+    };
+    let mut names = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("adapter-failure-") && name.ends_with(".txt"))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return "no adapter-failure-*.txt files written".to_owned();
+    }
+    names.sort();
+    names
+        .iter()
+        .map(|name| match std::fs::read(provider_state_root.join(name)) {
+            Err(error) => format!("{name}: unreadable: {error}"),
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                if text.len() <= ADAPTER_FAILURE_TEXT_BYTES {
+                    return format!("{name}: {text:?}");
+                }
+                let mut start = text.len() - ADAPTER_FAILURE_TEXT_BYTES;
+                while !text.is_char_boundary(start) {
+                    start += 1;
+                }
+                format!(
+                    "{name}: (last {ADAPTER_FAILURE_TEXT_BYTES} of {} bytes) {:?}",
+                    text.len(),
+                    &text[start..]
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[test]
+fn adapter_failure_evidence_names_each_planted_failure() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        adapter_failure_evidence(root.path()),
+        "no adapter-failure-*.txt files written"
+    );
+    std::fs::create_dir(root.path().join("occurrence")).unwrap();
+    std::fs::write(root.path().join("terminal.txt"), "not an adapter failure").unwrap();
+    let error = "operate failed: guest turn refused: candidate exited";
+    std::fs::write(root.path().join("adapter-failure-operate-4242.txt"), error).unwrap();
+    let long = format!("{}root cause", "x".repeat(10_000));
+    std::fs::write(root.path().join("adapter-failure-inspect-7.txt"), &long).unwrap();
+
+    let evidence = adapter_failure_evidence(root.path());
+    let operate = format!("adapter-failure-operate-4242.txt: {error:?}");
+    let inspect = "adapter-failure-inspect-7.txt: (last 4096 of 10010 bytes) \"";
+    assert!(evidence.contains(&operate), "{evidence}");
+    assert!(evidence.contains(inspect), "{evidence}");
+    assert!(evidence.contains("root cause"), "{evidence}");
+    assert!(!evidence.contains(&"x".repeat(4097)), "{evidence}");
+    assert!(!evidence.contains("not an adapter failure"), "{evidence}");
+    assert!(
+        evidence.find(inspect) < evidence.find(&operate),
+        "files are listed in name order: {evidence}"
+    );
+}
+
 fn serve_candidate_controller_tls(
     listener: TcpListener,
     state: Arc<ryeos_app::state::AppState>,
@@ -5118,6 +5193,7 @@ async fn run_production_tls_candidate(
                 // or recover a lost activation observation. Print paths only,
                 // never the private bootstrap/adapter document contents.
                 let terminal_evidence = supervisor_terminal_evidence(provider_state.path());
+                let adapter_failures = adapter_failure_evidence(provider_state.path());
                 let retained_provider_state = provider_state.keep();
                 // The dispatch error leads the report: the store reads below
                 // can themselves be refused (an expired runtime deadline is
@@ -5127,6 +5203,7 @@ async fn run_production_tls_candidate(
                     "public worker dispatch failed: {error:#}; placement={placement}; \
                      retained_node={}; retained_provider_state={}; \
                      supervisor_terminal={terminal_evidence}; \
+                     adapter_failures={adapter_failures}; \
                      base_snapshot={base_snapshot_hash}; \
                      controller_evidence={:#?}; \
                      thread={:#?}; session={:#?}; commands={:#?}; \
@@ -5146,10 +5223,12 @@ async fn run_production_tls_candidate(
         if public["thread"]["status"] != "completed" {
             let retained_node = retain_failed_node(root);
             let terminal_evidence = supervisor_terminal_evidence(provider_state.path());
+            let adapter_failures = adapter_failure_evidence(provider_state.path());
             let retained_provider_state = provider_state.keep();
             panic!(
                 "public worker terminal failed; retained_node={}; retained_provider_state={}; \
-                 supervisor_terminal={terminal_evidence}; dispatch={public:#}; controller_evidence={:#?}; commands={:#?}",
+                 supervisor_terminal={terminal_evidence}; adapter_failures={adapter_failures}; \
+                 dispatch={public:#}; controller_evidence={:#?}; commands={:#?}",
                 retained_node.display(),
                 retained_provider_state.display(),
                 controller_evidence.lock(),
@@ -5644,8 +5723,9 @@ async fn run_production_tls_candidate(
     started.unwrap_or_else(|error| {
         panic!(
             "exclusive capsule start failed: {error:#}; supervisor_terminal={}; \
-             controller evidence: {:?}",
+             adapter_failures={}; controller evidence: {:?}",
             supervisor_terminal_evidence(provider_state.path()),
+            adapter_failure_evidence(provider_state.path()),
             controller_evidence.lock(),
         )
     });
@@ -5734,8 +5814,9 @@ async fn run_production_tls_candidate(
     .unwrap_or_else(|error| {
         panic!(
             "joined session start failed: {error:#}; supervisor_terminal={}; \
-             controller evidence: {:?}; retained commands: {:#?}",
+             adapter_failures={}; controller evidence: {:?}; retained commands: {:#?}",
             supervisor_terminal_evidence(provider_state.path()),
+            adapter_failure_evidence(provider_state.path()),
             controller_evidence.lock(),
             state.state_store.dedicated_session_commands(&placement),
         )
@@ -5864,7 +5945,12 @@ async fn run_production_tls_candidate(
         Some(&completion_fence),
     )
     .await
-    .unwrap();
+    .unwrap_or_else(|error| {
+        panic!(
+            "session termination failed: {error:#}; adapter_failures={}",
+            adapter_failure_evidence(provider_state.path())
+        )
+    });
     if publication == PublicationScenario::StaleBase {
         eprintln!("stale-base fixture: termination returned, awaiting import");
     }
@@ -7200,7 +7286,14 @@ fn exercise_activation_fault(fault: &str) {
         "maximum_copy_depth": 8,
         "maximum_copy_entries": 1000,
         "schema": 1,
-        "startup_timeout_ms": 2000,
+        // The adapter waits this long for the detached occurrence server to
+        // publish ready.json. Under the whole suite's parallel load the server
+        // (which measures the unstripped fixture binaries) has taken longer
+        // than two seconds, and the late ready.json showed the wait itself
+        // had expired. The bound stays well below the 30 s operation
+        // allowance below so a real hang still fails as the adapter's own
+        // typed timeout.
+        "startup_timeout_ms": 25_000,
         "state_root": state.path(),
     });
     let settings = lillux::canonical_json(&settings_value)
@@ -7572,6 +7665,7 @@ fn exercise_activation_fault(fault: &str) {
     )
     .unwrap_err();
     package.discard().unwrap();
+    let activation_error = format!("{error:#}");
     assert!(
         error
             .to_string()
@@ -7700,16 +7794,31 @@ fn exercise_activation_fault(fault: &str) {
         assert!(!occurrence_path.join("terminal.json").exists());
         return;
     }
-    let marker: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            state
-                .path()
-                .join(&occurrence.occurrence_id)
-                .join("fault-activation-response-lost.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let occurrence_dir = state.path().join(&occurrence.occurrence_id);
+    // The adapter process has exited, so the marker is either there or the
+    // activation failed before the fault point. Name the state it stopped in.
+    let marker_bytes = std::fs::read(occurrence_dir.join("fault-activation-response-lost.json"))
+        .unwrap_or_else(|error| {
+            let mut entries: Vec<String> = std::fs::read_dir(&occurrence_dir)
+                .map(|dir| {
+                    dir.flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            entries.sort();
+            let phase = std::fs::read(occurrence_dir.join("activation.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .map(|document| document["phase"].to_string());
+            panic!(
+                "activation exited without the response-loss marker ({error}); \
+                 occurrence entries {entries:?}, activation phase {phase:?}, \
+                 harness error {activation_error}, adapter failure records {}",
+                adapter_failure_evidence(state.path())
+            )
+        });
+    let marker: serde_json::Value = serde_json::from_slice(&marker_bytes).unwrap();
     assert_eq!(marker["fault"], "lose_first_activation_response");
     assert_eq!(
         marker["request_digest"],

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:20:49Z:51a1bc02976321cd622bd497c887b5c5b15a4e52ff59f5e0174f2459a2d4eedb:T3VhMiTRC6jVkAiFkPftiuUPFVFG8YpUwM3yemKzeoVFRKQCIxVkxcvO21U5L/9NCCwxSp/Wtc4Bprm2WxBCAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:84f6f0b2aa98e812b26360e8d197bca861a401921dab829b128d587385621a2b:ar5+Dl4RkCqkVfYhCEKc1CEIp2hFKwl1JHhAn5EfLYzkmn15e/E/OTc7NpwuGph0Egm+jCQz5YygIRDA1KvyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.1"
 category: ryeos/bundle-release
 description: Build exactly one non-core bundle and all payloads selected by the ownership contract into a clean captured output.
@@ -8,7 +8,7 @@ external_product_slots:
   - {id: platform, relationship_ref: config:bundle-release/execution-environment-products, relationship: platform_to_native_build, kind: tree, mount_root: execution_runtime, mount: platform}
   - {id: cargo-vendor, relationship_ref: config:bundle-release/execution-environment-products, relationship: cargo_vendor_to_native_build, kind: tree, mount_root: execution_runtime, mount: cargo-vendor}
   - {id: static-link-inputs, relationship_ref: config:bundle-release/execution-environment-products, relationship: static_link_inputs_to_native_build, kind: tree, mount_root: execution_runtime, mount: static-link-inputs}
-product_recipe: config:bundle-release/native-build-products
+product_recipe: config:release-execution/native-build-products
 requires:
   capabilities:
     declared:

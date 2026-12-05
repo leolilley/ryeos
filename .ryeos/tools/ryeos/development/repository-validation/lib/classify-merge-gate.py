@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T09:49:11Z:a4dc57d4954a00084a9ad3a2abcd4fe8e582d2c8ff8b1f913b7cb6f390c63aa7:T8TrEQwuokPoyj/7s/XMdfhhoQiV5Xy46exWyysxwUItHsqvLB5ENu1nqpwxg02+6M+AKqcLuHcwW6vKGACkCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T15:14:55Z:7efa7627923cbf8ad03efdec0ffd1b27bfa73ec46af89963996ef3fdeab4bb33:HoEDOCAJt+KnFIhJV2ZDAEIM43Yh3VnmJIA1GdyMbqwRiZtLaExPIHdHEik8OzszDEeBMx4sWJql5qDBprNHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -334,11 +334,19 @@ def touched_packages(root: str, base: str, paths: list[str], rule: str) -> list[
             continue
         found.setdefault(name, {"package": name, "manifest": manifest, "args": []})
         if name in HEAVY_E2E_PACKAGES and rule == "narrow":
-            # Only a top-level tests/<name>.rs maps to one test binary; any
-            # other test file (shared helpers, fixtures) may feed all of them.
+            # A top-level tests/<name>.rs is one test binary and a
+            # tests/<family>/<file>.rs builds the family binary; any other test
+            # file (shared helpers, fixtures) may feed all of them.
             parts = rel.split("/")
             if len(parts) == 2 and parts[0] == "tests" and parts[1].endswith(".rs"):
                 e2e_targets.setdefault(name, set()).add(parts[1][:-3])
+            elif (
+                len(parts) == 3
+                and parts[0] == "tests"
+                and parts[2].endswith(".rs")
+                and (Path(root) / package_dir / "tests" / parts[1] / "main.rs").is_file()
+            ):
+                e2e_targets.setdefault(name, set()).add(parts[1])
             elif rel.startswith("tests/"):
                 e2e_whole.add(name)
     for name, entry in found.items():
@@ -483,6 +491,10 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
 # that binary, and optionally path globs (`paths`) for finer grain inside
 # crates most binaries depend on.
 E2E_PACKAGE = "ryeosd"
+# Where a test that needs more than the ordinary e2e shards runs (its coverage
+# entry's `isolation`): "process_scope" is the process-scope e2e job.
+E2E_ISOLATIONS = {"process_scope"}
+BUNDLE_SETS = "scripts/pkg/bundle-sets.sh"
 E2E_COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
 # Paths inside the daemon package that feed every test binary: its own
 # sources, its manifest and the shared test helpers and fixtures. A change
@@ -516,10 +528,68 @@ def glob_regex(pattern: str) -> re.Pattern:
     return re.compile("".join(out) + r"\Z")
 
 
+FAMILY_MOD = re.compile(r"^mod ([a-z0-9_]+);")
+
+
+def family_modules(main_text: str) -> list[str]:
+    """The test modules a family's main.rs declares: `mod x;` lines without a
+    #[path] attribute (those load shared helpers from elsewhere, not test files)."""
+    names, after_path = [], False
+    for line in main_text.splitlines():
+        stripped = line.strip()
+        match = FAMILY_MOD.match(stripped)
+        if match and not after_path:
+            names.append(match.group(1))
+        if stripped.startswith("#["):
+            after_path = after_path or stripped.startswith("#[path")
+        elif stripped:
+            after_path = False
+    return names
+
+
+def e2e_layout(root: Path) -> dict[str, str | None]:
+    """Every daemon test file: its own binary (None) or the family it is a module of.
+
+    A test file is either tests/<name>.rs, its own binary, or
+    tests/<family>/<name>.rs declared `mod <name>;` in tests/<family>/main.rs,
+    a module of the family binary. Membership is read from each family's
+    main.rs, never kept in a second list.
+    """
+    tests = (root / E2E_COVERAGE).parent
+    layout: dict[str, str | None] = {p.stem: None for p in tests.glob("*.rs")}
+    for main in sorted(tests.glob("*/main.rs")):
+        family = main.parent.name
+        for name in family_modules(main.read_text()):
+            layout[name] = family
+    return layout
+
+
 def e2e_test_names(root: Path) -> list[str]:
-    """The daemon's top-level test binaries: one per tests/<name>.rs."""
-    tests = root / E2E_COVERAGE
-    return sorted(p.stem for p in tests.parent.glob("*.rs"))
+    """The daemon's test files, by name: standalone binaries and family modules."""
+    return sorted(e2e_layout(root))
+
+
+def e2e_binaries_and_filter(layout: dict[str, str | None], selected: list[str]) -> tuple[list[str], str]:
+    """The test binaries to build for `selected` and the nextest filterset that runs only them.
+
+    A standalone test is `binary(name)`; family modules are
+    `binary(family) & test(/^(a|b)::/)`, so a family binary runs only the
+    selected modules' tests.
+    """
+    binaries: set[str] = set()
+    by_family: dict[str, list[str]] = {}
+    terms: list[str] = []
+    for name in sorted(selected):
+        family = layout.get(name)
+        if family is None:
+            binaries.add(name)
+            terms.append(f"binary({name})")
+        else:
+            binaries.add(family)
+            by_family.setdefault(family, []).append(name)
+    for family, names in sorted(by_family.items()):
+        terms.append(f"(binary({family}) & test(/^({'|'.join(names)})::/))")
+    return sorted(binaries), " | ".join(terms)
 
 
 def load_e2e_coverage(root: Path) -> dict[str, dict]:
@@ -534,8 +604,8 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority] and [readers] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority"} or "covers" not in entry:
-            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths` and `authority`, nothing else")
+        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
+            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set` and `isolation`, nothing else")
         lists = {}
         for key in ("covers", "paths"):
             value = entry.get(key, [])
@@ -545,11 +615,52 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         if "authority" in entry and entry["authority"] is not True:
             raise ValueError(f"[tests.{name}].authority must be true when present")
         lists["authority"] = entry.get("authority") is True
+        bundle_set = entry.get("bundle_set")
+        if bundle_set is not None and (not isinstance(bundle_set, str) or not bundle_set):
+            raise ValueError(f"[tests.{name}].bundle_set must be a bundle set name")
+        isolation = entry.get("isolation")
+        if isolation is not None and isolation not in E2E_ISOLATIONS:
+            raise ValueError(f"[tests.{name}].isolation must be one of {sorted(E2E_ISOLATIONS)}")
+        lists["bundle_set"] = bundle_set
+        lists["isolation"] = isolation
         out[name] = lists
     return out
 
 
 FULL_CI_SUITES = ("process_scope", "crash")
+
+
+def known_bundle_sets(root: Path) -> set[str]:
+    """The bundle set names scripts/pkg/bundle-sets.sh defines."""
+    done = subprocess.run(
+        ["bash", "-c", 'source "$1" && ryeos_bundle_set_ids', "bash", str(root / BUNDLE_SETS)],
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"{BUNDLE_SETS}: could not list the bundle sets: {done.stderr.strip()}")
+    return set(done.stdout.split())
+
+
+def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
+    """The routed tests among `names`, grouped by (bundle_set, isolation).
+
+    A test whose coverage entry names a bundle_set or an isolation does not run
+    in the ordinary e2e shards: it runs in a job that populates that bundle set
+    (development when unnamed) and, for isolation "process_scope", in the
+    process-scope e2e job, which provides the per-scope contract.
+    """
+    groups: dict[tuple[str, str], list[str]] = {}
+    for name in sorted(names):
+        entry = coverage.get(name, {})
+        if entry.get("bundle_set") is None and entry.get("isolation") is None:
+            continue
+        key = (entry.get("bundle_set") or "development", entry.get("isolation") or "none")
+        groups.setdefault(key, []).append(name)
+    return [{"bundle_set": b, "isolation": i, "tests": t} for (b, i), t in sorted(groups.items())]
+
+
+def routed_names(coverage: dict[str, dict]) -> set[str]:
+    return {n for n, e in coverage.items() if e.get("bundle_set") is not None or e.get("isolation") is not None}
 
 
 def load_full_ci(root: Path) -> dict[str, dict]:
@@ -806,7 +917,8 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
       reported as uncovered.
     """
     top = Path(root).resolve()
-    names = e2e_test_names(top)
+    layout = e2e_layout(top)
+    names = sorted(layout)
     coverage = load_e2e_coverage(top)
     patterns = {name: [glob_regex(g) for g in entry["paths"]] for name, entry in coverage.items()}
     selected: set[str] = set()
@@ -825,6 +937,18 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
                 if parts[1][:-3] in names:
                     selected.add(parts[1][:-3])
                 continue
+            if len(parts) == 3 and parts[0] == "tests" and parts[2].endswith(".rs"):
+                family, stem = parts[1], parts[2][:-3]
+                members = [n for n, f in layout.items() if f == family]
+                if members and stem == "main":
+                    selected.update(members)  # the family's module list changed
+                    continue
+                if layout.get(stem) == family:
+                    selected.add(stem)
+                    continue
+                if members and not (top / path).exists():
+                    continue  # a module file removed with its `mod` line
+                # any other file in a family directory is a helper: every binary
             if rel == E2E_COVERAGE[len(package_dir) + 1 :]:
                 continue  # the map itself; the lint checks it
             if rel.startswith("tests/") or rel.startswith(E2E_EVERYTHING_PREFIXES):
@@ -852,12 +976,53 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         coverage = load_e2e_coverage(top)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         return [f"{E2E_COVERAGE}: {error}"], []
-    names = set(e2e_test_names(top))
+    layout = e2e_layout(top)
+    names = set(layout)
     packages = workspace_packages(top)
+    tests_dir = (top / E2E_COVERAGE).parent
+
+    def file_of(name: str) -> str:
+        family = layout.get(name)
+        return f"tests/{name}.rs" if family is None else f"tests/{family}/{name}.rs"
+
+    for main in sorted(tests_dir.glob("*/main.rs")):
+        family = main.parent.name
+        declared = set(family_modules(main.read_text()))
+        for module in sorted(p.stem for p in main.parent.glob("*.rs") if p.name != "main.rs"):
+            if module not in declared:
+                faults.append(f"tests/{family}/{module}.rs is not declared `mod {module};` in tests/{family}/main.rs, so it never builds or runs")
+        for module in sorted(declared):
+            if not (main.parent / f"{module}.rs").is_file():
+                faults.append(f"tests/{family}/main.rs declares `mod {module};` but tests/{family}/{module}.rs does not exist")
+    # A top-level tests/<name>.rs is a binary of its own only for a reason, which
+    # its [[test]] entry in the daemon's Cargo.toml states; any other test file
+    # belongs in a family.
+    manifest = tests_dir.parent / "Cargo.toml"
+    declared_tests = set()
+    if manifest.is_file():
+        for entry in tomllib.loads(manifest.read_text()).get("test", []):
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                declared_tests.add(entry["path"])
+    for name in sorted(n for n, family in layout.items() if family is None):
+        if f"tests/{name}.rs" not in declared_tests:
+            faults.append(f"tests/{name}.rs is its own test binary but has no [[test]] entry (with its reason) in the daemon's Cargo.toml: put it in a family or declare it")
     for name in sorted(names - set(coverage)):
-        faults.append(f"tests/{name}.rs has no [tests.{name}] entry in {E2E_COVERAGE}")
+        faults.append(f"{file_of(name)} has no [tests.{name}] entry in {E2E_COVERAGE}")
+    routed = sorted(routed_names(coverage))
+    if routed:
+        try:
+            sets = known_bundle_sets(top)
+        except (OSError, RuntimeError) as error:
+            faults.append(str(error))
+            sets = None
+        for name in routed:
+            entry = coverage[name]
+            if layout.get(name) is not None:
+                faults.append(f"[tests.{name}] names bundle_set or isolation but is a module of family {layout[name]}: a routed test must be its own binary")
+            if sets is not None and entry["bundle_set"] is not None and entry["bundle_set"] not in sets:
+                faults.append(f"[tests.{name}].bundle_set {entry['bundle_set']!r} is not a set {BUNDLE_SETS} defines")
     for name in sorted(set(coverage) - names):
-        faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs)")
+        faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs or a family module {name})")
     files = [f for f in git(root, "ls-files", "-z").decode().split("\0") if f]
     by_path: set[str] = set()
     for name, entry in sorted(coverage.items()):
@@ -895,14 +1060,13 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         smoke = authority["smoke"]
         if smoke is not None:
             suite, test = smoke["suite"], smoke["test"]
-            source = top / E2E_COVERAGE
-            source = source.parent / f"{suite}.rs"
+            source = tests_dir / file_of(suite)[len("tests/"):]
             if suite not in coverage:
                 faults.append(f"[authority.smoke] suite {suite!r} has no [tests.{suite}] entry")
             elif not coverage[suite]["authority"]:
                 faults.append(f"[authority.smoke] smoke suite {suite!r} is not tagged authority = true")
             if not source.is_file() or not re.search(rf"\bfn {re.escape(test)}\b", source.read_text()):
-                faults.append(f"[authority.smoke] smoke test {test!r} is not a function in tests/{suite}.rs")
+                faults.append(f"[authority.smoke] smoke test {test!r} is not a function in {file_of(suite)}")
     try:
         readers = load_readers(top)
     except (ValueError, tomllib.TOMLDecodeError) as error:
@@ -1002,12 +1166,25 @@ def main() -> None:
             e2e = sorted(set(e2e) | set(authority["tests"]) & set(e2e_test_names(Path(args.root).resolve())))
             e2e_reason += f"; authority change: {authority['reason']}"
         process_scope_suites = json.dumps(suites, separators=(",", ":"))
+        top = Path(args.root).resolve()
+        coverage = load_e2e_coverage(top)
+        routed = routed_names(coverage)
+        layout = e2e_layout(top)
+        e2e_routed = json.dumps(routed_groups(coverage, e2e), separators=(",", ":"))
+        e2e_routed_all = json.dumps(routed_groups(coverage, sorted(layout)), separators=(",", ":"))
+        # The ordinary shards never run a routed test (each is its own binary).
+        e2e_exclude = " | ".join(f"binary({n})" for n in sorted(routed & set(layout)))
+        e2e = [n for n in e2e if n not in routed]
         e2e_tests = json.dumps(e2e, separators=(",", ":"))
+        binaries, e2e_filter = e2e_binaries_and_filter(layout, e2e)
+        e2e_binaries = json.dumps(binaries, separators=(",", ":"))
         # Never empty: a matrix with no values is a workflow error even when the job is skipped.
         e2e_shards = json.dumps(list(range(1, e2e_shard_count(len(e2e)) + 1)))
         e2e_uncovered = json.dumps(uncovered, separators=(",", ":"))
     except BaseException as error:  # a fault must not read as "no e2e tests"
         e2e_tests, e2e_shards, e2e_uncovered = "ERROR", "[1]", "[]"
+        e2e_binaries, e2e_filter = "ERROR", "ERROR"
+        e2e_routed, e2e_routed_all, e2e_exclude = "ERROR", "ERROR", "ERROR"
         process_scope_suites, authority = "ERROR", {"selected": False, "packages": []}
         e2e_reason = f"e2e selection failed: {error}"
     try:
@@ -1021,6 +1198,11 @@ def main() -> None:
         suite_reasons = {n: f"selection failed: {error}" for n in FULL_CI_SUITES}
     print(f"test_packages={test_packages}")
     print(f"e2e_tests={e2e_tests}")
+    print(f"e2e_binaries={e2e_binaries}")
+    print(f"e2e_filter={e2e_filter}")
+    print(f"e2e_routed={e2e_routed}")
+    print(f"e2e_routed_all={e2e_routed_all}")
+    print(f"e2e_exclude={e2e_exclude}")
     print(f"e2e_shards={e2e_shards}")
     print(f"e2e_uncovered={e2e_uncovered}")
     for name in FULL_CI_SUITES:

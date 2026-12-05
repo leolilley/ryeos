@@ -3549,6 +3549,38 @@ fn caller_capability_not_covered_error(
     }
 }
 
+/// The membership launch gate shared by both spawn families and method
+/// threads, over the inputs the path built with
+/// [`ryeos_app::membership_judgement::MemberLaunchInputs::for_launch`] (the
+/// launch's delegated capabilities, without the runtime authority a signed
+/// manifest mints, and the launched item's own execute capability). A refusal
+/// is a typed launch-policy refusal, so the thread ends with the gate's code
+/// before any process contact.
+pub(crate) fn admit_member_launch_gate(
+    state: &AppState,
+    inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
+    item_ref: &str,
+) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
+    ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs).map_err(|error| {
+        match error {
+            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+                BuildAndLaunchError::LaunchPreparation(Box::new(
+                    DispatchError::LaunchPolicyForbidden {
+                        code: refusal.code().to_owned(),
+                        message: format!("launch of `{item_ref}` refused: {refusal}"),
+                        binding: None,
+                    },
+                ))
+            }
+            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "membership launch judgement unavailable: {reason}"
+                ))
+            }
+        }
+    })
+}
+
 fn caller_capability_not_covered(
     item_ref: &str,
     caller_principal: &str,
@@ -4617,6 +4649,20 @@ async fn prepare_managed_launch_authority_in_mode(
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
     rebind_names: Option<&BTreeSet<String>>,
 ) -> Result<PreparedManagedLaunchAuthority, BuildAndLaunchError> {
+    // A member's key, live class and the launched item are judged before
+    // anything below writes, materializes, stages or spawns (launch
+    // augmentations start helper processes). The launch's delegated
+    // capabilities are judged again once they are composed.
+    admit_member_launch_gate(
+        params.state,
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &[],
+        ),
+        &params.resolved.item_ref,
+    )?;
     // Allocated before any reader of the state root, and only for a launch
     // that proceeds; validation-only requests never reach here.
     params
@@ -4975,6 +5021,22 @@ async fn prepare_managed_launch_authority_in_mode(
                     "validate admitted protocol descriptor: {error}"
                 ))
             })?;
+            // A resume, continuation or recovery re-admits the depth against the
+            // runtime retained in the same closure, before anything is spawned.
+            // A runtime that delegates its depth to the launched worker is
+            // admitted against the worker retained in the prepared launch below.
+            if selected_runtime.yaml.recording_depth_judged_by.is_none() {
+                ryeos_engine::protocols::admit_recording_depth(
+                    protocol_ref,
+                    &descriptor,
+                    &selected_runtime.yaml.recording_depths,
+                )
+                .map_err(|error| {
+                    BuildAndLaunchError::from(DispatchError::RecordingDepthUnavailable {
+                        reason: error.to_string(),
+                    })
+                })?;
+            }
             let verified_protocol = ryeos_engine::protocols::VerifiedProtocol {
                 canonical_ref: protocol_ref.clone(),
                 raw_content_digest: protocol_content_hash.clone(),
@@ -4998,6 +5060,12 @@ async fn prepare_managed_launch_authority_in_mode(
                         "decode admitted prepared runtime launch: {error}"
                     ))
                 })?;
+            super::launch_preparation::admit_prepared_worker_depth(
+                &selected_runtime.yaml,
+                &engine.protocols,
+                &prepared,
+            )
+            .map_err(BuildAndLaunchError::from)?;
             (selected_runtime, verified_protocol, Some(prepared), None)
         } else {
             let selection = ryeos_app::thread_lifecycle::managed_runtime_identity::resolve_current_managed_runtime_selection(
@@ -5623,6 +5691,20 @@ async fn prepare_managed_launch_authority_in_mode(
             &child_execute_cap,
         )?
     };
+    // A member's launch is judged again here, on every path that reaches a
+    // managed launch (a request, a schedule fire, a resume, a continuation, a
+    // callback child), against the current grant, membership policy and
+    // running isolation class.
+    admit_member_launch_gate(
+        params.state,
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &effective_caps,
+        ),
+        &params.resolved.item_ref,
+    )?;
 
     if params
         .provenance
@@ -6297,6 +6379,11 @@ fn read_launch_secret_env(
         &params.state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: params.acting_principal,
+            lineage: if params.parent_execution_context.is_none() {
+                ryeos_app::vault::RecipientLineage::RootExecution
+            } else {
+                ryeos_app::vault::RecipientLineage::Child
+            },
         },
         &secret_names,
         params.provenance.project_authority(),
@@ -6311,6 +6398,15 @@ fn read_launch_secret_env(
             BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
+                binding: None,
+            }))
+        }
+        // A recipient that may not receive the node's own secrets is refused
+        // by its own code, never given an empty value.
+        error @ VaultReadError::PrincipalVaultUnavailable { .. } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
                 binding: None,
             }))
         }
@@ -16485,5 +16581,47 @@ mod reserve_binding_tests {
     #[test]
     fn a_first_launch_seals_the_reserve_it_computed() {
         assert_eq!(reserve_binding(None, 5_000), ReserveBinding::SealNow(5_000));
+    }
+}
+
+#[cfg(test)]
+mod member_gate_tests {
+    use super::*;
+
+    #[test]
+    fn a_member_gate_refusal_is_a_typed_launch_policy_refusal() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        ryeos_app::membership_test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let member = ryeos_app::membership_test_support::register_member_key(
+            &state,
+            71,
+            "guest",
+            &["ryeos.fetch.item.*".to_owned()],
+        );
+        let launched = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:test/job").unwrap();
+        let refused = admit_member_launch_gate(
+            &state,
+            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+                &member,
+                None,
+                Some(&launched),
+                &[],
+            ),
+            "tool:test/job",
+        );
+        match refused {
+            Err(BuildAndLaunchError::LaunchPreparation(dispatch)) => match *dispatch {
+                DispatchError::LaunchPolicyForbidden { code, .. } => {
+                    assert_eq!(code, "member_sealed_capability_not_covered")
+                }
+                other => panic!("not a launch-policy refusal: {other}"),
+            },
+            Err(other) => panic!("not a launch-preparation refusal: {other}"),
+            Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
+        }
     }
 }
