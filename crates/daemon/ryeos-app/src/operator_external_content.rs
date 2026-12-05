@@ -1734,10 +1734,14 @@ pub fn require_current_binding_authorizer(
     // General binding writers remain local-only; exact owned product writers
     // can retain a configured remote grant. The existing grant digest pins
     // its class, source origin and scope generation without a second authority.
-    let current_digest = crate::operator_authority::admitted_operator_authority_digest(
-        state,
-        &binding.authorized_by,
-    )?;
+    let current_digest =
+        crate::operator_authority::admitted_operator_authority_digest(state, &binding.authorized_by)
+            .with_context(|| {
+                format!(
+                    "external-content binding `{}` (subject `{}`): its authorizer no longer has admitted operator authority",
+                    binding.binding_id, binding.binding_subject_id
+                )
+            })?;
     if current_digest != binding.authorizer_grant_digest {
         bail!("external-content binding authorizer grant changed");
     }

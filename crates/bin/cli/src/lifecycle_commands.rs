@@ -6041,6 +6041,50 @@ fn bundle_publisher_service_check(
     }
 }
 
+/// Every `Operator`-role signer this node holds as active. Such a signer is
+/// the node's operator wherever the node asks, exactly as the configured
+/// operator key is; a key linked to the operator's owner is not, and acts only
+/// on its own grant. The row names each active signer so the operator sees who
+/// holds that standing, and the cure for a key that should have it.
+fn operator_signers_check(
+    records: &[ryeos_engine::trust::SignerRecord],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let active: Vec<serde_json::Value> = records
+        .iter()
+        .filter(|record| {
+            record.role == ryeos_engine::trust::SignerRole::Operator
+                && record.status == ryeos_engine::trust::SignerStatus::Active
+        })
+        .map(|record| {
+            serde_json::json!({
+                "fingerprint": record.fingerprint,
+                "label": record.label,
+            })
+        })
+        .collect();
+    if active.is_empty() {
+        return check(
+            "operator_signers",
+            WARN,
+            serde_json::json!({
+                "signers": active,
+                "note": "no active Operator-role signer: only the configured operator key is the operator here",
+                "fix": "give a key operator standing on this node with `ryeos trust pin --role operator <key>`",
+            }),
+        );
+    }
+    check(
+        "operator_signers",
+        OK,
+        serde_json::json!({
+            "signers": active,
+            "note": "each active Operator-role signer is the operator on this node; a key linked to the operator's owner is not, and acts only on its own grant",
+            "fix": "to give another key operator standing, run `ryeos trust pin --role operator <key>`",
+        }),
+    )
+}
+
 /// The `remote_pins` doctor row.
 /// The two project registration rows. `project_registrations` verifies every
 /// record under the node key and warns when one name lists more than one
@@ -6204,6 +6248,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         }
     };
     rows.push(known_public_trust_check(app_root, &records));
+    rows.push(operator_signers_check(&records));
     let unscoped: Vec<serde_json::Value> = records
         .iter()
         .filter(|record| {
@@ -7851,6 +7896,45 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn doctor_lists_every_active_operator_signer_and_no_other() {
+        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+        let record = |seed: u8, role: SignerRole, status: SignerStatus| {
+            SignerRecord::new(
+                &lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+                &format!("signer-{seed}"),
+                role,
+                SignerScope::everywhere(),
+                status,
+            )
+        };
+        let none = super::operator_signers_check(&[record(
+            1,
+            SignerRole::Publisher,
+            SignerStatus::Active,
+        )]);
+        assert_eq!(none.name, "operator_signers");
+        assert_eq!(none.status, ryeos_core_tools::actions::doctor::WARN);
+        assert_eq!(none.detail["signers"].as_array().unwrap().len(), 0);
+
+        let row = super::operator_signers_check(&[
+            record(2, SignerRole::Operator, SignerStatus::Active),
+            record(3, SignerRole::Operator, SignerStatus::Retired),
+            record(4, SignerRole::Operator, SignerStatus::Revoked),
+            record(5, SignerRole::Publisher, SignerStatus::Active),
+        ]);
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK, "{row:?}");
+        let listed = row.detail["signers"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{row:?}");
+        assert_eq!(listed[0]["label"], "signer-2");
+        assert!(
+            row.detail["fix"]
+                .as_str()
+                .unwrap()
+                .contains("ryeos trust pin --role operator <key>")
+        );
     }
 
     fn known_public_row(root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
