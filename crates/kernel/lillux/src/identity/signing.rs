@@ -3,17 +3,13 @@ use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
+use ed25519_dalek::pkcs8::DecodePublicKey;
 use ed25519_dalek::{Signer, VerifyingKey};
 
 pub fn sign(key_dir: &str, hash: &str) -> serde_json::Value {
-    let pem = match fs::read_to_string(Path::new(key_dir).join("private_key.pem")) {
-        Ok(s) => s,
-        Err(e) => return serde_json::json!({ "error": format!("read private key: {e}") }),
-    };
-    let key = match ed25519_dalek::SigningKey::from_pkcs8_pem(&pem) {
+    let key = match crate::crypto::load_signing_key(&Path::new(key_dir).join("private_key.pem")) {
         Ok(k) => k,
-        Err(e) => return serde_json::json!({ "error": format!("parse private key: {e}") }),
+        Err(e) => return serde_json::json!({ "error": format!("load private key: {e:#}") }),
     };
     serde_json::json!({ "signature": URL_SAFE_NO_PAD.encode(key.sign(hash.as_bytes()).to_bytes()), "hash": hash })
 }

@@ -196,45 +196,55 @@ pub fn decode_public_key(s: &str) -> Result<VaultPublicKey> {
     Ok(VaultPublicKey::from_bytes(arr))
 }
 
-/// Read a secret key from a file written by [`write_secret_key`].
+/// The role label a vault box key's key file carries.
+pub const VAULT_KEY_ROLE: &str = "vault-box";
+
+/// Read a vault secret key from its `ryeos/key-file/v1` file, unlocked with
+/// the process's unlock material. A plain key file is refused
+/// `key_file_plain_refused`.
 pub fn read_secret_key(path: &Path) -> Result<VaultSecretKey> {
-    let raw = zeroize::Zeroizing::new(read_bounded_key_file(path)?);
-    let raw = std::str::from_utf8(&raw)
-        .with_context(|| format!("vault key {} is not UTF-8", path.display()))?;
-    decode_secret_key(raw).with_context(|| format!("parse {}", path.display()))
+    read_secret_key_with(path, &crate::crypto::key_file::process_unlock())
 }
 
-/// Atomically write a vault secret key. File mode 0600 on Unix.
+/// [`read_secret_key`] with explicit unlock material.
+pub fn read_secret_key_with(
+    path: &Path,
+    unlock: &crate::crypto::key_file::Unlock,
+) -> Result<VaultSecretKey> {
+    let opened = crate::crypto::key_file::open_path(path, unlock)?;
+    if opened.algorithm != crate::crypto::key_file::KeyFileAlgorithm::X25519 {
+        bail!("key file {} does not hold an X25519 key", path.display());
+    }
+    Ok(VaultSecretKey::from_bytes(*opened.seed()))
+}
+
+/// Atomically write a vault secret key as a key file with the process's
+/// unlock slots. File mode 0600 on Unix.
 pub fn write_secret_key(path: &Path, sk: &VaultSecretKey) -> Result<()> {
-    let mut body = encode_secret_key(sk);
-    body.push('\n');
-    crate::atomic_write_private(path, body.as_bytes())
+    let slots = crate::crypto::key_file::process_slots()?;
+    let seed = zeroize::Zeroizing::new(sk.to_bytes());
+    let bytes = crate::crypto::key_file::seal(
+        crate::crypto::key_file::KeyFileAlgorithm::X25519,
+        &seed,
+        VAULT_KEY_ROLE,
+        &slots,
+    )?;
+    crate::atomic_write_private(path, &bytes)
         .with_context(|| format!("write private key {}", path.display()))
 }
 
 /// Create a new vault secret key file: exclusive create, mode 0600, synced.
-/// An existing file or link at `path` is refused, so a key is never replaced,
-/// and the parent directory must already exist.
+/// An existing file or link at `path` is refused, so a key is never replaced.
 pub fn create_secret_key_file(path: &Path, sk: &VaultSecretKey) -> Result<()> {
-    let parent = path
-        .parent()
-        .with_context(|| format!("vault key path {} has no parent", path.display()))?;
-    let name = path
-        .file_name()
-        .with_context(|| format!("vault key path {} names no file", path.display()))?;
-    let directory = crate::PinnedDirectory::open(parent)?
-        .with_context(|| format!("directory {} does not exist", parent.display()))?;
-    let mut body = encode_secret_key(sk);
-    body.push('\n');
-    let mut file = directory
-        .open_regular_create(name, true, true, 0o600)
-        .with_context(|| format!("create {}; it must not already exist", path.display()))?;
-    std::io::Write::write_all(&mut file, body.as_bytes())
-        .with_context(|| format!("write {}", path.display()))?;
-    file.sync_all()
-        .with_context(|| format!("sync {}", path.display()))?;
-    directory.sync()?;
-    Ok(())
+    let slots = crate::crypto::key_file::process_slots()?;
+    let seed = zeroize::Zeroizing::new(sk.to_bytes());
+    crate::crypto::key_file::create_path(
+        path,
+        crate::crypto::key_file::KeyFileAlgorithm::X25519,
+        &seed,
+        VAULT_KEY_ROLE,
+        &slots,
+    )
 }
 
 /// Atomically write a vault public key.
@@ -558,11 +568,37 @@ mod tests {
     #[test]
     fn read_write_secret_key_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
+        crate::crypto::key_file::ensure_process_random_supplied_secret();
         let sk = VaultSecretKey::generate();
         let path = tmp.path().join("vault_secret.pem");
         write_secret_key(&path, &sk).unwrap();
         let loaded = read_secret_key(&path).unwrap();
         assert_eq!(sk.to_bytes(), loaded.to_bytes());
+        let header = crate::crypto::key_file::read_header(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            header.algorithm,
+            crate::crypto::key_file::KeyFileAlgorithm::X25519
+        );
+        assert_eq!(
+            header.public,
+            encode_public_key(&sk.public_key()).replace("x25519-public:", "x25519:")
+        );
+    }
+
+    #[test]
+    fn a_plain_vault_key_file_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("plain.pem");
+        std::fs::write(
+            &path,
+            encode_secret_key(&VaultSecretKey::generate()).as_bytes(),
+        )
+        .unwrap();
+        let error = read_secret_key(&path).unwrap_err();
+        assert_eq!(
+            crate::crypto::key_file::refusal_code(&error),
+            Some("key_file_plain_refused")
+        );
     }
 
     #[test]
@@ -584,6 +620,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let tmp = tempfile::tempdir().unwrap();
             let path = tmp.path().join("k.pem");
+            crate::crypto::key_file::ensure_process_random_supplied_secret();
             write_secret_key(&path, &VaultSecretKey::generate()).unwrap();
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "vault secret key must be 0600");
@@ -607,6 +644,7 @@ mod tests {
     fn a_created_secret_key_file_is_owner_only_and_reads_back() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.key");
+        crate::crypto::key_file::ensure_process_random_supplied_secret();
         let sk = VaultSecretKey::generate();
         create_secret_key_file(&path, &sk).unwrap();
         let metadata = std::fs::symlink_metadata(&path).unwrap();
@@ -623,13 +661,10 @@ mod tests {
     fn creating_a_secret_key_file_never_replaces_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.key");
+        crate::crypto::key_file::ensure_process_random_supplied_secret();
         let first = VaultSecretKey::generate();
         create_secret_key_file(&path, &first).unwrap();
-        let error = create_secret_key_file(&path, &VaultSecretKey::generate()).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("must not already exist"),
-            "{error:#}"
-        );
+        assert!(create_secret_key_file(&path, &VaultSecretKey::generate()).is_err());
         assert_eq!(read_secret_key(&path).unwrap().to_bytes(), first.to_bytes());
     }
 }

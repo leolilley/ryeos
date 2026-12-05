@@ -4,6 +4,7 @@ use anyhow::Context;
 use rand::RngCore as _;
 pub mod agreement;
 pub mod key;
+pub mod key_file;
 
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
 
@@ -34,9 +35,8 @@ pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("host entropy acquisition failed"))
 }
 
-pub use ed25519_dalek::pkcs8::{
-    DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey,
-};
+use ed25519_dalek::pkcs8::DecodePrivateKey as _;
+pub use ed25519_dalek::pkcs8::{DecodePublicKey, EncodePublicKey};
 pub use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 /// Generate an Ed25519 signing key from the platform CSPRNG. Entropy source
@@ -65,35 +65,65 @@ pub fn generate_random_bytes<const N: usize>() -> [u8; N] {
 /// Owner token for the temporary behind a signing-key publication.
 pub const SIGNING_KEY_TEMP_PURPOSE: crate::TempPurpose = crate::TempPurpose::new("signing-key");
 
-/// Generate and create one private signing-key file without following links
-/// or replacing an incumbent pathname.
+/// The role label a key file carries when its creator names none.
+pub const DEFAULT_KEY_ROLE: &str = "key";
+
+/// Generate and create one private signing-key file (a `ryeos/key-file/v1`
+/// file) without following links or replacing an incumbent pathname. The
+/// slots come from the process's unlock material
+/// ([`key_file::process_unlock`]); with none, creation is refused
+/// `key_file_unlock_unavailable`.
 pub fn create_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> {
-    let parent_path = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("signing key path has no parent: {}", path.display()))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("signing key path has no filename: {}", path.display()))?;
-    let parent = crate::PinnedDirectory::open_or_create(parent_path)
-        .with_context(|| format!("pin signing key parent {}", parent_path.display()))?;
+    create_signing_key_with_role(path, DEFAULT_KEY_ROLE)
+}
+
+/// [`create_signing_key`] with an opaque role label in the header.
+pub fn create_signing_key_with_role(
+    path: &std::path::Path,
+    role: &str,
+) -> anyhow::Result<SigningKey> {
+    let slots = key_file::process_slots().map_err(anyhow::Error::new)?;
+    create_signing_key_with_slots(path, role, &slots)
+}
+
+/// Create a signing-key file with the given unlock slots.
+pub fn create_signing_key_with_slots(
+    path: &std::path::Path,
+    role: &str,
+    slots: &[key_file::SlotSpec],
+) -> anyhow::Result<SigningKey> {
     let signing_key = generate_signing_key();
-    let pem = signing_key
-        .to_pkcs8_pem(Default::default())
-        .context("failed to serialize signing key")?;
-    parent
-        .atomic_write_if_same(name, None, pem.as_bytes(), 0o600, SIGNING_KEY_TEMP_PURPOSE)
-        .with_context(|| format!("create signing key {}", path.display()))?;
+    let seed = zeroize::Zeroizing::new(signing_key.to_bytes());
+    key_file::create_path(
+        path,
+        key_file::KeyFileAlgorithm::Ed25519,
+        &seed,
+        role,
+        slots,
+    )?;
     Ok(signing_key)
 }
 
-/// Load a signing key from a PEM file.
+fn signing_key_of(opened: key_file::OpenedKeyFile) -> anyhow::Result<SigningKey> {
+    if opened.algorithm != key_file::KeyFileAlgorithm::Ed25519 {
+        anyhow::bail!("key file holds a {:?} key, not Ed25519", opened.algorithm);
+    }
+    Ok(signing_key_from_seed(opened.seed()))
+}
+
+/// Load a signing key from a key file, unlocked with the process's unlock
+/// material. This is the one way a private key is read. A plain PEM at the
+/// path is refused `key_file_plain_refused`.
 pub fn load_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> {
-    let bytes = crate::read_regular_file_bounded_no_follow(path, 64 * 1024)
-        .with_context(|| format!("failed to read signing key: {}", path.display()))?;
-    let pem = std::str::from_utf8(&bytes)
-        .with_context(|| format!("signing key is not UTF-8: {}", path.display()))?;
-    SigningKey::from_pkcs8_pem(pem)
-        .with_context(|| format!("failed to decode signing key: {}", path.display()))
+    load_signing_key_with(path, &key_file::process_unlock())
+}
+
+/// [`load_signing_key`] with explicit unlock material.
+pub fn load_signing_key_with(
+    path: &std::path::Path,
+    unlock: &key_file::Unlock,
+) -> anyhow::Result<SigningKey> {
+    signing_key_of(key_file::open_path(path, unlock)?)
 }
 
 /// Load a signing key from one exact pinned regular-file authority.
@@ -104,10 +134,70 @@ pub fn load_signing_key_from_pinned_file(
         .observation()
         .context("observe signing-key descriptor")?;
     let bytes = file
-        .read_stable_bounded(&observation, 64 * 1024)
+        .read_stable_bounded(&observation, key_file::MAX_KEY_FILE_BYTES)
         .context("read stable signing-key descriptor")?;
-    let pem = std::str::from_utf8(&bytes).context("signing key is not UTF-8")?;
-    SigningKey::from_pkcs8_pem(pem).context("failed to decode signing key")
+    let opened = key_file::open(&bytes, &key_file::process_unlock()).map_err(anyhow::Error::new)?;
+    signing_key_of(opened)
+}
+
+/// The refusal code for a plain PEM private key at a key path.
+pub const KEY_FILE_PLAIN_REFUSED: &str = "key_file_plain_refused";
+
+/// The one remaining PEM reader, for a development key that is public by
+/// design. It reads the PEM at `path` only when the key's fingerprint (the
+/// sha256 hex of the raw public key) satisfies `is_known_public`; any other
+/// PEM is refused `key_file_plain_refused`.
+pub fn load_known_public_signing_key_pem(
+    path: &std::path::Path,
+    is_known_public: impl Fn(&str) -> bool,
+) -> anyhow::Result<SigningKey> {
+    let bytes = crate::read_regular_file_bounded_no_follow(path, 64 * 1024)
+        .with_context(|| format!("failed to read signing key: {}", path.display()))?;
+    let refused = || {
+        anyhow::Error::new(key_file::KeyFileError::new_public(
+            KEY_FILE_PLAIN_REFUSED,
+            "a plain private key is admitted only when it is a known-public development key",
+        ))
+    };
+    let pem = std::str::from_utf8(&bytes).map_err(|_| refused())?;
+    let key = SigningKey::from_pkcs8_pem(pem).map_err(|_| refused())?;
+    if !is_known_public(&fingerprint(&key.verifying_key())) {
+        return Err(refused());
+    }
+    Ok(key)
+}
+
+/// Read a plain PEM private key at `source` and write it as a key file at
+/// `target` with the given slots, keeping the key (its fingerprint and every
+/// identifier derived from it) unchanged. This is the only reader of a named
+/// plain file; it is used by `ryeos key import` with the node stopped.
+pub fn import_plain_pem_key(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    role: &str,
+    slots: &[key_file::SlotSpec],
+) -> anyhow::Result<SigningKey> {
+    let bytes = zeroize::Zeroizing::new(
+        crate::read_regular_file_bounded_no_follow(source, 64 * 1024)
+            .with_context(|| format!("failed to read key to import: {}", source.display()))?,
+    );
+    let pem = std::str::from_utf8(&bytes)
+        .with_context(|| format!("key to import is not UTF-8: {}", source.display()))?;
+    let key = SigningKey::from_pkcs8_pem(pem).with_context(|| {
+        format!(
+            "key to import is not a PKCS#8 Ed25519 PEM: {}",
+            source.display()
+        )
+    })?;
+    let seed = zeroize::Zeroizing::new(key.to_bytes());
+    key_file::create_path(
+        target,
+        key_file::KeyFileAlgorithm::Ed25519,
+        &seed,
+        role,
+        slots,
+    )?;
+    Ok(key)
 }
 
 /// Compute the fingerprint (SHA256 hex) of a verifying key.
@@ -173,6 +263,76 @@ mod tests {
             Ok(())
         );
     }
+    fn plain_pem_of(key: &SigningKey) -> String {
+        use ed25519_dalek::pkcs8::EncodePrivateKey as _;
+        key.to_pkcs8_pem(Default::default())
+            .expect("encode test key")
+            .to_string()
+    }
+
+    #[test]
+    fn created_signing_key_files_load_through_the_one_loader() {
+        key_file::ensure_process_random_supplied_secret();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        let created = create_signing_key(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.starts_with(b"-----BEGIN"));
+        let loaded = load_signing_key(&path).unwrap();
+        assert_eq!(loaded.to_bytes(), created.to_bytes());
+    }
+
+    #[test]
+    fn a_plain_pem_at_a_key_path_is_refused_by_the_loader() {
+        key_file::ensure_process_random_supplied_secret();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        std::fs::write(&path, plain_pem_of(&SigningKey::from_bytes(&[5u8; 32]))).unwrap();
+        let error = load_signing_key(&path).unwrap_err();
+        assert_eq!(key_file::refusal_code(&error), Some(KEY_FILE_PLAIN_REFUSED));
+        let rendered = format!("{error:#}");
+        assert!(!rendered.contains("PRIVATE KEY"), "{rendered}");
+    }
+
+    #[test]
+    fn the_known_public_reader_refuses_any_other_pem() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dev.pem");
+        let key = SigningKey::from_bytes(&[6u8; 32]);
+        std::fs::write(&path, plain_pem_of(&key)).unwrap();
+        let known = fingerprint(&key.verifying_key());
+        let admitted = load_known_public_signing_key_pem(&path, |fp| fp == known).unwrap();
+        assert_eq!(admitted.to_bytes(), key.to_bytes());
+        let error = load_known_public_signing_key_pem(&path, |_| false).unwrap_err();
+        assert_eq!(key_file::refusal_code(&error), Some(KEY_FILE_PLAIN_REFUSED));
+        // A key file at that path is not a PEM, so the PEM reader refuses it too.
+        key_file::ensure_process_random_supplied_secret();
+        let sealed = dir.path().join("sealed");
+        create_signing_key(&sealed).unwrap();
+        let error = load_known_public_signing_key_pem(&sealed, |_| true).unwrap_err();
+        assert_eq!(key_file::refusal_code(&error), Some(KEY_FILE_PLAIN_REFUSED));
+    }
+
+    #[test]
+    fn import_keeps_the_fingerprint_and_the_key() {
+        key_file::ensure_process_random_supplied_secret();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("plain.pem");
+        let key = SigningKey::from_bytes(&[8u8; 32]);
+        std::fs::write(&source, plain_pem_of(&key)).unwrap();
+        let target = dir.path().join("imported");
+        let slots = key_file::slots_for_unlock(&key_file::process_unlock());
+        let imported = import_plain_pem_key(&source, &target, "operator", &slots).unwrap();
+        assert_eq!(
+            fingerprint(&imported.verifying_key()),
+            fingerprint(&key.verifying_key())
+        );
+        let loaded = load_signing_key(&target).unwrap();
+        assert_eq!(loaded.to_bytes(), key.to_bytes());
+        let header = key_file::read_header(&std::fs::read(&target).unwrap()).unwrap();
+        assert_eq!(header.role, "operator");
+    }
+
     #[test]
     fn hmac_sha256_hex_matches_rfc_4231_test_case_2() {
         assert_eq!(

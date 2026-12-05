@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::Subcommand;
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
-use ed25519_dalek::pkcs8::{DecodePublicKey, EncodePrivateKey, EncodePublicKey};
+use ed25519_dalek::pkcs8::{DecodePublicKey, EncodePublicKey};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
 
 #[derive(Subcommand)]
@@ -76,21 +76,28 @@ fn do_generate(key_dir: &str) -> serde_json::Value {
     }
     set_perms(dir, 0o700);
 
+    let slots = match crate::crypto::key_file::process_slots() {
+        Ok(slots) => slots,
+        Err(e) => return serde_json::json!({ "error": e.to_string(), "code": e.code() }),
+    };
     let signing_key = SigningKey::generate(&mut rand::rngs::OsRng);
     let verifying_key = signing_key.verifying_key();
 
-    let private_pem = match signing_key.to_pkcs8_pem(LineEnding::LF) {
-        Ok(p) => p,
-        Err(e) => return serde_json::json!({ "error": format!("encode private key: {e}") }),
-    };
     let public_pem = match verifying_key.to_public_key_pem(LineEnding::LF) {
         Ok(p) => p,
         Err(e) => return serde_json::json!({ "error": format!("encode public key: {e}") }),
     };
 
     let (priv_path, pub_path) = (dir.join("private_key.pem"), dir.join("public_key.pem"));
-    if let Err(e) = write_secure(&priv_path, private_pem.as_bytes(), 0o600) {
-        return serde_json::json!({ "error": e });
+    let signing_seed = zeroize::Zeroizing::new(signing_key.to_bytes());
+    if let Err(e) = crate::crypto::key_file::create_path(
+        &priv_path,
+        crate::crypto::key_file::KeyFileAlgorithm::Ed25519,
+        &signing_seed,
+        "signing",
+        &slots,
+    ) {
+        return serde_json::json!({ "error": format!("{e:#}") });
     }
     if let Err(e) = write_secure(&pub_path, public_pem.as_bytes(), 0o644) {
         return serde_json::json!({ "error": e });
@@ -99,13 +106,18 @@ fn do_generate(key_dir: &str) -> serde_json::Value {
     // Generate X25519 encryption keypair (independent of Ed25519)
     let box_secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
     let box_public = X25519PublicKey::from(&box_secret);
-
-    let box_secret_b64 = URL_SAFE_NO_PAD.encode(box_secret.as_bytes());
     let box_public_b64 = URL_SAFE_NO_PAD.encode(box_public.as_bytes());
 
     let (box_key_path, box_pub_path) = (dir.join("box_key.pem"), dir.join("box_pub.pem"));
-    if let Err(e) = write_secure(&box_key_path, box_secret_b64.as_bytes(), 0o600) {
-        return serde_json::json!({ "error": e });
+    let box_seed = zeroize::Zeroizing::new(box_secret.to_bytes());
+    if let Err(e) = crate::crypto::key_file::create_path(
+        &box_key_path,
+        crate::crypto::key_file::KeyFileAlgorithm::X25519,
+        &box_seed,
+        "box",
+        &slots,
+    ) {
+        return serde_json::json!({ "error": format!("{e:#}") });
     }
     if let Err(e) = write_secure(&box_pub_path, box_public_b64.as_bytes(), 0o644) {
         return serde_json::json!({ "error": e });
@@ -156,6 +168,7 @@ mod tests {
     use super::*;
 
     fn generated(dir: &tempfile::TempDir) -> serde_json::Value {
+        crate::crypto::key_file::ensure_process_random_supplied_secret();
         let key_dir = dir.path().join("keys");
         run(KeypairAction::Generate {
             key_dir: key_dir.to_str().unwrap().to_owned(),
@@ -183,6 +196,27 @@ mod tests {
         assert_eq!(
             fingerprint_of(dir.path().join("keys/public_key.pem"), true)["fingerprint"],
             expected
+        );
+    }
+
+    #[test]
+    fn generate_writes_key_files_that_load_and_never_plain_pem() {
+        let dir = tempfile::tempdir().unwrap();
+        let generated = generated(&dir);
+        assert!(generated.get("error").is_none(), "{generated}");
+        let private = dir.path().join("keys/private_key.pem");
+        let bytes = fs::read(&private).unwrap();
+        assert!(!bytes.starts_with(b"-----BEGIN"));
+        let loaded = crate::crypto::load_signing_key(&private).unwrap();
+        assert_eq!(
+            crate::crypto::fingerprint(&loaded.verifying_key()),
+            generated["fingerprint"].as_str().unwrap()
+        );
+        let boxed = crate::vault::read_secret_key(&dir.path().join("keys/box_key.pem")).unwrap();
+        let encoded = fs::read_to_string(dir.path().join("keys/box_pub.pem")).unwrap();
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(boxed.public_key().as_bytes()),
+            encoded.trim()
         );
     }
 
