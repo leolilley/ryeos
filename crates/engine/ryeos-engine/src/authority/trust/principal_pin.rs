@@ -338,7 +338,11 @@ fn read_raw(app_root: &Path, node_key: &PublicKey) -> Result<RawStore, Principal
     Ok(raw)
 }
 
-fn assemble(raw: &RawStore) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
+/// Every pin in force, each record judged under the row its owner takes.
+fn assemble(
+    raw: &RawStore,
+    facts: &super::PrincipalOwnerFacts,
+) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
     let mut entries = Vec::new();
     for (path, body, id) in &raw.pins {
         if raw.tombstoned.contains(id) {
@@ -358,12 +362,13 @@ fn assemble(raw: &RawStore) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusa
                 body.head_digest
             )));
         };
-        let verified = record
-            .verify()
-            .map_err(|error| PrincipalPinRefusal::Invalid {
-                path: record_path.display().to_string(),
-                reason: error.to_string(),
-            })?;
+        let verified =
+            record
+                .verify_owned(facts)
+                .map_err(|error| PrincipalPinRefusal::Invalid {
+                    path: record_path.display().to_string(),
+                    reason: error.to_string(),
+                })?;
         if verified.principal().to_string() != body.principal {
             return Err(invalid("pins a record of another principal".into()));
         }
@@ -393,7 +398,9 @@ pub fn load_principal_pins(
     app_root: &Path,
     node_verifying_key: &PublicKey,
 ) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
-    assemble(&read_raw(app_root, node_verifying_key)?)
+    let facts = super::PrincipalOwnerFacts::load(app_root, node_verifying_key)
+        .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
+    assemble(&read_raw(app_root, node_verifying_key)?, &facts)
 }
 
 // ── Writing the store ───────────────────────────────────────────────
@@ -460,7 +467,7 @@ pub fn write_principal_pin(
         .to_owned();
 
     let raw = read_raw(app_root, &node_key.public_key())?;
-    let existing = assemble(&raw)?
+    let existing = assemble(&raw, &facts)?
         .into_iter()
         .find(|entry| entry.principal == *verified.principal());
     if let Some(pinned) = &existing {

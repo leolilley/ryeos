@@ -2061,15 +2061,22 @@ pub fn principal_key_state_name(state: ryeos_engine::trust::PrincipalKeyState) -
     }
 }
 
-/// A principal record read from request input: bounded JSON, verified.
+/// A principal record read from request input: bounded JSON, verified under
+/// the row its owner takes on the node at `app_root`, as the pin write and
+/// the pin read judge it.
 pub fn parse_principal_record(
     bytes: &[u8],
+    app_root: &std::path::Path,
 ) -> Result<(
     ryeos_engine::trust::PrincipalRecord,
     ryeos_engine::trust::VerifiedPrincipalRecord,
 )> {
     let record: ryeos_engine::trust::PrincipalRecord = read_json(bytes, "principal record")?;
-    let verified = record.verify()?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let facts = ryeos_engine::trust::PrincipalOwnerFacts::load(app_root, &node_key)
+        .map_err(|error| anyhow::anyhow!("load the node's operator signers: {error}"))?;
+    let verified = record.verify_owned(&facts)?;
     Ok((record, verified))
 }
 
@@ -2094,7 +2101,7 @@ pub fn principal_pin_plan(
 pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: PrincipalPinArguments = ctx.arguments()?;
     arguments.validate()?;
-    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?)?;
+    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?, ctx.app_root)?;
     ensure!(
         verified.head_digest() == arguments.expected_head_digest,
         // The record's own head is not shown, so it is never copied into a

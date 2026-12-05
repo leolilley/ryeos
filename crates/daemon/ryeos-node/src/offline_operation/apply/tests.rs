@@ -2644,9 +2644,18 @@ mod principal_pins {
         let bare = tagged.strip_prefix("sha256:").unwrap().to_owned();
         let (_, report) = pin_expecting(&fx, &record, &bare);
         assert!(report.applied.is_empty());
-        let stopped = format!("{:?}", report.stopped);
-        assert!(stopped.contains("principal_head_untagged"), "{stopped}");
-        assert!(stopped.contains("sha256:<hex>"), "{stopped}");
+        // A malformed argument is refused before the handler runs: the
+        // request is refused (typed InvalidArguments), not a stop of the
+        // queue, and the argument check names the tagged form.
+        assert_eq!(fx.only_refusal(), RefusalReason::InvalidArguments);
+        let message = crate::offline_operation::handlers::PrincipalPinArguments {
+            expected_head_digest: bare.clone(),
+        }
+        .validate()
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("principal_head_untagged"), "{message}");
+        assert!(message.contains("sha256:<hex>"), "{message}");
         assert!(
             !principal_pins_dir(fx.path()).exists(),
             "nothing is written"

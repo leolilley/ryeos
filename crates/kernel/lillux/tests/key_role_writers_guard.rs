@@ -379,26 +379,82 @@ fn a_planted_writer_is_found() {
     assert_eq!(writer_at(definition, offset, "write_key_link"), None);
 }
 
-/// The principal pin writer judges a record under its owner's row, read from
-/// the node's own signer records, never under a row a caller picks.
+/// The principal pin writer, the pin reader and the pin plan each judge a
+/// record under its owner's row, read from the node's own signer records,
+/// never under a row a caller picks, so a record that pins also reads back
+/// and plans the same.
 #[test]
-fn the_principal_pin_writer_judges_by_the_records_owner() {
-    let relative = "crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs";
-    let source =
-        std::fs::read_to_string(repository_root().join(relative)).expect("read principal_pin");
-    let production = rust_source_text::production_text(relative, &source);
-    let start = production
-        .find("pub fn write_principal_pin(")
-        .expect("write_principal_pin");
-    let body = &production[start..];
-    let end = body.find("\n}\n").expect("end of write_principal_pin");
-    let body = &body[..end];
+fn the_principal_pin_writer_reader_and_plan_judge_by_the_records_owner() {
+    let body_of = |relative: &str, start: &str| -> String {
+        let source =
+            std::fs::read_to_string(repository_root().join(relative)).expect("read the source");
+        let production = rust_source_text::production_text(relative, &source);
+        let from = production
+            .find(start)
+            .unwrap_or_else(|| panic!("{start} in {relative}"));
+        let body = &production[from..];
+        let end = body.find("\n}\n").expect("end of the function");
+        body[..end].to_owned()
+    };
+    let pin = "crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs";
+    for (relative, start, loads_facts) in [
+        (pin, "pub fn write_principal_pin(", true),
+        (pin, "pub fn load_principal_pins(", true),
+        (pin, "fn assemble(", false),
+        (
+            "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+            "pub fn parse_principal_record(",
+            true,
+        ),
+    ] {
+        let body = body_of(relative, start);
+        assert!(
+            !body.contains(".verify()"),
+            "{start} must not verify without the owner facts"
+        );
+        if loads_facts {
+            assert!(
+                body.contains("PrincipalOwnerFacts::load("),
+                "{start} must load the owner facts"
+            );
+        }
+        if start != "pub fn load_principal_pins(" {
+            assert!(
+                body.contains(".verify_owned("),
+                "{start} must verify with the owner facts"
+            );
+        }
+    }
+}
+
+/// No production code verifies a principal record without the owner facts:
+/// the plain check is for tests only.
+#[test]
+fn no_production_code_calls_the_plain_principal_record_verify() {
+    let root = repository_root();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found = Vec::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(&root)
+            .expect("file under the root")
+            .to_string_lossy()
+            .into_owned();
+        let source = std::fs::read_to_string(&path).expect("read source");
+        if !source.contains("record.verify()") {
+            continue;
+        }
+        let production = rust_source_text::production_text(&relative, &source);
+        for (offset, _) in production.match_indices("record.verify()") {
+            let function = enclosing_function(&production, offset);
+            if !is_test_code(&relative, &function) {
+                found.push(format!("{relative}: {function}"));
+            }
+        }
+    }
     assert!(
-        body.contains("PrincipalOwnerFacts::load(") && body.contains(".verify_owned(&facts)"),
-        "write_principal_pin must load the owner facts and verify with them"
-    );
-    assert!(
-        !body.contains(".verify()"),
-        "write_principal_pin must not verify without the owner facts"
+        found.is_empty(),
+        "a principal record is verified without the owner facts (use verify_owned): {found:#?}"
     );
 }

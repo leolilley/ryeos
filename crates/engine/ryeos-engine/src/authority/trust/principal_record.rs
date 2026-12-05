@@ -588,7 +588,9 @@ pub fn compare_principal_heads(
 impl PrincipalRecord {
     /// Check every rule and replay the events into a [`VerifiedPrincipalRecord`].
     /// With no owner facts every key is judged under the operator row, the
-    /// strictest; a node admitting a record uses [`Self::verify_owned`].
+    /// strictest. Only tests call it: every node path (pin write, pin read,
+    /// pin plan) uses [`Self::verify_owned`] with the node's own facts.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn verify(&self) -> Result<VerifiedPrincipalRecord, PrincipalRecordRefusal> {
         self.verify_judged(lillux::crypto::KEY_ROLES, None)
     }
@@ -2069,5 +2071,48 @@ mod tests {
         let record: PrincipalRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(record.events[0].body.kind, PrincipalEventKind::Unknown);
         assert_eq!(code(&record), "principal_record_event_kind_unknown");
+    }
+
+    /// A record with only its inception: its root key is the only key, and no
+    /// event signature is checked, so a P-256 root shows the row choice alone.
+    fn p256_root_record() -> (PrincipalRecord, String) {
+        let root = record_key(
+            PLANTED,
+            lillux::crypto::role::PRINCIPAL_KEY,
+            "root_public",
+            &p256_tagged(),
+        )
+        .unwrap();
+        let fingerprint = root.fingerprint().to_hex();
+        let principal = PrincipalId::solo(&format!("fp:{fingerprint}"))
+            .unwrap()
+            .as_text();
+        (
+            PrincipalRecord {
+                principal,
+                root_public: p256_tagged(),
+                events: Vec::new(),
+            },
+            fingerprint,
+        )
+    }
+
+    #[test]
+    fn under_a_table_admitting_p256_for_principal_keys_a_members_record_reads_and_the_operators_does_not()
+     {
+        let (record, fingerprint) = p256_root_record();
+        let member = PrincipalOwnerFacts::default();
+        let read = record.verify_judged(PLANTED, Some(&member)).unwrap();
+        assert_eq!(read.principal().as_text(), record.principal);
+        let operator = PrincipalOwnerFacts::from_operator_fingerprints([fingerprint]);
+        match record.verify_judged(PLANTED, Some(&operator)) {
+            Err(PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }) => {
+                assert_eq!(field, "root_public");
+                assert_eq!(refusal.role, lillux::crypto::role::OPERATOR);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // The shipped table admits neither today.
+        assert!(record.verify_owned(&member).is_err());
     }
 }

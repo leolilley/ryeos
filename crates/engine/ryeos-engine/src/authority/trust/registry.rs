@@ -784,6 +784,41 @@ pub struct TrustedSignerEntry {
     /// without endorsements digests exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endorsements: Option<super::EndorsementSnapshot>,
+    /// Present exactly when the signer is retired in the daemon's registry:
+    /// the retirement as the daemon judges it, so a runtime judges the same.
+    /// Absent for an active signer, so a list without a retired signer
+    /// digests exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<RetiredEntry>,
+}
+
+/// A retired signer as handed to a runtime. The daemon decides whether the
+/// retirement binds holdings and which content it held; the runtime takes
+/// both from here and never derives them. The whole value is part of the
+/// signer entry, so the sealed signer-list digest changes with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetiredEntry {
+    /// Whether the signer verifies only content in `holdings`. When false
+    /// the retired signer verifies anything it signed.
+    pub binds_holdings: bool,
+    /// Digests of the content the daemon held when it retired the signer
+    /// (see `held_content_digests`). Empty unless `binds_holdings`.
+    pub holdings: std::collections::BTreeSet<String>,
+}
+
+impl RetiredEntry {
+    /// The one valid form: a retirement that does not bind holdings carries
+    /// none. `fingerprint` only names the signer in the refusal.
+    pub fn validate(&self, fingerprint: &str) -> Result<(), String> {
+        if !self.binds_holdings && !self.holdings.is_empty() {
+            return Err(format!(
+                "retired signer {fingerprint} does not bind holdings but carries {} held digests",
+                self.holdings.len()
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Digest of a signer-entry list, order independent. Runtimes compare it to
