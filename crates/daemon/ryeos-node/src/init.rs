@@ -2344,7 +2344,7 @@ fn verify_init_completion_checking_capacity(
         }
         crate::native_capacity::OperatorLineage::load(app_root)?
             .resolve(fingerprint)
-            .copied()
+            .cloned()
     };
     crate::apply_authority::verify(
         canonical.as_bytes(),

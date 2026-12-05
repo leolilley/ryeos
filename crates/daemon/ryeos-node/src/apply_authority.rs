@@ -92,6 +92,13 @@ impl DocumentSigner<'_> {
     }
 }
 
+/// Admit `key` as an operator's from the key-role table. The refusal keeps
+/// the table's stable code after `refusal`.
+pub(crate) fn require_operator_key<'k>(key: &'k PublicKey, refusal: &str) -> Result<&'k PublicKey> {
+    lillux::crypto::require_role(key, lillux::crypto::role::OPERATOR)
+        .map_err(|error| anyhow::anyhow!("{refusal}: {}: {error}", error.code()))
+}
+
 /// What a verifier knows: who the node is, how to find an operator's public
 /// key, and which operations a request may name for this kind of document.
 pub struct Acceptance<'a> {
@@ -133,6 +140,10 @@ pub fn verify(
                 "apply_authority_unexpected_request: an operator-signed document carries no request"
             );
             let key = (accept.operator_key)(accept.claimed_operator)?;
+            require_operator_key(
+                &key,
+                "apply_authority_signature_invalid: the operator key is not admitted",
+            )?;
             key.verify(canonical, &signature).context(
                 "apply_authority_signature_invalid: the operator signature does not verify",
             )?;
@@ -198,6 +209,10 @@ pub fn verify(
                      {signer}, which is not this node's operator"
                 )
             })?;
+            require_operator_key(
+                &key,
+                "apply_authority_request_not_operator: the operator key is not admitted",
+            )?;
             request.verify_signature(&key).context(
                 "apply_authority_request_not_operator: the authorizing request is not signed by \
                  the operator it names",
@@ -234,6 +249,22 @@ pub(crate) fn test_request(
         },
         signer,
     )
+    .unwrap()
+}
+
+/// A valid P-256 public key, for controls that a non-Ed25519 key is refused.
+#[cfg(test)]
+pub(crate) fn test_p256_key() -> PublicKey {
+    use base64::Engine as _;
+    const GENERATOR: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+    let bytes: Vec<u8> = (0..GENERATOR.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&GENERATOR[i..i + 2], 16).unwrap())
+        .collect();
+    PublicKey::parse(&format!(
+        "p256:{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
     .unwrap()
 }
 
@@ -283,6 +314,46 @@ mod tests {
             signer.authority().unwrap(),
             signer.request(),
         )
+    }
+
+    #[test]
+    fn an_operator_key_of_another_algorithm_is_refused_for_the_role() {
+        let node = key(1);
+        let operator = key(2);
+        let lookup = |_: &str| -> Result<PublicKey> { Ok(test_p256_key()) };
+        let node_public = node.public_key();
+        let claimed = fp(&operator);
+        let signer = DocumentSigner::Operator(&operator);
+        let signature = signer.sign(b"body");
+        let authority = signer.authority().unwrap();
+        let error = verify(
+            b"body",
+            &signature,
+            &authority,
+            None,
+            &acceptance(&node_public, &lookup, &claimed),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("key_algorithm_not_admitted_for_role"),
+            "{error:#}"
+        );
+
+        // The same key is refused when it names the operator of a request.
+        let request = request(&node, &operator, "node.capacity.reissue");
+        let (canonical, signature, authority, embedded) = sign_under(&node, &request);
+        let error = verify(
+            &canonical,
+            &signature,
+            &authority,
+            embedded.as_ref(),
+            &acceptance(&node_public, &lookup, &claimed),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("key_algorithm_not_admitted_for_role"),
+            "{error:#}"
+        );
     }
 
     #[test]

@@ -764,10 +764,26 @@ impl OperatorLineage {
         (fingerprint, key)
     }
 
-    /// The key of the operator that signed a document naming `fingerprint`.
+    /// The issuing operator, with its key admitted for the operator role.
+    pub(crate) fn issuing_operator(&self) -> Result<(&str, &PublicKey)> {
+        let (fingerprint, key) = self.issuing();
+        Ok((
+            fingerprint,
+            crate::apply_authority::require_operator_key(
+                key,
+                "capacity_operator_key_not_admitted: the issuing operator's key",
+            )?,
+        ))
+    }
+
+    /// The key of the operator that signed a document naming `fingerprint`,
+    /// admitted for the operator role.
     pub(crate) fn resolve(&self, fingerprint: &str) -> Result<&PublicKey> {
         if let Some((_, key)) = self.members.iter().find(|(f, _)| f == fingerprint) {
-            return Ok(key);
+            return crate::apply_authority::require_operator_key(
+                key,
+                "capacity_operator_key_not_admitted: the operator's key",
+            );
         }
         let issuing = self.issuing().0;
         if let Some((_, link)) = self.broken.iter().find(|(f, _)| f == fingerprint) {
@@ -800,7 +816,7 @@ impl OperatorLineage {
         operations: &[&str],
         claimed_operator: &str,
     ) -> Result<()> {
-        let lookup = |fingerprint: &str| self.resolve(fingerprint).copied();
+        let lookup = |fingerprint: &str| self.resolve(fingerprint).cloned();
         let established = crate::apply_authority::verify(
             canonical,
             signature,
@@ -850,7 +866,7 @@ pub(crate) fn load_existing_capacity_binding(
         "foreign capacity issuance schema"
     );
     let lineage = OperatorLineage::load(app_root)?;
-    let (operator_fingerprint, operator) = lineage.issuing();
+    let (operator_fingerprint, operator) = lineage.issuing_operator()?;
     ensure!(
         document.body.operator_fingerprint == operator_fingerprint,
         "capacity issuance operator changed while it was read"
@@ -2746,6 +2762,20 @@ mod issuance_digest_tests {
 
         fn verify(lineage: &OperatorLineage, bytes: &[u8]) -> Result<ReissuanceBody> {
             verify_reissuance_document(bytes, lineage, &"e".repeat(64), &[0x31; 32])
+        }
+
+        #[test]
+        fn an_operator_key_of_another_algorithm_is_refused_for_the_role() {
+            let p256 = crate::apply_authority::test_p256_key();
+            let lineage = OperatorLineage::single("p256-operator", &p256);
+            let issuing = lineage.issuing_operator().unwrap_err();
+            let resolved = lineage.resolve("p256-operator").unwrap_err();
+            for error in [issuing, resolved] {
+                assert!(
+                    format!("{error:#}").contains("key_algorithm_not_admitted_for_role"),
+                    "{error:#}"
+                );
+            }
         }
 
         #[test]

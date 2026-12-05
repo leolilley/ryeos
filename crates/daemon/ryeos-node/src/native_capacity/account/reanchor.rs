@@ -274,7 +274,7 @@ fn issued_binding(
             && document.body.operator_fingerprint == lineage.issuing().0,
         "capacity issuance is foreign"
     );
-    let operator = lineage.issuing().1;
+    let operator = lineage.issuing_operator()?.1;
     let signature = crate::offline_operation::contract::decode_signature(&document.signature)
         .context("capacity signature encoding invalid")?;
     operator.verify(
