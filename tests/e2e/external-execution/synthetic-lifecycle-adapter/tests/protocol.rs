@@ -5945,7 +5945,12 @@ async fn run_production_tls_candidate(
         Some(&completion_fence),
     )
     .await
-    .unwrap();
+    .unwrap_or_else(|error| {
+        panic!(
+            "session termination failed: {error:#}; adapter_failures={}",
+            adapter_failure_evidence(provider_state.path())
+        )
+    });
     if publication == PublicationScenario::StaleBase {
         eprintln!("stale-base fixture: termination returned, awaiting import");
     }
@@ -7281,7 +7286,14 @@ fn exercise_activation_fault(fault: &str) {
         "maximum_copy_depth": 8,
         "maximum_copy_entries": 1000,
         "schema": 1,
-        "startup_timeout_ms": 2000,
+        // The adapter waits this long for the detached occurrence server to
+        // publish ready.json. Under the whole suite's parallel load the server
+        // (which measures the unstripped fixture binaries) has taken longer
+        // than two seconds, and the late ready.json showed the wait itself
+        // had expired. The bound stays well below the 30 s operation
+        // allowance below so a real hang still fails as the adapter's own
+        // typed timeout.
+        "startup_timeout_ms": 25_000,
         "state_root": state.path(),
     });
     let settings = lillux::canonical_json(&settings_value)
@@ -7799,33 +7811,11 @@ fn exercise_activation_fault(fault: &str) {
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
                 .map(|document| document["phase"].to_string());
-            // The fixture adapter records its own failure text beside the
-            // state root on every non-zero exit (one file per process); the
-            // first is the displaced-input refusal, the rest are this call.
-            let mut failures: Vec<String> = std::fs::read_dir(state.path())
-                .map(|dir| {
-                    dir.flatten()
-                        .filter(|entry| {
-                            entry
-                                .file_name()
-                                .to_string_lossy()
-                                .starts_with("adapter-failure-")
-                        })
-                        .map(|entry| {
-                            format!(
-                                "{}: {}",
-                                entry.file_name().to_string_lossy(),
-                                std::fs::read_to_string(entry.path()).unwrap_or_default()
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            failures.sort();
             panic!(
                 "activation exited without the response-loss marker ({error}); \
                  occurrence entries {entries:?}, activation phase {phase:?}, \
-                 harness error {activation_error}, adapter failure records {failures:#?}"
+                 harness error {activation_error}, adapter failure records {}",
+                adapter_failure_evidence(state.path())
             )
         });
     let marker: serde_json::Value = serde_json::from_slice(&marker_bytes).unwrap();

@@ -7348,7 +7348,7 @@ mod tests {
             ),
         };
         let direct = reserved_namespace_shadow_error(&error).expect("typed refusal");
-        assert_eq!(direct.code(), "reserved_namespace_shadow");
+        assert_eq!(direct.code(), "project_item_shadows_installed_bundle");
         assert_eq!(direct.http_status(), axum::http::StatusCode::CONFLICT);
 
         let wrapped = anyhow::Error::new(error).context("admitted root resolution failed");

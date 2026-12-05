@@ -572,6 +572,11 @@ jobs:
       - name: Check the browser asset registry matches the code
         run: python3 -I -B crates/daemon/ryeos-ui/generate_asset_registry.py --check
 
+      # The pre-review helper threads run before asking for review: its
+      # parsing, citation scan, refusals and guard selection.
+      - name: Test the pre-review helper
+        run: python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/test-pre-review.py
+
       # Every daemon e2e test binary must have an entry in the coverage map the merge gate selects
       # from, naming real packages and globs that match files. Packages no test covers are listed.
       - name: Check the daemon e2e coverage map
@@ -2955,16 +2960,17 @@ jobs:
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
-    # Shard 1 runs the session-secret suite and every handoff test except the
-    # acceptance matrix (or, in a merge gate that selected only them, the
-    # authority smoke tests). The other five shards split the matrix's cases by
-    # measured time (handoff-matrix-shards.py); shard 2 also runs the Claude
-    # Code follow suite, which keeps shard 1 well under the job's 30-minute
-    # aim. The report job below checks that every case ran exactly once.
+    # Shard 1 runs the session-secret suite and half of the handoff tests other
+    # than the acceptance matrix (or, in a merge gate that selected only them,
+    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
+    # split the matrix's cases. Both splits are by measured time
+    # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
+    # suite. The report job below checks that every case and every test ran
+    # exactly once.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6]') }}
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7]') }}
     timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
@@ -3196,6 +3202,22 @@ jobs:
           # none failed and exactly IGNORED are ignored. The mode turns every
           # unqualified-host skip into a failure.
           set -euo pipefail
+          # run-suite SUITE @FILE: run each exact name in FILE alone (one process per
+          # test, each expected to pass), append one `RUN-SUITE-TEST SUITE NAME
+          # SECONDS` line per test to $RUN_SUITE_RECORD, and fail on the first test
+          # that does not pass; a name that matches no test passes none, so it fails.
+          if [[ "${2:-}" == @* ]]; then
+            names="${2#@}"; record="${RUN_SUITE_RECORD:-/dev/null}"; count=0
+            while IFS= read -r name; do
+              [[ -n "$name" ]] || continue
+              start=$(date +%s)
+              "$0" "$1" 1 0 "$name"
+              echo "RUN-SUITE-TEST $1 $name $(( $(date +%s) - start ))" | tee -a "$record"
+              count=$((count + 1))
+            done < "$names"
+            (( count > 0 )) || { echo "FAIL: $names names no test" >&2; exit 1; }
+            exit 0
+          fi
           suite="$1"; passed_expected="$2"; ignored_expected="$3"; only="${4:-}"; skip="${5:-}"
           exe="$(sed -n "s/^$suite=//p" "$RUNNER_TEMP/e2e-executables")"
           log="$RUNNER_TEMP/$suite.log"
@@ -3244,15 +3266,38 @@ jobs:
         run: |
           "$RUNNER_TEMP/run-suite" session_secret_delivery_e2e 7 0
 
-      - name: Handoff crash recovery, all but the acceptance matrix (real isolation)
-        if: ${{ !cancelled() && matrix.shard == 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+      # The suite's tests other than the acceptance matrix run on shards 1 and 7, half
+      # each, balanced by measured seconds (handoff-test-seconds.yaml); the report job
+      # checks every one ran exactly once.
+      - name: Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)
+        if: ${{ !cancelled() && (matrix.shard == 1 || matrix.shard == 7) && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 16 0 "" explicit_handoff_acceptance_matrix_emits_retained_report
+          set -euo pipefail
+          helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
+          dir="$RUNNER_TEMP/handoff-tests"
+          mkdir -p "$dir"
+          exe="$(sed -n 's/^handoff_crash_recovery_e2e=//p' "$RUNNER_TEMP/e2e-executables")"
+          "$exe" --list > "$dir/listing"
+          index=1; [[ "$SHARD" == 7 ]] && index=2
+          python3 -I -B "$helper" tests-plan --listing "$dir/listing" --shards 2 --index "$index" > "$dir/plan"
+          echo "shard $SHARD runs: $(tr '\n' ' ' < "$dir/plan")"
+          RUN_SUITE_RECORD="$dir/ran" "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e "@$dir/plan"
+
+      - name: Upload this shard's non-matrix test record
+        if: ${{ always() && (matrix.shard == 1 || matrix.shard == 7) && env.PS_FULL == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: handoff-tests-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/handoff-tests
+          retention-days: 3
 
       # Each case runs alone in a fresh test process and prints its own report
       # line; the report job merges the lines and refuses a missing or repeated case.
       - name: Handoff acceptance matrix cases of this shard (real isolation)
-        if: ${{ !cancelled() && matrix.shard != 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        if: ${{ !cancelled() && matrix.shard != 1 && matrix.shard != 7 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -3260,7 +3305,9 @@ jobs:
           set -euo pipefail
           helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
           mkdir -p "$RUNNER_TEMP/handoff-cases"
-          python3 -I -B "$helper" plan --shards "$((SHARDS - 1))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
+          # Shards 2 to SHARDS-1 hold the matrix cases; shard 1 and the last shard run
+          # the suite's other tests.
+          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
           echo "shard $SHARD runs: $(tr '\n' ' ' < "$RUNNER_TEMP/handoff-cases/plan")"
           while IFS= read -r case_id; do
             [[ -n "$case_id" ]] || continue
@@ -3272,7 +3319,7 @@ jobs:
           done < "$RUNNER_TEMP/handoff-cases/plan"
 
       - name: Upload this shard's matrix case reports
-        if: ${{ always() && matrix.shard != 1 && env.PS_FULL == 'true' }}
+        if: ${{ always() && matrix.shard != 1 && matrix.shard != 7 && env.PS_FULL == 'true' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           # One name per shard across attempts: a rerun of a failed shard
@@ -3376,6 +3423,32 @@ jobs:
         with:
           pattern: handoff-matrix-cases-*
           path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the non-matrix test records
+        id: download_attempt_13
+        timeout-minutes: 10
+        continue-on-error: true
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-tests-*
+          path: ${{ runner.temp }}/handoff-tests
+
+      - name: Download the non-matrix test records (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_13.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-tests-*
+          path: ${{ runner.temp }}/handoff-tests
+
+      - name: Every non-matrix handoff test ran exactly once
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py tests-merge \
+            --listing "$RUNNER_TEMP/handoff-tests/handoff-tests-1/listing" \
+            "$RUNNER_TEMP"/handoff-tests/handoff-tests-*/ran
 
       - name: Every acceptance-matrix case ran exactly once
         if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}

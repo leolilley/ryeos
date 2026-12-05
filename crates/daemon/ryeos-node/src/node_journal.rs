@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use lillux::crypto::{Signer, SigningKey, Verifier, VerifyingKey};
+use lillux::crypto::{Signer, SigningKey, VerifyingKey};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
@@ -200,12 +200,12 @@ impl SignedJournalRecord {
 
     pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
         self.body.validate_shape()?;
-        node_key
-            .verify(
-                &canonical_bytes(&self.body)?,
-                &decode_signature(&self.signature)?,
-            )
-            .context("journal record signature does not verify")
+        lillux::crypto::verify_ed25519(
+            node_key,
+            &canonical_bytes(&self.body)?,
+            &decode_signature(&self.signature)?,
+        )
+        .context("journal record signature does not verify")
     }
 }
 

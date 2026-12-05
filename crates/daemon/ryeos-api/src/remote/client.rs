@@ -5221,7 +5221,7 @@ mod tests {
             .decode(&proof.signature)
             .unwrap();
         let signature = lillux::crypto::Signature::from_slice(&signature_bytes).unwrap();
-        lillux::crypto::Verifier::verify(
+        lillux::crypto::verify_ed25519(
             forwarding.verifying_key(),
             content_hash.as_bytes(),
             &signature,
