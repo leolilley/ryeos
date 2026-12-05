@@ -177,21 +177,220 @@ pub fn load_live_handler_registry() -> Arc<HandlerRegistry> {
     ];
     let registry = HandlerRegistry::load_base_for_authoring(&tagged_roots, &trust_store)
         .unwrap_or_else(|err| {
-        let detail = format!("{err:?}");
-        if detail.contains("not in trust store") {
+            let detail = format!("{err:?}");
+            let env_value = std::env::var(SKIP_LIVE_BUNDLES_ENV).ok();
+            let thread = std::thread::current();
             panic!(
-                "PRECONDITION FAILED: bundle bin trees are signed with a key this test \
-                 harness does not trust.\n\n  {detail}\n\n\
-                 The harness trusts the platform-author and dev-publisher (741a8bc6…) keys \
-                 only. This usually means bundles/{{core,graph,directive}}/.ryeos/bin was last signed \
-                 with a different (e.g. operator) key. Re-sign with the dev key:\n\n  \
-                 ./scripts/populate-bundles.sh --key .dev-keys/PUBLISHER_DEV.pem --owner \"RyeOS Development\"\n\n\
-                 then re-run. Every live-registry test fails with this same message until then."
+                "{}",
+                live_registry_failure_message(
+                    &detail,
+                    env_value.as_deref(),
+                    live_bundle_bins_present(),
+                    thread.name().unwrap_or("<unnamed test thread>"),
+                )
             );
-        }
-        panic!("live HandlerRegistry must load from bundles/{{core,graph,directive}}/: {detail}");
         });
     Arc::new(registry)
+}
+
+/// Environment variable that lets a bundle-less unit run skip the tests
+/// that need the built bundle binaries. Opt-in and explicit: it is for
+/// single-crate unit runs in containers that have no built bundle bins,
+/// and must never be set in CI.
+pub const SKIP_LIVE_BUNDLES_ENV: &str = "RYEOS_TEST_SKIP_LIVE_BUNDLES";
+
+/// Whether the built bin trees (`<bundle>/.ryeos/bin/<host triple>/`) of
+/// the bundles `load_live_handler_registry` reads (core, graph, directive)
+/// all exist and are non-empty.
+pub fn live_bundle_bins_present() -> bool {
+    [
+        core_bundle_root(),
+        graph_bundle_root(),
+        directive_bundle_root(),
+    ]
+    .iter()
+    .all(|root| {
+        let dir = root
+            .join(crate::AI_DIR)
+            .join("bin")
+            .join(env!("RYEOS_ENGINE_HOST_TRIPLE"));
+        std::fs::read_dir(&dir)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false)
+    })
+}
+
+/// Outcome of the skip decision for a test that needs the live bundles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveBundleSkip {
+    Run,
+    Skip,
+}
+
+/// Pure skip decision: skip only when the bundle bins are absent and the
+/// opt-in variable is exactly `1`. Every other value runs the test.
+pub fn live_bundle_skip_decision(bins_present: bool, env_value: Option<&str>) -> LiveBundleSkip {
+    if !bins_present && env_value == Some("1") {
+        LiveBundleSkip::Skip
+    } else {
+        LiveBundleSkip::Run
+    }
+}
+
+/// The skip decision for the current process: real bins, real environment.
+pub fn live_bundle_skip_decision_now() -> LiveBundleSkip {
+    let env_value = std::env::var(SKIP_LIVE_BUNDLES_ENV).ok();
+    live_bundle_skip_decision(live_bundle_bins_present(), env_value.as_deref())
+}
+
+/// Print the visible skip line for the calling test. `fallback_name` is the
+/// caller's module path, used when the thread carries no name.
+pub fn report_live_bundle_skip(fallback_name: &str) {
+    let thread = std::thread::current();
+    eprintln!(
+        "SKIPPED (bundle bins absent, {}=1): {}",
+        SKIP_LIVE_BUNDLES_ENV,
+        thread.name().unwrap_or(fallback_name)
+    );
+}
+
+/// Message for a failed live-registry load. Pure so it can be tested
+/// without triggering the panic.
+pub fn live_registry_failure_message(
+    detail: &str,
+    env_value: Option<&str>,
+    bins_present: bool,
+    test_name: &str,
+) -> String {
+    if !bins_present && env_value == Some("1") {
+        return format!(
+            "{SKIP_LIVE_BUNDLES_ENV}=1 is set and the bundle bins are absent, but test \
+             `{test_name}` reached the live HandlerRegistry without \
+             `skip_without_live_bundles!()` as the first statement of the test.\n\n  {detail}"
+        );
+    }
+    let note = format!(
+        "\n\nSetting {SKIP_LIVE_BUNDLES_ENV}=1 skips the tests that need the built bundle \
+         bins; it is for bundle-less unit runs only, never CI."
+    );
+    if detail.contains("not in trust store") {
+        return format!(
+            "PRECONDITION FAILED: bundle bin trees are signed with a key this test \
+             harness does not trust.\n\n  {detail}\n\n\
+             The harness trusts the platform-author and dev-publisher (741a8bc6\u{2026}) keys \
+             only. This usually means bundles/{{core,graph,directive}}/.ryeos/bin was last signed \
+             with a different (e.g. operator) key. Re-sign with the dev key:\n\n  \
+             ./scripts/populate-bundles.sh --key .dev-keys/PUBLISHER_DEV.pem --owner \"RyeOS Development\"\n\n\
+             then re-run. Every live-registry test fails with this same message until then.{note}"
+        );
+    }
+    format!(
+        "PRECONDITION FAILED: live HandlerRegistry must load from \
+         bundles/{{core,graph,directive}}/: {detail}{note}"
+    )
+}
+
+/// Put `ryeos_engine::skip_without_live_bundles!();` as the first statement
+/// of a test that reaches the live handler registry. When the bundle bins
+/// are absent and the opt-in variable is `1`, it prints a visible skip line
+/// and returns. `skip_without_live_bundles!(value)` returns `value` instead
+/// (for tests returning a `Result`).
+#[macro_export]
+macro_rules! skip_without_live_bundles {
+    () => {
+        $crate::__skip_without_live_bundles_with!(
+            $crate::test_support::live_bundle_skip_decision_now()
+        )
+    };
+    ($value:expr) => {
+        $crate::__skip_without_live_bundles_with!(
+            $crate::test_support::live_bundle_skip_decision_now(),
+            $value
+        )
+    };
+}
+
+/// Macro body with an injectable decision, so tests can force either arm.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __skip_without_live_bundles_with {
+    ($decision:expr) => {
+        if let $crate::test_support::LiveBundleSkip::Skip = $decision {
+            $crate::test_support::report_live_bundle_skip(::std::module_path!());
+            return;
+        }
+    };
+    ($decision:expr, $value:expr) => {
+        if let $crate::test_support::LiveBundleSkip::Skip = $decision {
+            $crate::test_support::report_live_bundle_skip(::std::module_path!());
+            return $value;
+        }
+    };
+}
+
+#[cfg(test)]
+mod skip_hook_tests {
+    use super::*;
+
+    #[test]
+    fn only_absent_bins_with_env_one_skip() {
+        for present in [true, false] {
+            for env in [
+                None,
+                Some("1"),
+                Some("0"),
+                Some("true"),
+                Some(""),
+                Some("yes"),
+            ] {
+                let expected = if !present && env == Some("1") {
+                    LiveBundleSkip::Skip
+                } else {
+                    LiveBundleSkip::Run
+                };
+                assert_eq!(
+                    live_bundle_skip_decision(present, env),
+                    expected,
+                    "present={present} env={env:?}"
+                );
+            }
+        }
+    }
+
+    fn forced(decision: LiveBundleSkip) -> bool {
+        crate::__skip_without_live_bundles_with!(decision);
+        true
+    }
+
+    fn forced_value(decision: LiveBundleSkip) -> Result<u8, ()> {
+        crate::__skip_without_live_bundles_with!(decision, Ok(1));
+        Ok(2)
+    }
+
+    #[test]
+    fn macro_returns_early_only_on_skip() {
+        assert!(!forced(LiveBundleSkip::Skip));
+        assert!(forced(LiveBundleSkip::Run));
+        assert_eq!(forced_value(LiveBundleSkip::Skip), Ok(1));
+        assert_eq!(forced_value(LiveBundleSkip::Run), Ok(2));
+    }
+
+    #[test]
+    fn failure_message_names_the_env_var() {
+        let misuse = live_registry_failure_message("boom", Some("1"), false, "t::my_test");
+        assert!(misuse.contains(SKIP_LIVE_BUNDLES_ENV));
+        assert!(misuse.contains("t::my_test"));
+        assert!(misuse.contains("skip_without_live_bundles!()"));
+
+        let plain = live_registry_failure_message("boom", None, true, "t::my_test");
+        assert!(plain.contains(SKIP_LIVE_BUNDLES_ENV));
+        assert!(plain.contains("never CI"));
+        assert!(!plain.contains("reached the live HandlerRegistry"));
+
+        let trust = live_registry_failure_message("x not in trust store", None, false, "t");
+        assert!(trust.contains("PRECONDITION FAILED"));
+        assert!(trust.contains(SKIP_LIVE_BUNDLES_ENV));
+    }
 }
 
 /// Build a `ParserDispatcher` whose handler resolutions go through the

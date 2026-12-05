@@ -62,6 +62,7 @@ async fn mint(
 
 #[tokio::test]
 async fn a_member_mint_is_refused_for_a_root_wider_than_its_class_and_the_operator_is_not() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state, member) = guest_state();
     test_state::write_fixture_bundle_item(
         &state,
@@ -115,6 +116,7 @@ async fn a_member_mint_is_refused_for_a_root_wider_than_its_class_and_the_operat
 
 #[test]
 fn a_dispatch_on_the_root_is_held_to_the_class_lane_by_lane() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state, member) = guest_state();
     let ctx =
         ryeos_app::handler_context::HandlerContext::new(member.clone(), vec!["*".into()], true);

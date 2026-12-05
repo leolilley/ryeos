@@ -2236,6 +2236,58 @@ class ProductionSpawns(unittest.TestCase):
         problems = self.problems(Path(tmp.name), ["crates/x/src/lib.rs"])
         self.assertTrue(any("pinned spawn" in line and "is gone or changed" in line for line in problems), problems)
 
+SKIP_LIVE_BUNDLES_ENV = "RYEOS_TEST_SKIP_LIVE_BUNDLES"
+
+
+def files_naming_skip_env(root: Path, relative_roots: list[str]) -> list[str]:
+    """Files under the given roots that contain the bundle-less skip variable."""
+    found = []
+    for relative in relative_roots:
+        base = root / relative
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                text = path.read_text(errors="replace")
+            except OSError:
+                continue
+            if SKIP_LIVE_BUNDLES_ENV in text:
+                found.append(str(path.relative_to(root)))
+    return found
+
+
+class SkipLiveBundlesNeverInCI(unittest.TestCase):
+    """The bundle-less unit-run skip is for local containers, never CI."""
+
+    ROOTS = [".github", "scripts", ".ryeos/tools"]
+
+    def test_no_workflow_or_script_sets_the_skip_variable(self):
+        self.assertEqual(files_naming_skip_env(TOP, self.ROOTS), [])
+
+    def test_a_planted_workflow_naming_it_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        write(
+            Path(tmp.name),
+            ".github/workflows/ci.yml",
+            f"env:\n  {SKIP_LIVE_BUNDLES_ENV}: \"1\"\n",
+        )
+        write(Path(tmp.name), "scripts/clean.sh", "echo ok\n")
+        self.assertEqual(
+            files_naming_skip_env(Path(tmp.name), self.ROOTS),
+            [".github/workflows/ci.yml"],
+        )
+
+    def test_a_planted_script_naming_it_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        write(Path(tmp.name), "scripts/ci/run.sh", f"export {SKIP_LIVE_BUNDLES_ENV}=1\n")
+        self.assertEqual(
+            files_naming_skip_env(Path(tmp.name), self.ROOTS), ["scripts/ci/run.sh"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

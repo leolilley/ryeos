@@ -518,6 +518,7 @@ fn transfer_seat(seat: &Seat, revision: u64) -> TransferSeat {
 
 #[tokio::test]
 async fn one_session_drives_every_presentation_step_through_the_real_handlers() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
 
@@ -877,6 +878,7 @@ fn open_surface(surface_ref: &str) -> Admission<'static> {
 
 #[tokio::test]
 async fn a_project_bound_session_runs_a_recorded_dispatch_from_its_retained_directory() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
@@ -915,6 +917,7 @@ async fn a_project_bound_session_runs_a_recorded_dispatch_from_its_retained_dire
 #[tokio::test]
 async fn a_recorded_dispatch_is_refused_when_the_project_path_no_longer_names_the_retained_directory()
  {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let parent = tempfile::TempDir::new().expect("projects");
@@ -1005,6 +1008,7 @@ async fn composition_rows(
 
 #[tokio::test]
 async fn a_rebound_surface_is_accepted_by_history_dispatch_and_detach() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_client_base::ui::UiBindingAttachmentCoordinate as Ui;
     use ryeos_client_base::ui::composition_operation::{CompositionMutation, CompositionOwner};
     use ryeos_ui::browser_session::{AttachmentStoreError, BindingAttachmentCandidate};
@@ -1344,6 +1348,7 @@ fn is_refused_as(error: &anyhow::Error, expected: &str) -> bool {
 /// adopted.
 #[tokio::test]
 async fn a_rebind_is_admitted_although_its_source_content_was_revised_after_mint() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
@@ -1386,6 +1391,7 @@ async fn a_rebind_is_admitted_although_its_source_content_was_revised_after_mint
 /// successor compiled from the revised-away content is refused.
 #[tokio::test]
 async fn a_rebind_to_a_content_stale_successor_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
@@ -1415,6 +1421,7 @@ async fn a_rebind_to_a_content_stale_successor_is_refused() {
 /// even though it is a live, content-current attachment of the session.
 #[tokio::test]
 async fn a_rebind_to_an_unpublished_pair_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");

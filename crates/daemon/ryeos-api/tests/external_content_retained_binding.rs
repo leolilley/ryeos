@@ -593,6 +593,7 @@ fn portable_policy() -> ryeos_engine::runtime_registry::LaunchContentExternalPol
 #[tokio::test]
 async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_project_composition()
 {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_app::external_content_admission::{
         admit_portable_content_dependency_in_publication, preview_portable_content_dependency,
     };
@@ -1247,6 +1248,7 @@ fn rebind_request(
 
 #[test]
 fn project_bindings_list_one_current_binding_per_project() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_app::operator_external_content::rebind::project_inventory;
 
     let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =

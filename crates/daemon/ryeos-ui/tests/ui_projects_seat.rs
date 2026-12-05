@@ -89,6 +89,7 @@ async fn request_project_path_does_not_create_project_authority() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries, current signed project-open affordance and development publisher key"]
 async fn opening_another_project_admits_an_independent_surface_without_replacing_the_seat() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let (session_id, ctx, producer, coordinate) =

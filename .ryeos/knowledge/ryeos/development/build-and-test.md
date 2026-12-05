@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T21:40:47Z:5d5bcb0b9d7ada701df3ec8af705df50a2c7405abc9ba8e5a0e4cb361fd637ea:8APBYavEEe2VyzKMgYhCNkp2okpDr7/Ny9mCoHOYjSCMxf1dHwGFcOwXFHIF69KdVZETcaZznUMmOBtvjfwUBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:17:45Z:df0b7784ecf3a2d5a493eeddde4137c012770e1a77cf8d8fc2fdc8e3c36fa9b1:Ysyo70/yc5GPITdbasay+P1N5HtmFe9y+rQpGPs3v3riggWAKnEjnVE2IOJVAHI3sT+ASYPz5I7akNxZo4nQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -350,6 +350,7 @@ fingerprints. Worked examples: `crates/bin/daemon/tests/node_misc/callback_probe
 | `signature ... not in trust store` | Wrong signing key or missing trust file | Repopulate with `.dev-keys/PUBLISHER_DEV.pem`, init with `PUBLISHER_DEV_TRUST.toml` |
 | `failed to acquire state lock` | Another daemon owns state | `ryeos stop --force`, then retry |
 | `unknown variant ... expected ...` during publish/verify | New descriptor language but old binaries, or missing Rust support | Build/fix Rust first, then repopulate; do not add YAML fallbacks |
+| `PRECONDITION FAILED ... live HandlerRegistry must load` in a single-crate unit run with no built bundle bins | The test needs `bundles/{core,graph,directive}/.ryeos/bin/<triple>/` | Build the bins, or for a bundle-less container run only, set `RYEOS_TEST_SKIP_LIVE_BUNDLES=1` so tests that begin with `skip_without_live_bundles!()` print a `SKIPPED` line and return; never set it in CI (a repository check refuses it under `.github/`, `scripts/` and `.ryeos/tools/`). New tests that reach the live registry must start with that macro. |
 
 ## Script intent
 
