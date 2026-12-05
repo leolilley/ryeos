@@ -47,6 +47,59 @@ fn continuation_handoff_persists_created_successor_with_inherited_pin() {
     assert_eq!(persisted.base_project_snapshot_hash, Some("a".repeat(64)));
 }
 
+/// The settle path writes a run's recording depth once. A second settle of a
+/// settled thread is refused by finalize's own terminal check before the depth
+/// is touched, and the stored snapshot is unchanged; the typed
+/// `recording_depth_already_recorded` refusal is the second line of defence for
+/// a snapshot that carries a depth while its row is not yet terminal, a state
+/// no caller can reach.
+#[test]
+fn a_second_settle_is_refused_by_the_terminal_check_and_leaves_the_record_alone() {
+    let store = test_store();
+    store
+        .create_thread_for_test(&thread_record("T-once", "T-once"))
+        .expect("thread");
+    let settle = |status: ThreadStatus| FinalizeThreadRecord {
+        status: status.as_str().to_string(),
+        outcome_code: Some(status.as_str().to_string()),
+        result_json: None,
+        error_json: None,
+        artifacts: Vec::new(),
+        final_cost: None,
+        managed_envelope: None,
+        result_project_snapshot_hash: None,
+        result_workspace_output_capture_hash: None,
+    };
+    store
+        .finalize_thread("T-once", &settle(ThreadStatus::Completed))
+        .expect("first settle");
+    let before = {
+        let inner = store.lock().expect("lock state store");
+        authoritative_snapshot_for_transition(&inner, "T-once", "T-once").expect("snapshot")
+    };
+    // A thread with no admitted capsule has no protocol and records none.
+    assert!(before.recording_depth.is_none());
+    let error = store
+        .finalize_thread("T-once", &settle(ThreadStatus::Failed))
+        .expect_err("a settled thread is not settled again");
+    assert!(
+        error.to_string().contains("invalid status transition"),
+        "{error}"
+    );
+    assert!(
+        error
+            .downcast_ref::<crate::recording_observation::RecordingDepthAlreadyRecorded>()
+            .is_none(),
+        "the terminal check fires first"
+    );
+    let after = {
+        let inner = store.lock().expect("lock state store");
+        authoritative_snapshot_for_transition(&inner, "T-once", "T-once").expect("snapshot")
+    };
+    assert_eq!(after.status, before.status);
+    assert_eq!(after.recording_depth, before.recording_depth);
+}
+
 #[test]
 fn exact_child_link_replay_after_parent_continues_does_not_cancel_child() {
     let store = test_store();
