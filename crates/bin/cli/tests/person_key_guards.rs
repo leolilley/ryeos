@@ -400,13 +400,19 @@ const WALLET_INPUT_FILES: &[&str] = &[
     "crates/bin/cli/src/agent.rs",
 ];
 
-/// Whether `text` reads this process's standard input. Configuring a child's
-/// stdin (`.stdin(Stdio::null())`) is not a read.
+/// Whether `text` reads this process's standard input: the std handle, the
+/// stdin device path, or descriptor 0 taken raw. Configuring a child's stdin
+/// (`.stdin(Stdio::null())`) is not a read.
 fn reads_stdin(text: &str) -> bool {
     let needles = [
         ["std", "in()"].concat(),
         ["St", "din"].concat(),
         ["Stdin", "Lock"].concat(),
+        ["/dev/", "stdin"].concat(),
+        ["/proc/self/fd/", "0"].concat(),
+        ["STDIN", "_FILENO"].concat(),
+        ["from_raw_fd", "(0)"].concat(),
+        ["BorrowedFd::borrow_raw", "(0)"].concat(),
     ];
     text.lines().any(|line| {
         let code = line.split("//").next().unwrap_or("");
@@ -442,6 +448,18 @@ fn a_planted_stdin_read_is_caught() {
     let call = ["std::io::std", "in()"].concat();
     assert!(reads_stdin(&format!(
         "let mut line = String::new(); {call}.read_line(&mut line);"
+    )));
+    assert!(reads_stdin(&format!(
+        "File::open(\"{}\")",
+        ["/dev/", "stdin"].concat()
+    )));
+    assert!(reads_stdin(&format!(
+        "unsafe {{ File::{}(0) }}",
+        "from_raw_fd"
+    )));
+    assert!(reads_stdin(&format!(
+        "libc::read(libc::{}, buf)",
+        ["STDIN", "_FILENO"].concat()
     )));
     assert!(!reads_stdin("command.stdin(Stdio::null());"));
     assert!(!reads_stdin(&format!("// never {call}")));
