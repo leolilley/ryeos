@@ -1004,6 +1004,8 @@ fn add_job_memory(
         ryeos_engine::isolation::JobMemoryCeiling::Applied {
             bytes,
             maximum_processes,
+            max_scopes,
+            delegation_pids_max,
             ..
         } => view.provide(
             JOB_MEMORY_LIMIT,
@@ -1012,13 +1014,21 @@ fn add_job_memory(
             format!(
                 "job_memory_ceiling_bytes {bytes}: every job scope gets memory.max {bytes}, \
                  memory.swap.max 0 and pids.max {maximum_processes}, installed before its \
-                 first process runs; a job that exceeds it fails job_memory_limit_exceeded"
+                 first process runs; a job that exceeds it fails job_memory_limit_exceeded. \
+                 The delegation holds at most {} job scopes and {} tasks; a launch past \
+                 either is refused job_memory_limit_unavailable",
+                budget_text(*max_scopes),
+                budget_text(*delegation_pids_max)
             ),
         ),
         ryeos_engine::isolation::JobMemoryCeiling::Absent { reason } => {
             view.refuse(JOB_MEMORY_LIMIT, reason.clone());
         }
     }
+}
+
+fn budget_text(value: Option<u64>) -> String {
+    value.map_or_else(|| "unbounded".to_owned(), |count| count.to_string())
 }
 
 /// The daemon's own memory is protected by `memory.min` = the controller

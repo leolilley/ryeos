@@ -562,6 +562,13 @@ pub enum JobMemoryCeiling {
         maximum_processes: u32,
         /// The memory kept for the daemon: the envelope less `bytes`.
         controller_reserve_bytes: u64,
+        /// The delegation's `cgroup.max.descendants` and `pids.max`, None
+        /// when unbounded or unreadable; reaching either at allocation
+        /// refuses the launch.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_scopes: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delegation_pids_max: Option<u64>,
     },
     /// No job gets a ceiling of its own; `reason` says why.
     Absent { reason: String },
@@ -593,7 +600,18 @@ impl JobMemoryCeiling {
                 reason: format!("scope limits did not qualify: {reason}"),
             };
         }
-        Self::from_delegation(provider.delegation_memory_max(), budget)
+        let mut ceiling = Self::from_delegation(provider.delegation_memory_max(), budget);
+        if let Self::Applied {
+            max_scopes,
+            delegation_pids_max,
+            ..
+        } = &mut ceiling
+            && let Ok((scopes, pids)) = provider.delegation_scope_budgets()
+        {
+            *max_scopes = scopes;
+            *delegation_pids_max = pids;
+        }
+        ceiling
     }
 
     fn from_delegation(delegation: Result<Option<u64>, String>, budget: JobMemoryBudget) -> Self {
@@ -603,6 +621,8 @@ impl JobMemoryCeiling {
                 bytes: budget.ceiling_bytes,
                 maximum_processes: budget.envelope.maximum_processes,
                 controller_reserve_bytes: envelope.saturating_sub(budget.ceiling_bytes),
+                max_scopes: None,
+                delegation_pids_max: None,
             },
             Ok(Some(bytes)) => Self::Absent {
                 reason: format!(
@@ -708,6 +728,8 @@ mod tests {
                 bytes: 7 << 30,
                 maximum_processes: 512,
                 controller_reserve_bytes: 1 << 30,
+                max_scopes: None,
+                delegation_pids_max: None,
             }
         );
         for (delegation, expected) in [

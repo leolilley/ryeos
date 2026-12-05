@@ -1483,6 +1483,25 @@ impl DelegatedCgroup {
         self.directory.identity().map_err(display)
     }
 
+    /// The delegation's own limits on how many job scopes and tasks it can
+    /// hold: `cgroup.max.descendants` and `pids.max`, each None when `max`.
+    pub fn scope_budgets(&self) -> Result<(Option<u64>, Option<u64>), String> {
+        let fd = self.directory.try_clone_descriptor().map_err(display)?;
+        let read = |name: &CStr| -> Result<Option<u64>, String> {
+            let control = open_control(&fd, name, libc::O_RDONLY)?;
+            let raw = read_control(&control)?;
+            let value = raw.trim();
+            if value == "max" {
+                return Ok(None);
+            }
+            value
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| format!("{name:?} {value:?} is not a count"))
+        };
+        Ok((read(c"cgroup.max.descendants")?, read(c"pids.max")?))
+    }
+
     /// The delegation's own `memory.max`, where host setup installed the node
     /// envelope: None when it reads `max` (no envelope is in force here).
     pub fn memory_max(&self) -> Result<Option<u64>, String> {

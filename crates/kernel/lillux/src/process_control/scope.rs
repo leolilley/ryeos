@@ -1592,6 +1592,17 @@ impl ProcessScopeProvider {
         }
     }
 
+    /// How many job scopes and tasks the delegation can hold
+    /// (`cgroup.max.descendants`, `pids.max`), each None when unbounded.
+    pub fn delegation_scope_budgets(&self) -> Result<(Option<u64>, Option<u64>), String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.scope_budgets(),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
     /// The memory ceiling in force on the delegation every scope is created
     /// under: None when it reads `max`. The node compares it with the envelope
     /// its binding names before giving any job a ceiling of its own.
