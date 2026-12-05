@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:47:39Z:ae44045471c82ee24fb9c9f156114cc8d61b1efc60c45d425170235229bb8cec:wpn9MXD+2OUihnw1yfAJ0gUsXrKv8HiErsTNEcvaLuFg1vZZ/ZoLpQU1zLEzqYWKWiG4K5aPK/7D3EZAjHoGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:23:15Z:01f243ca29e43adf6fa5a7670e1e2a2cbbe5760d322c7f9266e937ffbf2947bc:IkEyDrjPjyQQoRd/XPYVAgny8Vdd1A+/WMJCQ107TbSDI38pnfoB9a4QODImlVzh4l8vtqiL/PGb4YONyCvMCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -687,6 +687,7 @@ has been initialized:
 
 ```sh
 ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500 \
   [--app-root <existing-node-root>] [--bind <addr>] [--uds-path <path>]
 ```
 

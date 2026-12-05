@@ -54,7 +54,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use lillux::crypto::{
-    DecodePrivateKey, EncodePrivateKey, Signature, Signer, SigningKey, Verifier, VerifyingKey,
+    DecodePrivateKey, EncodePrivateKey, Signature, Signer, SigningKey, VerifyingKey,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -3272,10 +3272,12 @@ fn ensure_operator_genesis_locked(
                 .context("parse operator genesis signature")?;
             let canonical = lillux::canonical_json(&value)
                 .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-            signing_key
-                .verifying_key()
-                .verify(canonical.as_bytes(), &signature)
-                .context("verify operator genesis signature")?;
+            lillux::crypto::verify_ed25519(
+                &signing_key.verifying_key(),
+                canonical.as_bytes(),
+                &signature,
+            )
+            .context("verify operator genesis signature")?;
             return Ok(());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3415,8 +3417,7 @@ pub(crate) fn install_rotated_operator_genesis(
     )?;
     let canonical = lillux::canonical_json(&document)
         .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-    new_key
-        .verify(canonical.as_bytes(), &signature)
+    lillux::crypto::verify_ed25519(new_key, canonical.as_bytes(), &signature)
         .context("the rotated operator genesis is not signed by the new operator key")?;
     lillux::with_exclusive_file_lock(&path, || {
         let source = String::from_utf8(lillux::read_regular_file_bounded_no_follow(

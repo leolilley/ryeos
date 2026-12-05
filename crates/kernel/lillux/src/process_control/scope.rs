@@ -791,6 +791,30 @@ impl ProcessScopeResourceLimits {
     }
 }
 
+/// The memory events of one execution scope, read from the kernel at the
+/// scope's end: how often it reached its own `memory.max`, and how many of its
+/// tasks the kernel killed for it. A killed job is reported from these, never
+/// inferred from an exit status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScopeMemoryEvents {
+    /// Times usage reached `memory.max`.
+    pub max: u64,
+    /// Times the scope ran out of memory.
+    pub oom: u64,
+    /// Tasks the kernel OOM-killed in the scope.
+    pub oom_kill: u64,
+    /// Group kills of the whole scope (`memory.oom.group`); 0 where the kernel
+    /// does not report the counter.
+    pub oom_group_kill: u64,
+}
+
+impl ScopeMemoryEvents {
+    /// Whether the kernel killed anything in the scope for its memory limit.
+    pub fn killed_for_memory(&self) -> bool {
+        self.oom_kill > 0 || self.oom_group_kill > 0
+    }
+}
+
 /// Node-authorized stable backend selection. Ephemeral resource identities are
 /// captured by the opened provider and journaled allocation, not authored into
 /// a policy which must survive reboot. Its platform-specific shape belongs
@@ -2440,6 +2464,21 @@ impl ProcessScope {
                 self.launch_available = false;
                 Err((self.recovery.clone(), error))
             }
+        }
+    }
+
+    /// The kernel's memory events for this scope. Only a cgroup scope has
+    /// them; any other backend refuses rather than reporting zeros.
+    pub fn memory_events(&self) -> Result<ScopeMemoryEvents, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ScopeBackend::LinuxCgroupV2(scope) => scope.memory_events(),
+            #[cfg(target_os = "linux")]
+            ScopeBackend::PidNamespaceInit(_) => {
+                Err("PID-namespace containment carries no memory events".to_owned())
+            }
+            #[cfg(not(target_os = "linux"))]
+            _ => Err("process scope memory events are unavailable on this OS".to_owned()),
         }
     }
 

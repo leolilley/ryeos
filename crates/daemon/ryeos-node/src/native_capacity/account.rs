@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
 use lillux::{
     PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFile, PinnedRegularFileIdentity,
 };
@@ -862,7 +862,8 @@ pub(crate) fn load_existing_capacity_binding(
         .context("capacity signature encoding invalid")?;
     let signature =
         Signature::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
-    operator.verify(
+    lillux::crypto::verify_ed25519(
+        operator,
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
     )?;

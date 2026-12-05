@@ -1665,7 +1665,23 @@ impl ProcessCgroup {
         limits: super::scope::ProcessScopeResourceLimits,
     ) -> Result<(), String> {
         let directory = self.directory.try_clone_descriptor().map_err(display)?;
-        install_empty_scope_resource_limits(&directory, limits)
+        install_empty_scope_resource_limits(&directory, limits)?;
+        // A job's scope is killed whole when it reaches its own memory.max, so
+        // no half-killed tree outlives the refusal. Only job leaves set this:
+        // the node envelope and the controller leaf never do, because a kill
+        // there would take the daemon with it.
+        let group = open_control(&directory, c"memory.oom.group", libc::O_RDWR)?;
+        write_control(&group, b"1")?;
+        if read_control(&group)?.trim() != "1" {
+            return Err("memory.oom.group did not retain the whole-scope kill".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn memory_events(&self) -> Result<super::scope::ScopeMemoryEvents, String> {
+        let directory = self.directory.try_clone_descriptor().map_err(display)?;
+        let events = open_control(&directory, c"memory.events", libc::O_RDONLY)?;
+        parse_memory_events(&read_control(&events)?)
     }
 
     pub(crate) fn clone_kill_descriptor(&self) -> Result<File, String> {
@@ -2156,6 +2172,46 @@ struct CgroupEvents {
     frozen: bool,
 }
 
+/// `memory.events`: one `name value` pair per line. `max`, `oom` and
+/// `oom_kill` are required; `oom_group_kill` only exists on newer kernels.
+/// Other counters (`low`, `high`) are read past.
+fn parse_memory_events(raw: &str) -> Result<super::scope::ScopeMemoryEvents, String> {
+    let (mut max, mut oom, mut oom_kill, mut oom_group_kill) = (None, None, None, None);
+    for line in raw.lines() {
+        let mut fields = line.split_whitespace();
+        let name = fields
+            .next()
+            .ok_or_else(|| "empty memory event field".to_owned())?;
+        let value = fields
+            .next()
+            .ok_or_else(|| "missing memory event value".to_owned())?;
+        if fields.next().is_some() {
+            return Err("malformed memory event field".to_owned());
+        }
+        let slot = match name {
+            "max" => &mut max,
+            "oom" => &mut oom,
+            "oom_kill" => &mut oom_kill,
+            "oom_group_kill" => &mut oom_group_kill,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return Err(format!("duplicate memory event field {name}"));
+        }
+        *slot = Some(
+            value
+                .parse::<u64>()
+                .map_err(|_| format!("memory event {name} is not a count"))?,
+        );
+    }
+    Ok(super::scope::ScopeMemoryEvents {
+        max: max.ok_or_else(|| "memory.events has no max field".to_owned())?,
+        oom: oom.ok_or_else(|| "memory.events has no oom field".to_owned())?,
+        oom_kill: oom_kill.ok_or_else(|| "memory.events has no oom_kill field".to_owned())?,
+        oom_group_kill: oom_group_kill.unwrap_or(0),
+    })
+}
+
 fn parse_events(raw: &str) -> Result<CgroupEvents, String> {
     let (mut populated, mut frozen) = (None, None);
     for line in raw.lines() {
@@ -2625,6 +2681,38 @@ fn install_held_oci_node_limits(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn memory_events_read_the_kill_counters_and_pass_other_fields() {
+        let events =
+            parse_memory_events("low 0\nhigh 0\nmax 12\noom 2\noom_kill 3\noom_group_kill 1\n")
+                .unwrap();
+        assert_eq!(
+            events,
+            super::super::scope::ScopeMemoryEvents {
+                max: 12,
+                oom: 2,
+                oom_kill: 3,
+                oom_group_kill: 1,
+            }
+        );
+        assert!(events.killed_for_memory());
+        let quiet = parse_memory_events("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n").unwrap();
+        assert_eq!(
+            quiet.oom_group_kill, 0,
+            "an older kernel has no group counter"
+        );
+        assert!(!quiet.killed_for_memory());
+    }
+
+    #[test]
+    fn memory_events_refuse_missing_duplicate_and_malformed_fields() {
+        assert!(parse_memory_events("max 0\noom 0\n").is_err());
+        assert!(parse_memory_events("max 0\nmax 1\noom 0\noom_kill 0\n").is_err());
+        assert!(parse_memory_events("max zero\noom 0\noom_kill 0\n").is_err());
+        assert!(parse_memory_events("max 0 extra\noom 0\noom_kill 0\n").is_err());
+        assert!(parse_memory_events("max\noom 0\noom_kill 0\n").is_err());
+    }
 
     #[test]
     fn supervised_claim_requires_the_exact_controller_leaf() {

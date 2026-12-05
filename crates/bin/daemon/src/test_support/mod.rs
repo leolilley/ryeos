@@ -47,7 +47,9 @@
 //! is kept, the node starts under a protected host-runtime binding inside a
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
+pub mod bundle_release_fixture;
 pub mod callback_probe;
+pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
@@ -691,6 +693,8 @@ enum FastBundleSelection {
     StandardCentralAuth,
     Development,
     DevelopmentHosted,
+    ReleaseAuthority,
+    BundleSource,
 }
 
 impl DaemonHarness {
@@ -1013,6 +1017,47 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but under the shipped release-authority
+    /// composition: Core, bundle-release, environment-qualification and graph.
+    /// Needs that bundle set prepared.
+    pub async fn start_fast_release_authority_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::ReleaseAuthority,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    /// Like [`start_fast_with`], but under the shipped bundle-source
+    /// composition: Core and bundle-source. Needs that bundle set prepared.
+    pub async fn start_fast_bundle_source_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::BundleSource,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// [`start_fast_development_with`] under the Development profile's
     /// `hosted` host class: the trusted process-group lane a hosting
     /// provider runs, where `sessions:trusted_process_group` is provided
@@ -1220,6 +1265,16 @@ impl DaemonHarness {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
             }
+            FastBundleSelection::ReleaseAuthority => {
+                let names = fast_fixture::FastFixtureProfile::ReleaseAuthority.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
+            FastBundleSelection::BundleSource => {
+                let names = fast_fixture::FastFixtureProfile::BundleSource.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
         };
 
         let selected_profile = match bundle_selection {
@@ -1234,6 +1289,10 @@ impl DaemonHarness {
             FastBundleSelection::DevelopmentHosted => {
                 fast_fixture::FastFixtureProfile::DevelopmentHosted
             }
+            FastBundleSelection::ReleaseAuthority => {
+                fast_fixture::FastFixtureProfile::ReleaseAuthority
+            }
+            FastBundleSelection::BundleSource => fast_fixture::FastFixtureProfile::BundleSource,
         };
         let fixture = match (node_key, user_key) {
             (Some(node_key), Some(user_key)) => {
@@ -1278,6 +1337,12 @@ impl DaemonHarness {
             }
             FastBundleSelection::Development | FastBundleSelection::DevelopmentHosted => {
                 fast_fixture::register_development_composition(&state_path, &fixture)?
+            }
+            FastBundleSelection::ReleaseAuthority => {
+                fast_fixture::register_release_authority_composition(&state_path, &fixture)?
+            }
+            FastBundleSelection::BundleSource => {
+                fast_fixture::register_bundle_source_composition(&state_path, &fixture)?
             }
             FastBundleSelection::CoreOnly | FastBundleSelection::CoreScheduling => {}
         }

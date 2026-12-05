@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, VerifyingKey};
 use ryeos_bundle::runtime_authority::{
     StateHomeRefusal, bundle_state_use_cap, validate_state_home_segment,
 };
@@ -142,15 +142,19 @@ impl HomeRecord {
             "home record was signed by `{}`, not this node (`{expected_signer}`)",
             self.signer
         );
-        let signature = Signature::from_slice(
+        let key = crate::keys::from_trusted(node_key)?;
+        let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)
                 .context("home record signature is not base64")?,
+            "home record signature is malformed",
+        )?;
+        crate::keys::verify(
+            &key,
+            &self.signing_payload()?,
+            &signature,
+            "home record signature does not verify under this node's key",
         )
-        .context("home record signature is malformed")?;
-        node_key
-            .verify(&self.signing_payload()?, &signature)
-            .context("home record signature does not verify under this node's key")
     }
 }
 

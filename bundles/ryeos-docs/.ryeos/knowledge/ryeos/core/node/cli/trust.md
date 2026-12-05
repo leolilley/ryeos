@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:fde4ef1c88f94837cbb0b829ef79c8dbc0728dd76661c69e792c516ef1e530cf:5iw87mZaaaPcV/gK8cIpjRIzB5sZR340Yf+5eZyQkG4ryd1U3+PyqdMfEI276rBmlxp3ey9KrpEJEDht1MqmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:39:16Z:43cc235b4965437862340d53df28bc06563f61de11a208426d88bcb7c80e93b1:rFlVftja3zBbm5RBkZD2jHRvK6tqJ1BkSyq+5456pbIQfQf4e5woxbq6s44qEwUw6PQ/KvckNgRRS/6rEovrCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -23,6 +23,7 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
 | `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
+| `ryeos trust succession-statement --old-key <private key file> --old-fingerprint <hex> --new-key <PUBLISHER_TRUST.toml\|ed25519:<base64>> --out <file>` | Write the succession statement a publisher signs with the old key it holds; refuses when the key file's fingerprint is not the one named or `--out` exists; reads no node or operator key, needs no node; apply the file with `trust succeed`. A key is succeeded at most once: `succeed` refuses an old key that is not active with `trust_succession_old_key_not_active` |
 | `ryeos trust list` | List signer records (read-only) |
 | `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 

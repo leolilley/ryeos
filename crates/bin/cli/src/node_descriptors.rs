@@ -289,6 +289,12 @@ mod tests {
             ),
             (
                 "scheduling",
+                "scheduler-explain-fire.yaml",
+                vec!["nightly@1700000000000"],
+                serde_json::json!({"fire_id": "nightly@1700000000000"}),
+            ),
+            (
+                "scheduling",
                 "scheduler-deregister.yaml",
                 vec!["nightly"],
                 serde_json::json!({"schedule_id": "nightly"}),

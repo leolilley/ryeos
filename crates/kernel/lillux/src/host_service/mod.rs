@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ControllerAccount, PinnedDirectory};
 
 mod installation;
+mod resources;
 mod runit;
 mod systemd;
 
@@ -22,6 +23,10 @@ pub use systemd::{
     HostServiceManager, HostServiceManagerRefusal, HostServiceProbe, probe_host_service_manager,
 };
 
+pub use resources::{
+    MAXIMUM_CONTROLLER_OOM_SCORE_ADJ, MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources,
+    NodeHostResourcesRefusal,
+};
 pub use runit::HostServiceLogDirectoryRefused;
 
 /// Exact host-selected process image for one supervised service. This is an

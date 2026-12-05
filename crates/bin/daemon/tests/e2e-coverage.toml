@@ -132,6 +132,12 @@ covers = ["ryeos-bundle", "ryeos-directive-definition", "ryeos-engine", "ryeos-g
 covers = ["ryeos-bundle", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-bundle/src/installed.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
 
+[tests.bundle_release_bootstrap_e2e]
+covers = ["ryeos-api", "ryeos-app"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs"]
+bundle_set = "release-authority"
+isolation = "process_scope"
+
 [tests.bundle_staging_apply_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemon/ryeos-api/src/handlers/bundle_list.rs", "crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs"]
@@ -244,6 +250,10 @@ paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos
 [tests.directive_runtime_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
+
+[tests.published_directive_caller_e2e]
+covers = ["ryeos-accounting", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/limits.rs", "crates/daemon/ryeos-app/src/runtime_capability_admission.rs"]
 
 [tests.dispatch_pin]
 covers = ["ryeos-engine", "ryeos-executor"]

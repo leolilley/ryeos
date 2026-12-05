@@ -3789,9 +3789,7 @@ fn main() -> Result<()> {
         lillux::require_administrator()?;
         let account: lillux::ControllerAccount = serde_json::from_str(controller_account_json)
             .context("parse explicit host controller account")?;
-        let node_resources: lillux::ProcessScopeResourceLimits =
-            serde_json::from_str(node_resources_json)
-                .context("parse explicit host node resource envelope")?;
+        let node_resources = config::parse_node_resources(node_resources_json)?;
         let probe = lillux::host_service_manager().map_err(anyhow::Error::new)?;
         println!(
             "service manager: {} ({})",
