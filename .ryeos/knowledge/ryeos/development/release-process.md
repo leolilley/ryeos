@@ -1,16 +1,16 @@
-<!-- ryeos:signed:2026-12-05T00:59:35Z:26b811a0e7f111383378b3344ca722ab822757c53fb8f6b91919a90c46f8ae12:eRLY/TWOp566XPvCr4PEWxU0Nmgvxnwe/o+ubGnRB0uHYfj4/bsDbntTFYAIpNpTfdyc9KKqK+EY8LZukWfADw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:33:07Z:f6b53200ab3ffd8d355a6a436537ac6d36f6a14146a5748b0fd5b1ff15fa9485:gqA/Y1SY5Gp4yOqSUBu/JBSRbhSz7MWJEP1dK9TdJTBT2ARdCmE151/kzYRbhHaCJ6sEO8Y3NhADeE2CitSnDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
 title: "Release Process"
-description: "Runbook for cutting RyeOS releases from a release branch: freeze main, bump, dry run, release notes, Leo pushes the tag, publish runs by itself, merge back with -s ours"
+description: "Runbook for cutting ryeos releases from a release branch: freeze main, bump, dry run, release notes, Leo pushes the tag, publish runs by itself, merge back with -s ours"
 entry_type: reference
 version: "2.0.0"
 ```
 
-# RyeOS Release Process
+# ryeos release process
 
-Use this runbook when cutting a RyeOS release tag.
+Use this runbook when cutting a ryeos release tag.
 
 A release is cut from a release branch, not from `next` or `main` directly.
 `main` follows a green `next` through the Coordinator's daily `sync-main.sh`
@@ -38,14 +38,14 @@ This runbook describes the image/tag release path; it is not the permanent
 software-factory architecture. The scheduled direction in
 [`native-bundle-publication-and-node-composition.md`](../future/native-bundle-publication-and-node-composition.md)
 separates infrequent substrate-image releases from independently published
-bundle generations and makes a RyeOS development node the eventual release
+bundle generations and makes a ryeos development node the eventual release
 executor. GitHub Actions becomes a temporary adapter and optional mirror.
 
 Until that path passes its publication, restart, consumer-admission, activation,
 and pre-commit recovery/post-execution rollback-refusal gates, do not substitute
 the future design for this runbook or
 claim that bundle-only releases are active. Conversely, new release behavior
-should be implemented behind RyeOS-owned commands, services, libraries, and
+should be implemented behind ryeos-owned commands, services, libraries, and
 Graphs so GitHub workflow YAML does not become a second permanent authority.
 
 As of the 2026-09-22 development checkpoint, native publication, calibration,
@@ -380,7 +380,7 @@ The workflow asks BuildKit to construct the bundle archive, standalone static
 workload-client realization, and three image candidates in one Bake invocation.
 Their common published stage performs one host Cargo build, one static-worker
 build closure, and one signed bundle publication. The six outputs then fan out
-without recompiling RyeOS. The workload-client archive carries canonical build
+without recompiling ryeos. The workload-client archive carries canonical build
 testimony both as a sidecar and embedded in the executable; recovery verifies
 their exact equality against the tagged release coordinate. The workflow checks
 provenance and SBOM attestations, verifies keyless signatures, promotes the
@@ -412,7 +412,7 @@ published stage.
 
 ## 9. AUR is deferred, not the active release channel
 
-AUR is not currently used for shipping RyeOS releases. Do not update AUR as part
+AUR is not currently used for shipping ryeos releases. Do not update AUR as part
 of the standard release flow.
 
 The checked-in PKGBUILDs under `deploy/aur/` are templates, not publishable
