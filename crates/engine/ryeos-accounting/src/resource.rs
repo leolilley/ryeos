@@ -959,7 +959,11 @@ mod tests {
         }
         let mut old = tariff();
         old.version = 1;
-        assert!(old.validate().unwrap_err().contains("unsupported resource tariff version 1"));
+        assert!(
+            old.validate()
+                .unwrap_err()
+                .contains("unsupported resource tariff version 1")
+        );
         tariff().validate().unwrap();
     }
 

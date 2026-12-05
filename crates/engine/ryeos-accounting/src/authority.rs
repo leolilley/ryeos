@@ -740,10 +740,18 @@ mod tests {
     fn version_one_documents_are_refused_and_never_read() {
         let mut t = tariff();
         t.schema_version = 1;
-        assert!(t.validate().unwrap_err().contains("unsupported tariff schema_version 1"));
+        assert!(
+            t.validate()
+                .unwrap_err()
+                .contains("unsupported tariff schema_version 1")
+        );
         let mut c = cap();
         c.schema_version = 1;
-        assert!(c.validate().unwrap_err().contains("unsupported charge-cap schema_version 1"));
+        assert!(
+            c.validate()
+                .unwrap_err()
+                .contains("unsupported charge-cap schema_version 1")
+        );
         // The version-1 field is not read as a unit: the old shape does not parse.
         let old = serde_json::json!({
             "schema_version": 1,

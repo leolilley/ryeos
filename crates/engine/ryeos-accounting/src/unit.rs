@@ -84,7 +84,11 @@ impl std::fmt::Display for AmountUnitInvalid {
                  ASCII letters and digits, starting with a letter, with single hyphens between \
                  parts",
                 Self::CODE,
-                if self.unit_truncated { " (truncated)" } else { "" }
+                if self.unit_truncated {
+                    " (truncated)"
+                } else {
+                    ""
+                }
             ),
         }
     }
@@ -352,7 +356,15 @@ mod tests {
     #[test]
     fn validate_unit_table() {
         for good in [
-            "usd", "eur", "nzd", "a", "a1", "us-dollar", "a-b-c", "x9-y0", "abcdefghijklmnop",
+            "usd",
+            "eur",
+            "nzd",
+            "a",
+            "a1",
+            "us-dollar",
+            "a-b-c",
+            "x9-y0",
+            "abcdefghijklmnop",
             "token-2",
         ] {
             assert!(validate_unit(good).is_ok(), "{good} must be accepted");
@@ -421,11 +433,12 @@ mod tests {
         assert!(serde_json::from_str::<Amount>(r#"{"unit":"USD","value":"1"}"#).is_err());
         assert!(serde_json::from_str::<Amount>(r#"{"unit":"","value":"1"}"#).is_err());
         let missing = serde_json::from_str::<Amount>(r#"{"value":"1"}"#).unwrap_err();
-        assert!(missing.to_string().contains("amount_unit_invalid"), "{missing}");
-        assert!(serde_json::from_str::<Amount>(r#"{"unit":null,"value":"1"}"#).is_err());
         assert!(
-            serde_json::from_str::<Amount>(r#"{"unit":"usd","value":"1","x":1}"#).is_err()
+            missing.to_string().contains("amount_unit_invalid"),
+            "{missing}"
         );
+        assert!(serde_json::from_str::<Amount>(r#"{"unit":null,"value":"1"}"#).is_err());
+        assert!(serde_json::from_str::<Amount>(r#"{"unit":"usd","value":"1","x":1}"#).is_err());
     }
 
     #[test]

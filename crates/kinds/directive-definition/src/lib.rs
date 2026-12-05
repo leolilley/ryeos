@@ -14,10 +14,9 @@ use serde_json::Value;
 use url::Url;
 
 use ryeos_accounting::{
-    BillableDimension, ChargeReconciliationAuthority, ClosedBillableDimensionSet,
-    FinalityContract, HexDigest, ProviderAccountingAuthority, ProviderChargeCapContract,
-    SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument, UsdNanos, require_same_unit,
-    validate_unit,
+    BillableDimension, ChargeReconciliationAuthority, ClosedBillableDimensionSet, FinalityContract,
+    HexDigest, ProviderAccountingAuthority, ProviderChargeCapContract, SpendBoundAuthority,
+    SpendBoundCertificate, SpendTariffDocument, UsdNanos, require_same_unit, validate_unit,
 };
 
 mod cache_marks;
@@ -1218,7 +1217,9 @@ impl SpendAuthorityConfig {
             validate_unit(reported).map_err(|error| error.to_string())?;
             for declared in [
                 self.tariff.as_ref().map(|tariff| tariff.unit.as_str()),
-                self.request_charge_cap.as_ref().map(|cap| cap.unit.as_str()),
+                self.request_charge_cap
+                    .as_ref()
+                    .map(|cap| cap.unit.as_str()),
             ]
             .into_iter()
             .flatten()
@@ -1799,7 +1800,9 @@ impl ProviderConfig {
             if let Some(spend_authority) = resolved.spend_authority.as_ref() {
                 spend_authority
                     .validate_documents(&resolved)
-                    .map_err(|error| anyhow::anyhow!("provider config{profile_context}: {error}"))?;
+                    .map_err(|error| {
+                        anyhow::anyhow!("provider config{profile_context}: {error}")
+                    })?;
             }
             if let Some(tool_choice) = resolved
                 .schemas
@@ -4559,7 +4562,10 @@ profiles:
             .to_string();
         assert!(error.contains("amount_unit_mismatch"), "{error}");
         assert!(error.contains("at config"), "{error}");
-        assert!(error.contains("`eur`") && error.contains("`usd`"), "{error}");
+        assert!(
+            error.contains("`eur`") && error.contains("`usd`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -4593,7 +4599,10 @@ profiles:
             tariff.schema_version = 1;
         }
         let error = provider.validate("").unwrap_err().to_string();
-        assert!(error.contains("unsupported tariff schema_version 1"), "{error}");
+        assert!(
+            error.contains("unsupported tariff schema_version 1"),
+            "{error}"
+        );
     }
 
     #[test]
