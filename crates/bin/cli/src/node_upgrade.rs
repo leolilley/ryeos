@@ -1499,15 +1499,15 @@ fn section_notes_and_choices(
                 .to_owned(),
         );
     }
-    if !own_sections.is_empty() {
-        // Sections without a judge come first, then the ones judged
-        // wider, then the rest.
-        let mut ordered: Vec<&OwnSection> = own_sections.iter().collect();
-        ordered.sort_by_key(|section| match section.judgement {
-            Judgement::NotJudged => 0,
-            Judgement::Wider => 1,
-            Judgement::NotWider => 2,
-        });
+    // Sections without a judge come first, then the ones judged wider,
+    // then the rest, in the notes and in the list of choices needed.
+    let mut ordered: Vec<&OwnSection> = own_sections.iter().collect();
+    ordered.sort_by_key(|section| match section.judgement {
+        Judgement::NotJudged => 0,
+        Judgement::Wider => 1,
+        Judgement::NotWider => 2,
+    });
+    if !ordered.is_empty() {
         let list = ordered
             .iter()
             .map(|section| {
@@ -1550,7 +1550,7 @@ fn section_notes_and_choices(
     // shipped-against-node direction. A generation with no operator
     // record also needs one for every section that differs from the
     // profile, as `ryeos init` requires.
-    for section in own_sections {
+    for section in ordered {
         let init_needs =
             !operator_record && section.difference == SectionDifference::DiffersFromProfile;
         let ruled = section.judgement != Judgement::NotWider;
