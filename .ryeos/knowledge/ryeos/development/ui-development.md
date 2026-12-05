@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:ff74c5bf6c49ffeb6b1b095d53e581e74ea40e7b00618154bfd0f521a11b8ed6:Cw9Hp0LZyuYDu7+xWKq6z6sw8/LLBClWuprDb8CPob9WMXrvo1FbCmUji20BJgAEDhlOuteCLknQxOWXmawrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T07:48:50Z:2c5d79749c0a4517df877a2c68191c53ac68b4289a564fbe670d0ba4439fe751:TMGrx0PtOz9Ue/fMwLe5dVqQILozYSUl9Jczj6QGqCxEcIiRvLxARuQ4q9LSQm5Yu7DkRwUBR7/XHHSVa1yODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-development"
@@ -147,7 +147,7 @@ must not start workers, allocate compute or imply accepted evaluation.
 
 Canonical source owners:
 
-- `RyeOsCore.presentation` owns one `PresentationComposition`. It contains
+- `RyeosCore.presentation` owns one `PresentationComposition`. It contains
   shared mounts and independent `SurfaceComposition` instances; each Surface
   owns its ordered view sets and selected tab. Do not duplicate that mutable
   layout in another vector or browser store.

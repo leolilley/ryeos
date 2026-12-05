@@ -4,7 +4,7 @@
 //! Only signed idempotent presentation result effects enter this path. Ordinary
 //! worker/service mutations are never inferred to be safe to repeat.
 
-use super::model::{InputBufferKey, RyeOsCore};
+use super::model::{InputBufferKey, RyeosCore};
 use crate::ui::admission_operation::{
     UiCompletedPresentationOperation, UiPreparedAdmissionOperation,
     UiPreparedPresentationOperation, UiPreparedPresentationOperationBody,
@@ -13,11 +13,11 @@ use crate::ui::admission_operation::{
 use crate::ui::binding::{
     UiBindingPayload, UiBindingRequest, UiBindingRequestBounds, UiPresentationProducer,
 };
-use crate::ui::effect::{InvokeIntent, RyeOsEffect, RyeOsEffectKind};
+use crate::ui::effect::{InvokeIntent, RyeosEffect, RyeosEffectKind};
 use crate::ui::seat::{SeatEvent, SeatEventKind};
-use crate::ui::view_model::RyeOsTone;
+use crate::ui::view_model::RyeosTone;
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(crate) fn surface_close_available(
         &self,
         surface_id: &crate::ids::SurfaceInstanceId,
@@ -93,7 +93,7 @@ impl RyeOsCore {
     pub fn request_surface_close(
         &mut self,
         surface_id: &crate::ids::SurfaceInstanceId,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if !self.surface_close_available(surface_id) {
             return Vec::new();
         }
@@ -179,7 +179,7 @@ impl RyeOsCore {
         &mut self,
         producer: UiPresentationProducer,
         next_engine_seq: u64,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self.presentation_operations.replay_blocked {
             return Vec::new();
         }
@@ -233,7 +233,7 @@ impl RyeOsCore {
         &mut self,
         producer: &UiPresentationProducer,
         events: Vec<SeatEvent>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if events.is_empty()
             || self.presentation_operations.producer.as_ref() != Some(producer)
             || !self.producer_matches_membership(producer)
@@ -272,7 +272,7 @@ impl RyeOsCore {
             self.presentation_operations.producer = None;
             self.notice(
                 format!("Causal composition replay refused: {reason}"),
-                RyeOsTone::Danger,
+                RyeosTone::Danger,
             );
             return Vec::new();
         }
@@ -293,7 +293,7 @@ impl RyeOsCore {
         producer: &UiPresentationProducer,
         captured: Vec<SeatEvent>,
         canonical: Vec<crate::ui::seat::RetainedSeatEvent>,
-    ) -> Result<Vec<RyeOsEffect>, String> {
+    ) -> Result<Vec<RyeosEffect>, String> {
         if self.presentation_operations.replay_blocked
             || self.presentation_operations.producer.as_ref() != Some(producer)
             || !self.producer_matches_membership(producer)
@@ -373,24 +373,24 @@ impl RyeOsCore {
         request: UiBindingRequest,
         request_bounds: UiBindingRequestBounds,
         purpose: UiPresentationOperationKind,
-        invocation_origin: crate::ids::RyeOsViewInstanceKey,
+        invocation_origin: crate::ids::RyeosViewInstanceKey,
         success_notice: Option<String>,
         surface_open_target: Option<crate::surface::opening::SurfaceOpenTarget>,
         particular_selection: Option<
             crate::ui::admission_operation::UiParticularAdmissionSelection,
         >,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if !self.composition_write_available() {
             self.notice(
                 "Another structural edit awaits exact acknowledgement.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
         let Some(producer) = self.presentation_operations.producer.clone() else {
             self.notice(
                 "Presentation admission is awaiting its authenticated producer.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         };
@@ -437,7 +437,7 @@ impl RyeOsCore {
         {
             self.notice(
                 "Presentation admission could not retain its exact bounded request.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -586,7 +586,7 @@ impl RyeOsCore {
             result,
         };
         if let Err(error) = completion.validate_for(operation) {
-            self.notice(error, RyeOsTone::Danger);
+            self.notice(error, RyeosTone::Danger);
             return false;
         }
         if self.presentation_operations.invalid.contains(&completion.operation_id)
@@ -600,14 +600,14 @@ impl RyeOsCore {
         true
     }
 
-    pub(crate) fn drive_presentation_operations(&mut self) -> Vec<RyeOsEffect> {
+    pub(crate) fn drive_presentation_operations(&mut self) -> Vec<RyeosEffect> {
         self.drive_presentation_operations_with_subjects(std::collections::BTreeSet::new())
     }
 
     pub(crate) fn drive_presentation_operations_with_subjects(
         &mut self,
-        mut changed_subjects: std::collections::BTreeSet<crate::ids::RyeOsViewInstanceKey>,
-    ) -> Vec<RyeOsEffect> {
+        mut changed_subjects: std::collections::BTreeSet<crate::ids::RyeosViewInstanceKey>,
+    ) -> Vec<RyeosEffect> {
         if self.presentation_operations.replay_blocked {
             return Vec::new();
         }
@@ -624,7 +624,7 @@ impl RyeOsCore {
             self.presentation_operations.producer = None;
             self.notice(
                 "Acknowledged seat prefix is outside its captured history.",
-                RyeOsTone::Danger,
+                RyeosTone::Danger,
             );
             return Vec::new();
         }
@@ -635,7 +635,7 @@ impl RyeOsCore {
                 self.presentation_operations.producer = None;
                 self.notice(
                     format!("Causal composition replay refused: {reason}"),
-                    RyeOsTone::Danger,
+                    RyeosTone::Danger,
                 );
                 return Vec::new();
             }
@@ -648,7 +648,7 @@ impl RyeOsCore {
                     self.presentation_operations.producer = None;
                     self.notice(
                         format!("Causal composition publication refused: {reason}"),
-                        RyeOsTone::Danger,
+                        RyeosTone::Danger,
                     );
                     return Vec::new();
                 }
@@ -696,7 +696,7 @@ impl RyeOsCore {
         effects.extend(self.refresh_settled_subjects(&changed_subjects));
         for presentation_id in prepared_documents {
             effects.push(
-                self.emit(RyeOsEffectKind::ShowPreparedPresentationDocument { presentation_id }),
+                self.emit(RyeosEffectKind::ShowPreparedPresentationDocument { presentation_id }),
             );
         }
         // Observers project and read settled evidence, but cannot settle a
@@ -719,7 +719,7 @@ impl RyeOsCore {
                     }
                     Err(error) => self.notice(
                         format!("MOVE freeze completion encoding refused: {error}"),
-                        RyeOsTone::Danger,
+                        RyeosTone::Danger,
                     ),
                 }
                 continue;
@@ -739,11 +739,11 @@ impl RyeOsCore {
                     }
                     Err(reason) => self.notice(
                         format!("Composition settlement refused: {reason}"),
-                        RyeOsTone::Danger,
+                        RyeosTone::Danger,
                     ),
                 }
             } else if self.presentation_operations.dispatched.insert(id) {
-                effects.push(self.emit(RyeOsEffectKind::InvokePresentationOperation { operation }));
+                effects.push(self.emit(RyeosEffectKind::InvokePresentationOperation { operation }));
             }
         }
         effects
@@ -751,9 +751,9 @@ impl RyeOsCore {
 }
 
 impl UiPreparedPresentationOperation {
-    pub(crate) fn as_invoke_binding(&self) -> Option<RyeOsEffectKind> {
+    pub(crate) fn as_invoke_binding(&self) -> Option<RyeosEffectKind> {
         let admission = self.admission()?;
-        Some(RyeOsEffectKind::InvokeBinding {
+        Some(RyeosEffectKind::InvokeBinding {
             request: admission.request.clone(),
             request_bounds: self.request_bounds,
             intent: InvokeIntent::Service,
@@ -840,7 +840,7 @@ mod tests {
         .storage_key();
         core.input_buffers.insert(
             shared_draft.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "keep shared draft".into(),
                 ..Default::default()
             },
@@ -900,8 +900,8 @@ mod tests {
             Some(&producer)
         );
     }
-    use crate::ui::effect::RyeOsEffectResultKind;
-    use crate::ui::event::RyeOsEvent;
+    use crate::ui::effect::RyeosEffectResultKind;
+    use crate::ui::event::RyeosEvent;
     use crate::ui::reducer::test_support;
     use serde_json::json;
 
@@ -1103,9 +1103,9 @@ mod tests {
     }
 
     fn fixture() -> (
-        RyeOsCore,
+        RyeosCore,
         UiPresentationProducer,
-        crate::ids::RyeOsViewInstanceKey,
+        crate::ids::RyeosViewInstanceKey,
     ) {
         let mut core = test_support::core(test_support::session_with_surface(json!({
             "name":"admission-fixture", "tiles":["view:test/open"],
@@ -1130,7 +1130,7 @@ mod tests {
             .instance_key
             .clone();
         assert!(
-            core.dispatch(RyeOsEvent::PresentationProducerReady {
+            core.dispatch(RyeosEvent::PresentationProducerReady {
                 producer: producer.clone(),
                 next_engine_seq: 0,
             })
@@ -1147,7 +1147,7 @@ mod tests {
         let mut replay = core.acknowledged_composition_replay().unwrap();
         replay.transfer_drafts.insert(
             key.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "transferred".into(),
                 cursor: 11,
                 filter_field: 2,
@@ -1192,7 +1192,7 @@ mod tests {
         let mut replay = core.acknowledged_composition_replay().unwrap();
         replay.transfer_drafts.insert(
             key,
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "é".into(),
                 cursor: 1,
                 filter_field: 0,
@@ -1270,8 +1270,8 @@ mod tests {
     }
 
     fn prepare(
-        core: &mut RyeOsCore,
-        origin: &crate::ids::RyeOsViewInstanceKey,
+        core: &mut RyeosCore,
+        origin: &crate::ids::RyeosViewInstanceKey,
     ) -> UiPreparedPresentationOperation {
         assert!(
             core.invoke_affordance(
@@ -1462,7 +1462,7 @@ mod tests {
         let draft = core.focused_input_instance().unwrap().0.storage_key();
         core.input_buffers.insert(
             draft.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "A private draft".into(),
                 ..Default::default()
             },
@@ -1533,7 +1533,7 @@ mod tests {
         let draft = core.focused_input_instance().unwrap().0.storage_key();
         core.input_buffers.insert(
             draft.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "retained A draft".into(),
                 ..Default::default()
             },
@@ -1563,8 +1563,8 @@ mod tests {
         );
         test_support::settle_pending_prefix(&mut core, &producer);
         assert_eq!(core.focused_input.as_ref(), Some(&keys[0]));
-        core.dispatch(RyeOsEvent::Ui {
-            event: crate::ui::event::RyeOsUiEvent::BlurInput,
+        core.dispatch(RyeosEvent::Ui {
+            event: crate::ui::event::RyeosUiEvent::BlurInput,
         });
         assert!(core.focused_input.is_none());
         core.seat
@@ -1642,7 +1642,7 @@ mod tests {
         let effects = core.acknowledge_seat_prefix(&producer, prefix.clone());
         assert_eq!(effects.len(), 1);
         assert!(
-            matches!(&effects[0].kind, RyeOsEffectKind::InvokePresentationOperation { operation:retained } if retained == &operation)
+            matches!(&effects[0].kind, RyeosEffectKind::InvokePresentationOperation { operation:retained } if retained == &operation)
         );
         assert!(core.acknowledge_seat_prefix(&producer, prefix).is_empty());
         assert_eq!(
@@ -1809,7 +1809,7 @@ mod tests {
             InputBufferKey::new(origin, "view:test/open", "message", &attachment).storage_key();
         core.input_buffers.insert(
             draft_key.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "unsent".into(),
                 ..Default::default()
             },
@@ -1863,7 +1863,7 @@ mod tests {
             InputBufferKey::new(instance, "view:test/open", "message", &attachment).storage_key();
         core.input_buffers.insert(
             draft_key.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "unsent dialog input".into(),
                 ..Default::default()
             },
@@ -2092,7 +2092,7 @@ mod tests {
             recovered.presentation_producer_ready(replacement, operation.prepared_engine_seq + 1);
         assert_eq!(effects.len(), 1);
         assert!(
-            matches!(&effects[0].kind, RyeOsEffectKind::InvokePresentationOperation { operation:retained } if retained.operation_id == operation.operation_id && retained.producer == operation.producer && retained.prepared_engine_seq == operation.prepared_engine_seq)
+            matches!(&effects[0].kind, RyeosEffectKind::InvokePresentationOperation { operation:retained } if retained.operation_id == operation.operation_id && retained.producer == operation.producer && retained.prepared_engine_seq == operation.prepared_engine_seq)
         );
     }
 
@@ -2152,10 +2152,10 @@ mod tests {
             .unwrap();
         let before = core.seat.events().to_vec();
         assert!(
-            core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+            core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: crate::ui::effect::RyeOsEffectResultKind::BrowserOnly,
+                kind: crate::ui::effect::RyeosEffectResultKind::BrowserOnly,
                 data: Some(json!({"ui_transition": {"admitted": true}})),
                 error: None,
             })
@@ -2175,7 +2175,7 @@ mod tests {
         );
         assert_eq!(
             core.ui.effect_failures[&effect.id].outcome,
-            crate::ui::effect::RyeOsEffectOutcome::Unknown
+            crate::ui::effect::RyeosEffectOutcome::Unknown
         );
         assert!(core.acknowledge_seat_prefix(&producer, prefix).is_empty());
     }
@@ -2246,8 +2246,8 @@ mod tests {
             },
         };
         let surfaces_before = core.presentation.as_ref().unwrap().surfaces().len();
-        assert!(core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
-            id:effect.id, ok:true, kind:RyeOsEffectResultKind::BindingInvoked,
+        assert!(core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
+            id:effect.id, ok:true, kind:RyeosEffectResultKind::BindingInvoked,
             data:Some(json!({"ui_transition":{"kind":"open_surface","presentation_id":producer.presentation_id,
                 "creation_request_id":operation.operation_id,"opening":{"creation_request_id":operation.operation_id,"selection":operation.admission().unwrap().surface_open_target.as_ref().unwrap().selection,"placement":{"kind":"new_surface"}},"surface":surface,"attachment":attachment}})), error:None,
         }).is_empty());

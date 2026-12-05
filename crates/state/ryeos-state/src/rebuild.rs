@@ -2456,6 +2456,7 @@ mod tests {
             "artifacts": [],
             "managed_runtime_terminal": null,
             "recording_depth": null,
+            "turn_metrics": null,
             "facets": {},
             "last_event_hash": null,
             "last_chain_seq": 0,

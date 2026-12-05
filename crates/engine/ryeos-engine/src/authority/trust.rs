@@ -1103,6 +1103,31 @@ impl TrustStore {
         self.signers.get(fingerprint)
     }
 
+    /// This store with one more registry record, every other part of it kept
+    /// (signer entries and their scopes included). A record that is not
+    /// revoked is trusted as a signer too, as [`TrustStore::from_registry`]
+    /// does. For tests whose store is built from signer entries and that need
+    /// a role-bearing record beside them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_registry_record_for_tests(&self, record: SignerRecord) -> Self {
+        let mut store = self.clone();
+        if record.status != SignerStatus::Revoked {
+            let verifying_key = record
+                .verifying_key()
+                .expect("a test registry record carries a valid key");
+            store.signers.insert(
+                record.fingerprint.clone(),
+                TrustedSigner {
+                    fingerprint: record.fingerprint.clone(),
+                    verifying_key,
+                    label: Some(record.label.clone()),
+                },
+            );
+        }
+        store.records.insert(record.fingerprint.clone(), record);
+        store
+    }
+
     /// The registry record for a signer in any status. The node root has none.
     pub fn signer(&self, fingerprint: &str) -> Option<&SignerRecord> {
         self.records.get(fingerprint)

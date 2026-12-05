@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-05T03:04:20Z:fdb9663735ed0b75a8980408a12d9e0e4b7be4f003aa2837baa7a1e26ba6ac3b:Aj50XWxuUlYmua9eTW+b3BawQSwoB8JH2f0DoeV4B0iJ90q+/28GtXNioH5h+JLqmtt70LHkUanQaSclkR1kCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+title: "Hercules or Atlas Supporting the Globe"
+artist: "Clodion (Claude Michel)"
+date: "ca. 1780"
+source_url: https://www.metmuseum.org/art/collection/search/189645
+licence: cc0
+derived_from:
+  - "Met object 189645, Hercules or Atlas Supporting the Globe (https://www.metmuseum.org/art/collection/search/189645)"
+transform: "crop, greyscale, object cut out onto a black background; re-encoded as WebP"
+renditions:
+  - role: hero
+    sha256: "af724573ed3ab59ad68c3ac3c8ff5f92e59ea3e125cb152a44a0781b070474ce"
+    media_type: image/webp
+    width: 1600
+    height: 1000
+    bytes: 63716
+  - role: card
+    sha256: "fce693ea7edcf8cf01024dd26dc3d599e9b7660fa9e9af4d430878ba62681251"
+    media_type: image/webp
+    width: 480
+    height: 300
+    bytes: 6306

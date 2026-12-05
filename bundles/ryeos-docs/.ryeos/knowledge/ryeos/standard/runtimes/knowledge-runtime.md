@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T00:56:52Z:ef64c67acc3de96c8d242dc3b4541e01fe598f552f23fe2b5bab0bd1cc9fe04e:gARo23t0lQ1VmhPP4imwfMF8b23RWu1DX4AACZ3mZf6Ix6FjpyYl1nqdaOv26HZGJtxSJ40brZROsNgXIABMDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T21:38:59Z:47293f2fa3f732c42116d84e7df2515d7e6960be82bc998a91be9f25d8e68f7e:COG5PqAJH6RDOAPC9PWC4dp9gd7zLNW7SrPecNTfh9zSm4z7neR0VWa/9srEBmg8tcJ4yXgsUoYZpi64LIXPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/runtimes
 tags: [runtime, knowledge, context]
@@ -22,12 +22,12 @@ Composed output renders each item under a `## Primary:`, `## Extends:` or
 further mark. An `untrusted_project` item, which reaches composition only
 when node `launch_trust` policy admits that class for the knowledge kind,
 carries a trust note in its header, for example `## Reference: notes/x
-(untrusted_project: signed by an unpinned key, admitted by node policy)`,
+(untrusted_project: no pinned key vouches for it, admitted by node policy)`,
 and its `resolved_items` entry reports `trust_class`.
 
 `validate` reports trust per item: an `unsigned` item is an error that makes
 the corpus invalid, and an `untrusted_project` item is a warning naming it
-(`untrusted signer in corpus: <ref> ...`). Admitting it stays the launch
+(`untrusted item in corpus: <ref> ...`). Admitting it stays the launch
 gate's decision.
 
 `query`, like `compose`, refuses an item whose frontmatter does not parse:

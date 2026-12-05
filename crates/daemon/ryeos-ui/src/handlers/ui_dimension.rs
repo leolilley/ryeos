@@ -23,7 +23,7 @@ use ryeos_executor::executor::ServiceAvailability;
 
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RyeOsDimensionProjection {
+pub struct RyeosDimensionProjection {
     pub schema_version: &'static str,
     pub generated_at: String,
     pub session: SessionInfo,
@@ -181,7 +181,7 @@ fn build_dimension_projection(
     attachment: &crate::browser_session::AdmittedBindingAttachment,
     project_access: Option<&crate::seat_auth::RetainedProjectAccess>,
     project_identity: Option<&PathBuf>,
-) -> Result<RyeOsDimensionProjection> {
+) -> Result<RyeosDimensionProjection> {
     // ── Identity ──
     let identity = IdentityInfo {
         principal_id: state.identity.principal_id(),
@@ -290,7 +290,7 @@ fn build_dimension_projection(
     // ── GC ──
     let gc = load_gc_summary(state);
 
-    Ok(RyeOsDimensionProjection {
+    Ok(RyeosDimensionProjection {
         schema_version: "ryeos.ui.dimension.v1",
         generated_at: lillux::time::iso8601_now(),
         session: SessionInfo {
