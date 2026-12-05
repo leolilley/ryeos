@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T23:47:03Z:37018d269849d5cfc880102ba0115db706b299f330a7ca12ebcb7b3f02adf4f7:+DdRWWjSUCrMhp6YErw2rbNwl5ZCHCs4sAslIbuXOVYREMyExza1xWPpLcgikkcXYCf7hXlQjdjV7Du+La8zCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:01:59Z:0015dc3ee48d677019454e796fc8565b77e8138b49ea8b856b77cac435e94faa:MN+QdsNk1RwU3zAT0uCHyuz/lH3PN6Ia4VUk3Ijo/zGB/3uE9btTtukxei0vc2R+Xilp5VuW8CQ1c73xJqmmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -223,6 +223,13 @@ command on the release branch's commit. Leo pushes it from his terminal.
 Example: annotated `v0.6.0-rc.1`, tag object 5b27d0ab9 pointing at commit
 cb711e50a, pushed by Leo about 12:31 NZ on 5 December. The tag must point at
 the release branch's version-bump commit.
+
+The repository's "Release tags" ruleset restricts creating, updating and
+deleting tags matching `v*` and `substrate-v*`. Only the repository admin role
+may bypass it, so only Leo can push a release tag. When he does, the push
+output shows "Bypassed rule violations: creations restricted": that is the
+admin bypass working as intended, not an error, and the tag is created. The
+same rule refuses a release tag from any thread or automation.
 
 ## 5. What the tag push runs
 
