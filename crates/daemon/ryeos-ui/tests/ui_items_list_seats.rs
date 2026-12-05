@@ -108,13 +108,15 @@ fn refs_of(answer: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Fields drop in declaration order: the state goes first, then the store
+/// owner that hosts its database, then the directories.
 struct World {
-    _tmp: tempfile::TempDir,
-    _owner: ryeos_app::test_support::TestStateStore,
-    _checkouts: tempfile::TempDir,
-    state: Arc<AppState>,
-    operator_key: String,
     alpha_seat: Arc<AdmittedBindingAttachment>,
+    state: Arc<AppState>,
+    _owner: ryeos_app::test_support::TestStateStore,
+    _tmp: tempfile::TempDir,
+    _checkouts: tempfile::TempDir,
+    operator_key: String,
     beta_identity: ProjectIdentity,
     ghost_identity: ProjectIdentity,
 }
