@@ -27,6 +27,11 @@ const SITES: &[(&str, usize, &str)] = &[
         "BUILDERS: the in-chain thread (:192), the in-process child birth (:418), the root with events (:665, ROOT), the trace branch (:971)",
     ),
     (
+        "crates/daemon/ryeos-app/src/recording_observation.rs",
+        1,
+        "the closed typed-event list classifies the birth event as lifecycle, so it is not counted as something the run did; it builds nothing",
+    ),
+    (
         "crates/daemon/ryeos-app/src/state_store/continuation.rs",
         2,
         "BUILDERS: the running-continuation successor (:966; CONTINUATION, and REMOTE ADOPTION on its RemoteAdoption path) and the admitted continuation (:1321, CONTINUATION)",

@@ -4,7 +4,7 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
-use ed25519_dalek::{Signer, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, VerifyingKey};
 
 pub fn sign(key_dir: &str, hash: &str) -> serde_json::Value {
     let pem = match fs::read_to_string(Path::new(key_dir).join("private_key.pem")) {
@@ -39,5 +39,9 @@ pub fn verify(hash: &str, signature: &str, public_key_path: &str) -> serde_json:
         Ok(s) => s,
         Err(_) => return serde_json::json!({ "valid": false, "hash": hash }),
     };
-    serde_json::json!({ "valid": key.verify(hash.as_bytes(), &sig).is_ok(), "hash": hash })
+    let valid = crate::crypto::PublicKey::from_ed25519(key)
+        .ok()
+        .zip(crate::crypto::KeySignature::from_bytes(&sig.to_bytes()).ok())
+        .is_some_and(|(key, signature)| key.verify(hash.as_bytes(), &signature).is_ok());
+    serde_json::json!({ "valid": valid, "hash": hash })
 }

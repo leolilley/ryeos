@@ -863,7 +863,8 @@ fn prepare_external_consumer_context(
             &engine.trust_store,
             project_authority,
             project_mint,
-        )?;
+        )
+        .map_err(crate::dispatch_error::DispatchError::code_config_roots_refusal)?;
     Ok(PreparedExternalProductConsumer {
         resolution,
         _semantic_config: semantic_config,

@@ -693,16 +693,27 @@ fn report_preview_secret_presence(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: recipient_principal,
+            lineage: ryeos_app::vault::RecipientLineage::ServiceCall,
         },
         names,
         project_authority,
     )
-    .map_err(|error| DispatchError::LaunchPreparationFailed {
-        code: "launch_secret_check_failed".to_owned(),
-        message: error.to_string(),
-        classification: "internal".to_owned(),
-        binding: None,
-        details: Box::new(std::collections::BTreeMap::new()),
+    .map_err(|error| match error {
+        // The preview names the refusal by its own code, as the launch does.
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
+                binding: None,
+            }
+        }
+        error => DispatchError::LaunchPreparationFailed {
+            code: "launch_secret_check_failed".to_owned(),
+            message: error.to_string(),
+            classification: "internal".to_owned(),
+            binding: None,
+            details: Box::new(std::collections::BTreeMap::new()),
+        },
     })
 }
 
@@ -1538,6 +1549,13 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
                 DispatchError::LaunchPolicyForbidden {
                     code: refusal.code().to_owned(),
                     message: refusal.to_string(),
+                    binding: None,
+                }
+            }
+            error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+                DispatchError::LaunchPolicyForbidden {
+                    code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                    message: error.to_string(),
                     binding: None,
                 }
             }
