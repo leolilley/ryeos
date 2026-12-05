@@ -23,15 +23,15 @@ fn requested_by(key: &str) -> EffectivePrincipal {
     })
 }
 
-fn key_of(seed: u8) -> (lillux::crypto::SigningKey, String) {
-    let signing = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-    let fingerprint = compute_fingerprint(&signing.verifying_key());
+fn key_of(seed: u8) -> (lillux::crypto::Ed25519SigningKey, String) {
+    let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    let fingerprint = compute_fingerprint(&signing.public_key());
     (signing, fingerprint)
 }
 
-fn record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+fn record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "resume-readmission-test",
         SignerRole::ProjectAuthor,
         SignerScope::authoring_default(),
@@ -99,7 +99,7 @@ fn a_revoked_key_is_refused() {
     let (revoked, revoked_fp) = key_of(12);
     let (active, active_fp) = key_of(13);
     let trust = TrustStore::from_registry(
-        lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key(),
         vec![
             record(&revoked, SignerStatus::Revoked),
             record(&active, SignerStatus::Active),
@@ -138,7 +138,7 @@ fn a_retired_key_is_refused_while_its_successor_keeps_the_checkout() {
         predecessor: Some(retired_fp.clone()),
     };
     let trust = TrustStore::from_registry(
-        lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key(),
         vec![
             record(&retired, SignerStatus::Retired),
             record(&successor, SignerStatus::Active),
@@ -161,11 +161,8 @@ fn an_expired_operator_link_ends_the_operator_naming_an_unregistered_directory()
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[16u8; 32]);
-    let linked_key = format!(
-        "fp:{}",
-        lillux::sha256_hex(linked.verifying_key().as_bytes())
-    );
+    let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[16u8; 32]);
+    let linked_key = format!("fp:{}", lillux::sha256_hex(linked.public_key().raw_bytes()));
     let engine = Arc::make_mut(&mut state.engine);
     engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
     let owner = engine

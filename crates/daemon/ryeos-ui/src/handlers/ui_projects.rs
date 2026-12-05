@@ -2384,18 +2384,18 @@ mod tests {
             KeyLinkEntry, SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionGraph,
             TrustStore, compute_fingerprint,
         };
-        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let keys =
-            [0x11u8, 0x12, 0x13].map(|seed| lillux::crypto::SigningKey::from_bytes(&[seed; 32]));
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let keys = [0x11u8, 0x12, 0x13]
+            .map(|seed| lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]));
         let bare = keys
             .iter()
-            .map(|key| compute_fingerprint(&key.verifying_key()))
+            .map(|key| compute_fingerprint(&key.public_key()))
             .collect::<Vec<_>>();
         let records = keys
             .iter()
             .map(|key| {
                 SignerRecord::new(
-                    &key.verifying_key(),
+                    &key.public_key(),
                     "ui-projects-test",
                     SignerRole::ProjectAuthor,
                     SignerScope::authoring_default(),

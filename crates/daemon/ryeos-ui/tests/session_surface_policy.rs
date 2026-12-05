@@ -40,7 +40,7 @@ fn a_member_opens_only_the_surfaces_its_class_names() {
     let (_tmp, _store, state) = member_state();
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x51; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x51; 32]),
         "guest",
         &[],
     );
@@ -67,8 +67,8 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
     let (_tmp, _store, state) = member_state();
     // A grant the operator issued directly: no class judges it, and it is not
     // the operator.
-    let key = lillux::crypto::SigningKey::from_bytes(&[0x52; 32]);
-    let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x52; 32]);
+    let fp = key.fingerprint().to_hex();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -77,7 +77,7 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
         &fp,
         &base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            key.verifying_key().as_bytes(),
+            key.public_key().raw_bytes(),
         ),
         &["ryeos.fetch.item.read".to_owned()],
         "classless",
@@ -108,7 +108,7 @@ fn a_class_the_membership_section_no_longer_declares_opens_nothing() {
     let (_tmp, _store, mut state) = member_state();
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x53; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x53; 32]),
         "guest",
         &[],
     );
@@ -132,7 +132,7 @@ fn a_linked_device_of_the_operator_opens_any_surface_until_its_link_lapses() {
         .unwrap()
         .principal
         .to_string();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[0x54; 32]);
+    let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[0x54; 32]);
     let link = ryeos_engine::trust::pin_link_for_tests(
         &state.config.app_root,
         state.identity.signing_key(),
@@ -145,10 +145,7 @@ fn a_linked_device_of_the_operator_opens_any_surface_until_its_link_lapses() {
     let mut engine = (*state.engine).clone();
     engine.trust_store = engine.trust_store.with_key_links(vec![link]);
     state.engine = std::sync::Arc::new(engine);
-    let device = format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&linked.verifying_key())
-    );
+    let device = format!("fp:{}", linked.fingerprint().to_hex());
     require_surface_admitted(&state, &device, BASE_OBSERVE)
         .expect("a device linked into the operator's owner is the operator");
 

@@ -33,7 +33,7 @@ fn guest_state() -> (
     );
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x61; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]),
         "guest",
         &[],
     );
