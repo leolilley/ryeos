@@ -857,9 +857,14 @@ fn open_sealed_files(
         let vault_key = lillux::vault::decode_secret_key(vault_text.trim())
             .context("credential_backup_key_mismatch: the vault key does not decode")?;
         let store = staged_root.join(ryeos_engine::AI_DIR).join(VAULT_STORE);
-        crate::vault::read_sealed_secrets(&store, &vault_key).context(
+        let opened_values = crate::vault::read_sealed_secrets(&store, &vault_key).context(
             "credential_backup_key_mismatch: the sealed vault key does not open the vault store",
         )?;
+        // Opening proves the key; the values themselves are dropped unused and
+        // wiped first.
+        for (_, mut value) in opened_values {
+            zeroize::Zeroize::zeroize(&mut value);
+        }
     } else {
         ensure!(
             parsed.manifest.file(VAULT_STORE).is_none(),
