@@ -1,2 +1,2 @@
 sha256 704a9861517575af507f13f2f187e279f67fd741617d6851cbdb5e27f13241b8
-reason R-4 and R-5 products are produced on this lock (re-pinned 5 Dec 2026: argon2 0.5.3 and its blake2 0.10.6 added for the key-file password slot, a counted exception; earlier 3 Dec: pin-project-lite 0.2.17 yanked, now 0.2.19); a lock change voids their attestations
+reason R-4 and R-5 products are produced on this lock (re-pinned 5 Dec 2026: argon2 0.5.3 and its blake2 0.10.6 added for the key-file password slot, decision 151's counted exception; earlier 3 Dec: pin-project-lite 0.2.17 yanked, now 0.2.19); a lock change voids their attestations
