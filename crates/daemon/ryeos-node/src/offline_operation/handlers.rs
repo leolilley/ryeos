@@ -312,6 +312,38 @@ pub struct CapacityArguments {
     pub reason: String,
 }
 
+/// Reset the accounting ledger. The operator's CLI reads the stored schema
+/// number and the ledger file's sha256 before signing and puts both here; the
+/// handler reads both again under the locks and refuses on any difference.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountingLedgerResetArguments {
+    /// The operator's acknowledgement that unsettled reservations and spend
+    /// in the old ledger are lost.
+    pub confirm: bool,
+    pub stored_schema: i32,
+    pub ledger_sha256: String,
+}
+
+impl AccountingLedgerResetArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.confirm,
+            "accounting_reset_confirm_required: resetting the accounting ledger loses its \
+             unsettled reservations and spend and needs --confirm"
+        );
+        ensure!(
+            self.stored_schema >= 1,
+            "the consented stored schema is not a ledger version"
+        );
+        ensure!(
+            is_digest(&self.ledger_sha256),
+            "the consented ledger sha256 is not a lowercase hexadecimal digest"
+        );
+        Ok(())
+    }
+}
+
 /// Move one bundle-release operation record aside, named by its operation
 /// id, its file name, or its path inside the operations directory.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1612,6 +1644,27 @@ pub(super) fn reset_execution_history_scratch(ctx: &HandlerContext<'_>) -> Resul
     ctx.host
         .observe_report(TypedReport::ExecutionHistoryScratch(&report));
     Ok(serde_json::to_value(report)?)
+}
+
+pub(super) fn reset_accounting_ledger(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: AccountingLedgerResetArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let signer = ctx.operator_authorized()?;
+    let config = config(ctx)?;
+    let receipt = crate::accounting_reset::reset_accounting_ledger(
+        &config.runtime_state_dir(),
+        ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION,
+        &crate::accounting_reset::Consent {
+            stored_schema: arguments.stored_schema,
+            ledger_sha256: arguments.ledger_sha256,
+        },
+        signer,
+        ctx.node.fingerprint(),
+        ctx.request_digest,
+        &lillux::time::iso8601_now(),
+        std::time::Duration::from_secs(2),
+    )?;
+    Ok(serde_json::to_value(receipt)?)
 }
 
 pub(super) fn reset_replay_indexes(ctx: &HandlerContext<'_>) -> Result<Value> {

@@ -18,6 +18,7 @@
 //!   - `ryeos node capacity reanchor` — sign a stopped node's native-capacity account onto the filesystem its data moved to
 //!   - `ryeos node reset execution-history` — explicit offline epoch retirement
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
+//!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
@@ -234,6 +235,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["node", "backup", "verify"],
         summary: "Verify a credential backup or revocation export offline, against a pinned node",
         category: "meta",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "reset", "accounting-ledger"],
+        summary: "Remove an older-format accounting ledger and its anchor under a signed record",
+        category: "maintenance",
     },
     LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
@@ -593,6 +599,10 @@ pub async fn try_dispatch(
         }
         ("node", Some("authorization")) if argv.get(2).map(String::as_str) == Some("revoke") => {
             run_node_auth_revoke_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("accounting-ledger") => {
+            run_node_accounting_ledger_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("replay-indexes") => {
@@ -1406,6 +1416,95 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
             ))?;
         }
     }
+    Ok(())
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node reset accounting-ledger",
+    about = "Remove an accounting ledger of an older format, with its financial anchor",
+    long_about = "The one cure for an accounting ledger whose stored format is older than this build. The daemon must be stopped. The ledger (accounting.sqlite3 with its WAL and shm files), its accounting.initialized marker and its financial anchor are removed together, in one step; the credential binding key is kept. The old ledger is not read, so its unsettled reservations and spend are lost: copy the file first if you want to keep it. A ledger at this build's version or a newer one is refused. Before anything is removed, a record signed under your operator key is appended to accounting.resets in runtime state; if that write fails nothing is removed.",
+    no_binary_name = true
+)]
+struct NodeAccountingLedgerResetArgs {
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Required acknowledgement that unsettled reservations and spend in the
+    /// old ledger are lost.
+    #[arg(long)]
+    confirm: bool,
+
+    /// Emit structured JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+fn run_node_accounting_ledger_reset_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeAccountingLedgerResetArgs>(argv, console)? else {
+        return Ok(());
+    };
+    if !args.confirm {
+        anyhow::bail!(
+            "resetting the accounting ledger requires --confirm. It removes the ledger and its \
+             financial anchor together, and the ledger is not read: its unsettled reservations \
+             and spend are lost. Copy accounting.sqlite3 elsewhere first if you want to keep it"
+        );
+    }
+    let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    // Read what the operator consents to before signing: the stored schema and
+    // the ledger file's digest. The handler reads both again under its locks.
+    let runtime_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).state();
+    let consent = ryeos_node::accounting_reset::inspect_current_for_consent(&runtime_dir)?;
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.reset.accounting-ledger",
+        serde_json::to_value(
+            ryeos_node::offline_operation::handlers::AccountingLedgerResetArguments {
+                confirm: true,
+                stored_schema: consent.stored_schema,
+                ledger_sha256: consent.ledger_sha256,
+            },
+        )?,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    )?;
+    let receipt: ryeos_node::accounting_reset::AccountingResetReceipt =
+        serde_json::from_value(applied.result).context("read the accounting reset receipt")?;
+    if args.json {
+        crate::tty::write_json(&serde_json::json!({
+            "status": "reset",
+            "receipt": receipt,
+        }))?;
+        return Ok(());
+    }
+    let anchor = match &receipt.anchor {
+        ryeos_node::accounting_reset::AnchorEvidence::Unreadable(text) => text.clone(),
+        ryeos_node::accounting_reset::AnchorEvidence::Record {
+            site,
+            ledger_epoch,
+            financial_high_water,
+            financial_chain_digest,
+        } => format!(
+            "site {site}, epoch {ledger_epoch}, high water {financial_high_water}, chain {financial_chain_digest}"
+        ),
+    };
+    let mut status =
+        crate::tty::StatusBanner::new(crate::tty::Tone::Good, "ACCOUNTING LEDGER RESET COMPLETE");
+    status.rows = vec![
+        crate::tty::Row::key_value("old schema", receipt.old_schema.to_string()),
+        crate::tty::Row::key_value("files removed", receipt.files_removed.join(", ")),
+        crate::tty::Row::key_value("old anchor", anchor),
+        crate::tty::Row::key_value("held funds", receipt.held.clone()),
+        crate::tty::Row::key_value("credential binding key", receipt.credential_binding_key.clone()),
+        crate::tty::Row::key_value("record", receipt.record_path.clone()),
+    ];
+    console.success(&status)?;
     Ok(())
 }
 
