@@ -58,7 +58,7 @@ Key links are gone: `ryeos key link-body`, `link-sign`, `link` and `unlink`, the
 
 A node that still holds link files refuses to start with `key_links_retired`, listing each link's key, principal and expiry, and `ryeos node doctor` lists the same files. A signed request for `node.key.link` or `node.key.unlink` is refused as an unknown operation. Items signed by a formerly linked key under an `own:`-scoped signer record stop verifying as its person's until the person's record adds the key. `ryeos node doctor` gains `principal_keys_without_grant`: keys a pinned record lists as active that hold no live grant here.
 
-Grants are no longer narrowed to one request's arguments: the grant field `offline_constraints`, the grant-use ledger, `ryeos-core-tools authorize-client --offline-bind` and the authorization policy's `single_use_grant_max_lifetime_secs` are gone. A grant that still carries `offline_constraints` is refused `grant_constraints_retired`; re-issue it without them.
+Grants are no longer narrowed to one request's arguments: the grant field `offline_constraints`, the grant-use ledger, `ryeos-core-tools authorize-client --offline-bind` and the authorization policy's `single_use_grant_max_lifetime_secs` are gone. A grant that still carries `offline_constraints` is refused `grant_constraints_retired`; re-issue it without them. Offline-operation refusal records that name a removed refusal reason (the grant-constraint reasons and `key_link_grant_not_operator_issued`) are skipped when refusals are listed, so they drop from listings.
 
 ## Upgrading an installed node from rc.1
 
