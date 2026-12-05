@@ -1085,6 +1085,15 @@ fn core_is_never_pulled() {
 }
 
 #[test]
+fn the_reserved_node_bundle_id_is_never_pulled() {
+    let refusal = refuse_core_name("ryeos-node").unwrap_err();
+    assert!(
+        format!("{refusal:?}").contains("bundle_id_reserved"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn a_pull_of_a_natively_held_name_is_refused_before_any_blob_moves() {
     fn record(
         name: &str,

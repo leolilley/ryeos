@@ -113,11 +113,13 @@ where
         .unwrap();
 }
 
-/// Make `remote_operator` an operator of this node: it reaches a receiver as a
-/// `remote_principal`, which is an operator only if its key speaks for the
-/// owner the receiver's own operator acts for. The state's Engine holds no
-/// node registry, so give it an empty one and pin the link, signed by the
-/// receiver's operator and node and by the remote key.
+/// Make `remote_operator` an operator of this node. A key from another node is
+/// this node's operator only through its own Active Operator-role signer
+/// entry here (what `ryeos trust pin --role operator` records); a key link
+/// alone gives it no operator authority. So register the remote key as an
+/// Operator signer, then pin its link into the owner the receiver's own
+/// operator acts for (signed by the receiver's operator and node and by the
+/// remote key), so ownership reads name that owner too.
 pub fn link_remote_operator(
     state: &mut ryeos_app::state::AppState,
     remote_operator: &lillux::crypto::Ed25519SigningKey,
@@ -125,8 +127,23 @@ pub fn link_remote_operator(
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
+    let mut signer = ryeos_engine::trust::SignerRecord::new(
+        &remote_operator.public_key(),
+        "remote-operator-test-signer",
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    signer.event = "e".repeat(64);
     let engine = std::sync::Arc::make_mut(&mut state.engine);
-    engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
+    engine.trust_store = engine
+        .trust_store
+        .with_registry_record_for_tests(signer)
+        .with_succession_chain(&[]);
     let owner = engine
         .trust_store
         .owner_for(&operator.principal_id())

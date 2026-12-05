@@ -256,3 +256,77 @@ async fn inline_in_process_service_child_is_a_same_chain_child_of_the_graph_thre
 
     h.stop_gracefully().await.expect("stop daemon");
 }
+
+/// The execution tree of a graph with an inline in-process child proves every
+/// edge it shows against signed state: the edge projected for the inline
+/// child must agree with the graph thread's signed event for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_execution_tree_of_a_graph_with_an_inline_child_proves_its_edges() {
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        Ok(())
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with the workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_in_process_service_graph(project.path(), &fixture.publisher)
+        .expect("plant in-process service graph");
+    let (status, body) = h
+        .post_execute(
+            "graph:in_process",
+            project.path().to_str().unwrap(),
+            json!({}),
+        )
+        .await
+        .expect("execute in-process service graph");
+    assert!(
+        status == reqwest::StatusCode::OK
+            && body.pointer("/result/status").and_then(Value::as_str) == Some("completed"),
+        "in-process service graph did not complete: status={status}; body={body:#}"
+    );
+    let graph_thread = body
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("execute envelope has no graph thread_id: {body:#}"))
+        .to_owned();
+
+    h.stop_gracefully().await.expect("stop daemon");
+    let store = common::open_stopped_node_store(&h.state_path).expect("open stopped node store");
+    let tree = store
+        .execution_tree(&graph_thread, 8, 64)
+        .expect("read the execution tree");
+    let roots: std::collections::BTreeMap<String, String> = tree
+        .items
+        .iter()
+        .map(|row| (row.item.thread_id.clone(), row.item.chain_root_id.clone()))
+        .collect();
+    let edges: Vec<ryeos_app::state_store::ExecutionTreeEdgeCandidate> = tree
+        .items
+        .iter()
+        .filter_map(|row| {
+            let parent = row.tree_parent_thread_id.clone()?;
+            Some(ryeos_app::state_store::ExecutionTreeEdgeCandidate {
+                parent_chain_root_id: roots[&parent].clone(),
+                parent_thread_id: parent,
+                child_thread_id: row.item.thread_id.clone(),
+                child_chain_root_id: row.item.chain_root_id.clone(),
+                relation: row.relation.clone(),
+            })
+        })
+        .collect();
+    assert_eq!(
+        edges.len(),
+        1,
+        "the tree shows the graph thread and its one inline child: {tree:#?}"
+    );
+    assert_eq!(
+        edges[0].relation, "spawned",
+        "the parent signed child_thread_spawned for the inline child, so its edge is spawned"
+    );
+    store
+        .verify_execution_tree_edges(&edges)
+        .unwrap_or_else(|error| {
+            panic!("the inline child's tree edge must prove against signed state: {error:#}; edge {edges:#?}")
+        });
+}

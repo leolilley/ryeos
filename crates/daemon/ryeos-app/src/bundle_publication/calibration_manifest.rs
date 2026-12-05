@@ -282,8 +282,13 @@ impl CalibrationManifestAuthority {
             body,
         )?;
 
-        let signed =
-            lillux::signature::sign_content(body, self.node_identity.signing_key(), "#", None);
+        let signed = lillux::signature::try_sign_content_with_options(
+            body,
+            self.node_identity.signing_key(),
+            "#",
+            None,
+            false,
+        )?;
         let signed_item = self.cas.put_blob(signed.as_bytes())?;
         let old_size = entry
             .size

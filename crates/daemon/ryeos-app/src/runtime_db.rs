@@ -3013,7 +3013,13 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // snapshots without it, which the strict snapshot decode refuses, so it is a
 // predecessor and is reset without decoding:
 // `--schema-cut-from 153 --schema-cut-to 154`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 154;
+//
+// Epoch 155: the thread snapshot is schema 16. A terminal snapshot records the
+// run's `turn_metrics`, the daemon's own elapsed time, paused time, step count
+// and compaction count. An epoch-154 store holds snapshots without it, which
+// the strict snapshot decode refuses, so it is a predecessor and is reset
+// without decoding: `--schema-cut-from 154 --schema-cut-to 155`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 155;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a

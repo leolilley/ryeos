@@ -79,6 +79,43 @@ fn staged_entry(
     entry
 }
 
+/// What installed runtimes and workers declare they record, for display only.
+/// It lists the declarations of the bundles listed above and is not measured
+/// or guaranteed by this node. Only an operator receives it: the service's
+/// signed disclosure names no `recording_depths` pointer in the principal tier,
+/// so the node's own projection would hide it from any other caller, and the
+/// handler does not build it for one. The operator sees each depth with the
+/// declaring items, the refused declarations and the unverified items.
+fn recording_depths_view(state: &AppState) -> Value {
+    const NOTE: &str = "declared by installed items (not measured)";
+    match state.engine.installed_recording_depths() {
+        Ok(listing) => {
+            let declared: Vec<Value> = listing
+                .declared
+                .iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "protocol": entry.protocol,
+                        "depth": entry.depth,
+                        "declared_by_items": entry.items.len(),
+                        "items": entry.items,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "note": NOTE,
+                "declared": declared,
+                "refused": listing.refused,
+                "unverified_items": listing.unverified,
+            })
+        }
+        Err(error) => serde_json::json!({
+            "note": NOTE,
+            "unavailable": format!("{error:#}"),
+        }),
+    }
+}
+
 pub async fn handle(_req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     let operator = ryeos_app::operator_authority::disclosure_class_for(&state, &ctx)
         == ryeos_node_runtime::disclosure::DisclosureClass::Operator;
@@ -94,6 +131,7 @@ pub async fn handle(_req: Request, ctx: HandlerContext, state: Arc<AppState>) ->
         }
         bundles.push(entry);
     }
+    let recording_depths = operator.then(|| recording_depths_view(&state));
     let node_key = state.identity.signing_key().public_key();
     let staged: Vec<Value> =
         match StagingArea::open_if_present(&state.config.app_root).map_err(anyhow::Error::new)? {
@@ -105,7 +143,11 @@ pub async fn handle(_req: Request, ctx: HandlerContext, state: Arc<AppState>) ->
                 .collect(),
             None => Vec::new(),
         };
-    Ok(serde_json::json!({ "bundles": bundles, "staged": staged }))
+    let mut answer = serde_json::json!({ "bundles": bundles, "staged": staged });
+    if let Some(recording_depths) = recording_depths {
+        answer["recording_depths"] = recording_depths;
+    }
+    Ok(answer)
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

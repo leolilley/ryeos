@@ -361,6 +361,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["bundle", "resign"],
+        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; reads no node; writes the source and, beside it, a staging directory and .publisher-locks/",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -663,6 +668,10 @@ pub async fn try_dispatch(
             ),
         ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("bundle", Some("resign")) => {
+            crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {
@@ -3894,6 +3903,17 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // What installed runtimes and workers declare they record, as the running
+    // daemon lists it. A declaration is information, not a guarantee.
+    if daemon_running {
+        checks.push(crate::doctor_recording_depths::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_recording_depths::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
     // Whether a finite spend limit can run on the default (`general`) route.
     #[cfg(feature = "model-provider-setup")]
     checks.push(if initialized {
@@ -5955,6 +5975,50 @@ fn bundle_publisher_service_check(
     }
 }
 
+/// Every `Operator`-role signer this node holds as active. Such a signer is
+/// the node's operator wherever the node asks, exactly as the configured
+/// operator key is; a key linked to the operator's owner is not, and acts only
+/// on its own grant. The row names each active signer so the operator sees who
+/// holds that standing, and the cure for a key that should have it.
+fn operator_signers_check(
+    records: &[ryeos_engine::trust::SignerRecord],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let active: Vec<serde_json::Value> = records
+        .iter()
+        .filter(|record| {
+            record.role == ryeos_engine::trust::SignerRole::Operator
+                && record.status == ryeos_engine::trust::SignerStatus::Active
+        })
+        .map(|record| {
+            serde_json::json!({
+                "fingerprint": record.fingerprint,
+                "label": record.label,
+            })
+        })
+        .collect();
+    if active.is_empty() {
+        return check(
+            "operator_signers",
+            WARN,
+            serde_json::json!({
+                "signers": active,
+                "note": "no active Operator-role signer: only the configured operator key is the operator here",
+                "fix": "give a key operator standing on this node with `ryeos trust pin --role operator <key>`",
+            }),
+        );
+    }
+    check(
+        "operator_signers",
+        OK,
+        serde_json::json!({
+            "signers": active,
+            "note": "each active Operator-role signer is the operator on this node; a key linked to the operator's owner is not, and acts only on its own grant",
+            "fix": "to give another key operator standing, run `ryeos trust pin --role operator <key>`",
+        }),
+    )
+}
+
 /// The `remote_pins` doctor row.
 /// The two project registration rows. `project_registrations` verifies every
 /// record under the node key and warns when one name lists more than one
@@ -6118,6 +6182,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         }
     };
     rows.push(known_public_trust_check(app_root, &records));
+    rows.push(operator_signers_check(&records));
     let unscoped: Vec<serde_json::Value> = records
         .iter()
         .filter(|record| {
@@ -7661,7 +7726,15 @@ pub(crate) fn parse_or_render_help<P: Parser>(
 /// the caller, so they need the node's operator key. With another key selected
 /// (`RYEOS_CLIENT_KEY`) they refuse; `help`-style entries touch no node files.
 fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> {
-    let acts_on_node_files = LOCAL_COMMANDS.iter().any(|descriptor| {
+    if acts_on_node_files(argv) {
+        crate::client_key::require_operator_key(&default_app_root())?;
+    }
+    Ok(())
+}
+
+/// Whether `argv` names a local command that acts on a node's files.
+fn acts_on_node_files(argv: &[String]) -> bool {
+    LOCAL_COMMANDS.iter().any(|descriptor| {
         descriptor.category != "meta"
             && argv.len() >= descriptor.tokens.len()
             && descriptor
@@ -7669,11 +7742,7 @@ fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> 
                 .iter()
                 .zip(argv)
                 .all(|(want, got)| want == got)
-    });
-    if acts_on_node_files {
-        crate::client_key::require_operator_key(&default_app_root())?;
-    }
-    Ok(())
+    })
 }
 
 fn default_app_root() -> PathBuf {
@@ -7702,6 +7771,16 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(!super::acts_on_node_files(&argv(&[
+            "bundle", "resign", "--source", "/x"
+        ])));
+        // A node-file command is still subject to it.
+        assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
+    }
 
     fn development_signing_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
@@ -7754,6 +7833,45 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn doctor_lists_every_active_operator_signer_and_no_other() {
+        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+        let record = |seed: u8, role: SignerRole, status: SignerStatus| {
+            SignerRecord::new(
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]).public_key(),
+                &format!("signer-{seed}"),
+                role,
+                SignerScope::everywhere(),
+                status,
+            )
+        };
+        let none = super::operator_signers_check(&[record(
+            1,
+            SignerRole::Publisher,
+            SignerStatus::Active,
+        )]);
+        assert_eq!(none.name, "operator_signers");
+        assert_eq!(none.status, ryeos_core_tools::actions::doctor::WARN);
+        assert_eq!(none.detail["signers"].as_array().unwrap().len(), 0);
+
+        let row = super::operator_signers_check(&[
+            record(2, SignerRole::Operator, SignerStatus::Active),
+            record(3, SignerRole::Operator, SignerStatus::Retired),
+            record(4, SignerRole::Operator, SignerStatus::Revoked),
+            record(5, SignerRole::Publisher, SignerStatus::Active),
+        ]);
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK, "{row:?}");
+        let listed = row.detail["signers"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{row:?}");
+        assert_eq!(listed[0]["label"], "signer-2");
+        assert!(
+            row.detail["fix"]
+                .as_str()
+                .unwrap()
+                .contains("ryeos trust pin --role operator <key>")
+        );
     }
 
     fn known_public_row(root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {

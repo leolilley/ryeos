@@ -278,13 +278,13 @@ fn run_content_pin_prepared(
     let signed = if already_exact {
         original_text.to_owned()
     } else {
-        lillux::signature::sign_content_with_options(
+        lillux::signature::try_sign_content_with_options(
             &edited_body,
             &signing_key,
             &envelope.prefix,
             envelope.suffix.as_deref(),
             envelope.after_shebang,
-        )
+        )?
     };
     if signed.len() as u64 > ryeos_engine::item_resolution::MAX_ITEM_SOURCE_BYTES {
         bail!("completed signed item exceeds the item source byte limit");

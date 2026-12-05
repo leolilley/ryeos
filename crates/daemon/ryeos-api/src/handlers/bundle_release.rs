@@ -4748,7 +4748,7 @@ mod tests {
                 .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
-                text.contains("local action requires the configured local operator"),
+                text.contains("operator_key_required"),
                 "{}: refused for the wrong reason: {text}",
                 descriptor.endpoint
             );
@@ -4896,7 +4896,7 @@ mod tests {
             .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
-            text.contains("local action requires the configured local operator"),
+            text.contains("operator_key_required"),
             "refused for the wrong reason: {text}"
         );
         assert!(
@@ -4982,7 +4982,7 @@ mod tests {
             .await
             .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
-            format!("{refused:#}").contains("local action requires the configured local operator"),
+            format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
         );
     }

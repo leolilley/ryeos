@@ -4361,27 +4361,16 @@ async fn start_real_portable_handoff_with(
         move |state_path, _user_space, fixture| {
             plant_portable_worker_for_owner(state_path, fixture, &target_profile_owner)?;
             // The source operator reaches the target as a remote principal, so
-            // it is an operator there only by speaking for the owner the
-            // target's own operator acts for. Pin that link before the target
+            // it is an operator there only as an Active Operator-role signer
+            // of the target's own registry. Register it before the target
             // daemon loads its registry.
-            let target_operator = target_operator_signing_key();
-            let link_source_operator_key = common::fast_fixture::user_signing_key();
-            let target_trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
-            let target_operator_key = format!("fp:{}", target_operator.fingerprint().to_hex());
-            let target_operator_owner = target_trust
-                .owner_for(&target_operator_key)
-                .map_err(|error| anyhow::anyhow!("target operator owner: {error}"))?
-                .principal
-                .to_string();
-            ryeos_engine::trust::pin_link_for_tests(
+            let register_source_operator_key = common::fast_fixture::user_signing_key();
+            common::pin_signer(
                 state_path,
-                &fixture.node,
-                &target_operator,
-                &link_source_operator_key,
-                &target_operator_owner,
-                3600,
-            )
-            .map_err(|error| anyhow::anyhow!("pin the source operator link: {error}"))?;
+                &register_source_operator_key.public_key(),
+                ryeos_engine::trust::SignerRole::Operator,
+                ryeos_engine::trust::SignerScope::operator_default(),
+            );
             Ok(())
         },
         |command| {

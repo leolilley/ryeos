@@ -160,6 +160,7 @@ pub fn validate_name(name: &str) -> Result<()> {
             name
         );
     }
+    ryeos_app::admission_events::refuse_reserved_bundle_id(name).map_err(anyhow::Error::new)?;
     Ok(())
 }
 
@@ -2256,6 +2257,16 @@ mod tests {
     #[test]
     fn validate_name_rejects_spaces() {
         assert!(validate_name("foo bar").is_err());
+    }
+
+    #[test]
+    fn validate_name_refuses_the_reserved_node_bundle_id() {
+        let error = validate_name("ryeos-node").unwrap_err();
+        assert!(
+            format!("{error:?}").contains("bundle_id_reserved"),
+            "{error:?}"
+        );
+        assert!(validate_name("ryeos-node-extras").is_ok());
     }
 
     #[test]

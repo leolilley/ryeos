@@ -717,9 +717,15 @@ async fn explain_fire_is_owner_filtered_and_hides_whether_a_fire_exists() {
         )
         .await;
     let fires = result(status, &body, "owner reads fire history");
-    let fire_id = fires["fires"][0]["fire_id"]
-        .as_str()
-        .expect("a recorded fire")
+    // Under load an earlier boundary can be recorded as skipped for overlap;
+    // the fire that went out is the one that explains as a normal dispatch.
+    let fire_id = fires["fires"]
+        .as_array()
+        .expect("fire list")
+        .iter()
+        .find(|fire| matches!(fire["status"].as_str(), Some("dispatched" | "completed")))
+        .and_then(|fire| fire["fire_id"].as_str())
+        .expect("a dispatched fire")
         .to_owned();
     let missing_id = "explain-fire-owner@1";
 

@@ -1,15 +1,15 @@
 //! End-to-end: the secret floor holds at every sink a non-operator key can
 //! read a run's output through.
 //!
-//! A node vault value is planted, and a run launched by a registry
-//! Operator-role signer that is not the node's configured operator is
-//! delivered it. The mock provider answers with the value itself, so the
-//! run's output, events and result all carry it. Each sink in [`SINKS`] is
-//! then read as that same signer. The floor applies to everything that signer
-//! reads, because only the configured operator is the operator for
-//! disclosure, even though the signer may receive the node's secrets into its
-//! own launches. A sink must do one of four things, and none may ever show the
-//! raw value:
+//! A node vault value is planted in the node's sealed vault. The reader is a
+//! plain key that is not the node's operator: it holds an operator-issued
+//! grant and no membership class. Only the operator receives node secrets, so
+//! the reader's directive is routed to a model provider that needs no secret.
+//! The mock provider answers with the vault value as text, so the reader's run
+//! output, events and result carry a value the node holds, although nothing
+//! delivered it to the reader. The floor applies because the node holds that
+//! value. Each sink in [`SINKS`] is read as the reader. A sink must do one of
+//! four things, and none may ever show the raw value:
 //!
 //! - `Masked`: answer, with the value replaced in place by the fixed marker;
 //! - `Withheld`: refuse the whole answer with 403 and `secret_floor_withheld`;
@@ -17,9 +17,10 @@
 //! - `Clean`: answer without the value, because the sink's disclosure tier
 //!   never names the field that carries run output.
 //!
-//! The configured operator reading its own run's result through
-//! `threads/result` sees the value unmasked, which shows the planted value
-//! really is in the output the other rows are masking.
+//! The configured operator launches a directive that declares the secret, so
+//! the provider's Authorization header carries it, and reading its own run's
+//! result through `threads/result` sees the value unmasked, which shows the
+//! planted value really is in the output the other rows are masking.
 //!
 //! Sinks not exercised over HTTP here:
 //! - `commands/get`: a directive run submits no command, so there is no
@@ -44,7 +45,7 @@ use common::fast_fixture::{
 use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
-    ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_WRITE_CAPABILITY, OPERATOR_VAULT_CAPABILITY,
+    ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_WRITE_CAPABILITY,
 };
 use serde_json::{Value, json};
 
@@ -54,7 +55,12 @@ const SECRET_NAME: &str = "ZEN_API_KEY";
 /// High entropy, well past the floor's minimum matched length.
 const SECRET_VALUE: &str = "zk-live-7f3a9c2e51b84d60a1e9c3d7b5f2046891ac";
 const MARKER: &str = "[withheld]";
+/// The operator's directive: routed to the secret-bearing provider and
+/// declaring the secret it needs.
 const ITEM_REF: &str = "directive:test/floor_sink";
+/// The reader's directive: routed to the provider that needs no secret, with
+/// no `required_secrets`.
+const READER_ITEM_REF: &str = "directive:test/floor_sink_open";
 const TERMINAL_EVENTS: [&str; 5] = [
     "thread_completed",
     "thread_failed",
@@ -167,10 +173,6 @@ const SINKS: &[Sink] = &[
     },
 ];
 
-fn principal_of(key: &Ed25519SigningKey) -> String {
-    format!("fp:{}", key.fingerprint().to_hex())
-}
-
 fn plant_sealed_vault_secrets(state_path: &Path) -> anyhow::Result<()> {
     let vault_dir = state_path
         .join(ryeos_engine::AI_DIR)
@@ -190,8 +192,8 @@ fn plant_sealed_vault_secrets(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The node-signed `sealed_vault_names` policy: the operator and the signer
-/// may receive the value; only the operator may write it.
+/// The node-signed `sealed_vault_names` policy: only the operator may receive
+/// or write the value.
 fn write_sealed_vault_names(
     state_path: &Path,
     node: &Ed25519SigningKey,
@@ -215,13 +217,36 @@ fn write_sealed_vault_names(
     Ok(())
 }
 
-fn plant_mock_provider(
+/// Plant the secret-bearing provider `mock` and the secret-free provider
+/// `noauth`, both answering from the same mock server.
+fn plant_mock_providers(
     root: &Path,
     mock_base_url: &str,
     signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
+    for (provider_id, auth_block) in [
+        (
+            "mock",
+            format!(
+                "  env_var: \"{SECRET_NAME}\"\n  header_name: \"Authorization\"\n  prefix: \"Bearer \"\n"
+            ),
+        ),
+        ("noauth", "  env_var: null\n".to_owned()),
+    ] {
+        plant_provider(&dir, provider_id, mock_base_url, &auth_block, signer)?;
+    }
+    Ok(())
+}
+
+fn plant_provider(
+    dir: &Path,
+    provider_id: &str,
+    mock_base_url: &str,
+    auth_block: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let body = format!(
         r#"family: chat_completions
 transport:
@@ -233,10 +258,7 @@ body_template:
   tools: "{{tools}}"
   stream: "{{stream}}"
 auth:
-  env_var: "{SECRET_NAME}"
-  header_name: "Authorization"
-  prefix: "Bearer "
-headers: {{}}
+{auth_block}headers: {{}}
 schemas:
   streaming:
     mode: delta_merge
@@ -247,14 +269,14 @@ pricing:
 "#
     );
     let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join("mock.yaml"), signed)?;
+    std::fs::write(dir.join(format!("{provider_id}.yaml")), signed)?;
     Ok(())
 }
 
 fn plant_project(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
-    let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
+    let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n  open:\n    provider: noauth\n    model: mock-model\n    context_window: 200000\n";
     std::fs::write(
         dir.join("model_routing.yaml"),
         lillux::signature::sign_content(routing, signer, "#", None),
@@ -269,6 +291,13 @@ fn plant_project(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> 
     std::fs::write(
         directive_dir.join("floor_sink.md"),
         lillux::signature::sign_content(&body, signer, "<!--", Some("-->")),
+    )?;
+    let open_body = "---\nname: floor_sink_open\ncategory: \"test\"\ndescription: \"Secret floor sink fixture without a declared secret\"\n\
+         inputs:\n  - name: name\n    type: string\n    required: true\nmodel:\n  tier: open\n\
+         ---\nSay hello to ${inputs.name}.\n";
+    std::fs::write(
+        directive_dir.join("floor_sink_open.md"),
+        lillux::signature::sign_content(open_body, signer, "<!--", Some("-->")),
     )?;
     Ok(())
 }
@@ -388,13 +417,22 @@ fn frame_data(frames: &str, event: &str) -> Option<Value> {
     })
 }
 
-fn launch_body(project: &Path) -> Value {
+/// A live launch of `item_ref`. The reader holds no operator-vault
+/// capability, so its launches leave the operator vault out of their
+/// environment; the operator's control launch keeps the standard one.
+fn launch_body(item_ref: &str, project: &Path) -> Value {
+    let policy = ExecutionPolicy::local_live(ExecutionResponse::Wait);
+    let policy = if item_ref == READER_ITEM_REF {
+        policy.exclude_operator_vault()
+    } else {
+        policy
+    };
     json!({
-        "item_ref": ITEM_REF,
-        "ref_bindings": {"model": ITEM_REF},
+        "item_ref": item_ref,
+        "ref_bindings": {"model": item_ref},
         "project_path": project.to_str().unwrap(),
         "parameters": {"name": "World"},
-        "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Wait),
+        "execution_policy": policy,
     })
 }
 
@@ -419,7 +457,7 @@ async fn service_as(
     .await
 }
 
-/// The ids of the signer's run, and what its launch stream carried.
+/// The ids of the reader's run, and what its launch stream carried.
 struct Run {
     thread_id: String,
     launch_id: String,
@@ -457,7 +495,7 @@ fn judge(expect: Expect, status: reqwest::StatusCode, text: &str) -> Result<(), 
 
 async fn read_sink(
     h: &DaemonHarness,
-    signer: &Ed25519SigningKey,
+    reader: &Ed25519SigningKey,
     project: &Path,
     run: &Run,
     read: Read,
@@ -466,10 +504,10 @@ async fn read_sink(
         Read::ExecuteLaunch => {
             request_as(
                 h,
-                signer,
+                reader,
                 reqwest::Method::POST,
                 "/execute",
-                Some(&launch_body(project)),
+                Some(&launch_body(READER_ITEM_REF, project)),
             )
             .await
         }
@@ -477,7 +515,7 @@ async fn read_sink(
         Read::ThreadEventsStream => {
             stream_as(
                 h,
-                signer,
+                reader,
                 reqwest::Method::GET,
                 &format!("/threads/{}/events/stream", run.thread_id),
                 None,
@@ -488,7 +526,7 @@ async fn read_sink(
             // A root thread is its own chain root.
             stream_as(
                 h,
-                signer,
+                reader,
                 reqwest::Method::GET,
                 &format!("/chains/{}/events/stream", run.thread_id),
                 None,
@@ -501,12 +539,12 @@ async fn read_sink(
                 Arg::ChainRoot => json!({"chain_root_id": run.thread_id}),
                 Arg::Launch => json!({"launch_id": run.launch_id}),
             };
-            service_as(h, signer, service, parameters).await
+            service_as(h, reader, service, parameters).await
         }
         Read::ObjectsGet => {
             service_as(
                 h,
-                signer,
+                reader,
                 "service:objects/get",
                 json!({
                     "root": {"kind": "thread_result", "thread_id": run.thread_id},
@@ -520,14 +558,13 @@ async fn read_sink(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
-    // The signer is pinned as an Operator-role registry signer and listed as a
-    // recipient, so its own launch is delivered the value; it is still not the
-    // node's configured operator.
-    let signer_seed = [0x5c_u8; 32];
-    let signer = Ed25519SigningKey::from_seed(&signer_seed);
+    // The reader is a plain key with an operator-issued grant: not the node's
+    // operator, not an Operator-role signer, and not a recipient of the value.
+    let reader_seed = [0x5c_u8; 32];
+    let reader = Ed25519SigningKey::from_seed(&reader_seed);
 
-    // One answer per launch: the signer's stream launch, the signer's
-    // synchronous launch, and the operator's control launch.
+    // One answer per launch, in order: the reader's stream launch, the
+    // reader's synchronous launch, and the operator's control launch.
     let mock = MockProvider::start(vec![
         MockResponse::Text(SECRET_VALUE.into()),
         MockResponse::Text(SECRET_VALUE.into()),
@@ -538,60 +575,51 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
 
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            let signer_for_plant = Ed25519SigningKey::from_seed(&signer_seed);
+            let reader_for_plant = Ed25519SigningKey::from_seed(&reader_seed);
             register_workflow_bundles(state_path, fixture)?;
             register_config_fixture_bundle(
                 state_path,
                 "fixture-floor-sink-model-config",
                 fixture,
-                |bundle_root| plant_mock_provider(bundle_root, &mock_url, &fixture.publisher),
+                |bundle_root| plant_mock_providers(bundle_root, &mock_url, &fixture.publisher),
             )?;
             plant_sealed_vault_secrets(state_path)?;
             common::fast_fixture::write_authorized_key_with_scopes(
                 state_path,
-                &signer_for_plant,
+                &reader_for_plant,
                 &fixture.node,
-                &[
-                    "ryeos.execute.*",
-                    LIVE_PROJECT_WRITE_CAPABILITY,
-                    OPERATOR_VAULT_CAPABILITY,
-                ],
+                &["ryeos.execute.*", LIVE_PROJECT_WRITE_CAPABILITY],
             )?;
-            common::pin_signer(
-                state_path,
-                &signer_for_plant.public_key(),
-                ryeos_engine::trust::SignerRole::Operator,
-                ryeos_engine::trust::SignerScope::operator_default(),
-            );
             let operator = format!("fp:{}", fixture.user_fp());
-            let signer_id = principal_of(&signer_for_plant);
-            let mut recipients = [operator.as_str(), signer_id.as_str()];
-            recipients.sort();
-            write_sealed_vault_names(state_path, &fixture.node, &recipients, &[&operator])
+            write_sealed_vault_names(state_path, &fixture.node, &[&operator], &[&operator])
         };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start daemon with a node secret and an operator signer");
+        .expect("start daemon with a node secret and a non-operator reader");
     let operator_key = h.user_key.clone().expect("fast fixture operator key");
 
     let project = tempfile::tempdir().expect("project tempdir");
     plant_project(project.path(), &fixture.publisher).expect("plant project");
     // A key that is not the operator runs a live project only at a checkout
     // registered to its owner.
-    h.register_checkout_for_key(&signer, project.path(), "floor-sink-project")
-        .expect("register the signer's checkout");
+    h.register_checkout_for_key(&reader, project.path(), "floor-sink-project")
+        .expect("register the reader's checkout");
 
-    // The signer's launch through execute-stream gives the ids every other
+    // The reader's launch through execute-stream gives the ids every other
     // row reads.
     let (stream_status, stream_frames) = stream_as(
         &h,
-        &signer,
+        &reader,
         reqwest::Method::POST,
         "/execute/stream",
-        Some(&launch_body(project.path())),
+        Some(&launch_body(READER_ITEM_REF, project.path())),
     )
     .await;
-    assert!(stream_status.is_success(), "launch stream: {stream_status}");
+    assert!(
+        stream_status.is_success(),
+        "launch stream: {stream_status} {}",
+        clipped(&stream_frames)
+    );
     let thread_id = frame_data(&stream_frames, "stream_started")
         .and_then(|data| data.get("thread_id")?.as_str().map(str::to_owned))
         .unwrap_or_else(|| panic!("no stream_started thread id: {}", clipped(&stream_frames)));
@@ -605,10 +633,10 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
         });
 
     // The stored event hashes come from the metadata tier of events/replay,
-    // which the signer may read; the raw objects behind them are the sink.
+    // which the reader may read; the raw objects behind them are the sink.
     let (status, replay) = service_as(
         &h,
-        &signer,
+        &reader,
         "service:events/replay",
         json!({"thread_id": thread_id}),
     )
@@ -636,25 +664,23 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
 
     let mut failures = Vec::new();
     for sink in SINKS {
-        let (status, text) = read_sink(&h, &signer, project.path(), &run, sink.read).await;
+        let (status, text) = read_sink(&h, &reader, project.path(), &run, sink.read).await;
         if let Err(reason) = judge(sink.expect, status, &text) {
             failures.push(format!("{} ({:?}): {reason}", sink.name, sink.expect));
         }
     }
 
-    // The provider's auth header proves the vault value reached each launch
-    // of the signer, so the rows above are masking a value that was really
-    // delivered and echoed.
-    let captured = mock.captured_headers().await;
-    let delivered = format!("Bearer {SECRET_VALUE}");
-    if captured.len() < 2
-        || captured
+    // No launch of the reader carried the value to the provider: the rows
+    // above are masking a value the node holds, not one it delivered.
+    let reader_calls = mock.captured_headers().await;
+    if reader_calls.len() != 2
+        || reader_calls
             .iter()
-            .any(|headers| headers.get("authorization") != Some(&delivered))
+            .any(|headers| headers.values().any(|value| value.contains(SECRET_VALUE)))
     {
         failures.push(format!(
-            "the signer's launches were not delivered the value: {} provider calls",
-            captured.len()
+            "the reader's launches reached the provider with the value or the wrong call count: {} provider calls",
+            reader_calls.len()
         ));
     }
 
@@ -666,7 +692,7 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
         &operator_key,
         reqwest::Method::POST,
         "/execute",
-        Some(&launch_body(project.path())),
+        Some(&launch_body(ITEM_REF, project.path())),
     )
     .await;
     assert!(status.is_success(), "operator launch: {}", clipped(&body));
@@ -686,6 +712,16 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
         status.is_success(),
         "operator threads/result: {}",
         clipped(&result)
+    );
+    // The operator's launch is the real delivery: the provider's
+    // Authorization header equals the secret.
+    let captured = mock.captured_headers().await;
+    let delivered = format!("Bearer {SECRET_VALUE}");
+    assert_eq!(captured.len(), 3, "one provider call per launch");
+    assert_eq!(
+        captured[2].get("authorization"),
+        Some(&delivered),
+        "the operator's launch was not delivered the value"
     );
     assert!(
         result.contains(SECRET_VALUE),

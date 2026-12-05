@@ -1,6 +1,7 @@
 // A resumed live-root run re-admits its project root through the admission a
 // launch of that path goes through, for the key that requested the run, at the
-// node's time now. A revoked or retired key, an expired operator link and an
+// node's time now. A revoked or retired key, a key that is not an operator key
+// naming an unregistered directory (a linked device included) and an
 // unregistered checkout each end the run with the typed refusal.
 
 use std::path::{Path, PathBuf};
@@ -156,39 +157,44 @@ fn a_retired_key_is_refused_while_its_successor_keeps_the_checkout() {
 }
 
 #[test]
-fn an_expired_operator_link_ends_the_operator_naming_an_unregistered_directory() {
+fn a_linked_key_naming_an_unregistered_directory_is_refused_but_an_operator_key_is_not() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]);
+    let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[18u8; 32]);
+    let signer_key = ryeos_api::test_support::add_operator_role_signer(
+        &mut state,
+        &signer,
+        SignerStatus::Active,
+    );
+    let retired_key = ryeos_api::test_support::add_operator_role_signer(
+        &mut state,
+        &retired,
+        SignerStatus::Retired,
+    );
     let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[16u8; 32]);
-    let linked_key = format!("fp:{}", lillux::sha256_hex(linked.public_key().raw_bytes()));
-    let engine = Arc::make_mut(&mut state.engine);
-    engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
-    let owner = engine
-        .trust_store
-        .owner_for(&operator.principal_id())
-        .unwrap()
-        .principal
-        .to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        operator.signing_key(),
-        &linked,
-        &owner,
-        // Long enough that the first readmission is never judged after the
-        // link's whole-second expiry on a loaded runner.
-        5,
-    )
-    .unwrap();
-    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
+    let linked_key =
+        ryeos_api::test_support::link_key_into_operator_owner(&mut state, &linked, 3_600);
 
     let unregistered = tempfile::TempDir::new().unwrap();
-    readmit_live_project(&state, &requested_by(&linked_key), unregistered.path())
-        .expect("a key with a live operator link names any directory the node allows");
-
-    std::thread::sleep(std::time::Duration::from_millis(6_500));
-    let text = refused(&state, &linked_key, unregistered.path());
-    assert!(text.starts_with(RESUME_PROJECT_NOT_ADMITTED), "{text}");
+    readmit_live_project(
+        &state,
+        &requested_by(&operator.principal_id()),
+        unregistered.path(),
+    )
+    .expect("the configured operator key names any directory the node allows");
+    readmit_live_project(&state, &requested_by(&signer_key), unregistered.path())
+        .expect("an active operator signer names any directory the node allows");
+    for (label, key) in [
+        ("a key linked into the operator's owner", &linked_key),
+        ("a retired operator signer", &retired_key),
+    ] {
+        let text = refused(&state, key, unregistered.path());
+        assert!(
+            text.starts_with(RESUME_PROJECT_NOT_ADMITTED),
+            "{label}: {text}"
+        );
+    }
 }

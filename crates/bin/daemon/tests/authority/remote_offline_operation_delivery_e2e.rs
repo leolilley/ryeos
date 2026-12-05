@@ -89,10 +89,10 @@ struct Pair {
     http: reqwest::Client,
 }
 
-/// `link_origin_operator`: HOSTED's operator vouches for U1, as a real
-/// deployment does before ORIGIN's operator can act on HOSTED. Without the
-/// link U1 is a principal there, not an operator.
-async fn start_pair(link_origin_operator: bool) -> Result<Pair> {
+/// `register_origin_operator`: U1 is registered on HOSTED as an Active
+/// Operator-role signer, as a real deployment does before ORIGIN's operator
+/// can act on HOSTED. Without it U1 is a principal there, not an operator.
+async fn start_pair(register_origin_operator: bool) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
     let origin_site = format!("site:{}", fingerprint(&origin_node));
@@ -133,22 +133,13 @@ async fn start_pair(link_origin_operator: bool) -> Result<Pair> {
                 Some(&origin_site),
                 false,
             )?;
-            if link_origin_operator {
-                let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
-                let owner = trust
-                    .owner_for(&format!("fp:{}", fingerprint(&fixture.user)))
-                    .map_err(|error| anyhow::anyhow!("hosted operator owner: {error}"))?
-                    .principal
-                    .to_string();
-                ryeos_engine::trust::pin_link_for_tests(
+            if register_origin_operator {
+                common::pin_signer(
                     state_path,
-                    &fixture.node,
-                    &fixture.user,
-                    &u1,
-                    &owner,
-                    3600,
-                )
-                .map_err(|error| anyhow::anyhow!("pin the origin operator link: {error}"))?;
+                    &u1.public_key(),
+                    ryeos_engine::trust::SignerRole::Operator,
+                    ryeos_engine::trust::SignerScope::operator_default(),
+                );
             }
             Ok(())
         },
@@ -470,13 +461,14 @@ async fn an_origin_operator_delivers_an_offline_operation_through_its_node() -> 
     Ok(())
 }
 
-/// An origin operator whose key HOSTED's operator never linked is a principal
-/// on HOSTED, not an operator. Delivery itself is gated by the key's own
-/// offline-operation grant, which it holds, so what the missing link changes
-/// is disclosure: HOSTED's refusal of a bad request keeps its code but
+/// An origin operator whose key is not registered on HOSTED as an Operator
+/// signer is a principal on HOSTED, not an operator. Delivery itself is gated
+/// by the key's own offline-operation grant, which it holds, so what the
+/// missing registration changes is disclosure: HOSTED's refusal of a bad request keeps its code but
 /// withholds the reason that an operator is told.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_origin_operator_that_hosted_never_linked_is_refused_without_the_reason() -> Result<()> {
+async fn an_origin_operator_that_hosted_never_registered_is_refused_without_the_reason()
+-> Result<()> {
     let pair = start_pair(false).await?;
     pair.delegate(&[SUBMIT_CAP, FACTS_CAP, STATUS_CAP]).await?;
     let (status, facts) = pair

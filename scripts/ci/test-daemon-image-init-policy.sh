@@ -844,7 +844,7 @@ if grep -Fq 'uses: docker/build-push-action@' "$release_workflow" \
     echo "release workflow contains an independent image or archive build" >&2
     exit 1
 fi
-for target in bundle-artifact standard central-host local-inference hosted-workflow; do
+for target in bundle-artifact standard central-host hosted-workflow; do
     grep -Fq "target \"$target\"" "$release_bake" || {
         echo "release Bake contract is missing target $target" >&2
         exit 1
@@ -1115,6 +1115,64 @@ shipped_violations="$(shipped_bundle_tree_violations "$root")"
 [[ -z "$shipped_violations" ]] || {
     echo "bundle trees must ship only signed items:" >&2
     echo "$shipped_violations" >&2
+    exit 1
+}
+
+# The built node binaries must not need a glibc newer than the floor the node
+# enforces (read from the Lillux constant). Planted reds: a listing with
+# GLIBC_2.40 is refused, GLIBC_2.39 passes, versions compare as versions (2.4
+# is older than 2.39), and the check fails closed on a missing binary or tool.
+(
+    # shellcheck source=scripts/pkg/bundle-sets.sh
+    source "$root/scripts/pkg/bundle-sets.sh"
+    floor="$(ryeos_glibc_floor "$root")"
+    [[ "$floor" == 2.39 ]] || { echo "glibc floor read as $floor, expected 2.39" >&2; exit 1; }
+    ryeos_assert_glibc_listing 2.39 planted <<<'0000 g DF .text 0 (GLIBC_2.39) pthread_foo
+0000 g DF .text 0 (GLIBC_2.4) memcpy' >/dev/null || { echo "glibc 2.39 listing was refused" >&2; exit 1; }
+    if ryeos_assert_glibc_listing 2.39 planted <<<'0000 g DF .text 0 (GLIBC_2.40) newer
+0000 g DF .text 0 (GLIBC_2.5) memcpy' >/dev/null 2>&1; then
+        echo "a listing carrying GLIBC_2.40 was accepted" >&2
+        exit 1
+    fi
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu" "$work/fakebin"
+    elf() { printf '\177ELF' >"$1"; chmod +x "$1"; }
+    elf "$work/ryeosd"
+    elf "$work/ryeos"
+    elf "$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool"
+    # A stand-in objdump: the listing for each file is the text in <file>.syms.
+    cat >"$work/fakebin/objdump" <<'FAKE'
+#!/bin/sh
+case "$1" in
+    -T) f="$2"; [ -f "$f.syms" ] || exit 0; cat "$f.syms" ;;
+    -h) echo ".text" ;;
+esac
+FAKE
+    chmod +x "$work/fakebin/objdump"
+    printf '(GLIBC_2.39) a\n(GLIBC_2.4) b\n' >"$work/ryeosd.syms"
+    printf '(GLIBC_2.17) a\n' >"$work/ryeos.syms"
+    printf '(GLIBC_2.5) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool.syms"
+    check() { PATH="$work/fakebin:$PATH" ryeos_assert_glibc_floor 2.39 "$work/tree" "$work/ryeosd" "$work/ryeos"; }
+    check >/dev/null 2>&1 || { echo "a tree at glibc 2.39 was refused" >&2; exit 1; }
+    printf '(GLIBC_2.40) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool.syms"
+    if check >/dev/null 2>&1; then echo "a bundle binary needing GLIBC_2.40 was accepted" >&2; exit 1; fi
+    printf '(GLIBC_2.5) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool.syms"
+    rm "$work/ryeos.syms"
+    if check >/dev/null 2>&1; then echo "a node binary naming no GLIBC version was accepted" >&2; exit 1; fi
+    printf '(GLIBC_2.17) a\n' >"$work/ryeos.syms"
+    if PATH="$work/fakebin:$PATH" ryeos_assert_glibc_floor 2.39 "$work/tree" "$work/no-such-binary" >/dev/null 2>&1; then
+        echo "the glibc check accepted a missing binary" >&2
+        exit 1
+    fi
+    if PATH=/nonexistent ryeos_assert_glibc_floor 2.39 "$work/tree" "$work/ryeosd" >/dev/null 2>&1; then
+        echo "the glibc check accepted a missing objdump" >&2
+        exit 1
+    fi
+) || exit 1
+release_text="$(dockerfile_instructions "$root/Dockerfile.release")"
+grep -Fq 'ryeos_assert_glibc_floor "$(ryeos_glibc_floor /build)" /build/bundles /build/target/standard/ryeosd /build/target/standard/ryeos' <<<"$release_text" || {
+    echo "Dockerfile.release must check the shipped node binaries and bundle ELF files against the glibc floor" >&2
     exit 1
 }
 

@@ -191,25 +191,14 @@ fn build_fixture_linking(
     if remote_owner {
         assert_ne!(operator.fingerprint(), local_operator.fingerprint());
         if link_remote_owner {
-            let operator_owner = state
-                .engine
-                .trust_store
-                .owner_for(&local_operator.principal_id())
-                .unwrap()
-                .principal
-                .to_string();
-            let link = ryeos_engine::trust::pin_link_for_tests(
-                &state.config.app_root,
-                state.identity.signing_key(),
-                local_operator.signing_key(),
+            // A remote principal is an operator here only as an active
+            // Operator-role signer; a link to the operator's owner is not
+            // enough.
+            test_state::add_operator_role_signer(
+                &mut state,
                 operator.signing_key(),
-                &operator_owner,
-                3600,
-            )
-            .unwrap();
-            let mut engine = (*state.engine).clone();
-            engine.trust_store = engine.trust_store.with_key_links(vec![link]);
-            state.engine = Arc::new(engine);
+                ryeos_engine::trust::SignerStatus::Active,
+            );
         }
     }
     let scopes = vec![
@@ -1375,7 +1364,7 @@ fn an_unlinked_remote_owner_is_refused_as_not_speaking_for_the_operator_owner() 
     )
     .unwrap_err();
     assert!(
-        format!("{error:#}").contains("operator_owner_not_spoken_for"),
+        format!("{error:#}").contains("operator_key_required"),
         "{error:#}"
     );
 }

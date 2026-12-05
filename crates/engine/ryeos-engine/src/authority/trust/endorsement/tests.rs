@@ -441,6 +441,101 @@ fn only_a_pinned_active_operator_may_endorse() {
 }
 
 #[test]
+fn a_key_linked_to_the_operator_without_a_signer_entry_may_not_endorse() {
+    let node = Node::new();
+    let linked = key(7);
+    let owner_principal = owner(&node.operator).to_string();
+    let link = crate::trust::pin_link_for_tests(
+        node.path(),
+        &node.node,
+        &node.operator,
+        &linked,
+        &owner_principal,
+        3600,
+    )
+    .unwrap();
+    let trust = node.trust().with_key_links(vec![link]);
+    assert!(trust.speaks_for(&fp(&linked), node.project().owner()));
+    assert!(trust.signer(&fp(&linked)).is_none());
+    let item = signed_item(&node.authoring, "x\n");
+    let body = EndorsementBody::for_items(
+        &node.project(),
+        &principal(&linked),
+        vec![item_for("view", &item.2)],
+        &lillux::time::iso8601_from_unix_secs(NOW),
+        &nonce(),
+        &node.head(),
+    );
+    let refusal = node.record(&trust, &linked, body).unwrap_err();
+    assert_eq!(refusal.code(), "endorsement_endorser_not_operator");
+    assert!(
+        refusal
+            .to_string()
+            .contains("ryeos trust pin --role operator"),
+        "the refusal names the cure: {refusal}"
+    );
+}
+
+#[test]
+fn an_active_signer_of_another_role_may_not_endorse() {
+    let node = Node::new();
+    let other = key(8);
+    let item = signed_item(&node.authoring, "x\n");
+    for role in [
+        SignerRole::Publisher,
+        SignerRole::ProjectAuthor,
+        SignerRole::Authoring,
+    ] {
+        let trust = node.trust_with(vec![
+            record(&node.operator, SignerRole::Operator, SignerStatus::Active),
+            record(&node.authoring, SignerRole::Authoring, SignerStatus::Active),
+            record(&other, role, SignerStatus::Active),
+        ]);
+        assert!(trust.speaks_for(&fp(&other), identity(&other, PROJECT).owner()));
+        let refusal = node
+            .record(
+                &trust,
+                &other,
+                node.items_body(&other, PROJECT, vec![item_for("view", &item.2)]),
+            )
+            .unwrap_err();
+        assert_eq!(
+            refusal.code(),
+            "endorsement_endorser_not_operator",
+            "{role:?}"
+        );
+    }
+}
+
+#[test]
+fn an_active_operator_signer_records_where_a_retired_one_is_refused() {
+    let node = Node::new();
+    let item = signed_item(&node.authoring, "x\n");
+    let items = || vec![item_for("view", &item.2)];
+    let retired_trust = node.trust_with(vec![
+        record(&node.operator, SignerRole::Operator, SignerStatus::Retired),
+        record(&node.authoring, SignerRole::Authoring, SignerStatus::Active),
+    ]);
+    let refusal = node
+        .record(
+            &retired_trust,
+            &node.operator,
+            node.items_body(&node.operator, PROJECT, items()),
+        )
+        .unwrap_err();
+    assert_eq!(refusal.code(), "endorsement_endorser_not_operator");
+    let active = node.trust();
+    let recorded = node
+        .record(
+            &active,
+            &node.operator,
+            node.items_body(&node.operator, PROJECT, items()),
+        )
+        .unwrap();
+    assert!(recorded.newly_recorded);
+}
+
+#[test]
 fn an_endorsement_whose_operator_is_revoked_later_stops_applying() {
     let node = Node::new();
     let trust = node.trust();

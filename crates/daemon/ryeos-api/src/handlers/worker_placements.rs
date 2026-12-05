@@ -3302,7 +3302,15 @@ fn current_target_operator_authority(
         state,
         owner_principal,
         origin_site_id,
-    )?;
+    )
+    .with_context(|| {
+        let capsule_hash = capsule
+            .content_hash()
+            .unwrap_or_else(|_| "unhashable".to_owned());
+        format!(
+            "launch capsule `{capsule_hash}`: its owner no longer has admitted operator authority"
+        )
+    })?;
     admitted.require_covers(&capsule.effective_caps)?;
     if let Some(parent_caps) = capsule.parent_delegation_caps.as_ref() {
         admitted.require_covers(parent_caps)?;

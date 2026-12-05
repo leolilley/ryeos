@@ -281,6 +281,34 @@ async fn a_run_cannot_author_a_revision_record() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_framed_signing_domain_message_is_refused_before_any_signature_or_write() {
+    let rig = rig().await;
+    let domain = lillux::signature::domains::SIGNING_DOMAINS
+        .iter()
+        .find(|domain| domain.starts_with("ryeos-endorsement-"))
+        .expect("the endorsement signing domain is registered");
+    let outcome = run_callback(
+        &rig.harness,
+        &rig.project,
+        "author_item",
+        json!({
+            "item_ref": ITEM,
+            "content": format!("{domain}\n{{\"subject\":\"forged\"}}\n"),
+            "mode": "create",
+            "format_ext": ".yaml",
+        }),
+    )
+    .await
+    .expect("author_item callback");
+    assert_eq!(outcome.refusal_code(), "item_content_is_framed_message");
+    assert!(!rig.item_path().exists(), "no item file is written");
+    assert!(
+        !rig.record_path(1).exists(),
+        "no revision record is written"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_tampered_record_is_named_by_the_read() {
     let rig = rig().await;
     let created = rig.author("create", "1.0.0", None).await.accepted();
