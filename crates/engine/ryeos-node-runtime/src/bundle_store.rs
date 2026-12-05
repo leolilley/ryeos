@@ -162,6 +162,41 @@ pub fn adopt_tree(app_root: &Path, built: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// Copy a tree into its digest-named store folder and return the folder,
+/// leaving the source in place. For tests that register one built tree under
+/// several names or edit it afterwards.
+pub fn copy_into_store(app_root: &Path, source: &Path) -> Result<PathBuf> {
+    let digest = tree_digest(source)?;
+    let folder = store_folder(app_root, &digest);
+    if folder.exists() {
+        return Ok(folder);
+    }
+    std::fs::create_dir_all(store_root(app_root))?;
+    let staging = store_root(app_root).join(format!(".copy-{digest}"));
+    let _ = std::fs::remove_dir_all(&staging);
+    copy_tree(source, &staging)?;
+    std::fs::rename(&staging, &folder)?;
+    Ok(folder)
+}
+
+fn copy_tree(source: &Path, target: &Path) -> Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &to)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &to)?;
+        } else {
+            std::fs::copy(entry.path(), &to)?;
+        }
+    }
+    std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())?;
+    Ok(())
+}
+
 /// The descriptor-safe identity of a bundle tree: every entry's relative path,
 /// mode and content (a link by its target), in name order.
 pub fn tree_digest(root: &Path) -> Result<String> {

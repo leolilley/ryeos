@@ -55,7 +55,7 @@
 //! key rotation doesn't brick the vault) — see [`vault_secret_key`].
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
@@ -286,7 +286,7 @@ pub fn validate_profile_bundle_records(
     }
     for bundle_name in &expected {
         let root = if bundle_name == "core" {
-            state_path.join(AI_DIR).join("bundles/core")
+            ryeos_node_runtime::bundle_store::installed_bundle_root(state_path, "core")?
         } else if let Some((_, root)) = root_override.filter(|(name, _)| name == bundle_name) {
             root.to_path_buf()
         } else {
@@ -295,7 +295,7 @@ pub fn validate_profile_bundle_records(
         let root = root
             .canonicalize()
             .with_context(|| format!("resolve selected profile bundle {bundle_name}"))?;
-        let body = node_bundle_record_body(bundle_name, &root)?;
+        let body = node_bundle_record_body(state_path, bundle_name, &root)?;
         let expected_signed =
             lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
         let record = records.join(format!("{bundle_name}.yaml"));
@@ -670,7 +670,7 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
         .with_context(|| format!("canonicalize installed Core under {}", state_path.display()))?;
     let dir = state_path.join(AI_DIR).join("node").join("bundles");
     fs::create_dir_all(&dir)?;
-    let body = node_bundle_record_body("core", &abs)?;
+    let body = node_bundle_record_body(state_path, "core", &abs)?;
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("core.yaml"), signed)?;
@@ -679,8 +679,62 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
 
 /// Render the exact current bundle-registration shape. Command-registration
 /// authority belongs only to the node policy generation.
-fn node_bundle_record_body(_bundle_name: &str, path: &Path) -> Result<String> {
-    Ok(format!("kind: node\npath: {}\n", path.display()))
+///
+/// A registered path must be a digest-named store folder, so the tree at
+/// `path` is placed in the app root's bundle store first: moved when it was
+/// built under the app root, linked copy (a registered folder is never
+/// written, so sharing the bytes is safe) when it is a published workspace
+/// tree.
+fn node_bundle_record_body(state_path: &Path, _bundle_name: &str, path: &Path) -> Result<String> {
+    let folder = place_in_store(state_path, path)?;
+    Ok(format!("kind: node\npath: {}\n", folder.display()))
+}
+
+fn place_in_store(state_path: &Path, source: &Path) -> Result<PathBuf> {
+    use ryeos_node_runtime::bundle_store;
+    let state = state_path
+        .canonicalize()
+        .unwrap_or_else(|_| state_path.to_path_buf());
+    let source = source.canonicalize()?;
+    if source.starts_with(&state) && !source.starts_with(bundle_store::store_root(&state)) {
+        return bundle_store::adopt_tree(&state, &source);
+    }
+    let digest = bundle_store::tree_digest(&source)?;
+    let folder = bundle_store::store_folder(&state, &digest);
+    if !folder.exists() {
+        let staging = bundle_store::store_root(&state).join(format!(".fixture-{digest}"));
+        let _ = fs::remove_dir_all(&staging);
+        link_tree(&source, &staging)?;
+        match fs::rename(&staging, &folder) {
+            Ok(()) => {}
+            Err(_) if folder.exists() => {
+                let _ = fs::remove_dir_all(&staging);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(folder)
+}
+
+fn link_tree(source: &Path, target: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            link_tree(&from, &to)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(&from)?, &to)?;
+        } else if fs::hard_link(&from, &to).is_err() {
+            fs::copy(&from, &to)?;
+        }
+    }
+    let mode = fs::metadata(source)?.permissions().mode();
+    fs::set_permissions(target, fs::Permissions::from_mode(mode))?;
+    Ok(())
 }
 
 /// Register a synthetic bundle root using the exact current signed node-bundle
@@ -812,7 +866,7 @@ pub fn register_presigned_fixture_bundle(
     set_fixture_bundle_modes(&abs)?;
     let dir = state_path.join(AI_DIR).join("node").join("bundles");
     fs::create_dir_all(&dir)?;
-    let body = node_bundle_record_body(bundle_name, &abs)?;
+    let body = node_bundle_record_body(state_path, bundle_name, &abs)?;
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
@@ -888,7 +942,7 @@ pub fn register_config_fixture_bundle(
         .with_context(|| format!("canonicalize config fixture {}", bundle_root.display()))?;
     let registration_dir = state_path.join(AI_DIR).join("node").join("bundles");
     fs::create_dir_all(&registration_dir)?;
-    let body = node_bundle_record_body(bundle_name, &absolute_root)?;
+    let body = node_bundle_record_body(state_path, bundle_name, &absolute_root)?;
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(registration_dir.join(format!("{bundle_name}.yaml")), signed)?;
@@ -1018,7 +1072,7 @@ pub(super) fn register_bundle_record_at(
     let abs = bundle.canonicalize()?;
     let dir = state_path.join(AI_DIR).join("node").join("bundles");
     fs::create_dir_all(&dir)?;
-    let body = node_bundle_record_body(bundle_name, &abs)?;
+    let body = node_bundle_record_body(state_path, bundle_name, &abs)?;
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
@@ -1036,7 +1090,7 @@ pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Res
     let abs = ryeos_ui.canonicalize()?;
     let dir = state_path.join(AI_DIR).join("node").join("bundles");
     fs::create_dir_all(&dir)?;
-    let body = node_bundle_record_body("ryeos-ui", &abs)?;
+    let body = node_bundle_record_body(state_path, "ryeos-ui", &abs)?;
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("ryeos-ui.yaml"), signed)?;

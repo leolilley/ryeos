@@ -520,14 +520,15 @@ mod tests {
         }
 
         fn bundle_dir(&self, name: &str) -> PathBuf {
-            let dir = self.root.path().join(".ryeos/bundles").join(name);
+            let dir = self.root.path().join("fixture-built").join(name);
             std::fs::create_dir_all(&dir).unwrap();
             dir
         }
 
         fn register_signed_by(&self, name: &str, bundle: &Path, key: &lillux::crypto::SigningKey) {
             std::fs::create_dir_all(self.registrations()).unwrap();
-            let body = serde_json::json!({ "kind": "node", "path": bundle });
+            let folder = crate::bundle_store::copy_into_store(self.root.path(), bundle).unwrap();
+            let body = serde_json::json!({ "kind": "node", "path": folder });
             let yaml = serde_yaml::to_string(&body).unwrap();
             std::fs::write(
                 self.registrations().join(format!("{name}.yaml")),
@@ -577,7 +578,12 @@ mod tests {
         std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         std::fs::write(
             bundle.join(".ryeos/manifest.yaml"),
-            lillux::signature::sign_content("name: x\n", key, "#", None),
+            lillux::signature::sign_content(
+                &format!("name: {}\n", bundle.file_name().unwrap().to_string_lossy()),
+                key,
+                "#",
+                None,
+            ),
         )
         .unwrap();
     }
@@ -992,7 +998,8 @@ mod tests {
 
     fn register_laned(node: &Node, name: &str, bundle: &Path) {
         std::fs::create_dir_all(node.registrations()).unwrap();
-        let body = serde_json::json!({ "kind": "node", "path": bundle, "lane": lane_value() });
+        let folder = crate::bundle_store::copy_into_store(node.root.path(), bundle).unwrap();
+        let body = serde_json::json!({ "kind": "node", "path": folder, "lane": lane_value() });
         let yaml = serde_yaml::to_string(&body).unwrap();
         std::fs::write(
             node.registrations().join(format!("{name}.yaml")),

@@ -264,7 +264,7 @@ fn doctor_registration(h: &DaemonHarness, schedule_id: &str, project: &std::path
         "expression": "5",
         "params": {
             "source": ".ryeos/fixtures/authority-probe",
-            "registry_roots": [h.state_path.join(".ryeos/bundles/core").display().to_string()]
+            "registry_roots": [ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "core").unwrap().display().to_string()]
         },
         "timezone": "UTC",
         "misfire_policy": "skip",
