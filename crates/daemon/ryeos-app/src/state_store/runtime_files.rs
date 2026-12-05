@@ -834,6 +834,8 @@ impl StateStore {
             selected_invocations,
             launch_task_abort_handles,
             active_in_process_handlers,
+            #[cfg(test)]
+                settle_clock_override: _,
         } = store;
         let Inner {
             state_db,
