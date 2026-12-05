@@ -28,8 +28,8 @@ pub const SIGNATURE_PREFIX_V2: &str = "ryeos:signed:v2:";
 /// Marker that opens a witness stamp line's payload area.
 pub const WITNESS_PREFIX_V2: &str = "ryeos:witness:v2:";
 
-const SIGNED_PAYLOAD_V2_HEADER: &str = "ryeos-signed-v2";
-const WITNESS_PAYLOAD_V2_HEADER: &str = "ryeos-witness-v2";
+const SIGNED_PAYLOAD_V2_DOMAIN: &str = "ryeos-signed-v2";
+const WITNESS_PAYLOAD_V2_DOMAIN: &str = "ryeos-witness-v2";
 
 /// Message of the refusal for a line signed before the v2 envelope.
 pub const SIGNATURE_ENVELOPE_V1_MESSAGE: &str = "this file was signed before the v2 envelope; re-sign it with the current tools, or reinstall from a current build";
@@ -175,7 +175,7 @@ pub fn signed_payload_v2(
     algorithm: KeyAlgorithm,
 ) -> Vec<u8> {
     format!(
-        "{SIGNED_PAYLOAD_V2_HEADER}\n{}\n{signed_at}\n{content_hash}\n{}\n{}",
+        "{SIGNED_PAYLOAD_V2_DOMAIN}\n{}\n{signed_at}\n{content_hash}\n{}\n{}",
         domain.as_str(),
         signer_fingerprint.to_hex(),
         algorithm.tag()
@@ -431,7 +431,7 @@ pub fn witness_payload_v2(
     algorithm: KeyAlgorithm,
 ) -> Vec<u8> {
     format!(
-        "{WITNESS_PAYLOAD_V2_HEADER}\n{envelope_digest}\n{witnessed_at}\n{witness_seq}\n{}\n{}",
+        "{WITNESS_PAYLOAD_V2_DOMAIN}\n{envelope_digest}\n{witnessed_at}\n{witness_seq}\n{}\n{}",
         node_fingerprint.to_hex(),
         algorithm.tag()
     )
