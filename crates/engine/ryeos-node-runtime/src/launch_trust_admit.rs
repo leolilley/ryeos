@@ -24,7 +24,6 @@ use std::fmt;
 use std::path::Path;
 
 use lillux::PinnedEntryType;
-use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{
     PRINCIPAL_PIN_REVOKED_DIR, PrincipalPinEntry, load_node_verifying_key, load_principal_pins,
     principal_pins_dir,
@@ -234,6 +233,7 @@ fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitE
 mod tests {
     use super::*;
     use lillux::crypto::SigningKey;
+    use ryeos_engine::roots::RuntimeRoot;
     use ryeos_engine::trust::{
         PrincipalEventKind, principal_record_for_tests, write_principal_pin,
     };

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:12:40Z:b4ae5f8811f7f60cca767a6f4faf21a14c42cbb38a7baab5e7eab4bc86830a81:DQ9uW305M7+Ta6mpHq5IhUD9ptWXdseHdD22dsTmAm5AAUUXH/Ec7irmTGa69DPaj/2plNPWhvoydHIML7W7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T05:19:23Z:e6cf4c54a78099b75069dc7c89ba7032ea02bdd36004bac51550b34e5a281dd0:JbbiEUnJT49S/wOhurbIBj7PRn6wff9EwHS2gPY5PG7pUUgY5UuTKEcpd25no+vDkoedZrLBe3QCJebAVw9ZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -205,6 +205,16 @@ version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
+The GitHub release page body is the tagged tree's release notes: its
+`release-notes/v<version>.md`, or the entries of `release-notes/pending.md`
+(from its first `## ` heading on, under the title `# ryeos <version>`) while
+that file does not exist yet. The release job's "Publish immutable official
+bundle assets" step builds it with `release-cuts.py notes-body` and creates the
+release with `--notes-file`; a release that already exists is left as it is.
+A body with no `## ` section fails the job, and GitHub's generated notes are
+never used. A dry run shows the body under "Release body (as it will be
+published)" in the qualify job's summary, so read it there before the tag.
+
 After the merge-back in section 6, the Coordinator moves the released
 entries to `release-notes/v<version>.md` on `next`. The released entries are
 exactly what the tagged tree's pending file carries (`git show
@@ -253,7 +263,10 @@ approval step and nothing else to start. Its jobs run in this order:
 
 The publishing jobs name `environment: release`, which they use only for its
 secrets; no reviewer or approval is attached to it. They run only off the tag
-push, never on a dry run. The v0.6.0-rc.1 publish run is 47447197539.
+push, never on a dry run. The publisher key (`RYEOS_PUBLISHER_KEY`) is a secret
+of the `release` environment only, never a repository secret, and the
+environment deploys only from `v*` and `substrate-v*` tags, so no branch run
+can read it. The v0.6.0-rc.1 publish run is 47447197539.
 
 Plan for three to four hours from the tag push to published: the build and
 publish of the artifacts first (over an hour for v0.6.0-rc.1: its "Publish

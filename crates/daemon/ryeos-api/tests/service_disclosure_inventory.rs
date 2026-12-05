@@ -525,7 +525,6 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
     ("ui/ryeos-ui/item/inspect", "/item/trust/reason", "m4"),
     ("ui/ryeos-ui/item/inspect", "/item/shadowed", "m4"),
     ("ui/ryeos-ui/item/inspect", "/effective", "m4"),
-    ("ui/ryeos-ui/items/list", "/items/*/title", "m4"),
     (
         "ui/ryeos-ui/node/activity",
         "/events/*/event_hash",
