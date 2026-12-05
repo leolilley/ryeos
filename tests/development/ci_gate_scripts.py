@@ -1011,28 +1011,53 @@ class DeltaSince(unittest.TestCase):
 
     def test_every_path_ci_names_is_gate_wiring_or_selected_elsewhere(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
-        # Tokens that are not repository paths this list should cover.
-        not_wiring = {
-            "crates/": "selected by the package rules, not gate wiring",
-            "bundles/": "selected by the bundle rules, not gate wiring",
-        }
-        roots = r"(?:\.github|\.ryeos|\.cargo|scripts|tests|deploy|crates|bundles)"
-        tokens = set()
-        for match in re.finditer(rf"(?<![\w./-])(?:\./)?({roots}/[A-Za-z0-9_./*{{}}$-]+)", text):
-            token = re.split(r"[*{$]", match.group(1))[0].rstrip(".,:;)'\"")
-            tokens.add(token)
-        for match in re.finditer(
-            r"(?<![\w./-])(clippy\.toml|deny\.toml|\.gitleaks\.toml|Cargo\.lock\.freeze|Cargo\.lock|Cargo\.toml|rust-toolchain(?:\.toml)?|Dockerfile[\w.-]*)(?![\w-])",
-            text,
-        ):
-            tokens.add(match.group(1))
-        self.assertGreater(len(tokens), 30, "the extraction found too few paths to be honest")
-        missed = sorted(
-            t for t in tokens
-            if not classify_mod.is_gate_wiring(t)
-            and not any(t.startswith(prefix) for prefix in not_wiring)
+        tracked = subprocess.run(["git", "-C", str(TOP), "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
+        named = classify_mod.ci_named_paths(text, tracked)
+        self.assertGreater(len(named), 30, "the extraction found too few paths to be honest")
+        for known in ("integrations/mcp/ryeosd/", ".github/actions/", "scripts/ci/prepare-runner.sh"):
+            self.assertTrue(any(n.startswith(known) for n in named), known)
+        self.assertEqual(
+            classify_mod.unlisted_ci_paths(text, tracked), [],
+            "ci.yml names paths that are neither gate wiring nor selected by another rule",
         )
-        self.assertEqual(missed, [], "ci.yml names paths the gate wiring list does not cover")
+
+    def test_unlisted_ci_paths_positive_control(self):
+        tracked = ["newroot/tool.py", "newroot/sub/x.sh", "scripts/ci/a.sh", "crates/a/src/lib.rs", "README.md"]
+        for label, text, expected in (
+            ("run token", "      - run: python3 newroot/tool.py --flag\n", ["newroot/tool.py"]),
+            ("working directory", "        working-directory: ./newroot\n", ["newroot/"]),
+            ("quoted", "      - run: 'bash \"newroot/sub/x.sh\"'\n", ["newroot/sub/x.sh"]),
+            ("glob", "    paths: newroot/**/*.py\n", ["newroot/"]),
+            ("wiring prefix", "      - run: bash scripts/ci/a.sh\n", []),
+            ("selected elsewhere", "      - run: cargo test --manifest-path crates/a/src/lib.rs\n", []),
+            ("plain word", "      - name: newroot is a word here\n", []),
+        ):
+            with self.subTest(label):
+                self.assertEqual(classify_mod.unlisted_ci_paths(text, tracked), expected)
+
+    def test_integrations_change_regates_with_a_crate_change(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"integrations/mcp/ryeosd/x.py": "x\n", "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("gate's own wiring" in line for line in found), found)
+
+    def test_edge_added_by_the_branch_regates(self):
+        a_on_b = '[package]\nname = "pkg-a"\nversion = "0"\n\n[dependencies]\npkg-b = { path = "../b" }\n'
+        self.commit({"crates/a/Cargo.toml": a_on_b}, "branch adds the edge")
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertIn("pkg-a (branch) depends on pkg-b (next)", found)
+
+    def test_edge_added_by_next_regates(self):
+        b_on_a = '[package]\nname = "pkg-b"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../a" }\n'
+        old = self.scenario(
+            {"crates/a/src/lib.rs": "pub fn f() { }\n"},
+            {"crates/b/Cargo.toml": b_on_a, "crates/b/src/lib.rs": "pub fn f() { }\n"},
+        )
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertIn("pkg-b (next) depends on pkg-a (branch)", found)
 
     def test_branch_with_no_selection_regates(self):
         old = self.scenario({"assets/x.json": "{}\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})

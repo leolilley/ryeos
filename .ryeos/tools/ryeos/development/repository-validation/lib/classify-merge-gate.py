@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T02:39:55Z:59714a4f8f0934eb6cd4f3ba8b5340e213f93f7ef1aa0d8b12b9d4c63b3fd6a2:QMDvVPKEMkxddzpNYXZd3aGuqUyTn8feQvQSrlwEseUM7RIn86NylIOoPa65q+zlIjTRFieP4OyJhyJ7ccNeDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:56:54Z:faf8c73c7fc71dbae5f9b6be324862f62afc718ebd7d4291016dc563236056a4:6OyLA07TOOUdBqayoo+7nGYRRpP198piYzpCkVpDpbifp3GfnR5rwaEAdi0uAwwJwhsIeSWmAdLHy7EXeSZLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1270,6 +1270,8 @@ GATE_WIRING_PREFIXES = (
     "deploy/install/",
     # The static job's unittest discovery runs everything under tests/.
     "tests/",
+    # The static job installs and tests the MCP integration on every gate.
+    "integrations/",
 )
 # Files the workspace source guards read besides the Rust sources under
 # crates/ and tests/.
@@ -1284,6 +1286,53 @@ def is_gate_wiring(path: str) -> bool:
         or path.startswith(GATE_WIRING_PREFIXES)
         or path.rsplit("/", 1)[-1].startswith("Dockerfile")
     )
+
+
+# Repository paths the workflow names that are selected by other rules rather
+# than being part of how the gate itself runs.
+CI_PATH_EXEMPTIONS = {
+    "crates/": "selected by the package rules",
+    "bundles/": "selected by the bundle rules",
+}
+CI_TOKEN_SPLIT = re.compile(r"""[\s"'`=:,;()<>|&\[\]]+|\$\{\{|\}\}""")
+
+
+def ci_named_paths(text: str, tracked: list[str]) -> list[str]:
+    """Every token of the workflow text that names a tracked repository path.
+
+    A token counts when it equals a tracked file or is a directory that
+    contains tracked files; globs are cut at their first wildcard. A
+single-segment directory counts only when written as a path (`./name` or
+`name/`), so ordinary words that match a directory name are not reported.
+    """
+    files = set(tracked)
+    directories = {f.rsplit("/", 1)[0] + "/" for f in tracked if "/" in f}
+    for directory in list(directories):
+        parts = directory.rstrip("/").split("/")
+        directories.update("/".join(parts[:i]) + "/" for i in range(1, len(parts)))
+    found = set()
+    for raw in CI_TOKEN_SPLIT.split(text):
+        token = re.split(r"[*{$]", raw)[0]
+        marked = token.startswith("./") or token.endswith("/")
+        while token.startswith("./"):
+            token = token[2:]
+        token = token.rstrip(".,;)")
+        if not token or token.startswith("/"):
+            continue
+        bare = token.rstrip("/")
+        if bare in files:
+            found.add(bare)
+        elif bare + "/" in directories and ("/" in bare or marked):
+            found.add(bare + "/")
+    return sorted(found)
+
+
+def unlisted_ci_paths(text: str, tracked: list[str]) -> list[str]:
+    """Named paths that are neither gate wiring nor selected by another rule."""
+    return [
+        path for path in ci_named_paths(text, tracked)
+        if not is_gate_wiring(path) and not path.startswith(tuple(CI_PATH_EXEMPTIONS))
+    ]
 
 
 def guard_files(root: str, paths: list[str]) -> list[str]:
