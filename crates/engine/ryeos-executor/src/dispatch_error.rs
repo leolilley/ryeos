@@ -805,6 +805,16 @@ fn source_owner_trust_refusal(
     }
 }
 
+/// The error behind any number of shared (cached) wrappers, which a cause
+/// chain does not descend into.
+fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::EngineError {
+    let mut error = error;
+    while let ryeos_engine::error::EngineError::Shared(inner) = error {
+        error = inner;
+    }
+    error
+}
+
 /// A launch item signed by a key the node revoked or retired is refused by the
 /// trust registry deep inside verification; it travels as an internal error's
 /// cause and is still a launch-policy refusal that keeps the registry's code.
@@ -815,8 +825,11 @@ fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust
     };
     error.chain().find_map(|cause| {
         let trust = match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
-            Some(ryeos_engine::error::EngineError::Trust(trust)) => trust,
-            _ => cause.downcast_ref::<TrustError>()?,
+            Some(engine) => match unshared(engine) {
+                ryeos_engine::error::EngineError::Trust(trust) => trust,
+                _ => return None,
+            },
+            None => cause.downcast_ref::<TrustError>()?,
         };
         matches!(
             trust,
@@ -1331,6 +1344,14 @@ mod tests {
         );
         assert_eq!(revoked.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(revoked.code(), "trust_signer_revoked");
+        let shared = DispatchError::Internal(anyhow::Error::new(EngineError::Shared(
+            std::sync::Arc::new(EngineError::Trust(TrustError::SignerRevoked {
+                fingerprint: "ef".repeat(32),
+                label: "former author".to_owned(),
+            })),
+        )));
+        assert_eq!(shared.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(shared.code(), "trust_signer_revoked");
         let retired = DispatchError::Internal(anyhow::Error::new(TrustError::SignerRetired {
             fingerprint: "cd".repeat(32),
             label: "former author".to_owned(),
