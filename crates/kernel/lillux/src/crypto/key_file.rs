@@ -303,6 +303,57 @@ impl Argon2Params {
     }
 }
 
+/// Calibration never raises memory above this (1 GiB, in KiB).
+pub const ARGON2_CALIBRATION_MEMORY_KIB_CAP: u32 = 1024 * 1024;
+/// Calibration never raises passes above this.
+pub const ARGON2_CALIBRATION_PASSES_CAP: u32 = 12;
+/// Calibration stops raising once one derivation takes at least this long.
+pub const ARGON2_CALIBRATION_TARGET_MIN: std::time::Duration =
+    std::time::Duration::from_millis(500);
+/// A raise that makes one derivation take longer than this is not taken.
+pub const ARGON2_CALIBRATION_TARGET_MAX: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Choose Argon2id parameters for a new password slot: start at the floor and
+/// raise memory (doubling, up to the calibration cap), then passes, until one
+/// derivation takes at least the target minimum or a cap is hit. A raise that
+/// would take longer than the target maximum is not taken. `measure` times one
+/// derivation at the given parameters, so a test can feed fixed durations.
+/// The result is never below the floor and never above the calibration caps,
+/// which sit under the ceilings.
+pub fn calibrate_argon2(
+    measure: &mut dyn FnMut(Argon2Params) -> std::time::Duration,
+) -> Argon2Params {
+    let mut chosen = Argon2Params::DEFAULT;
+    let mut elapsed = measure(chosen);
+    while elapsed < ARGON2_CALIBRATION_TARGET_MIN {
+        let mut next = chosen;
+        if chosen.memory_kib.saturating_mul(2) <= ARGON2_CALIBRATION_MEMORY_KIB_CAP {
+            next.memory_kib = chosen.memory_kib * 2;
+        } else if chosen.passes < ARGON2_CALIBRATION_PASSES_CAP {
+            next.passes = chosen.passes + 1;
+        } else {
+            break;
+        }
+        let next_elapsed = measure(next);
+        if next_elapsed > ARGON2_CALIBRATION_TARGET_MAX {
+            break;
+        }
+        chosen = next;
+        elapsed = next_elapsed;
+    }
+    chosen
+}
+
+/// Calibrate against this machine: time real derivations. Used only when a
+/// password slot is created, never when a file is opened.
+pub fn calibrate_argon2_on_this_machine() -> Argon2Params {
+    calibrate_argon2(&mut |params| {
+        let started = std::time::Instant::now();
+        let _ = argon2id_32(b"calibration", &[0u8; SALT_LEN], params);
+        started.elapsed()
+    })
+}
+
 /// A slot to write.
 pub enum SlotSpec {
     /// A password slot with the given Argon2id parameters.
@@ -320,6 +371,15 @@ impl SlotSpec {
         Self::Password {
             password: Zeroizing::new(password.to_vec()),
             params: Argon2Params::DEFAULT,
+        }
+    }
+
+    /// A password slot whose Argon2id parameters are calibrated to this
+    /// machine at creation (see [`calibrate_argon2`]).
+    pub fn password_calibrated(password: &[u8]) -> Self {
+        Self::Password {
+            password: Zeroizing::new(password.to_vec()),
+            params: calibrate_argon2_on_this_machine(),
         }
     }
 
@@ -1267,6 +1327,40 @@ mod tests {
             }],
         );
         assert_eq!(code(refused_write), "key_file_kdf_above_ceiling");
+    }
+
+    #[test]
+    fn calibration_raises_memory_then_passes_keeps_the_floor_and_respects_the_caps() {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        // A fast machine: every derivation is quick, so calibration climbs to
+        // the caps and stops there.
+        let mut calls = 0;
+        let fast = calibrate_argon2(&mut |_| {
+            calls += 1;
+            ms(1)
+        });
+        assert_eq!(fast.memory_kib, ARGON2_CALIBRATION_MEMORY_KIB_CAP);
+        assert_eq!(fast.passes, ARGON2_CALIBRATION_PASSES_CAP);
+        assert_eq!(fast.lanes, ARGON2_LANES_FLOOR);
+        assert!(fast.check().is_ok());
+        assert!(ARGON2_CALIBRATION_MEMORY_KIB_CAP < ARGON2_MEMORY_KIB_CEILING);
+        // A slow machine: the floor already takes long enough.
+        let slow = calibrate_argon2(&mut |_| ms(900));
+        assert_eq!(slow, Argon2Params::DEFAULT);
+        // Time grows with memory: 100 ms at 64 MiB, so doubling to 256 MiB
+        // reaches 400 ms and 512 MiB reaches 800 ms, which is taken.
+        let scaled = calibrate_argon2(&mut |params| {
+            ms(100 * u64::from(params.memory_kib / ARGON2_MEMORY_KIB_FLOOR))
+        });
+        assert_eq!(scaled.memory_kib, 8 * ARGON2_MEMORY_KIB_FLOOR);
+        assert_eq!(scaled.passes, ARGON2_PASSES_FLOOR);
+        // A raise past the target maximum is not taken: 400 ms at 64 MiB
+        // would become 800 ms (taken), then 1.6 s (refused).
+        let overshoot = calibrate_argon2(&mut |params| {
+            ms(400 * u64::from(params.memory_kib / ARGON2_MEMORY_KIB_FLOOR))
+        });
+        assert_eq!(overshoot.memory_kib, 2 * ARGON2_MEMORY_KIB_FLOOR);
     }
 
     #[test]

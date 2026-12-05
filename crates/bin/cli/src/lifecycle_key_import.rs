@@ -74,7 +74,7 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
                 if password.is_empty() {
                     bail!("the password file {} is empty", path.display());
                 }
-                slots.push(SlotSpec::password(password.as_bytes()));
+                slots.push(SlotSpec::password_calibrated(password.as_bytes()));
             }
             "supplied_secret" => match &args.secret_file {
                 Some(path) => {
