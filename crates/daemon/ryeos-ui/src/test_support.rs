@@ -106,6 +106,61 @@ async fn live_presentation_in_project(
     claim_minted_presentation(state, &minted).await
 }
 
+/// A presentation whose one initial Surface is `surface_ref`, minted
+/// projectless by the seat `mint_as` names, with `user_principal_id` as the
+/// launch states it (`None` for a key's own seat, `Some` for the hosted lane),
+/// and its producer claimed. Returns the coordinate of that Surface, or the
+/// mint's refusal.
+pub async fn live_surface_presentation_as(
+    state: &AppState,
+    mint_as: ryeos_app::handler_context::HandlerContext,
+    surface_ref: &str,
+    user_principal_id: Option<String>,
+) -> anyhow::Result<(
+    String,
+    ryeos_app::handler_context::HandlerContext,
+    ryeos_client_base::ui::UiPresentationProducer,
+    crate::browser_session::BindingAttachmentCoordinate,
+)> {
+    let body = format!(
+        "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Test presentation\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: []\n    affordances: []\n  initial_surfaces:\n    - id: fixture\n      title: Fixture Surface\n      surface: {}\n",
+        serde_json::to_string(surface_ref).unwrap()
+    );
+    static NEXT_SEAT_CONFIG: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+    let config_name = format!(
+        "test/seat-presentation-{}",
+        NEXT_SEAT_CONFIG.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    write_fixture_bundle_item(state, &format!("config/{config_name}.yaml"), &body);
+    let minted = crate::handlers::ui_launch_mint::handle(
+        crate::handlers::ui_launch_mint::Request {
+            ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
+            root_ref: format!("config:{config_name}"),
+            project_path: None,
+            user_principal_id,
+            scopes: None,
+        },
+        mint_as,
+        Arc::new(state.clone()),
+    )
+    .await?;
+    let (id, ctx, producer, _) = claim_minted_presentation(state, &minted).await;
+    let session = crate::state::get_ui_state(state)
+        .unwrap()
+        .browser_sessions
+        .get_session(&id)
+        .unwrap();
+    let coordinate = session.presentations[&producer.presentation_id]
+        .surfaces
+        .values()
+        .next()
+        .expect("one authored initial Surface")
+        .coordinate
+        .clone();
+    Ok((id, ctx, producer, coordinate))
+}
+
 /// The node operator's launch authority: the context a project-bound launch
 /// mints under. A non-operator seat is refused project roots until the
 /// identity cut, so project-bound fixtures run as the configured operator.
@@ -503,6 +558,7 @@ pub fn launch_context(
             std::time::Duration::from_secs(60),
         ),
         user_principal_id,
+        operator_seat: Default::default(),
         project_authority: project_root.map(|project_root| {
             Arc::new(
                 lillux::PinnedDirectory::open(std::path::Path::new(project_root))
