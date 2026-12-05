@@ -3542,10 +3542,15 @@ mod apply_staged {
         // the staged one.
         let registrations = fx.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
-        std::fs::write(registrations.join("base.yaml"), b"kind: node\n").unwrap();
-        let tree = fx.path().join(".ryeos/bundles/base");
+        let tree = fx.path().join(".ryeos/fixture-built/base");
         std::fs::create_dir_all(&tree).unwrap();
         lillux::atomic_write_with_mode(&tree.join("f.txt"), b"another tree", 0o644).unwrap();
+        let folder = ryeos_node_runtime::bundle_store::adopt_tree(fx.path(), &tree).unwrap();
+        std::fs::write(
+            registrations.join("base.yaml"),
+            format!("kind: node\npath: {}\n", folder.display()),
+        )
+        .unwrap();
         let request = fx.sign(plan_body(&fx, &stages, None));
         fx.drop_request(&request);
         let host = StagingHost::new(Behaviour::Install);
@@ -3827,16 +3832,21 @@ mod apply_staged {
     }
 
     /// Put the tree a stage holds where an install of it would leave it:
-    /// registered, and under `.ryeos/bundles/<name>` with the stage's bytes.
+    /// registered, and in its store folder with the stage's bytes.
     fn install_like_the_host(fx: &Fixture, name: &str, content: &[u8]) {
         let registrations = fx.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
-        std::fs::write(registrations.join(format!("{name}.yaml")), b"kind: node\n").unwrap();
-        let tree = fx.path().join(".ryeos/bundles").join(name);
+        let tree = fx.path().join(".ryeos/fixture-built").join(name);
         std::fs::create_dir_all(&tree).unwrap();
         // The stage digest covers mode 0o644 for the file, whatever the umask.
         lillux::atomic_write_with_mode(&tree.join("f.txt"), content, 0o644).unwrap();
         lillux::set_tree_directory_modes(&tree).unwrap();
+        let folder = ryeos_node_runtime::bundle_store::adopt_tree(fx.path(), &tree).unwrap();
+        std::fs::write(
+            registrations.join(format!("{name}.yaml")),
+            format!("kind: node\npath: {}\n", folder.display()),
+        )
+        .unwrap();
     }
 
     #[test]
