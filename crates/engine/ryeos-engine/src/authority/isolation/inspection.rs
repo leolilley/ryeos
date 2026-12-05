@@ -557,7 +557,12 @@ pub struct JobMemoryBudget {
 pub enum JobMemoryCeiling {
     /// Each job scope gets `memory.max` = `bytes`, swap 0 and the envelope's
     /// task ceiling, installed before its first process runs.
-    Applied { bytes: u64, maximum_processes: u32 },
+    Applied {
+        bytes: u64,
+        maximum_processes: u32,
+        /// The memory kept for the daemon: the envelope less `bytes`.
+        controller_reserve_bytes: u64,
+    },
     /// No job gets a ceiling of its own; `reason` says why.
     Absent { reason: String },
 }
@@ -597,6 +602,7 @@ impl JobMemoryCeiling {
             Ok(Some(bytes)) if bytes >= envelope => Self::Applied {
                 bytes: budget.ceiling_bytes,
                 maximum_processes: budget.envelope.maximum_processes,
+                controller_reserve_bytes: envelope.saturating_sub(budget.ceiling_bytes),
             },
             Ok(Some(bytes)) => Self::Absent {
                 reason: format!(
@@ -700,7 +706,8 @@ mod tests {
             JobMemoryCeiling::from_delegation(Ok(Some(8 << 30)), budget),
             JobMemoryCeiling::Applied {
                 bytes: 7 << 30,
-                maximum_processes: 512
+                maximum_processes: 512,
+                controller_reserve_bytes: 1 << 30,
             }
         );
         for (delegation, expected) in [

@@ -962,6 +962,14 @@ fn add_scope_capabilities(
         provider,
         absent.clone(),
     );
+    add_controller_reserve(
+        view,
+        &isolation.job_memory_ceiling,
+        &host,
+        provider,
+        absent.clone(),
+        lillux::process_control::enclosing_memory_protection(),
+    );
     add_job_controls(view, isolation, &host, provider);
     add_scope_limits(
         view,
@@ -996,6 +1004,7 @@ fn add_job_memory(
         ryeos_engine::isolation::JobMemoryCeiling::Applied {
             bytes,
             maximum_processes,
+            ..
         } => view.provide(
             JOB_MEMORY_LIMIT,
             host.mechanism_source(),
@@ -1009,6 +1018,58 @@ fn add_job_memory(
         ryeos_engine::isolation::JobMemoryCeiling::Absent { reason } => {
             view.refuse(JOB_MEMORY_LIMIT, reason.clone());
         }
+    }
+}
+
+/// The daemon's own memory is protected by `memory.min` = the controller
+/// reserve, held only as far as every enclosing cgroup holds it.
+pub const CONTROLLER_RESERVE_PROTECTED: &str = "limits:controller_reserve";
+
+fn add_controller_reserve(
+    view: &mut HostCapabilities,
+    ceiling: &ryeos_engine::isolation::JobMemoryCeiling,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+    provider: &str,
+    absent: Option<String>,
+    protection: Result<(u64, String), String>,
+) {
+    if let Some(reason) = absent {
+        view.refuse(CONTROLLER_RESERVE_PROTECTED, reason);
+        return;
+    }
+    let ryeos_engine::isolation::JobMemoryCeiling::Applied {
+        controller_reserve_bytes,
+        ..
+    } = ceiling
+    else {
+        view.refuse(
+            CONTROLLER_RESERVE_PROTECTED,
+            "no controller reserve applies: the node gives jobs no ceiling of their own",
+        );
+        return;
+    };
+    match protection {
+        Ok((held, _)) if held >= *controller_reserve_bytes => view.provide(
+            CONTROLLER_RESERVE_PROTECTED,
+            host.mechanism_source(),
+            provider,
+            format!(
+                "the daemon's memory is protected: memory.min holds at least \
+                 {controller_reserve_bytes} bytes on its cgroup and every ancestor"
+            ),
+        ),
+        Ok((held, cgroup)) => view.refuse(
+            CONTROLLER_RESERVE_PROTECTED,
+            format!(
+                "memory.min on {cgroup} is {held} bytes, below the controller reserve of \
+                 {controller_reserve_bytes}; the host's cgroups above the delegation do not \
+                 protect it. Job ceilings still apply."
+            ),
+        ),
+        Err(reason) => view.refuse(
+            CONTROLLER_RESERVE_PROTECTED,
+            format!("{reason}; job ceilings still apply"),
+        ),
     }
 }
 

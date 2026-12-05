@@ -2025,6 +2025,7 @@ impl IsolationRuntime {
             JobMemoryCeiling::Applied {
                 bytes,
                 maximum_processes,
+                ..
             } => Some(lillux::ProcessScopeResourceLimits {
                 maximum_memory_bytes: *bytes,
                 maximum_processes: *maximum_processes,

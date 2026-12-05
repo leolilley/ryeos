@@ -2270,6 +2270,19 @@ pub(super) fn read_witnessed_enclosure() -> Result<Option<u64>, String> {
 }
 
 #[cfg(target_os = "linux")]
+/// The memory protection this process's cgroups actually hold: the smallest
+/// `memory.min` along its cgroup and every ancestor, and where it sits.
+pub fn enclosing_memory_protection() -> Result<(u64, String), String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::smallest_memory_min()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("memory protection is unavailable on this OS".to_owned())
+    }
+}
+
 mod linux {
     use std::collections::BTreeSet;
     use std::ffi::CString;
@@ -2593,6 +2606,32 @@ mod linux {
             return false;
         };
         unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::W_OK, libc::AT_EACCESS) == 0 }
+    }
+
+    /// The smallest `memory.min` over this process's cgroup and every
+    /// ancestor that has the control (the root has none), with the cgroup it
+    /// sits on. The kernel protects a cgroup's memory only as far as every
+    /// ancestor protects it, so this smallest value is the protection held.
+    pub(super) fn smallest_memory_min() -> Result<(u64, String), String> {
+        let mut smallest: Option<(u64, String)> = None;
+        for (cgroup, directory) in enclosing_cgroups() {
+            let file = directory.join("memory.min");
+            let Ok(raw) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let value = raw.trim();
+            let bytes = if value == "max" {
+                u64::MAX
+            } else {
+                value
+                    .parse::<u64>()
+                    .map_err(|_| format!("memory.min {value:?} on {cgroup} is not a count"))?
+            };
+            if smallest.as_ref().is_none_or(|(held, _)| bytes < *held) {
+                smallest = Some((bytes, cgroup));
+            }
+        }
+        smallest.ok_or_else(|| "no enclosing cgroup exposes memory.min".to_owned())
     }
 
     fn nearest_finite(name: &str) -> Option<CgroupLimit> {

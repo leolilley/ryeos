@@ -751,9 +751,10 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
             .binding
             .runtime
             .process_scopes
-            .exec_controller(
+            .exec_controller_with_reserve(
                 &service.binding.runtime.account,
                 service.binding.runtime.node_resources,
+                service.binding.controller_reserve_bytes,
                 &executable,
                 &arguments,
                 &service.app_root,

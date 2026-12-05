@@ -1270,6 +1270,24 @@ impl ControllerBootstrap {
         self.controller.ensure_path_binding_fixed().map_err(display)
     }
 
+    /// Set `memory.min` to the controller reserve on the delegation and its
+    /// controller leaf, reading each back. Ancestors above the delegation are
+    /// the host's and are never written.
+    pub(crate) fn install_controller_reserve(&self, reserve_bytes: u64) -> Result<(), String> {
+        let value = reserve_bytes.to_string();
+        for directory in [&self.parent, &self.controller] {
+            directory.ensure_path_binding_fixed().map_err(display)?;
+            let fd = directory.try_clone_descriptor().map_err(display)?;
+            let control = open_control(&fd, c"memory.min", libc::O_WRONLY)?;
+            write_control(&control, value.as_bytes())?;
+            let readback = open_control(&fd, c"memory.min", libc::O_RDONLY)?;
+            if read_control(&readback)?.trim() != value {
+                return Err("memory.min did not retain the controller reserve".to_owned());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn configure_command(
         &self,
         command: &mut std::process::Command,

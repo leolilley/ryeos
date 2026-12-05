@@ -1246,6 +1246,33 @@ impl ProcessScopeConfiguration {
             environment,
             None,
             None,
+            None,
+        )
+    }
+
+    /// Host-service entry: as [`Self::exec_controller`], and also protects the
+    /// daemon's own leaf with `memory.min` = `controller_reserve_bytes` on the
+    /// delegation and its controller leaf, each read back.
+    pub fn exec_controller_with_reserve(
+        &self,
+        account: &ControllerAccount,
+        node_resources: ProcessScopeResourceLimits,
+        controller_reserve_bytes: u64,
+        executable: &crate::PinnedRegularFile,
+        arguments: &[String],
+        cwd: &crate::PinnedDirectory,
+        environment: &[(String, String)],
+    ) -> Result<std::convert::Infallible, String> {
+        self.exec_controller_inner(
+            account,
+            node_resources,
+            executable,
+            arguments,
+            cwd,
+            environment,
+            None,
+            None,
+            Some(controller_reserve_bytes),
         )
     }
 
@@ -1271,6 +1298,7 @@ impl ProcessScopeConfiguration {
             cwd,
             environment,
             Some((document, descriptor_env_name)),
+            None,
             None,
         )
     }
@@ -1299,6 +1327,7 @@ impl ProcessScopeConfiguration {
             environment,
             Some((document, descriptor_env_name)),
             Some(lifecycle),
+            None,
         )
     }
 
@@ -1312,6 +1341,7 @@ impl ProcessScopeConfiguration {
         environment: &[(String, String)],
         inherited_document: Option<(crate::InheritedReadonlyDocument, &str)>,
         oci_lifecycle: Option<&super::OciLifecycleGeneration>,
+        controller_reserve_bytes: Option<u64>,
     ) -> Result<std::process::Command, String> {
         self.validate()?;
         account.validate()?;
@@ -1377,6 +1407,12 @@ impl ProcessScopeConfiguration {
             // including authorized intra-node placement changes. Install them
             // before controller placement, privilege drop and daemon exec.
             bootstrap.install_resource_limits(node_resources)?;
+            // The daemon's own memory, protected where this delegation allows:
+            // the kernel honours it only as far as every ancestor does too,
+            // which capability discovery reports.
+            if let Some(reserve) = controller_reserve_bytes {
+                bootstrap.install_controller_reserve(reserve)?;
+            }
             // Per-process ceilings survive credential drop and exec. Raise them
             // while still administrator: the daemon locks its resident region
             // at startup, and host supervisors commonly inherit a small
@@ -1414,6 +1450,7 @@ impl ProcessScopeConfiguration {
         environment: &[(String, String)],
         inherited_document: Option<(crate::InheritedReadonlyDocument, &str)>,
         oci_lifecycle: Option<&super::OciLifecycleGeneration>,
+        controller_reserve_bytes: Option<u64>,
     ) -> Result<std::convert::Infallible, String> {
         #[cfg(target_os = "linux")]
         {
@@ -1427,6 +1464,7 @@ impl ProcessScopeConfiguration {
                 environment,
                 inherited_document,
                 oci_lifecycle,
+                controller_reserve_bytes,
             )?;
             // A host supervisor commonly runs this entry inside its own
             // administrator-owned session and process group. The controller
@@ -1483,6 +1521,7 @@ impl ProcessScopeConfiguration {
             cwd,
             &[],
             Some((document, descriptor_env_name)),
+            None,
             None,
         )
     }
