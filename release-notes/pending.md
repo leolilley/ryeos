@@ -18,6 +18,40 @@ version as a clean cut (every node reinstalls fresh) may instead carry one
 entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
 as known issues, are free text.
 
+## Operator authority
+
+Keys linked to your operator identity (`ryeos key link`), or listed in a
+principal record pinned for it, no longer act as the operator, locally or
+when another node forwards them as a remote principal. The node's operator
+is its configured operator key or an Active Operator-role signer; a linked
+device acts on its own grant. Nothing in remote pinning or delegation made a
+key the operator by itself, so only keys you linked or listed this way are
+affected. To give a key on another of
+your nodes operator authority here, re-pin or re-issue the work under your
+operator key (preferred), or register the key with
+`ryeos trust pin --role operator <key>`, which gives that key full operator
+authority on this node. `ryeos node doctor` lists Active Operator signers
+(`operator_signers`) and the retained sessions, requests, allocations and
+bindings whose key no longer qualifies (`retained_operator_owners`), each
+with its cure; other retained owners fail closed when used. Known limit
+until revocation ends a running thread's callbacks: a thread a linked key
+launched as operator before the upgrade keeps its callback capabilities
+until it ends. The bundle id `ryeos-node` is reserved and is refused at
+install, stage and pull (`bundle_id_reserved`).
+
+An Active Operator-role signer is a full operator everywhere, including a
+signer registered only so it can endorse; there is no narrower endorsing key.
+Endorsing needs the configured operator key or an Active Operator signer, and
+the cure for a refused endorser is to register its key as an Operator signer
+(`ryeos trust pin --role operator <key>`).
+
+Only a signed act of the configured operator key, run on this node, makes a
+key an Operator-role signer: `ryeos init`, `ryeos node operator rotate`, or
+`ryeos trust pin --role operator <key>` (local-signer only). An Operator
+signer never adds another one. A second known limit, beside the callback
+one: a guest scratch area keeps the authority judged when it was issued and
+is not re-judged at use.
+
 ## Upgrading an installed node from rc.1
 
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
@@ -38,6 +72,10 @@ Known gaps in this release: the start failure for old bundles does not name this
 ## Host requirements
 
 The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shipped binary needs, which the release build now checks both ways. The kernel floor is unchanged at Linux 6.9 and is usually the one that binds: Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc and still need a newer kernel. Existing nodes need no step.
+
+## Signing refusal
+
+Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
 
 ## Cuts
 
@@ -153,8 +191,14 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed bundle-release (its recipe templates now under `config/release-execution/`); a release-authority node also follows the `node-policy profile release-authority.yaml` entry.
 
 ### bundle-resign ryeos-docs
+
+The documentation bundle is re-signed for this release's documentation changes. Among them, the trust commands page describes the new `ryeos bundle resign` command. It re-signs every item of a bundle source tree under a replacement publisher key and rebuilds the bundle's manifest, for a publisher that is rotating its key.
+- The key is taken only from an explicit absolute `--signing-key` path, and `--fingerprint` must name that key; a mismatch is refused before anything is written.
+- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs that root's parser binaries as you, as child processes that can read what you can, the new signing key included, so name only roots you trust.
+- A source that is, holds or sits inside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
+
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": documentation only.
+- None beyond "Upgrading an installed node from rc.1": documentation only. Publishers rotating a key use `ryeos bundle resign`; nothing changes for nodes.
 
 ### bundle-resign scheduling
 Operator steps:

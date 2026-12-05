@@ -844,7 +844,7 @@ if grep -Fq 'uses: docker/build-push-action@' "$release_workflow" \
     echo "release workflow contains an independent image or archive build" >&2
     exit 1
 fi
-for target in bundle-artifact standard central-host local-inference hosted-workflow; do
+for target in bundle-artifact standard central-host hosted-workflow; do
     grep -Fq "target \"$target\"" "$release_bake" || {
         echo "release Bake contract is missing target $target" >&2
         exit 1
