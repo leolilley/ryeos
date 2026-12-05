@@ -2150,6 +2150,13 @@ fn peek_document(bytes: &[u8]) -> std::result::Result<serde_json::Value, String>
 }
 
 /// Reader 1: a pin's `schema`. `Ok(Some(found))` is a refused schema.
+///
+/// Mirrors the pin branch of `read_raw` in `principal_pin.rs`: the pin body
+/// is parsed into a struct whose `schema` text is required, so a missing or
+/// non-text `schema` is refused as a malformed pin before any schema check
+/// (damaged here); a present `schema` other than the current one is refused
+/// (`principal_pin_schema_retired` for the first, `principal_pin_invalid`
+/// for any other), a finding here.
 fn peek_pin_schema(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
     let found = document
         .get("schema")
@@ -2159,16 +2166,36 @@ fn peek_pin_schema(document: &serde_json::Value) -> std::result::Result<Option<S
 }
 
 /// Reader 2: a tombstone's store version.
+///
+/// Mirrors the tombstone branch of `read_raw` in `principal_pin.rs`: the
+/// tombstone is parsed into a struct whose `schema_version` is a required
+/// `u32`, so a missing or non-`u32` version is refused as a malformed
+/// tombstone (damaged here); version 1 is `principal_pin_schema_retired` and
+/// any other version but the current one is `principal_pin_invalid`, both
+/// findings here.
 fn peek_store_version(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
     let found = document
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
+        .and_then(|version| u32::try_from(version).ok())
         .ok_or_else(|| "has no `schema_version` number".to_owned())?;
-    Ok((found != u64::from(ryeos_engine::trust::STORE_SCHEMA_VERSION)).then(|| found.to_string()))
+    Ok(
+        (found != (ryeos_engine::trust::PRINCIPAL_PIN_STORE_SCHEMA_VERSION))
+            .then(|| found.to_string()),
+    )
 }
 
 /// Reader 3: the `schema` of each event of a principal record; the first
 /// refused one is reported.
+///
+/// Mirrors `PrincipalRecord::verify` (its event shape check) in
+/// `principal_record.rs`, after the record file is parsed as a
+/// `PrincipalRecord` in `read_raw` of `principal_pin.rs`: an event body whose
+/// `schema` text is missing or not text is a record that does not parse,
+/// refused as malformed before the schema is looked at (damaged here); a
+/// present `schema` of `ryeos/principal-event/v1` is
+/// `principal_record_schema_retired` and any other unknown one is
+/// `principal_record_malformed`, both findings here.
 fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
     let events = document
         .get("events")
@@ -2195,7 +2222,7 @@ fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>>
     use ryeos_engine::trust::{
         MAX_TRUST_DIRECTORY_BYTES, MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS,
         MAX_TRUST_TRAVERSAL_ENTRIES, PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_REVOKED_DIR,
-        PRINCIPAL_PIN_SCHEMA, STORE_SCHEMA_VERSION,
+        PRINCIPAL_PIN_SCHEMA, PRINCIPAL_PIN_STORE_SCHEMA_VERSION,
     };
     let root = ryeos_engine::trust::principal_pins_dir(app_root);
     let cure = format!(
@@ -2245,7 +2272,7 @@ fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>>
                 (
                     "principal-pin store",
                     peek_store_version(&peeked),
-                    STORE_SCHEMA_VERSION.to_string(),
+                    PRINCIPAL_PIN_STORE_SCHEMA_VERSION.to_string(),
                 )
             } else if pin {
                 (
@@ -2279,7 +2306,13 @@ fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>>
     Ok(found)
 }
 
-/// Reader 4 over the `bundle_publication` policy section body: the platform
+/// Reader 4 over the `bundle_publication` policy section body. It mirrors
+/// `platform_target_from_evidence` in `bundle_release.rs`: the evidence must
+/// be an object, and a `schema` or `schema_version` that is missing or of the
+/// wrong type reads as absent and is refused like any other mismatch (a
+/// finding here). The catalog, environment, platform and evidence members are
+/// required fields of the typed section, so a section without them does not
+/// load (damaged here). Reads: the platform
 /// qualification evidence each catalog's calibration retains. `file` names
 /// the section file for the finding.
 fn platform_evidence_findings(
@@ -2301,19 +2334,20 @@ fn platform_evidence_findings(
             .and_then(|platform| platform.get("qualification_probe_evidence"))
             .filter(|evidence| evidence.is_object())
             .ok_or_else(|| damaged("has a catalog with no platform qualification evidence"))?;
-        let schema = evidence
-            .get("schema")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| damaged("has platform evidence with no `schema` text"))?;
+        let schema = evidence.get("schema").and_then(serde_json::Value::as_str);
         let version = evidence
             .get("schema_version")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| damaged("has platform evidence with no `schema_version` number"))?;
-        if schema != schema_expected || version != version_expected {
+            .and_then(serde_json::Value::as_u64);
+        let shown = |value: Option<String>| value.unwrap_or_else(|| "absent".to_owned());
+        if schema != Some(schema_expected) || version != Some(version_expected) {
             found.push(StoredRecordFinding {
                 record_kind: "calibration platform evidence",
                 file: file.display().to_string(),
-                found: format!("{schema} version {version}"),
+                found: format!(
+                    "{} version {}",
+                    shown(schema.map(str::to_owned)),
+                    shown(version.map(|version| version.to_string()))
+                ),
                 expected: format!("{schema_expected} version {version_expected}"),
                 cure: "run release calibration again on this release-authority node (the `ryeos/bundle-release/authority-calibrate` graph); a node that is not a release authority needs nothing".to_owned(),
             });
@@ -5384,7 +5418,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             &tombstone_name(),
             &format!(
                 "{{\"schema_version\":{}}}",
-                ryeos_engine::trust::STORE_SCHEMA_VERSION
+                ryeos_engine::trust::PRINCIPAL_PIN_STORE_SCHEMA_VERSION
             ),
         );
         plant(
@@ -5524,8 +5558,6 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     #[test]
     fn damaged_platform_evidence_is_an_unobserved_check() {
         for section in [
-            evidence_section(json!({"schema_version": 2})),
-            evidence_section(json!({"schema": "x"})),
             evidence_section(json!("not an object")),
             json!({"catalogs": [{}]}),
             json!({}),
@@ -5534,6 +5566,43 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                 platform_evidence_findings(Path::new("p"), &section).is_err(),
                 "{section}"
             );
+        }
+    }
+
+    #[test]
+    fn platform_evidence_with_an_absent_schema_field_is_a_finding() {
+        for (evidence, found) in [
+            (json!({"schema_version": 2}), "absent version 2"),
+            (
+                json!({"schema": ryeos_api::handlers::bundle_release::PLATFORM_EVIDENCE_SCHEMA}),
+                "ryeos.development_platform_evidence.v2 version absent",
+            ),
+            (
+                json!({"schema": 2, "schema_version": "2"}),
+                "absent version absent",
+            ),
+            (json!({}), "absent version absent"),
+        ] {
+            let found_list =
+                platform_evidence_findings(Path::new("p"), &evidence_section(evidence)).unwrap();
+            assert_eq!(found_list.len(), 1);
+            assert_eq!(found_list[0].found, found);
+        }
+    }
+
+    // The pin, tombstone and record loaders parse each document into a struct
+    // that requires its schema field, so a missing one is a malformed
+    // document there and a damaged one here.
+    #[test]
+    fn a_principal_document_with_its_schema_field_absent_is_damaged_as_the_loader_refuses_it() {
+        for (name, text) in [
+            (pin_name(), r#"{"principal":"p"}"#),
+            (tombstone_name(), r#"{"pin_id":"x"}"#),
+            (record_name(), r#"{"events":[{"body":{"seq":1}}]}"#),
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            plant(app.path(), &name, text);
+            assert!(detect_stored_records(app.path()).is_err(), "{name}");
         }
     }
 
