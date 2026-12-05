@@ -165,7 +165,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
 
     pub fn ensure_runtime_applied_frame(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
         self.journal.ensure_runtime_applied_frame(signing_key)
     }
@@ -192,7 +192,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
 
     pub fn ensure_supervisor_acknowledgement(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         peer_sequence: u64,
         peer_digest: &str,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
@@ -202,7 +202,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
 
     pub fn publish_ready(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<AuthenticatedExecutionFrame> {
         let binding = self.journal.binding();
         let boot = self.lease_ready.as_ref().map(|plan| {
@@ -228,7 +228,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
     /// unless this supervisor runs on a leased guest.
     pub fn author_capability_report(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
         let Some(plan) = self.lease_ready.as_ref() else {
             return Ok(None);
@@ -253,7 +253,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
     /// read another chunk while this frame remains pending.
     pub fn poll_execution_output(
         &mut self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
         if self.execution_output_closed {
             return Ok(None);
@@ -456,7 +456,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
         &mut self,
         wire: &[u8],
         authority: &PinnedStateAuthority,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         occurrence_digest: &str,
         bootstrap_digest: &str,
     ) -> Result<SupervisorCaptureOutcome> {
@@ -580,7 +580,7 @@ impl<L: ExternalCandidateLauncherClient> SerializedExternalCandidateSupervisor<L
     pub fn dispatch_qualification_complete(
         &mut self,
         wire: &[u8],
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         occurrence_digest: &str,
         authority: &PinnedStateAuthority,
         program: &ryeos_state::external_execution::admission::AdmittedExternalExecutionProgram,
@@ -751,7 +751,7 @@ mod tests {
 
     fn signed_owner_frame(
         binding: &ExecutionChannelBinding,
-        owner: &lillux::crypto::SigningKey,
+        owner: &lillux::crypto::Ed25519SigningKey,
         sequence: u64,
         previous_frame_digest: Option<String>,
         payload: ExecutionChannelPayload,
@@ -830,8 +830,8 @@ mod tests {
         };
         let snapshot_hash = cas.store_object(&candidate.to_value()).unwrap();
 
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -846,8 +846,8 @@ mod tests {
             supervisor_runtime_hash: "d".repeat(64),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "e".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor_key.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().raw_bytes()),
             issued_at_ms: now - 1_000,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -1090,8 +1090,8 @@ mod tests {
         );
     }
     fn lease_fixture_binding(
-        owner: &lillux::crypto::SigningKey,
-        supervisor_key: &lillux::crypto::SigningKey,
+        owner: &lillux::crypto::Ed25519SigningKey,
+        supervisor_key: &lillux::crypto::Ed25519SigningKey,
     ) -> ExecutionChannelBinding {
         let now = lillux::time::timestamp_millis();
         ExecutionChannelBinding {
@@ -1107,8 +1107,8 @@ mod tests {
             supervisor_runtime_hash: "d".repeat(64),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "e".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor_key.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().raw_bytes()),
             issued_at_ms: now - 1_000,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -1169,8 +1169,8 @@ mod tests {
             Arc::new(ryeos_state::TrustStore::new()),
         )
         .unwrap();
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let binding = lease_fixture_binding(&owner, &supervisor_key);
         let journal_root = tempfile::tempdir().unwrap();
         let live = lease_fixture_live_journal(&state, &binding, journal_root.path());
@@ -1236,8 +1236,8 @@ mod tests {
             Arc::new(ryeos_state::TrustStore::new()),
         )
         .unwrap();
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let binding = lease_fixture_binding(&owner, &supervisor_key);
         let journal_root = tempfile::tempdir().unwrap();
         let live = lease_fixture_live_journal(&state, &binding, journal_root.path());

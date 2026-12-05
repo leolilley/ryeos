@@ -823,8 +823,8 @@ mod tests {
     }
 
     fn binding() -> ExecutionChannelBinding {
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         let now = lillux::time::timestamp_millis();
         let program = program();
         ExecutionChannelBinding {
@@ -840,8 +840,8 @@ mod tests {
             supervisor_runtime_hash: "e".repeat(64),
             candidate_program_digest: program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now - 1_000,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,

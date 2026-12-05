@@ -351,7 +351,9 @@ pub(crate) struct HostPlan {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AttachAnswer {
-    controller_key_hex: String,
+    /// The rehearsal controller's PKCS#8 PEM, handed to the host child through
+    /// the plan file this process writes owner-only.
+    controller_key_pem: String,
     bootstrap_b64: String,
     uid: u32,
     gid: u32,
@@ -886,8 +888,8 @@ fn prepare(
 ) -> Result<Prepared> {
     let run = hex::encode(lillux::crypto::generate_random_bytes::<8>());
     let occurrence_id = format!("rehearsal-{run}");
-    let root_key = lillux::crypto::generate_signing_key();
-    let controller_key = lillux::crypto::generate_signing_key();
+    let root_key = lillux::crypto::Ed25519SigningKey::generate();
+    let controller_key = lillux::crypto::Ed25519SigningKey::generate();
 
     // Same owner bytes and profile as the shipped product; a fresh rehearsal
     // controller key signs the assignment.
@@ -989,7 +991,7 @@ fn prepare(
         guest_input_identity: guest_input_identity.clone(),
         guest_inputs: projection.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &controller_key.verifying_key(),
+            &controller_key.public_key(),
         )?,
         bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),
         attachment_deadline_ms,
@@ -1097,8 +1099,8 @@ fn prepare(
         activation_request_digest: activation_request_digest.clone(),
         supervisor_runtime_hash: supervisor_runtime_hash.clone(),
         guest_runtime_manifest_hash: runtime_manifest_hash.clone(),
-        owner_public_key_hex: hex::encode(controller_key.verifying_key().to_bytes()),
-        controller_public_key_hex: hex::encode(root_key.verifying_key().to_bytes()),
+        owner_public_key_hex: hex::encode(controller_key.public_key().raw_bytes()),
+        controller_public_key_hex: hex::encode(root_key.public_key().raw_bytes()),
         attachment_deadline_ms,
     };
     let signed_assignment = ryeos_external_execution_contract::canonical_json(
@@ -1147,7 +1149,7 @@ fn prepare(
         answer_attach: if request.answer_attach {
             let lillux::GuestRuntimeAccount::Unix { uid, gid } = request.profile.account;
             Some(AttachAnswer {
-                controller_key_hex: hex::encode(controller_key.to_bytes()),
+                controller_key_pem: controller_key.to_pkcs8_pem()?.to_string(),
                 bootstrap_b64: STANDARD.encode(&bootstrap_bytes),
                 uid,
                 gid,
@@ -1863,10 +1865,8 @@ fn answer_attach(plan: &HostPlan, answer: &AttachAnswer) -> Result<()> {
         EXTERNAL_CHANNEL_TRANSPORT_SCHEMA, ExternalChannelAttachRequest,
         ExternalChannelAttachResponse, ExternalRelayResponseEnvelope, ExternalRelayResponseKind,
     };
-    let key_bytes: [u8; 32] = hex::decode(&answer.controller_key_hex)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("rehearsal controller key has the wrong length"))?;
-    let controller_key = lillux::crypto::SigningKey::from_bytes(&key_bytes);
+    let controller_key =
+        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&answer.controller_key_pem)?;
     let bootstrap: ExternalSupervisorBootstrap =
         serde_json::from_slice(&STANDARD.decode(&answer.bootstrap_b64)?)?;
     let request_bytes = std::fs::read(format!("{}/{ATTACH_REQUEST}", plan.mailbox_root))?;

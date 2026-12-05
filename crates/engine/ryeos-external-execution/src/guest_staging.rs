@@ -840,7 +840,7 @@ mod tests {
             guest_input_identity: inputs.identity_digest().unwrap(),
             guest_inputs: inputs.clone(),
             owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[41; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([42_u8; 32]),
