@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T11:55:21Z:a856b275a446da0a523edf124717f1fb91f424477f8f4c9f1241067640a1c311:nl10F8gyw1mhcFqx8g8uaoZoFKU9VbYGbeMoZbjS2Ob2/8NaXwJDgMvOyMsfLCiWTo7z2pGQbl/pdfRqtyklAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T05:49:20Z:4743465cb8844e815161dade2361b9ecc4b2be3e908605a0e4e3abf02eae8935:7nF8Ne00XoMX4LZVp8O7TJ1z2+4gnO7H9WpRlIrE2p+wsxKgA4VnvjKa6wag9u9ze15yMQNAlEfaFgyd/ZSOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -448,6 +448,36 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).
