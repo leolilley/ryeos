@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:36:50Z:80e454b702acdfe8670244795b130bb753c0a524d37d5f2dbaadce1e4f154442:YIafVQDqdq03OfPRw/ycYLVrZLyFNSF4F4Q3s0d7exs/Puw/q+aP6piRLLtPL63JHVNHvfsA8pX5zj08h97cCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T16:54:43Z:c549d766c53d5b54aa4745547397673a87a462e0397d6d717906a34350fab751:+mZYIpqnMVnwtnYgOBfkPbrbb6jGa5XNISI5uCCs0Irz2LQ/w97JCyX24XE0XTF4fjW1nNqQtf32WoHbSzKSDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -203,12 +203,6 @@ Rotation and keys:
   A key whose link has already lapsed is its own owner until a new link is
   applied.
   `ryeos key unlink` withdraws a link by id, or every link one key signed.
-- A key can instead join the principal's own record: `ryeos trust principal
-  add-key` (or `add-key request` on the new device and `add-key complete` where
-  an active key is) writes the extended record, and `ryeos trust principal pin`
-  applies it. The record's key is owned by the principal. A grant gives scopes,
-  not ownership, so a grant alone never makes a key the owner; use the link above
-  until the record is pinned on the node.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
 
