@@ -105,7 +105,8 @@ pub fn create_signing_key_with_slots(
 }
 
 /// Write an existing signing key as a key file with the process's unlock
-/// slots (a key whose seed the caller derived itself).
+/// slots (a key whose seed the caller derived itself), replacing any file at
+/// `path` in one atomic private write.
 pub fn create_signing_key_file_from(
     path: &std::path::Path,
     role: &str,
@@ -113,13 +114,10 @@ pub fn create_signing_key_file_from(
 ) -> anyhow::Result<()> {
     let slots = key_file::process_slots().map_err(anyhow::Error::new)?;
     let seed = zeroize::Zeroizing::new(key.to_bytes());
-    key_file::create_path(
-        path,
-        key_file::KeyFileAlgorithm::Ed25519,
-        &seed,
-        role,
-        &slots,
-    )
+    let bytes = key_file::seal(key_file::KeyFileAlgorithm::Ed25519, &seed, role, &slots)
+        .map_err(anyhow::Error::new)?;
+    crate::atomic_write_private(path, &bytes)
+        .with_context(|| format!("write key file {}", path.display()))
 }
 
 fn signing_key_of(opened: key_file::OpenedKeyFile) -> anyhow::Result<SigningKey> {
