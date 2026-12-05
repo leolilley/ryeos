@@ -3624,6 +3624,15 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     }
     if initialized {
         checks.push(accounting_ledger_check(&config.app_root));
+        checks.push(launch_trust_admit_check(&config.app_root));
+    } else {
+        checks.push(check(
+            "launch_trust_admit",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+    if initialized {
         checks.push(host_access_check(&config.app_root));
     } else {
         checks.push(check(
@@ -5154,6 +5163,77 @@ fn accounting_ledger_check(
         DoctorSeverity::Fail => FAIL,
     };
     check("accounting_ledger", status, finding.detail)
+}
+
+/// Whether the node's `launch_trust` admission is still in force. It ends by
+/// itself once the node holds more than the operator's history (an admission
+/// token was issued, another principal is pinned, another key holds a grant),
+/// so a policy that still names classes then admits nothing.
+fn launch_trust_admit_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, NA, OK};
+    use ryeos_node_runtime::node_policy::sections::launch_trust::NodeLaunchTrustPolicy;
+    const NOT_CHECKED: &str =
+        "a second writer of the project tree leaves no node-side trace and is not checked";
+    let loaded = (|| -> Result<NodeLaunchTrustPolicy> {
+        let root = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf());
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(&root.node_signing_key_path())?;
+        NodeLaunchTrustPolicy::load_offline(app_root, &node)
+    })();
+    let policy = match loaded {
+        Ok(policy) => policy,
+        Err(error) => {
+            return check(
+                "launch_trust_admit",
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
+                }),
+            );
+        }
+    };
+    if !policy.admits_anything() {
+        return check(
+            "launch_trust_admit",
+            NA,
+            serde_json::json!({ "note": "the launch_trust policy admits nothing" }),
+        );
+    }
+    let grants = match ryeos_node_runtime::config::Config::stored_authorized_keys_dir(app_root) {
+        Ok(grants) => grants,
+        Err(error) => {
+            return check(
+                "launch_trust_admit",
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "repair the node's config.yaml; the admission cannot be judged without the directory the node authenticates grants against",
+                }),
+            );
+        }
+    };
+    match ryeos_node_runtime::launch_trust_admit::admit_end(app_root, &grants) {
+        None => check(
+            "launch_trust_admit",
+            OK,
+            serde_json::json!({
+                "note": "the launch_trust admission is in force: the node holds only the operator's history",
+                "not_checked": NOT_CHECKED,
+            }),
+        ),
+        Some(end) => check(
+            "launch_trust_admit",
+            FAIL,
+            serde_json::json!({
+                "code": end.code(),
+                "reason": end.to_string(),
+                "fix": "set `admit: {}` with `ryeos node policy-apply launch_trust`",
+                "not_checked": NOT_CHECKED,
+            }),
+        ),
+    }
 }
 
 const HOST_ACCESS_FIX: &str = "ryeos node host-access grant|revoke|list (with --project to compare grants with an item's current bytes)";
