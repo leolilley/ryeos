@@ -3751,9 +3751,7 @@ fn main() -> Result<()> {
         lillux::require_administrator()?;
         let account: lillux::ControllerAccount = serde_json::from_str(controller_account_json)
             .context("parse explicit host controller account")?;
-        let node_resources: lillux::ProcessScopeResourceLimits =
-            serde_json::from_str(node_resources_json)
-                .context("parse explicit host node resource envelope")?;
+        let node_resources = config::parse_node_resources(node_resources_json)?;
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
         let desired = ryeos_node::supervision::provision_host_service(
@@ -5499,6 +5497,12 @@ async fn run(
             // node-signed execution policy before startup recovery. Per-launch
             // project execution configuration remains a separate item-resolution
             // contract and cannot alter this node-wide ceiling.
+            // Name the retained items pinned by a key that is not the operator
+            // now, once, before anything is resumed or re-validated. This is
+            // an observation only: a listed item that is due below still
+            // meets the operator judgement at its own re-validation and is
+            // refused there.
+            tokio::task::block_in_place(|| record_retained_operator_owners_at_start(app_state));
             startup.phase(
                 ryeos_node::StartupPhase::ReconcilingThreads,
                 "recovering predecessor external candidate executions",
@@ -6903,6 +6907,43 @@ async fn run_bootstrap_source_cleanup_recovery(state: AppState) -> Result<()> {
                 ),
             }
         }
+    }
+}
+
+/// Enumerate the retained items pinned by a key that is not the operator and
+/// record the count and items in the node's start record. Both steps are
+/// observations: a failure is logged and never stops the start, and no listed
+/// item is exempted from the operator judgement it meets when re-validated.
+fn record_retained_operator_owners_at_start(state: &AppState) {
+    let owners = match ryeos_app::retained_operator_owners::retained_operator_owners(state) {
+        Ok(owners) => owners,
+        Err(error) => {
+            let reason = format!("{error:#}");
+            tracing::error!(
+                error = %reason,
+                "retained operator owners could not be enumerated at start"
+            );
+            ryeos_app::retained_operator_owners::record_start_listing_failure(reason);
+            return;
+        }
+    };
+    if !owners.is_empty() {
+        tracing::warn!(
+            count = owners.len(),
+            "retained items are pinned by a key that is not the operator; each is refused \
+             `operator_key_required` when re-validated (see `ryeos node doctor`)"
+        );
+    }
+    if let Err(error) = ryeos_app::admission_events::append_retained_operator_owners_observed(
+        &state.state_store,
+        &owners,
+    ) {
+        let reason = format!("start record not appended: {error:#}");
+        tracing::error!(
+            error = %reason,
+            "the start record of retained operator owners could not be appended"
+        );
+        ryeos_app::retained_operator_owners::record_start_listing_failure(reason);
     }
 }
 

@@ -4836,7 +4836,7 @@ impl IsolationRuntime {
             .as_ref()
             .map(lillux::time::OriginalNamespaceOccupancyHandoff::original_deadline);
         let (
-            supervised_status,
+            mut supervised_status,
             status_writer,
             status_fd,
             adapter_lifecycle,
@@ -4914,6 +4914,14 @@ impl IsolationRuntime {
                 )
             }
         };
+        // Every adapter launch reads the adapter's not-executed document: a
+        // target Lillux never executed is a spawn failure, never a run failure.
+        supervised_status
+            .accept_target_not_executed(
+                ryeos_isolation_protocol::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+                ryeos_isolation_protocol::MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES,
+            )
+            .map_err(|reason| refused(format!("accept not-executed status: {reason}")))?;
         inherited_fds.push(status_writer);
         let mut authorities = Vec::new();
         let mut mounts = Vec::new();
@@ -6767,26 +6775,20 @@ fn validate_capability_floor(policy: &IsolationPolicy) -> Result<(), EngineError
         )));
     }
     let inits = &policy.enclosure_inits;
+    if let Some(reason) = inits.iter().find_map(|init| init.refusal()) {
+        return Err(refused(format!("isolation enclosure_inits: {reason}")));
+    }
+    // A name holds no space, so these keys order as (name, sha256) does.
+    let keys: Vec<String> = inits
+        .iter()
+        .map(|init| format!("{} {}", init.name, init.sha256))
+        .collect();
     if let Some(reason) =
-        lillux::process_control::ascending_refusal(inits.iter().map(String::as_str))
+        lillux::process_control::ascending_refusal(keys.iter().map(String::as_str))
     {
         return Err(refused(format!(
             "isolation enclosure_inits must be sorted and unique: {reason}"
         )));
-    }
-    for init in inits {
-        let file_name = !init.is_empty()
-            && init.len() <= 255
-            && init != "."
-            && init != ".."
-            && init
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() && byte != b'/');
-        if !file_name {
-            return Err(refused(format!(
-                "isolation enclosure_inits names {init:?}, which is not an executable file name"
-            )));
-        }
     }
     if let Some(reason) = policy
         .host_lifetime_bound
@@ -14160,15 +14162,24 @@ mod tests {
             assert!(error.contains(refusal), "{refusal}: {error}");
         }
         let mut inits = scoped_without_sandbox.clone();
+        let init = |name: &str, digit: char| lillux::process_control::TrustedEnclosureInit {
+            name: name.to_owned(),
+            sha256: digit.to_string().repeat(64),
+        };
+        // Two builds of one init are two entries.
         inits.enclosure_inits = vec![
-            "catatonit".to_owned(),
-            "dumb-init".to_owned(),
-            "tini".to_owned(),
+            init("docker-init", '1'),
+            init("tini", '1'),
+            init("tini", '2'),
         ];
         IsolationRuntime::validate_policy(&inits).unwrap();
         inits.enclosure_inits.reverse();
         assert!(IsolationRuntime::validate_policy(&inits).is_err());
-        inits.enclosure_inits = vec!["/usr/bin/tini".to_owned()];
+        inits.enclosure_inits = vec![init("tini", '1'), init("tini", '1')];
+        assert!(IsolationRuntime::validate_policy(&inits).is_err());
+        inits.enclosure_inits = vec![init("/usr/bin/tini", '1')];
+        assert!(IsolationRuntime::validate_policy(&inits).is_err());
+        inits.enclosure_inits = vec![init("tini", 'A')];
         assert!(IsolationRuntime::validate_policy(&inits).is_err());
         let mut bounded = scoped_without_sandbox.clone();
         bounded.host_lifetime_bound = Some(lillux::process_control::HostLifetimeBound {

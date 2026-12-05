@@ -47,11 +47,26 @@ impl<T: TypedNodePolicy> ErasedNodePolicy for T {
 /// Compiler for one mandatory member of the complete policy generation.
 pub trait NodePolicySection: Send + Sync {
     fn name(&self) -> &'static str;
+    /// The `schema` numbers this build reads for the section; empty for a
+    /// section whose body carries none.
+    fn accepted_schemas(&self) -> &'static [u32];
     fn parse(
         &self,
         context: &NodePolicyContext,
         body: &Value,
     ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>>;
+
+    /// Read the body's schema number before the body itself, so a record of
+    /// another schema is refused by its number and never by whichever field
+    /// its shape happens to miss; then compile it.
+    fn parse_record(
+        &self,
+        context: &NodePolicyContext,
+        body: &Value,
+    ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>> {
+        generation::check_section_schema(self.name(), self.accepted_schemas(), body)?;
+        self.parse(context, body)
+    }
 }
 
 /// Closed registry of every current node policy. Registration itself makes a
@@ -137,6 +152,24 @@ pub struct NodePolicySnapshot {
     /// Each section's own canonical content digest, so a consumer bound to one
     /// section is not invalidated by an edit to another.
     section_digests: BTreeMap<&'static str, String>,
+    /// The app root the generation was compiled for. Policy that ends its own
+    /// effect by reading node state (the `launch_trust` admission) reads it
+    /// from here; a snapshot built for a test carries none and has no end
+    /// check.
+    app_root: Option<PathBuf>,
+    /// The directory the node authenticates grants against, bound by the
+    /// daemon that serves launches. Unbound, the `launch_trust` admission
+    /// cannot judge whether it has ended and so has no effect.
+    authorized_keys_dir: Option<PathBuf>,
+}
+
+/// What the operator admits for one kind at this moment: the policy's classes,
+/// or none when the admission has ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorLaunchTrust {
+    pub admitted: Vec<ryeos_engine::resolution::TrustClass>,
+    /// Why a non-empty admission no longer applies.
+    pub ended: Option<crate::launch_trust_admit::AdmitEnd>,
 }
 
 impl std::fmt::Debug for NodePolicySnapshot {
@@ -178,6 +211,47 @@ impl NodePolicySnapshot {
             .with_context(|| format!("compiled node policy omits `{}` digest", T::SECTION_NAME))
     }
 
+    /// The trust classes the `launch_trust` policy admits for `kind`, judged
+    /// against node state now: while the policy names classes for the kind and
+    /// the node holds more than the operator's history, the admission has
+    /// ended, so none are admitted and the reason is returned. Read on every
+    /// call; nothing is cached.
+    pub fn operator_launch_trust(&self, kind: &str) -> anyhow::Result<OperatorLaunchTrust> {
+        let configured = self
+            .require::<sections::launch_trust::NodeLaunchTrustPolicy>()?
+            .admitted_for(kind);
+        if configured.is_empty() {
+            return Ok(OperatorLaunchTrust {
+                admitted: Vec::new(),
+                ended: None,
+            });
+        }
+        let ended = self.app_root.as_deref().and_then(|app_root| {
+            match self.authorized_keys_dir.as_deref() {
+                Some(grants) => crate::launch_trust_admit::admit_end(app_root, grants),
+                None => Some(crate::launch_trust_admit::AdmitEnd::Unreadable {
+                    what: "the directory this node authenticates grants against is not bound"
+                        .to_owned(),
+                }),
+            }
+        });
+        Ok(OperatorLaunchTrust {
+            admitted: if ended.is_some() {
+                Vec::new()
+            } else {
+                configured.to_vec()
+            },
+            ended,
+        })
+    }
+
+    /// Bind the directory the serving daemon authenticates grants against,
+    /// which the `launch_trust` admission reads to judge whether it has ended.
+    pub fn with_authorized_keys_dir(mut self, authorized_keys_dir: PathBuf) -> Self {
+        self.authorized_keys_dir = Some(authorized_keys_dir);
+        self
+    }
+
     pub fn source_file<T: TypedNodePolicy>(&self) -> anyhow::Result<&std::path::Path> {
         self.source_files
             .get(T::SECTION_NAME)
@@ -198,6 +272,8 @@ impl NodePolicySnapshot {
             source_files: BTreeMap::new(),
             generation_digest: "test-only-node-policy-snapshot".to_owned(),
             section_digests: BTreeMap::new(),
+            app_root: None,
+            authorized_keys_dir: None,
         }
     }
 }
@@ -307,7 +383,7 @@ pub fn compile_generation(
             signer_fingerprint: signer_fingerprint.to_owned(),
         };
         let record = section
-            .parse(&context, body)
+            .parse_record(&context, body)
             .with_context(|| format!("compile `{name}` node policy"))?;
         if record.section_name() != name {
             bail!(
@@ -330,6 +406,8 @@ pub fn compile_generation(
         source_files,
         generation_digest: generation.digest().to_owned(),
         section_digests,
+        app_root: Some(app_root.to_path_buf()),
+        authorized_keys_dir: None,
     })
 }
 
@@ -346,4 +424,62 @@ pub fn load_snapshot(
     .fingerprint()
     .to_owned();
     compile_generation(app_root, table, &generation, &fingerprint)
+}
+
+#[cfg(test)]
+mod schema_refusal_tests {
+    use super::generation::{SectionSchemaMissing, SectionSchemaNewer, SectionSchemaStale};
+    use super::*;
+
+    fn refusal(section: &dyn NodePolicySection, body: Value) -> anyhow::Error {
+        let context = NodePolicyContext {
+            section: section.name().to_owned(),
+            source_file: std::path::PathBuf::from("/policies/section.yaml"),
+            signer_fingerprint: String::new(),
+        };
+        match section.parse_record(&context, &body) {
+            Ok(_) => panic!("`{}` accepted {body}", section.name()),
+            Err(error) => error,
+        }
+    }
+
+    /// Every section that has a schema refuses an older record, a newer one
+    /// and one with none by its number alone, whatever the body's shape.
+    #[test]
+    fn every_section_refuses_another_schema_by_its_number_before_the_body() {
+        let table = NodePolicyTable::new();
+        let mut checked = 0;
+        let mut without_schema = Vec::new();
+        for section in table.sections() {
+            let accepted = section.accepted_schemas();
+            let (Some(&oldest), Some(&current)) = (accepted.iter().min(), accepted.iter().max())
+            else {
+                without_schema.push(section.name());
+                continue;
+            };
+            checked += 1;
+            let older = refusal(section, serde_json::json!({ "schema": oldest - 1 }));
+            let stale = older
+                .downcast_ref::<SectionSchemaStale>()
+                .unwrap_or_else(|| panic!("`{}`: {older:#}", section.name()));
+            assert_eq!(
+                (stale.section.as_str(), stale.stored, stale.required),
+                (section.name(), oldest - 1, current)
+            );
+            let newer = refusal(section, serde_json::json!({ "schema": current + 1 }));
+            assert!(
+                newer.downcast_ref::<SectionSchemaNewer>().is_some(),
+                "`{}`: {newer:#}",
+                section.name()
+            );
+            let none = refusal(section, serde_json::json!({}));
+            assert!(
+                none.downcast_ref::<SectionSchemaMissing>().is_some(),
+                "`{}`: {none:#}",
+                section.name()
+            );
+        }
+        assert_eq!(without_schema, ["maintenance"]);
+        assert_eq!(checked + without_schema.len(), table.sections().count());
+    }
 }

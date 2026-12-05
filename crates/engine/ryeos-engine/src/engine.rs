@@ -990,6 +990,33 @@ pub struct CapturedSignedBundleItemSource {
     pub signed_bytes: Vec<u8>,
 }
 
+/// Whether two paths name one directory: as written, or once both are
+/// resolved. A path that cannot be resolved is compared as written.
+fn same_directory(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (std::fs::canonicalize(left), std::fs::canonicalize(right)),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+/// Refuse a root of `space` at the node-config directory unless it is the
+/// node's own.
+fn refuse_beside_node_config(
+    space: crate::contracts::ItemSpace,
+    node_config_ai_root: &Path,
+) -> Result<(), EngineError> {
+    if space == crate::contracts::ItemSpace::Node {
+        return Ok(());
+    }
+    let mut spaces = [crate::contracts::ItemSpace::Node.as_str(), space.as_str()];
+    spaces.sort_unstable();
+    Err(EngineError::ConfigRootAmbiguous {
+        path: node_config_ai_root.display().to_string(),
+        spaces: spaces.join(", "),
+    })
+}
+
 fn parallel_map_ordered<T, U>(items: &[T], operation: impl Fn(&T) -> U + Sync) -> Vec<U>
 where
     T: Sync,
@@ -1652,7 +1679,7 @@ impl Engine {
         let roots = self.launch_config_roots(&self.resolution_roots(
             None,
             LogicalProject::Absent(LogicalProjectAbsence::Projectless),
-        ));
+        ))?;
         let load_context = ConfigLoadContext {
             roots: &roots,
             parsers: &self.parser_dispatcher,
@@ -4630,25 +4657,37 @@ impl Engine {
     /// Launch-config lookup keeps the logical project of `roots`: a pinned
     /// launch's project config layers are judged on the project the
     /// generation stands for, never on its checkout.
-    pub fn launch_config_roots(&self, roots: &ResolutionRoots) -> ResolutionRoots {
+    ///
+    /// A root of another space at the node-config directory itself is refused:
+    /// the node's own config files would be read under that space's signer
+    /// scope.
+    pub fn launch_config_roots(
+        &self,
+        roots: &ResolutionRoots,
+    ) -> Result<ResolutionRoots, EngineError> {
         let mut ordered = roots.ordered.clone();
         let Some(node_config_root) = &self.node_config_root else {
-            return ResolutionRoots {
+            return Ok(ResolutionRoots {
                 logical_project: roots.logical_project.clone(),
                 owned_namespaces: roots.owned_namespaces.clone(),
                 ordered,
-            };
+            });
         };
         let node_config_ai_root = node_config_root.join(crate::AI_DIR);
-        if ordered
-            .iter()
-            .any(|root| root.ai_root == node_config_ai_root)
-        {
-            return ResolutionRoots {
+        let mut already_present = false;
+        for root in &ordered {
+            if !same_directory(&root.ai_root, &node_config_ai_root) {
+                continue;
+            }
+            refuse_beside_node_config(root.space, &node_config_ai_root)?;
+            already_present = true;
+        }
+        if already_present {
+            return Ok(ResolutionRoots {
                 logical_project: roots.logical_project.clone(),
                 owned_namespaces: roots.owned_namespaces.clone(),
                 ordered,
-            };
+            });
         }
         let position = ordered
             .iter()
@@ -4664,11 +4703,11 @@ impl Engine {
                 content_root: Some(node_config_root.clone()),
             },
         );
-        ResolutionRoots {
+        Ok(ResolutionRoots {
             logical_project: roots.logical_project.clone(),
             owned_namespaces: roots.owned_namespaces.clone(),
             ordered,
-        }
+        })
     }
 
     /// Composite cache fingerprint over the kind registry and the
@@ -5550,10 +5589,43 @@ formats:
                 .any(|root| root.space == crate::contracts::ItemSpace::Node)
         );
 
-        let launch = engine.launch_config_roots(&ordinary);
+        let launch = engine.launch_config_roots(&ordinary).unwrap();
         assert_eq!(launch.ordered[0].label, "project");
         assert_eq!(launch.ordered[1].label, "node-config");
         assert_eq!(launch.ordered[1].space, crate::contracts::ItemSpace::Node);
+    }
+
+    #[test]
+    fn a_project_at_the_node_config_directory_is_refused() {
+        let own = tempdir();
+        std::fs::create_dir_all(own.join(crate::AI_DIR)).unwrap();
+        let engine = test_engine().with_node_config_root(own.clone());
+        let launch = |project: PathBuf| {
+            engine.launch_config_roots(&engine.resolution_roots(
+                Some(project),
+                LogicalProject::Absent(crate::contracts::LogicalProjectAbsence::NotRegistered),
+            ))
+        };
+
+        let refused = launch(own.clone()).unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                EngineError::ConfigRootAmbiguous { spaces, .. } if spaces == "node, project"
+            ),
+            "{refused}"
+        );
+
+        // The daemon's own workspaces are projects under the node's `.ryeos`:
+        // allowed, and the node's files are still the node's.
+        for project in [
+            own.join(".ryeos/state/cache/executions/one"),
+            PathBuf::from("/project"),
+        ] {
+            let roots = launch(project).unwrap();
+            assert_eq!(roots.ordered[0].label, "project");
+            assert_eq!(roots.ordered[1].space, crate::contracts::ItemSpace::Node);
+        }
     }
 
     #[test]
@@ -6881,6 +6953,145 @@ formats:
             engine
                 .effective_request_snapshot(None, &SubjectResolutionAuthority::LiveFs)
                 .is_err()
+        );
+    }
+
+    /// What installed runtimes and workers declare is listed from verified
+    /// installed bundle content only: an unsigned item and one signed by a key
+    /// the node does not trust contribute nothing, a declaration for a
+    /// protocol the item does not run under is refused typed and listed for
+    /// nothing, and removing the bundle removes the line.
+    #[test]
+    fn installed_recording_depths_list_only_verified_installed_declarations() {
+        let workspace = crate::test_support::workspace_root();
+        let strip = |text: &str| -> String {
+            text.lines()
+                .filter(|line| !line.starts_with("# ryeos:signed:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        };
+        let worker_body = strip(
+            &fs::read_to_string(
+                workspace.join("bundles/claude-code/.ryeos/workers/claude-code/hosted.yaml"),
+            )
+            .unwrap(),
+        );
+        let runtime_body = strip(
+            &fs::read_to_string(workspace.join("bundles/graph/.ryeos/runtimes/graph-runtime.yaml"))
+                .unwrap(),
+        );
+        let session = "protocol:ryeos/core/structured_session";
+        assert!(worker_body.contains(session));
+        let foreign_body = worker_body.replace(
+            &format!("  - {{ protocol: \"{session}\", depth: structured }}"),
+            "  - { protocol: \"protocol:ryeos/core/runtime\", depth: structured }",
+        );
+        assert_ne!(foreign_body, worker_body);
+
+        let other_key = SigningKey::from_bytes(&[43u8; 32]);
+        let install = |bundle: &Path, relative: &str, body: &str, key: Option<&SigningKey>| {
+            let path = bundle.join(AI_DIR).join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = match key {
+                Some(key) => lillux::signature::sign_content(body, key, "#", None),
+                None => body.to_owned(),
+            };
+            fs::write(path, text).unwrap();
+        };
+        let engine_over = |bundle: &Path| {
+            let kinds = crate::test_support::load_live_kind_registry();
+            let composers = crate::composers::ComposerRegistry::from_kinds(
+                &kinds,
+                &crate::test_support::load_live_handler_registry(),
+            )
+            .unwrap();
+            Engine::new(
+                kinds,
+                crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors(),
+                vec![],
+            )
+            .with_composers(composers)
+            .with_trust_store(test_trust_store())
+            .with_registered_bundle_roots(vec![
+                crate::item_resolution::RegisteredBundleRoot {
+                    owned_namespaces: Vec::new(),
+                    name: "fixture".to_owned(),
+                    canonical_root: bundle.to_path_buf(),
+                },
+            ])
+        };
+
+        let bundle = tempdir();
+        let key = test_signing_key();
+        install(
+            &bundle,
+            "workers/claude-code/ok.yaml",
+            &worker_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/foreign.yaml",
+            &foreign_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/unsigned.yaml",
+            &worker_body,
+            None,
+        );
+        install(
+            &bundle,
+            "workers/claude-code/untrusted.yaml",
+            &worker_body,
+            Some(&other_key),
+        );
+        install(
+            &bundle,
+            "runtimes/graph-runtime.yaml",
+            &runtime_body,
+            Some(&key),
+        );
+
+        let listing = engine_over(&bundle).installed_recording_depths().unwrap();
+        let why = format!("{listing:#?}");
+        let declared: Vec<(&str, &str, Vec<&str>)> = listing
+            .declared
+            .iter()
+            .map(|entry| {
+                (
+                    entry.protocol.as_str(),
+                    entry.depth.as_str(),
+                    entry.items.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            declared,
+            vec![
+                (
+                    "protocol:ryeos/core/runtime",
+                    "structured",
+                    vec!["runtime:graph-runtime"]
+                ),
+                (session, "structured", vec!["worker:claude-code/ok"]),
+            ],
+            "{why}"
+        );
+        assert_eq!(listing.refused.len(), 1, "{why}");
+        assert_eq!(listing.refused[0].item, "worker:claude-code/foreign");
+        assert_eq!(listing.refused[0].code, "recording_depth_foreign_protocol");
+        assert_eq!(listing.unverified.len(), 2, "{why}");
+
+        // Removing the bundle's items removes the lines.
+        fs::remove_dir_all(bundle.join(AI_DIR).join("workers")).unwrap();
+        fs::remove_dir_all(bundle.join(AI_DIR).join("runtimes")).unwrap();
+        let empty = engine_over(&bundle).installed_recording_depths().unwrap();
+        assert_eq!(
+            empty,
+            crate::installed_recording_depths::InstalledRecordingDepths::default()
         );
     }
 }

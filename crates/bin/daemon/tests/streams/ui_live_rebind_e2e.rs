@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use common::DaemonHarness;
 use reqwest::StatusCode;
-use ryeos_client_base::ids::{PresentationId, RyeOsViewInstanceKey, SurfaceInstanceId};
+use ryeos_client_base::ids::{PresentationId, RyeosViewInstanceKey, SurfaceInstanceId};
 use ryeos_client_base::ui::admission_operation::{
     UiPreparedPresentationOperation, UiSeatAppendIdentity,
 };
@@ -576,7 +576,7 @@ async fn a_live_seat_picks_up_a_revised_project_view_through_hint_revise_and_reb
     let tree_before_open = tree_snapshot(&project)?;
     let presentation_id = PresentationId::try_new(seat.presentation_id().to_owned())
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    let origin = RyeOsViewInstanceKey::shared_dialog(&presentation_id, "surfaces")
+    let origin = RyeosViewInstanceKey::shared_dialog(&presentation_id, "surfaces")
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let admission = seat.prepared_operation(
         json!({
@@ -935,7 +935,7 @@ async fn opening_an_unregistered_project_id_is_refused_by_the_lane() -> anyhow::
     let mut seat = projectless_seat(&harness).await?;
     let presentation_id = PresentationId::try_new(seat.presentation_id().to_owned())
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    let origin = RyeOsViewInstanceKey::shared_dialog(&presentation_id, "projects")
+    let origin = RyeosViewInstanceKey::shared_dialog(&presentation_id, "projects")
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let request = affordance_request(
         &seat,
@@ -1090,7 +1090,7 @@ async fn seat_with_lapse_surface(
     };
     let presentation_id = PresentationId::try_new(seat.presentation_id().to_owned())
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    let origin = RyeOsViewInstanceKey::shared_dialog(&presentation_id, "surfaces")
+    let origin = RyeosViewInstanceKey::shared_dialog(&presentation_id, "surfaces")
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let admission = seat.prepared_operation(
         json!({

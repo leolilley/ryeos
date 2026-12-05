@@ -7,7 +7,7 @@
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::text_surface::TextSurface;
-use ryeos_client_base::ui::view_model::{RyeOsRowVm, RyeOsSectionVm};
+use ryeos_client_base::ui::view_model::{RyeosRowVm, RyeosSectionVm};
 
 use super::super::primitives::fill_line;
 use super::super::text::{display_width, truncate};
@@ -23,7 +23,7 @@ const ROW_INDENT: usize = LAYOUT.cells.section_indent;
 pub fn draw_sections(
     surface: &mut TextSurface,
     rect: Rect,
-    sections: &[RyeOsSectionVm],
+    sections: &[RyeosSectionVm],
     now_ms: u64,
 ) {
     let width = rect.w as usize;
@@ -97,7 +97,7 @@ fn draw_row(
     left: usize,
     y: usize,
     width: usize,
-    row: &RyeOsRowVm,
+    row: &RyeosRowVm,
     now_ms: u64,
 ) {
     let mut style = if row.selected {
@@ -146,10 +146,10 @@ fn draw_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_client_base::ui::view_model::RyeOsTone;
+    use ryeos_client_base::ui::view_model::RyeosTone;
 
-    fn row(primary: &str, meta: Option<&str>) -> RyeOsRowVm {
-        RyeOsRowVm {
+    fn row(primary: &str, meta: Option<&str>) -> RyeosRowVm {
+        RyeosRowVm {
             glyph: None,
             id: primary.to_string(),
             cursor: 0,
@@ -158,7 +158,7 @@ mod tests {
             meta: meta.map(str::to_string),
             kind: None,
             intent: None,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             selected: false,
             expandable: false,
             expanded: false,
@@ -169,8 +169,8 @@ mod tests {
         }
     }
 
-    fn section(title: &str, collapsed: bool, rows: Vec<RyeOsRowVm>) -> RyeOsSectionVm {
-        RyeOsSectionVm {
+    fn section(title: &str, collapsed: bool, rows: Vec<RyeosRowVm>) -> RyeosSectionVm {
+        RyeosSectionVm {
             id: title.to_string(),
             cursor: 0,
             title: title.to_string(),
@@ -202,7 +202,7 @@ mod tests {
     fn failed_collapsed_section_never_reports_successful_zero_count() {
         let (mut s, rect) = surface(90, 4);
         let mut failed = section("Remotes", true, vec![]);
-        failed.source_status = Some(ryeos_client_base::ui::view_model::RyeOsSourceStatusVm {
+        failed.source_status = Some(ryeos_client_base::ui::view_model::RyeosSourceStatusVm {
             state: "failed".into(),
             message: "service_cap_denied: Access denied".into(),
             stale: false,
@@ -217,7 +217,7 @@ mod tests {
     fn stale_section_labels_retained_rows() {
         let (mut s, rect) = surface(90, 5);
         let mut stale = section("Threads", false, vec![row("T-old", None)]);
-        stale.source_status = Some(ryeos_client_base::ui::view_model::RyeOsSourceStatusVm {
+        stale.source_status = Some(ryeos_client_base::ui::view_model::RyeosSourceStatusVm {
             state: "failed".into(),
             message: "Refresh failed".into(),
             stale: true,

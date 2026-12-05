@@ -101,13 +101,13 @@ fn rows(name: &str) -> Vec<String> {
 #[test]
 fn every_adapter_enum_has_an_exact_checked_inventory() {
     for (name, source) in [
-        ("RyeOsEffectKind", EFFECT),
-        ("RyeOsEvent", EVENT),
-        ("RyeOsUiIntent", EVENT),
-        ("RyeOsUiEvent", EVENT),
-        ("RyeOsInputAction", EVENT),
-        ("RyeOsLayoutNodeVm", VIEW_MODEL),
-        ("RyeOsViewVm", VIEW_MODEL),
+        ("RyeosEffectKind", EFFECT),
+        ("RyeosEvent", EVENT),
+        ("RyeosUiIntent", EVENT),
+        ("RyeosUiEvent", EVENT),
+        ("RyeosInputAction", EVENT),
+        ("RyeosLayoutNodeVm", VIEW_MODEL),
+        ("RyeosViewVm", VIEW_MODEL),
     ] {
         let recorded = rows(name);
         let unique: BTreeSet<&String> = recorded.iter().collect();

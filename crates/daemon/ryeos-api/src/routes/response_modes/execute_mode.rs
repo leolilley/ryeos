@@ -759,6 +759,19 @@ pub fn resolve_execution_contract_with_posture(
     })
 }
 
+/// The signer a host-access grant may be matched against: an untrusted item's
+/// fingerprint is only what its header claims, so a grant pinned to a signer
+/// matches a verified one alone.
+fn verified_signer(root: &ryeos_engine::resolution::ResolvedAncestor) -> Option<&str> {
+    root.signer_fingerprint.as_deref().filter(|_| {
+        !matches!(
+            root.trust_class,
+            ryeos_engine::resolution::TrustClass::UntrustedProject
+                | ryeos_engine::resolution::TrustClass::Unsigned
+        )
+    })
+}
+
 /// Admission-time check of a root that declares host authority.
 ///
 /// Returns `None` for every ordinary root (its kind has no host-authority
@@ -850,7 +863,7 @@ pub(crate) fn admit_host_direct_execution(
     .map_err(ryeos_executor::dispatch_error::DispatchError::Internal)?;
     let subject = HostAccessSubject {
         item: &output.root.resolved_ref,
-        signer: output.root.signer_fingerprint.as_deref(),
+        signer: verified_signer(&output.root),
         source_closure: source_closure.as_deref(),
         runtime: None,
     };
@@ -1181,6 +1194,26 @@ pub fn preauthorize_execution_policy_with(
             })?;
     }
     Ok(())
+}
+
+/// The stable code of the execute route's refusal when the caller's scopes
+/// do not hold `ryeos.execute.<kind>.<subject>` for the item it names.
+pub const MISSING_REQUIRED_CAPABILITY: &str = "missing_required_capability";
+
+/// The typed 403 for a caller whose scopes lack the execute capability of the
+/// item it names. The message text is kept as before; the code is the field a
+/// client reads.
+fn missing_required_capability_error(required_cap: &str) -> RouteDispatchError {
+    RouteDispatchError::Structured {
+        code: MISSING_REQUIRED_CAPABILITY.to_owned(),
+        status: StatusCode::FORBIDDEN.as_u16(),
+        body: json!({
+            "error": format!("missing required capability: {required_cap}"),
+            "error_code": MISSING_REQUIRED_CAPABILITY,
+            "required_capability": required_cap,
+        }),
+        thread_id: None,
+    }
 }
 
 /// The typed 403 for an operator-vault preauthorization refusal, naming the
@@ -1599,12 +1632,7 @@ async fn admit_execution_with_publication(
         state
             .authorizer
             .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability: {}",
-                    required_cap
-                ))
-            })?;
+            .map_err(|_| missing_required_capability_error(&required_cap))?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =
@@ -2975,8 +3003,59 @@ mod tests {
     static NO_PROVIDER_ENVIRONMENT: ryeos_app::vault::ProviderEnvironment =
         ryeos_app::vault::ProviderEnvironment::none();
 
+    #[test]
+    fn host_access_signer_is_present_only_for_a_verified_root() {
+        use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+        use ryeos_engine::resolution::{ResolutionStepName, ResolvedAncestor, TrustClass};
+
+        let root = |trust_class: TrustClass| ResolvedAncestor {
+            requested_id: "directive:x".to_string(),
+            resolved_ref: "directive:x".to_string(),
+            source_path: std::path::PathBuf::from("/p/.ryeos/directives/x.md"),
+            source_space: ItemSpace::Project,
+            source_root: ItemSourceRoot::Project,
+            trust_class,
+            signer_fingerprint: Some("claimed-fp".to_string()),
+            alias_resolution: None,
+            added_by: ResolutionStepName::PipelineInit,
+            raw_content: String::new(),
+            source_content_digest: "s".to_string(),
+            raw_content_digest: "r".to_string(),
+        };
+        assert_eq!(
+            verified_signer(&root(TrustClass::TrustedProject)),
+            Some("claimed-fp")
+        );
+        assert_eq!(verified_signer(&root(TrustClass::UntrustedProject)), None);
+        assert_eq!(verified_signer(&root(TrustClass::Unsigned)), None);
+    }
+
     fn scopes(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_missing_execute_capability_is_refused_typed_with_the_text_kept() {
+        let RouteDispatchError::Structured {
+            code,
+            status,
+            body,
+            thread_id,
+        } = missing_required_capability_error("ryeos.execute.tool.demo/echo")
+        else {
+            panic!("the refusal must be typed");
+        };
+        assert_eq!(code, MISSING_REQUIRED_CAPABILITY);
+        assert_eq!(status, StatusCode::FORBIDDEN.as_u16());
+        assert_eq!(thread_id, None);
+        assert_eq!(
+            body,
+            json!({
+                "error": "missing required capability: ryeos.execute.tool.demo/echo",
+                "error_code": "missing_required_capability",
+                "required_capability": "ryeos.execute.tool.demo/echo",
+            })
+        );
     }
 
     fn operator_vault_namespace_policy() -> ExecutionPolicy {

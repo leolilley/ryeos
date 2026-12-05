@@ -223,6 +223,33 @@ pub fn group_presence(pgid: i64, retained_leader: Option<u32>, owned: &[u32]) ->
 pub fn group_presence(_pgid: i64, _retained_leader: Option<u32>, _owned: &[u32]) -> GroupPresence {
     GroupPresence::Undecidable
 }
+
+/// The executables of the live members of the process group `pid` belongs
+/// to, as `/proc/<member>/exe` resolves them: the file each member is running,
+/// however it was exec'd (a process exec'd from a file descriptor carries the
+/// descriptor number as its command name, so names do not identify it). A
+/// finished (zombie) member, or one whose executable cannot be read, is left
+/// out. `None` when `pid` is gone or the namespace cannot be read.
+#[cfg(target_os = "linux")]
+pub fn process_group_executables(pid: u32) -> Option<Vec<std::path::PathBuf>> {
+    let (_, _, pgid) = parse_proc_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?).ok()?;
+    let mut executables = Vec::new();
+    for member in scan_group_members(pgid, None)? {
+        if is_finished_state(member.state) {
+            continue;
+        }
+        if let Ok(path) = std::fs::read_link(format!("/proc/{}/exe", member.pid)) {
+            executables.push(path);
+        }
+    }
+    Some(executables)
+}
+
+/// Process groups are only readable through the Linux pid namespace.
+#[cfg(not(target_os = "linux"))]
+pub fn process_group_executables(_pid: u32) -> Option<Vec<std::path::PathBuf>> {
+    None
+}
 mod oci_lifecycle;
 // Descendant containment by retained PID-namespace init: termination,
 // recovery and settlement without a cgroup, and explicitly no quiescence.
@@ -245,10 +272,11 @@ pub use host_capability::{
     RECOVERY_PID_NAMESPACE, RESIDENCY_CAPABILITIES, RESIDENCY_LOCKED, RESIDENCY_SWAP_ABSENT,
     RESIDENCY_SWAP_LIMIT, ResidencyProof, RootStorageFacts, SCOPE_LIMITS, STORAGE_DURABLE_ROOT,
     STORAGE_IMMUTABLE_ROOT, TERMINATION_ENCLOSURE_TRUSTED_INIT, TERMINATION_PID_NAMESPACE,
-    admit_enclosure_inits, admit_immutable_root_proof, ascending_refusal, current_host_generation,
-    decide_durable_root, decide_durable_state, decide_immutable_root, decide_private_directory,
-    floor_entry_refusal, host_kernel_is_gvisor, immutable_root_requirement, is_scope_capability,
-    is_weaker_grade, kernel_version_is_gvisor, met_by_strongest, satisfies,
+    TrustedEnclosureInit, admit_enclosure_inits, admit_immutable_root_proof, ascending_refusal,
+    current_host_generation, decide_durable_root, decide_durable_state, decide_immutable_root,
+    decide_private_directory, floor_entry_refusal, host_kernel_is_gvisor,
+    immutable_root_requirement, is_scope_capability, is_weaker_grade, kernel_version_is_gvisor,
+    met_by_strongest, satisfies,
 };
 pub use oci_lifecycle::{
     OciHookState, OciLifecycleGeneration, OciLifecycleIntent, OciPreparationPhase,
@@ -259,7 +287,7 @@ pub use scope::{
     ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
     ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
 };
 
 #[cfg(target_os = "linux")]
@@ -1425,6 +1453,31 @@ pub fn prepare_process_group_controller() -> Result<(), String> {
     }
 }
 
+/// Whether the kernel delivers a process-group signal through a pidfd,
+/// probed with signal zero on this process's own group. Nothing is delivered
+/// and the process is not moved, so it is safe before anything else is done.
+/// A process that does not lead a group answers ESRCH, which still shows the
+/// kernel knows the flag.
+pub fn probe_process_group_signal() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd as _;
+        let pid = unsafe { libc::getpid() };
+        let pidfd = linux::open_pidfd(pid as u32)?;
+        match linux::pidfd_signal(pidfd.as_raw_fd(), 0, libc::PIDFD_SIGNAL_PROCESS_GROUP) {
+            Ok(()) => Ok(()),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+            Err(error) => Err(format!(
+                "exact process-group signaling is unavailable: {error}"
+            )),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("exact process-group control is unavailable on this OS".to_owned())
+    }
+}
+
 /// Make the calling process lead its own session and therefore its own
 /// process group, detaching it from whatever session and group launched it.
 /// Exact current-process identity names the caller's group leader, and group
@@ -2204,6 +2257,33 @@ mod contained_identity_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_groups_executables_include_an_execd_member() {
+        use std::os::unix::process::CommandExt as _;
+        let sleep = ["/usr/bin/sleep", "/bin/sleep"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+            .expect("a sleep binary");
+        let expected = std::fs::canonicalize(sleep).unwrap();
+        let mut child = std::process::Command::new(sleep)
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let executables = loop {
+            let executables = process_group_executables(child.id()).unwrap_or_default();
+            if executables.contains(&expected) || std::time::Instant::now() > deadline {
+                break executables;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(executables.contains(&expected), "{executables:?}");
+    }
     /// A reaped child's pid answers neither `/proc/<pid>/stat` nor
     /// `/proc/<pid>/status`; both reads report absence, never a procfs error.
     #[cfg(target_os = "linux")]

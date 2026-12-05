@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::binding::UiBindingAttachmentCoordinate;
 use super::transfer_export::{UiTransferExport, UiTransferExportContent, UiTransferExportMode};
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 use ryeos_ui_presentation_contract::transfer::TransferIdentity;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,7 +17,7 @@ pub struct UiMoveFreezeRequest {
     pub root_binding: UiBindingAttachmentCoordinate,
     pub export: UiTransferExport,
     /// Canonically sorted, duplicate-free exact source closure.
-    pub instances: Vec<RyeOsViewInstanceKey>,
+    pub instances: Vec<RyeosViewInstanceKey>,
     pub view_sets: Vec<ViewSetId>,
 }
 

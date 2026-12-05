@@ -18,7 +18,6 @@
 
 use anyhow::{Context, anyhow};
 use base64::Engine as _;
-use lillux::crypto::Verifier;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -604,14 +603,12 @@ pub fn verify_signed_ref(
         .decode(&signed_ref.signature)
         .context("failed to decode signature")?;
 
-    // Convert to Signature
-    let signature = lillux::crypto::Signature::from_slice(&sig_bytes)
-        .map_err(|e| anyhow!("failed to parse signature: {}", e))?;
-
-    // Verify
-    pubkey
-        .verify(canonical.as_bytes(), &signature)
-        .map_err(|e| anyhow!("signature verification failed: {}", e))?;
+    crate::keys::verify_bytes(
+        &crate::keys::from_trusted(pubkey)?,
+        canonical.as_bytes(),
+        &sig_bytes,
+        "signature verification failed",
+    )?;
 
     Ok(())
 }

@@ -681,13 +681,78 @@ pub async fn prepare_runtime_launch_cached(
     request: PrepareRuntimeLaunchRequest<'_>,
     authority: PreparedLaunchSkeletonAuthority<'_>,
 ) -> Result<PreparedRuntimeLaunch, DispatchError> {
+    let runtime = request.runtime;
+    let engine = request.engine;
+    let prepared = prepare_runtime_launch_cached_inner(request, authority).await?;
+    admit_prepared_worker_depth(&runtime.yaml, &engine.protocols, &prepared)?;
+    Ok(prepared)
+}
+
+/// For a runtime that delegates its recording depth to the worker it launches,
+/// admit the depth against the resolved worker's own signed declarations.
+/// Runs on every fresh launch and again on recovery from the retained
+/// prepared launch; a runtime that judges its own depth is admitted earlier
+/// and is untouched here.
+pub(crate) fn admit_prepared_worker_depth(
+    runtime: &ryeos_engine::runtime_registry::RuntimeYaml,
+    protocols: &ryeos_engine::protocols::ProtocolRegistry,
+    prepared: &PreparedRuntimeLaunch,
+) -> Result<(), DispatchError> {
+    let workers: Vec<&Value> = prepared
+        .execution_dependencies
+        .values()
+        .filter(|dependency| dependency.canonical_ref.starts_with("worker:"))
+        .map(|dependency| &dependency.resolution.composed.composed)
+        .collect();
+    admit_worker_depth(runtime, protocols, &workers)
+}
+
+/// The judgement itself, over the composed descriptors of the launch's
+/// resolved workers.
+fn admit_worker_depth(
+    runtime: &ryeos_engine::runtime_registry::RuntimeYaml,
+    protocols: &ryeos_engine::protocols::ProtocolRegistry,
+    workers: &[&Value],
+) -> Result<(), DispatchError> {
+    if runtime.recording_depth_judged_by.is_none() {
+        return Ok(());
+    }
+    if workers.len() > 1 {
+        return Err(DispatchError::RecordingDepthUnavailable {
+            reason: "the launch resolved more than one worker".to_owned(),
+        });
+    }
+    let Some(worker) = workers.first() else {
+        return Err(DispatchError::RecordingDepthUnavailable {
+            reason: "the launch resolved no worker to judge the recording depth".to_owned(),
+        });
+    };
+    ryeos_engine::protocols::admit_delegated_worker_recording_depth(protocols, worker).map_err(
+        |error| match error.code() {
+            Some("recording_depth_foreign_protocol") => {
+                DispatchError::RecordingDepthForeignProtocol {
+                    reason: error.to_string(),
+                }
+            }
+            _ => DispatchError::RecordingDepthUnavailable {
+                reason: error.to_string(),
+            },
+        },
+    )
+}
+
+async fn prepare_runtime_launch_cached_inner(
+    request: PrepareRuntimeLaunchRequest<'_>,
+    authority: PreparedLaunchSkeletonAuthority<'_>,
+) -> Result<PreparedRuntimeLaunch, DispatchError> {
     let mut owned_request = OwnedPrepareRuntimeLaunchRequest::capture(&request);
     validate_prepared_skeleton_authority_pair(&authority)?;
     let mut authority_retries = 0_usize;
     'authority: loop {
         let prepared_config_roots = owned_request
             .engine
-            .launch_config_roots(&owned_request.roots);
+            .launch_config_roots(&owned_request.roots)
+            .map_err(DispatchError::from_config_roots)?;
         let config_materialization = owned_request
             .resolution_cache
             .as_ref()
@@ -1096,7 +1161,10 @@ async fn load_launch_config_snapshot_cached(
     request: &OwnedPrepareRuntimeLaunchRequest,
     authority: &PreparedLaunchSkeletonAuthority<'_>,
 ) -> Result<Arc<ryeos_engine::launch_config::LaunchConfigSnapshotSet>, DispatchError> {
-    let roots = request.engine.launch_config_roots(&request.roots);
+    let roots = request
+        .engine
+        .launch_config_roots(&request.roots)
+        .map_err(DispatchError::from_config_roots)?;
     let generation = request.engine.registered_bundle_generation_fingerprint();
     let generation_epoch = request.engine.registered_bundle_generation_epoch();
     let retirement_scope = request.runtime.canonical_ref.to_string();
@@ -1579,6 +1647,15 @@ fn prepare_runtime_launch_inputs(
             ));
         }
         let resolution = resolve_binding_closure(request, name, &canonical)?;
+        // A binding is judged like the primary: the classes the runtime
+        // declares for it, widened only by what node launch_trust policy
+        // admits for the binding's own kind.
+        let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
+            &request.engine.kinds,
+            request.node_policy.map(|policy| &**policy),
+            &canonical.kind,
+            &declaration.allowed_trust,
+        )?;
         validate_prepared_item(
             PreparedItemRole::Binding(name),
             &resolution.root.resolved_ref,
@@ -1586,7 +1663,7 @@ fn prepare_runtime_launch_inputs(
             resolution.effective_trust_class,
             &declaration.allowed_kinds,
             &declaration.allowed_spaces,
-            &declaration.allowed_trust,
+            &binding_allowed_trust,
         )?;
         binding_records.insert(
             name.clone(),
@@ -1606,7 +1683,10 @@ fn prepare_runtime_launch_inputs(
     let config_set = if let Some(config_set) = cached_config_set {
         config_set
     } else {
-        let launch_config_roots = request.engine.launch_config_roots(request.roots);
+        let launch_config_roots = request
+            .engine
+            .launch_config_roots(request.roots)
+            .map_err(DispatchError::from_config_roots)?;
         loaded_config_set = load_launch_config_set_under_current_authority(
             &contract.config_inputs,
             &launch_config_roots,
@@ -4378,5 +4458,74 @@ mod rebound_continuation_classification_tests {
             .chain(std::iter::once("binding_records"))
             .collect();
         assert_eq!(fields, classified);
+    }
+}
+
+#[cfg(test)]
+mod recording_depth_delegation_tests {
+    use super::*;
+    use serde_json::json;
+
+    const SESSION: &str = "protocol:ryeos/core/structured_session";
+
+    fn runtime(source: &str) -> ryeos_engine::runtime_registry::RuntimeYaml {
+        serde_yaml::from_str(source).unwrap()
+    }
+
+    fn delegating_runtime() -> ryeos_engine::runtime_registry::RuntimeYaml {
+        runtime(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/runtimes/worker-execution-runtime.yaml",
+        )))
+    }
+
+    fn error_code(result: Result<(), DispatchError>) -> String {
+        result.unwrap_err().code().to_owned()
+    }
+
+    #[test]
+    fn the_shipped_worker_execution_runtime_delegates_and_declares_nothing_itself() {
+        let runtime = delegating_runtime();
+        assert!(runtime.recording_depth_judged_by.is_some());
+        assert!(runtime.recording_depths.is_empty());
+    }
+
+    #[test]
+    fn a_marker_with_no_worker_or_with_two_workers_is_refused_typed() {
+        let protocols = ryeos_engine::protocols::ProtocolRegistry::empty();
+        let worker = json!({"execution_protocol": SESSION});
+        for workers in [Vec::new(), vec![&worker, &worker]] {
+            let result = admit_worker_depth(&delegating_runtime(), &protocols, &workers);
+            assert_eq!(error_code(result), "recording_depth_unavailable");
+        }
+    }
+
+    #[test]
+    fn a_worker_naming_the_runtime_protocol_is_refused_with_its_own_code() {
+        let protocols = ryeos_engine::protocols::ProtocolRegistry::empty();
+        let worker = json!({
+            "execution_protocol": SESSION,
+            "recording_depths": [
+                {"protocol": SESSION, "depth": "structured"},
+                {"protocol": "protocol:ryeos/core/runtime", "depth": "structured"},
+            ],
+        });
+        let result = admit_worker_depth(&delegating_runtime(), &protocols, &[&worker]);
+        assert_eq!(error_code(result), "recording_depth_foreign_protocol");
+    }
+
+    #[test]
+    fn a_runtime_without_the_marker_is_not_judged_here() {
+        let own = runtime(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/graph/.ryeos/runtimes/graph-runtime.yaml",
+        )));
+        assert!(own.recording_depth_judged_by.is_none());
+        admit_worker_depth(
+            &own,
+            &ryeos_engine::protocols::ProtocolRegistry::empty(),
+            &[],
+        )
+        .unwrap();
     }
 }

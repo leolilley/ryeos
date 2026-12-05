@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:0fac0aa7b64f793ae8a84779ec6089f46a890db9e52fd330ab4c4f6b33c7a351:xx7UdK9busGM4SWi/6QNaT+nRRLsLSIqqoBfqYUQetgB06ylxR0p6ERefAAAXmmiBmKxjANVu7MuJtCpZXbTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T04:25:25Z:e2ba5d6b10bd857fa1b2e1ab2e1f90d87615b9e1553e0be6bc2c515248dbf46e:rHmaQZ1+BO3Jn9pJAAXrRDd2BVGC1NrOgdsHu4ycNRdAJqhHTNUT48G9SlgOmf2RjkF3sQgrZIY5LxKVlg9ECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -125,17 +125,17 @@ policies:
       - ryeos.register.command.root.system
     bundle_source_caps:
       bundle-release:
-        - ryeos.execute.config.bundle-release/core-seed-build-products
-        - ryeos.execute.config.bundle-release/core-seed-capture-products
         - ryeos.execute.config.bundle-release/execution-environment-products
         - ryeos.execute.config.bundle-release/execution-tool-products
-        - ryeos.execute.config.bundle-release/native-build-products
         - ryeos.execute.config.bundle-release/native-qualification
-        - ryeos.execute.config.bundle-release/portable-build-products
         - ryeos.execute.config.bundle-release/portable-qualification
-        - ryeos.execute.config.bundle-release/portable-signed-capture-products
-        - ryeos.execute.config.bundle-release/signed-capture-products
-        - ryeos.execute.config.bundle-release/substrate-build-products
+        - ryeos.execute.config.release-execution/core-seed-build-products
+        - ryeos.execute.config.release-execution/core-seed-capture-products
+        - ryeos.execute.config.release-execution/native-build-products
+        - ryeos.execute.config.release-execution/portable-build-products
+        - ryeos.execute.config.release-execution/portable-signed-capture-products
+        - ryeos.execute.config.release-execution/signed-capture-products
+        - ryeos.execute.config.release-execution/substrate-build-products
         - ryeos.execute.service.bundle-release/authority-calibrate
         - ryeos.execute.service.bundle-release/authority-measure
         - ryeos.execute.service.bundle-release/bootstrap
@@ -380,7 +380,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 11
+      version: 12
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -410,7 +410,7 @@ policies:
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
       # the old one's jobs dead. A node that is pid 1 proves this itself.
-      enclosure_inits: [catatonit, dumb-init, tini]
+      enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
       filesystem:
         live_project:
           mode: fixed_parents
@@ -632,6 +632,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -696,7 +697,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

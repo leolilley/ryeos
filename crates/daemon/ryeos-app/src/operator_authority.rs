@@ -92,35 +92,6 @@ fn not_operator(code: &str, message: &str) -> anyhow::Error {
         .context(message.to_owned())
 }
 
-/// Require that `key` acts for the owner the node's own operator key acts
-/// for, read live from the node registry. A `remote_principal` grant is an
-/// operator only through this relation: the operator's own key arriving from
-/// another of their nodes passes, and any other key is a principal, whatever
-/// its grant scopes say.
-fn require_speaks_for_operator_owner(state: &AppState, key: &str) -> anyhow::Result<()> {
-    let operator =
-        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
-            .context("load configured local operator identity")?;
-    let operator_key = operator.principal_id().to_string();
-    let owner = state
-        .engine
-        .trust_store
-        .owner_for(&operator_key)
-        .map_err(|refusal| {
-            not_operator(
-                "operator_owner_unresolved",
-                &format!("the node's operator key resolves to no owner: {refusal}"),
-            )
-        })?;
-    if state.engine.trust_store.speaks_for(key, &owner.principal) {
-        return Ok(());
-    }
-    Err(not_operator(
-        "operator_owner_not_spoken_for",
-        "a remote_principal is an operator only if its key speaks for the node operator's owner",
-    ))
-}
-
 /// The key a plan was requested by: a local principal's own key, or a
 /// delegated request's calling key.
 pub fn requesting_key(requested_by: &ryeos_engine::contracts::EffectivePrincipal) -> &str {
@@ -134,59 +105,47 @@ pub fn requesting_key(requested_by: &ryeos_engine::contracts::EffectivePrincipal
     }
 }
 
-/// Whether `key` (`fp:<hex>`) is the node's operator, judged by the key alone
-/// at `now_secs`: the configured operator key itself, or a key that speaks for
-/// the owner the operator key acts for. A key link that has expired by
-/// `now_secs` ends the relation. A failure to load the operator identity or to
-/// resolve either owner is never the operator.
-///
-/// This is the one key-only operator judgement. It is for places with no
-/// request context to read a grant class from (a launch plan, a resumed run);
-/// a handler judges its caller with [`require_admitted_operator`].
-pub fn is_admitted_operator_key(
-    app_root: &std::path::Path,
-    trust_store: &ryeos_engine::trust::TrustStore,
-    key: &str,
-    now_secs: u64,
-) -> bool {
-    let Ok(operator) =
-        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
-    else {
-        return false;
-    };
-    let operator_key = operator.principal_id();
-    if key == operator_key {
-        return true;
-    }
-    let Ok(operator_owner) = trust_store.owner_for_at(&operator_key, now_secs) else {
-        return false;
-    };
-    matches!(
-        trust_store.owner_for_at(key, now_secs),
-        Ok(owner) if owner.principal == operator_owner.principal
-    )
-}
-
 /// Whether `key` (`fp:<hex>`) may receive the node's own secrets: the
 /// configured operator key, or a key this node's signer registry holds as an
 /// active `Operator`-role signer. A retired or revoked signer is refused, and
 /// so is a key that reaches the operator's principal only by a key link or a
 /// pinned record with no signer entry of its own: a link carries ownership,
-/// not authority. This is narrower than [`is_admitted_operator_key`], which
-/// judges ownership for other purposes.
+/// not authority.
 pub fn may_receive_node_secrets(
     app_root: &std::path::Path,
     trust_store: &ryeos_engine::trust::TrustStore,
     key: &str,
 ) -> bool {
+    is_operator_key(app_root, trust_store, key)
+}
+
+/// Whether `key` (`fp:<hex>`) is the node's configured operator key or a key
+/// this node's signer registry holds as an active `Operator`-role signer. A
+/// retired or revoked signer is not, and neither is a key that reaches the
+/// operator's principal only by a key link or a pinned record: a link carries
+/// ownership, not authority, and a linked device key acts only on its own
+/// grant. A failure to load the operator identity is never the operator.
+///
+/// This is the one operator judgement. It is key-only, so it serves places
+/// with no request context to read a grant class from (a launch plan, a
+/// resumed run, a Surface open) as well as handler admission.
+pub fn is_operator_key(
+    app_root: &std::path::Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    key: &str,
+) -> bool {
+    // Callers pass a key as `fp:<hex>` or as the bare fingerprint (request
+    // authentication strips the prefix); both name the same key.
+    let bare = key.strip_prefix("fp:").unwrap_or(key);
+    if bare.is_empty() {
+        return false;
+    }
+    let canonical = format!("fp:{bare}");
     if ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
-        .is_ok_and(|operator| operator.is_key(key))
+        .is_ok_and(|operator| operator.is_key(&canonical))
     {
         return true;
     }
-    let Some(bare) = key.strip_prefix("fp:") else {
-        return false;
-    };
     trust_store.signer(bare).is_some_and(|record| {
         record.role == ryeos_engine::trust::SignerRole::Operator
             && record.status == ryeos_engine::trust::SignerStatus::Active
@@ -264,28 +223,27 @@ pub fn disclosure_class_for(
     DisclosureClass::Principal
 }
 
-/// The disclosure class of a live session that holds only a key: the node's
-/// configured local operator key is the operator, any other key is a
-/// principal. A session carries no origin context, so a forwarded remote
-/// principal is never the operator here. The class comes from the key alone,
-/// never from a flag the session carries. A failure to load the operator is
-/// not the operator.
+/// The disclosure class of a live session that holds only a key: a key that
+/// passes [`is_operator_key`] is the operator, any other key is a principal.
+/// This agrees with [`disclosure_class_for`] for every key. The class comes
+/// from the key alone, never from a flag the session carries. A failure to
+/// load the operator is not the operator.
 pub fn disclosure_class_for_key(
     state: &AppState,
     key: &str,
 ) -> ryeos_node_runtime::disclosure::DisclosureClass {
     use ryeos_node_runtime::disclosure::DisclosureClass;
-    match ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-        &state.config.app_root,
-    ) {
-        Ok(operator) if operator.is_key(key) => DisclosureClass::Operator,
-        _ => DisclosureClass::Principal,
+    if is_operator_key(&state.config.app_root, &state.engine.trust_store, key) {
+        DisclosureClass::Operator
+    } else {
+        DisclosureClass::Principal
     }
 }
 
-/// Require either the exact local operator or a verified, origin-bound
-/// `remote_principal`. Remote admission never reads the target-local private
-/// key.
+/// Require a verified key that passes [`is_operator_key`], arriving as a
+/// local client or as an origin-bound `remote_principal`. Admission never reads
+/// the target-local private key. A key linked to the operator's owner is not
+/// the operator: it acts only on its own grant.
 pub fn require_admitted_operator(
     state: &AppState,
     context: &HandlerContext,
@@ -298,11 +256,21 @@ pub fn require_admitted_operator(
         context.authenticated_origin_site_id.as_deref(),
     ) {
         (Some(AuthorizedKeyPrincipalClass::LocalClient), None) => {
-            require_local_configured_operator(state, context)
+            let fingerprint = canonical_key_fingerprint(&context.fingerprint)?;
+            require_operator_key(
+                state,
+                &context.fingerprint,
+                "action requires the configured operator key or an active operator signer",
+            )?;
+            Ok(fingerprint)
         }
         (Some(AuthorizedKeyPrincipalClass::RemotePrincipal), Some(_)) => {
             let fingerprint = remote_principal_fingerprint(context)?;
-            require_speaks_for_operator_owner(state, &context.fingerprint)?;
+            require_operator_key(
+                state,
+                &context.fingerprint,
+                "a remote_principal is an operator only if its own key is the configured operator key or an active operator signer here",
+            )?;
             Ok(fingerprint)
         }
         (Some(AuthorizedKeyPrincipalClass::RemoteNode), _) => Err(not_operator(
@@ -342,6 +310,25 @@ pub fn require_admitted_operator_or_this_node(
     require_admitted_operator(state, context).map(drop)
 }
 
+/// Refuse with the typed `operator_key_required` unless `key` passes
+/// [`is_operator_key`] on this node now.
+fn require_operator_key(state: &AppState, key: &str, message: &str) -> anyhow::Result<()> {
+    if is_operator_key(&state.config.app_root, &state.engine.trust_store, key) {
+        return Ok(());
+    }
+    Err(not_operator("operator_key_required", message))
+}
+
+fn canonical_key_fingerprint(key: &str) -> anyhow::Result<String> {
+    let fingerprint = key
+        .strip_prefix("fp:")
+        .ok_or_else(|| anyhow::anyhow!("operator principal is not canonical"))?;
+    if !lillux::valid_hash(fingerprint) {
+        bail!("operator fingerprint is not canonical");
+    }
+    Ok(fingerprint.to_owned())
+}
+
 fn remote_principal_fingerprint(context: &HandlerContext) -> anyhow::Result<String> {
     let fingerprint = context
         .fingerprint
@@ -368,20 +355,25 @@ pub fn admitted_operator_authority_digest(
     .ok_or_else(|| anyhow::anyhow!("operator grant was revoked"))?;
     match grant.principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
-            let local_operator =
-                ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-                    &state.config.app_root,
-                )
-                .context("load configured local operator identity")?;
-            if local_operator.fingerprint() != operator_fingerprint {
-                bail!("local durable operation no longer belongs to the configured operator");
-            }
+            require_operator_key(
+                state,
+                &format!("fp:{operator_fingerprint}"),
+                &format!(
+                    "the durable operation's local owner `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
+                ),
+            )?;
         }
         AuthorizedKeyPrincipalClass::RemotePrincipal => {
             if grant.configured_origin_site_id.is_none() {
                 bail!("remote operator grant lost its configured origin site");
             }
-            require_speaks_for_operator_owner(state, &format!("fp:{operator_fingerprint}"))?;
+            require_operator_key(
+                state,
+                &format!("fp:{operator_fingerprint}"),
+                &format!(
+                    "the durable operation's owner `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
+                ),
+            )?;
         }
         AuthorizedKeyPrincipalClass::RemoteNode => bail!("operator grant changed to remote_node"),
     }
@@ -435,18 +427,23 @@ fn admitted_operator_authority_for_named_role(
     .ok_or_else(|| anyhow::anyhow!("{role} operator grant was revoked"))?;
     let origin_site_id = match grant.principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
-            let local_operator =
-                ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-                    &state.config.app_root,
-                )
-                .context("load configured local operator identity")?;
-            if local_operator.fingerprint() != operator_fingerprint {
-                bail!("{role} local_client is not the configured operator");
-            }
+            require_operator_key(
+                state,
+                &format!("fp:{operator_fingerprint}"),
+                &format!(
+                    "the {role} local owner `fp:{operator_fingerprint}` is not the configured operator key or an active operator signer"
+                ),
+            )?;
             state.threads.site_id().to_owned()
         }
         AuthorizedKeyPrincipalClass::RemotePrincipal => {
-            require_speaks_for_operator_owner(state, &format!("fp:{operator_fingerprint}"))?;
+            require_operator_key(
+                state,
+                &format!("fp:{operator_fingerprint}"),
+                &format!(
+                    "the {role} `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
+                ),
+            )?;
             grant.configured_origin_site_id.clone().with_context(|| {
                 format!("{role} remote_principal grant has no configured origin site")
             })?
@@ -469,17 +466,24 @@ fn admitted_operator_authority_for_named_role(
     Ok(authority)
 }
 
-/// Revalidate the admitted owner of an already-created root before a private
-/// worker is attached. The immutable root origin must still agree with the
-/// current node-signed operator grant; a principal string alone is never
-/// admission evidence.
+/// Revalidate the admitted owner of the already-created dedicated-session root
+/// `root_thread_id` before a private worker is attached. The immutable root
+/// origin must still agree with the current node-signed operator grant; a
+/// principal string alone is never admission evidence. A refusal names the
+/// root thread and keeps the typed code of the owner check.
 pub fn retained_admitted_operator_authority_digest(
     state: &AppState,
     operator_principal: &str,
     origin_site_id: &str,
+    root_thread_id: &str,
 ) -> anyhow::Result<String> {
     Ok(
-        retained_admitted_operator_authority(state, operator_principal, origin_site_id)?
+        retained_admitted_operator_authority(state, operator_principal, origin_site_id)
+            .with_context(|| {
+                format!(
+                    "dedicated-session root thread `{root_thread_id}`: its owner no longer has exact admitted authority"
+                )
+            })?
             .grant_digest,
     )
 }
@@ -505,14 +509,13 @@ pub fn retained_admitted_operator_authority(
     .ok_or_else(|| anyhow::anyhow!("retained operator grant was revoked"))?;
     match grant.principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
-            let local_operator =
-                ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-                    &state.config.app_root,
-                )
-                .context("load configured local operator identity")?;
-            if local_operator.fingerprint() != operator_fingerprint {
-                bail!("retained local owner is not the configured local operator");
-            }
+            require_operator_key(
+                state,
+                &format!("fp:{operator_fingerprint}"),
+                &format!(
+                    "the retained local owner `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
+                ),
+            )?;
             if origin_site_id != state.threads.site_id() {
                 bail!("retained local operator root has a remote origin");
             }
@@ -521,7 +524,13 @@ pub fn retained_admitted_operator_authority(
             if grant.configured_origin_site_id.as_deref() != Some(origin_site_id) {
                 bail!("retained remote operator origin differs from its current grant");
             }
-            require_speaks_for_operator_owner(state, &format!("fp:{operator_fingerprint}"))?;
+            require_operator_key(
+                state,
+                &format!("fp:{operator_fingerprint}"),
+                &format!(
+                    "the retained owner `fp:{operator_fingerprint}` is no longer the configured operator key or an active operator signer"
+                ),
+            )?;
         }
         AuthorizedKeyPrincipalClass::RemoteNode => {
             bail!("retained operator grant changed to remote_node")

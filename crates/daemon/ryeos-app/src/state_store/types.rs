@@ -573,6 +573,20 @@ pub struct ThreadDetail {
     pub lifecycle_authority: Option<ryeos_state::objects::ExecutionLifecycleAuthority>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admitted_launch_capsule_hash: Option<String>,
+    /// The recording depth the run's protocol declared against what the daemon
+    /// observed at settle. Read from the signed terminal snapshot, so it is
+    /// present on the exact thread read once the run has settled and absent
+    /// for a run still going, a run with no protocol, and the projection-built
+    /// list views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_depth: Option<ryeos_state::objects::RecordingDepthRecord>,
+    /// The daemon's measure of the run's turn: elapsed and paused time, steps
+    /// and compactions. Read from the signed terminal snapshot, so it is
+    /// present on the exact thread read once the run has settled through
+    /// finalize and absent for a run still going and the projection-built
+    /// list views. Owner-scoped with the rest of the thread record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_metrics: Option<ryeos_state::objects::TurnMetrics>,
     pub created_at: String,
     pub updated_at: String,
     pub started_at: Option<String>,

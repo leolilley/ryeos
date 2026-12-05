@@ -2999,7 +2999,27 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // worker event shape: every turn id is minted by the structured-session bridge
 // and the worker's own id, where it has one, rides beside it as
 // `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
+//
+// Epoch 153: the admitted launch capsule is schema 43. A direct item's closure
+// retains the executor's own `recording_depths`, so recovery and restore can
+// judge the recording depth a protocol declares without any registry. An
+// epoch-152 store holds direct capsules without them, which the strict capsule
+// decode refuses, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 152 --schema-cut-to 153`.
+//
+// Epoch 154: the thread snapshot is schema 15. A terminal snapshot records the
+// run's `recording_depth`, the depth its protocol declared against what the
+// daemon counted among the stored events at settle. An epoch-153 store holds
+// snapshots without it, which the strict snapshot decode refuses, so it is a
+// predecessor and is reset without decoding:
+// `--schema-cut-from 153 --schema-cut-to 154`.
+//
+// Epoch 155: the thread snapshot is schema 16. A terminal snapshot records the
+// run's `turn_metrics`, the daemon's own elapsed time, paused time, step count
+// and compaction count. An epoch-154 store holds snapshots without it, which
+// the strict snapshot decode refuses, so it is a predecessor and is reset
+// without decoding: `--schema-cut-from 154 --schema-cut-to 155`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 155;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a

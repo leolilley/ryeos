@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:50:24Z:422b82cee805aad9c10cd7c722c9ff7c9064b2a5944a69782cbf8c2efae83676:1ZCXIQNMbYvCk8n/EL0cSjdzOfx1NBP5Pq5NaKWWnUSod+mbLpu7SgLSPS05XAN7/NEzr6QklmVkxumvG37KDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T21:29:54Z:f5b4dfd71666c7db80a143018a33f264ef847a55bc5c5ce79c842e6cdb74c6ea:B1Mh71Aw3l3LSt4BN+pPX54Xnsm8gxNQ5wYqSFeBmbKSGh6QQ10qKI/EskaTRE8e1z5mokJY0UK0eytDwyPLDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [secrets, vault, env, dotenv, providers, security]
@@ -157,6 +157,12 @@ records are masked instead of refused: each matched secret becomes the fixed
 marker `[withheld]`. Matching is per record: a secret streamed across two
 records, part in each, is not matched. See
 [HTTP API](../core/node/http-api.md#secret-floor-secret_floor_withheld).
+
+Project `.env` overlay values are not matched by the floor. They are
+delivered only to runs whose requesting key is the operator's own; any other
+key is refused `principal_vault_unavailable` before the overlay is read. A run
+that received one cannot be published: no run or chain publication exists
+yet, and the first one refuses overlay runs.
 
 ## The `.env` overlay only reads what was declared
 

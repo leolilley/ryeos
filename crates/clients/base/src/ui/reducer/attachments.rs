@@ -1,24 +1,24 @@
-use super::effect::RyeOsEffect;
-use super::model::RyeOsCore;
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use super::effect::RyeosEffect;
+use super::model::RyeosCore;
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 
-impl RyeOsCore {
-    fn active_attachment_view(&self, instance: &RyeOsViewInstanceKey) -> Option<String> {
+impl RyeosCore {
+    fn active_attachment_view(&self, instance: &RyeosViewInstanceKey) -> Option<String> {
         let mount = self.presentation.as_ref()?.mount(instance)?;
         mount.visible().then(|| mount.view_ref().to_string())
     }
 
     pub(crate) fn pin_view_selection(
         &mut self,
-        instance: RyeOsViewInstanceKey,
-    ) -> Vec<RyeOsEffect> {
+        instance: RyeosViewInstanceKey,
+    ) -> Vec<RyeosEffect> {
         if self.active_attachment_view(&instance).is_none() {
             return Vec::new();
         }
         if self.instance_has_unresolved_required_subject(&instance) {
             self.notice(
                 "Cannot pin selection until the required subject is supplied.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -27,7 +27,7 @@ impl RyeOsCore {
             Err(error) => {
                 self.notice(
                     format!("Cannot pin selection: {error}"),
-                    super::view_model::RyeOsTone::Warn,
+                    super::view_model::RyeosTone::Warn,
                 );
                 return Vec::new();
             }
@@ -40,8 +40,8 @@ impl RyeOsCore {
 
     pub(crate) fn open_pinned_view_alongside(
         &mut self,
-        instance: RyeOsViewInstanceKey,
-    ) -> Vec<RyeOsEffect> {
+        instance: RyeosViewInstanceKey,
+    ) -> Vec<RyeosEffect> {
         // Alongside is a Surface-local placement operation. A shared mount
         // must not acquire the active Surface merely because one is visible.
         if self.view_set_for_instance(&instance).is_none() {
@@ -67,7 +67,7 @@ impl RyeOsCore {
             Err(error) => {
                 self.notice(
                     format!("Cannot open pinned view: {error}"),
-                    super::view_model::RyeOsTone::Warn,
+                    super::view_model::RyeosTone::Warn,
                 );
                 return Vec::new();
             }
@@ -113,9 +113,9 @@ impl RyeOsCore {
 
     pub(crate) fn follow_view_set_selection(
         &mut self,
-        instance: RyeOsViewInstanceKey,
+        instance: RyeosViewInstanceKey,
         view_set_id: ViewSetId,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(view_ref) = self.active_attachment_view(&instance) else {
             return Vec::new();
         };
@@ -138,7 +138,7 @@ impl RyeOsCore {
                     format!(
                         "Cannot follow selection for {input}: the source set is not compatible."
                     ),
-                    super::view_model::RyeOsTone::Warn,
+                    super::view_model::RyeosTone::Warn,
                 );
                 return Vec::new();
             }
@@ -157,9 +157,9 @@ impl RyeOsCore {
 
     pub(crate) fn supply_required_subject(
         &mut self,
-        instance: RyeOsViewInstanceKey,
+        instance: RyeosViewInstanceKey,
         source_view_set_id: ViewSetId,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(view_ref) = self.active_attachment_view(&instance) else {
             return Vec::new();
         };
@@ -175,7 +175,7 @@ impl RyeOsCore {
                 format!(
                     "Cannot supply {input}: the admitted view now requires a different subject."
                 ),
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -184,7 +184,7 @@ impl RyeOsCore {
                 format!(
                     "Cannot supply {input}: that view set has no complete compatible selection."
                 ),
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         };
@@ -193,7 +193,7 @@ impl RyeOsCore {
             Err(error) => {
                 self.notice(
                     format!("Cannot supply {input}: {error}"),
-                    super::view_model::RyeOsTone::Warn,
+                    super::view_model::RyeosTone::Warn,
                 );
                 return Vec::new();
             }
@@ -211,12 +211,12 @@ impl RyeOsCore {
 mod tests {
     use super::*;
     use crate::ui::binding::UiBindingPayload;
-    use crate::ui::effect::RyeOsEffectKind;
-    use crate::ui::event::{RyeOsEvent, RyeOsUiEvent, RyeOsUiIntent};
+    use crate::ui::effect::RyeosEffectKind;
+    use crate::ui::event::{RyeosEvent, RyeosUiEvent, RyeosUiIntent};
     use crate::ui::reducer::test_support::core as test_support_core;
     use crate::ui::reducer::test_support::*;
 
-    fn core_with_selection_view() -> (RyeOsCore, RyeOsViewInstanceKey) {
+    fn core_with_selection_view() -> (RyeosCore, RyeosViewInstanceKey) {
         let mut core = test_support_core(session_with_surface(serde_json::json!({
             "name":"selection-fixture", "tiles":["view:test/selection"],
             "views":{"view:test/selection":{
@@ -244,7 +244,7 @@ mod tests {
         (core, instance)
     }
 
-    fn settle_subject(core: &mut RyeOsCore) -> Vec<RyeOsEffect> {
+    fn settle_subject(core: &mut RyeosCore) -> Vec<RyeosEffect> {
         let producer = core
             .presentation_operations
             .producer
@@ -253,7 +253,7 @@ mod tests {
         settle_pending_prefix(core, &producer)
     }
 
-    fn set_selection(core: &mut RyeOsCore, view_set_id: ViewSetId, thread: &str) {
+    fn set_selection(core: &mut RyeosCore, view_set_id: ViewSetId, thread: &str) {
         let key = crate::ui::seat::selection_storage_key(view_set_id, "selection.work").unwrap();
         core.seat
             .append_facet(key, serde_json::json!({"thread": thread}));
@@ -343,10 +343,10 @@ mod tests {
 
         let effects = core.initial_effects();
         assert!(effects.iter().all(|effect| {
-            let RyeOsEffectKind::FetchSource { tile_id, .. } = &effect.kind else {
+            let RyeosEffectKind::FetchSource { tile_id, .. } = &effect.kind else {
                 return true;
             };
-            !crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id)
+            !crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id)
                 .is_some_and(|key| key.belongs_to(&instance))
         }));
         assert!(
@@ -363,7 +363,7 @@ mod tests {
             .is_none()
         );
         let deferred_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "detail")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "detail")
                 .encode();
         core.deferred_source_fetches.insert(
             deferred_key.clone(),
@@ -626,9 +626,9 @@ mod tests {
         set_selection(&mut core, owner, "T-one");
         settle_subject(&mut core);
 
-        let prepared_effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::PinViewSelection {
+        let prepared_effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::PinViewSelection {
                     instance_key: instance.clone(),
                 },
             },
@@ -671,15 +671,15 @@ mod tests {
         settle_subject(&mut core);
 
         let old_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "initial")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "initial")
                 .encode();
         core.data
             .sources
             .insert(old_key.clone(), serde_json::json!({"old": true}));
 
-        let prepared_effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::FollowViewSetSelection {
+        let prepared_effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::FollowViewSetSelection {
                     instance_key: instance.clone(),
                     view_set_id: target_id,
                 },
@@ -692,7 +692,7 @@ mod tests {
         assert!(!core.data.sources.contains_key(&old_key));
         assert!(core.data.source_floor.contains_key(&old_key));
         for effect in effects {
-            let RyeOsEffectKind::FetchSource { request, .. } = effect.kind else {
+            let RyeosEffectKind::FetchSource { request, .. } = effect.kind else {
                 panic!("attachment refresh must emit source fetches");
             };
             let UiBindingPayload::SourceParameters { params } = request.payload else {
@@ -717,7 +717,7 @@ mod tests {
         .storage_key();
         core.input_buffers.insert(
             draft_key.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "original draft".into(),
                 ..Default::default()
             },
@@ -727,9 +727,9 @@ mod tests {
             .unwrap()
             .next_mount_id;
 
-        let preparation = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenPinnedViewAlongside {
+        let preparation = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenPinnedViewAlongside {
                     instance_key: original.clone(),
                 },
             },
@@ -778,8 +778,8 @@ mod tests {
         let new_effects = effects
             .iter()
             .filter(|effect| {
-                matches!(&effect.kind, RyeOsEffectKind::FetchSource { tile_id, .. }
-                if crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id)
+                matches!(&effect.kind, RyeosEffectKind::FetchSource { tile_id, .. }
+                if crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id)
                     .is_some_and(|key| key.belongs_to(&new_instance)))
             })
             .collect::<Vec<_>>();
@@ -788,7 +788,7 @@ mod tests {
             1,
             "the new pinned mount opens only its initial channel"
         );
-        let RyeOsEffectKind::FetchSource {
+        let RyeosEffectKind::FetchSource {
             tile_id, request, ..
         } = &new_effects[0].kind
         else {
@@ -814,7 +814,7 @@ mod tests {
         );
         assert!(matches!(
             core.pending_effects.get(&new_effects[0].id),
-            Some(RyeOsEffectKind::FetchSource { tile_id: pending_key, request: pending_request, .. })
+            Some(RyeosEffectKind::FetchSource { tile_id: pending_key, request: pending_request, .. })
                 if pending_key == tile_id && pending_request == request
         ));
 
@@ -835,7 +835,7 @@ mod tests {
         let actions = super::super::view_model::available_command_items(&core);
         assert!(actions.iter().any(|action| matches!(
             &action.intent,
-            RyeOsUiIntent::OpenPinnedViewAlongside { instance_key }
+            RyeosUiIntent::OpenPinnedViewAlongside { instance_key }
                 if instance_key == &instance
         )));
 
@@ -844,7 +844,7 @@ mod tests {
         let actions = super::super::view_model::available_command_items(&core);
         assert!(!actions.iter().any(|action| matches!(
             &action.intent,
-            RyeOsUiIntent::OpenPinnedViewAlongside { .. }
+            RyeosUiIntent::OpenPinnedViewAlongside { .. }
         )));
     }
 

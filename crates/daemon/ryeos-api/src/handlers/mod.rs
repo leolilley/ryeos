@@ -56,6 +56,7 @@ pub mod external_content_products;
 pub mod external_content_rebind;
 pub mod external_content_release;
 pub mod external_content_scrub;
+pub mod external_content_stranded;
 pub mod external_content_unregister;
 pub mod external_execution_candidate_program;
 pub mod external_execution_channel;
@@ -72,6 +73,7 @@ pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
 pub mod items_effective;
+pub mod items_list;
 pub mod items_revised;
 pub(crate) mod lane_update;
 pub mod launch_cancel;
@@ -142,6 +144,8 @@ pub mod revoke_key;
 pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_explain;
+#[cfg(feature = "scheduling")]
+pub mod scheduler_explain_fire;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_list;
 #[cfg(feature = "scheduling")]
@@ -227,6 +231,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_cancel::DESCRIPTOR,
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
+    items_list::DESCRIPTOR,
     threads_tree::DESCRIPTOR,
     threads_get::DESCRIPTOR,
     threads_attestation::DESCRIPTOR,
@@ -285,6 +290,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     external_content_rebind::REBIND_DESCRIPTOR,
     external_content_release::DESCRIPTOR,
     external_content_scrub::DESCRIPTOR,
+    external_content_stranded::DESCRIPTOR,
     external_content_unregister::DESCRIPTOR,
     external_execution_candidate_program::DESCRIPTOR,
     external_execution_product_program::DESCRIPTOR,
@@ -404,6 +410,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_deregister::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_explain::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_explain_fire::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

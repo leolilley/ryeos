@@ -453,6 +453,10 @@ impl TypedNodePolicy for NodeExecutionAdmissionPolicy {
 pub struct NodeExecutionPolicySection;
 
 impl NodePolicySection for NodeExecutionPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[4]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

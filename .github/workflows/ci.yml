@@ -181,12 +181,19 @@ jobs:
       # JSON list of the packages whose tests the touched-tests job runs. An unset or
       # unreadable value is ERROR, which fails that job; it is never read as "none".
       test_packages: ${{ steps.classify.outputs.test_packages || 'ERROR' }}
+      # `true` when the selected packages' measured test seconds exceed the budget in the
+      # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
+      # its shards instead of the changed-crates job. Unset (a fault) shards.
+      test_sharded: ${{ steps.classify.outputs.test_sharded || 'true' }}
       # JSON list of the daemon e2e test binaries the e2e jobs build and run, chosen by
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
       e2e_shards: ${{ steps.classify.outputs.e2e_shards || '[1]' }}
       e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}
       e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
+      e2e_routed: ${{ steps.classify.outputs.e2e_routed || 'ERROR' }}
+      e2e_routed_all: ${{ steps.classify.outputs.e2e_routed_all || 'ERROR' }}
+      e2e_exclude: ${{ steps.classify.outputs.e2e_exclude }}
       # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
       # runs the process-scope jobs or the crash qualification chain only when the branch
       # changes a path the suite declares. Unset or ERROR (a fault) runs the suite; only
@@ -216,6 +223,15 @@ jobs:
               echo "bundles_changed=true"
             } >> "$GITHUB_OUTPUT"
             echo "### Gate: full (not a merge_gates dispatch)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A full run still needs the routed groups (every routed test runs in the
+            # Routed daemon e2e job) and the exclusion the workspace shards apply. A
+            # classifier fault leaves them unset, which fails the run, never skips it.
+            if python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "### Routed groups: classifier failed" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           # A classifier fault must leave the output unset (the job defaults it to full).
@@ -223,7 +239,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -260,6 +276,15 @@ jobs:
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-install.sh
 
+      # The roadmap-node helpers' offline cases: they need only openssl, git,
+      # python3 and a temporary directory, and install no node.
+      - name: Check the roadmap-node helpers
+        run: |
+          for t in table keys members admit; do
+            bash ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-$t.sh"
+          done
+          bash .ryeos/tools/ryeos/development/dev-host/lib/test-release-memory-check.sh
+
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
       # shows the check refuses a bare site). The sites run in their pinned
@@ -287,6 +312,15 @@ jobs:
         run: |
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
+
+      - name: A release refuses cuts with no release-notes entry (planted repositories)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
+      - name: The official publisher claims check refuses unverifiable documents (planted trees)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
+
+      - name: The signed-merge helper re-signs only dev-signed signature-only conflicts
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-signed-merge.py
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -545,6 +579,11 @@ jobs:
       - name: Check the browser asset registry matches the code
         run: python3 -I -B crates/daemon/ryeos-ui/generate_asset_registry.py --check
 
+      # The pre-review helper threads run before asking for review: its
+      # parsing, citation scan, refusals and guard selection.
+      - name: Test the pre-review helper
+        run: python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/test-pre-review.py
+
       # Every daemon e2e test binary must have an entry in the coverage map the merge gate selects
       # from, naming real packages and globs that match files. Packages no test covers are listed.
       - name: Check the daemon e2e coverage map
@@ -593,6 +632,42 @@ jobs:
 
       - name: One site per base digest installs for real
         run: python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
+
+      # Node policy trusts the release image's tini by digest, so what it
+      # vouches for is shown on those bytes: the Debian package of the pinned
+      # version, its binary equal to the digest Dockerfile.release checks.
+      # Run as a pid namespace's init, it must end when its child ends while an
+      # orphaned grandchild still lives, and the namespace must end with it.
+      - name: The shipped tini exits with its only child
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/.*ca-certificates .* tini=\([^ ]*\).*/\1/p' Dockerfile.release | sort -u)"
+          digest="$(sed -n 's/^RUN echo "\([0-9a-f]\{64\}\)  \/usr\/bin\/tini" | sha256sum -c -$/\1/p' Dockerfile.release | sort -u)"
+          [[ "$(wc -w <<<"$version")" == 1 && "$(wc -w <<<"$digest")" == 1 ]] \
+            || { echo "::error::Dockerfile.release must pin one tini version and one digest"; exit 1; }
+          work="$(mktemp -d "$RUNNER_TEMP/tini.XXXXXX")"
+          curl -fsSL --retry 4 -o "$work/tini.deb" \
+            "https://deb.debian.org/debian/pool/main/t/tini/tini_${version}_amd64.deb"
+          dpkg-deb -x "$work/tini.deb" "$work/root"
+          init="$work/root/usr/bin/tini"
+          echo "$digest  $init" | sha256sum -c -
+          # The orphan holds the output pipe: the read below ends early only
+          # if the kernel killed it when the init ended.
+          started=$SECONDS
+          set +e
+          sudo unshare --pid --fork --mount-proc "$init" -- sh -c '
+            ( sleep 90 & echo $! >"$1" )
+            sleep 1
+            echo "orphan_parent=$(sed -n "s/^PPid:[[:space:]]*//p" "/proc/$(cat "$1")/status")"
+            echo "init=$(cat /proc/1/comm)"
+            exit 7' sh "$work/orphan" | cat >"$work/output"
+          status=${PIPESTATUS[0]}
+          set -e
+          cat "$work/output"
+          [[ "$status" == 7 ]] || { echo "::error::the init did not exit with its child's status: $status"; exit 1; }
+          grep -qx 'orphan_parent=1' "$work/output" || { echo "::error::no orphan was reparented to the init"; exit 1; }
+          grep -qx 'init=tini' "$work/output" || { echo "::error::pid 1 was not the shipped tini"; exit 1; }
+          (( SECONDS - started < 45 )) || { echo "::error::the orphan outlived the init"; exit 1; }
 
   rust-policy:
     name: Rust formatting, lint, and dependency policy
@@ -797,7 +872,7 @@ jobs:
       actions: read
       contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -922,6 +997,17 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_1
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -948,7 +1034,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
-    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.test_sharded == 'true')) && needs.classify.outputs.mode != 'ui-only') }}
     outputs:
       # The shard whose archive holds each consumer group's binaries
       # (runner-host/lib/workspace-archive-groups.json).
@@ -1147,7 +1233,7 @@ jobs:
   test-shard:
     name: Workspace tests shard ${{ matrix.shard }}/8
     if: ${{ needs.reuse.outputs.skip != 'true' }}
-    needs: [reuse, bundles, workspace-archive]
+    needs: [reuse, bundles, workspace-archive, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -1248,10 +1334,15 @@ jobs:
           # Each daemon a test starts writes its stderr here, so a failed shard can
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+          # Tests whose coverage entry routes them elsewhere (another bundle set or the
+          # process-scope job) run in e2e-routed, never here.
+          E2E_EXCLUDE: ${{ needs.classify.outputs.e2e_exclude }}
         run: |
           set -o pipefail
+          exclude=()
+          if [[ -n "$E2E_EXCLUDE" ]]; then exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass); fi
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            2>&1 | tee "$RUNNER_TEMP/shard.log"
+            "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
       - name: Report this shard's seconds per test binary
         # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
@@ -1319,18 +1410,51 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_2
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_2.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the test archive that holds the ryeos-ui binaries
+        id: download_attempt_3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
+        if: ${{ steps.download_attempt_3.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download_attempt_4
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_4.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
@@ -1402,18 +1526,51 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_5
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_5.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the test archive that holds the multi-call coreutils test binaries
+        id: download_attempt_6
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the multi-call coreutils test binaries (second attempt)
+        if: ${{ steps.download_attempt_6.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download_attempt_7
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_7.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
@@ -1654,7 +1811,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]') }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]' && needs.classify.outputs.test_sharded != 'true') }}
     steps:
       - name: Require a readable package list
         env:
@@ -2002,6 +2159,17 @@ jobs:
           bin-cache: "true"
 
       - name: Download the daemon e2e archive
+        id: download_attempt_8
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: e2e-test-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/e2e-archive
+
+      - name: Download the daemon e2e archive (second attempt)
+        if: ${{ steps.download_attempt_8.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: e2e-test-archive-${{ github.sha }}
@@ -2035,6 +2203,131 @@ jobs:
           path: ${{ runner.temp }}/daemon-stderr
           if-no-files-found: ignore
           retention-days: 7
+
+  e2e-routed:
+    # Daemon tests whose e2e-coverage.toml entry names a bundle_set or an isolation: each
+    # group (bundle set, isolation) runs here on a runner that populates that set, and,
+    # for isolation "process_scope", prepares the host the way process-scope-e2e does and
+    # runs the tests as the administrator under the real process-scope mode. A merge gate
+    # runs the groups its classification selected; every full run runs all of them.
+    name: Routed daemon e2e (${{ matrix.group.bundle_set }}, ${{ matrix.group.isolation }})
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all) }}
+    env:
+      RUST_MIN_STACK: 8388608
+      E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+      BUNDLE_SET: ${{ matrix.group.bundle_set }}
+      ISOLATION: ${{ matrix.group.isolation }}
+      TESTS: ${{ join(matrix.group.tests, ' ') }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Allow the administrator an identity id map
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          echo 'root:0:65536' | sudo -n tee -a /etc/subuid /etc/subgid >/dev/null
+
+      - name: Install the enclosure init
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
+          test -x /usr/bin/tini
+
+      - name: Check the cgroup host
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          set -euo pipefail
+          [[ "$(stat -fc %T /sys/fs/cgroup)" == cgroup2fs ]] || { echo "FAIL: /sys/fs/cgroup is not unified cgroup v2" >&2; exit 1; }
+          controllers="$(cat /sys/fs/cgroup/cgroup.controllers)"
+          for controller in memory pids; do
+            [[ " $controllers " == *" $controller "* ]] || { echo "FAIL: root cgroup has no $controller controller" >&2; exit 1; }
+          done
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bundle-set: ${{ matrix.group.bundle_set }}
+
+      - name: Run the routed tests
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: |
+          set -euo pipefail
+          mkdir -p "$RYEOSD_TEST_STDERR_DIR"
+          for t in $TESTS; do
+            build_json="$RUNNER_TEMP/build-$t.jsonl"
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test "$t" --no-run --message-format=json > "$build_json"
+            exe="$(jq -r --arg t "$t" 'select(.profile.test == true and .target.name == $t and .executable != null) | .executable' "$build_json")"
+            [[ "$(printf '%s\n' "$exe" | wc -l)" == 1 && -x "$exe" ]] || { echo "FAIL: expected exactly one $t executable, got: $exe" >&2; exit 1; }
+            log="$RUNNER_TEMP/$t.log"
+            set +e
+            if [[ "$ISOLATION" == process_scope ]]; then
+              sudo -n -E env "PATH=$PATH" "HOME=$HOME" "TMPDIR=$TMPDIR" "RUST_MIN_STACK=$RUST_MIN_STACK" \
+                "RYEOSD_TEST_STDERR_DIR=$RYEOSD_TEST_STDERR_DIR" \
+                "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
+                "$exe" --test-threads=1 2>&1 | tee "$log"
+            else
+              "$exe" --test-threads=1 2>&1 | tee "$log"
+            fi
+            status="${PIPESTATUS[0]}"
+            set -e
+            result="$(grep -E '^test result: ' "$log" | tail -n 1)"
+            echo "== $t ($BUNDLE_SET, $ISOLATION): exit $status; $result"
+            [[ "$status" == 0 ]] || { echo "FAIL: $t exited $status" >&2; exit 1; }
+            if ! [[ "$result" =~ ^test\ result:\ ok\.\ ([0-9]+)\ passed\;\ 0\ failed\;\ 0\ ignored ]] || (( BASH_REMATCH[1] == 0 )); then
+              echo "FAIL: $t must pass at least one test with none failed or ignored: $result" >&2; exit 1
+            fi
+            if grep -Eiq 'suite skipped|: skipped:' "$log"; then echo "FAIL: $t reported a skip" >&2; exit 1; fi
+          done
+
+      - name: Upload daemon stderr of a failed run
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: routed-e2e-stderr-${{ matrix.group.bundle_set }}-${{ matrix.group.isolation }}
+          path: ${{ runner.temp }}/daemon-stderr
+          if-no-files-found: ignore
+
+  e2e-routed-classification:
+    # The routed job's matrix cannot be built from a classification that failed, so a
+    # classifier fault (e2e_routed_all = ERROR, or e2e_routed = ERROR in a merge gate) fails
+    # here instead of
+    # skipping the routed tests.
+    name: Routed daemon e2e (classification failed)
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && (needs.classify.outputs.e2e_routed_all == 'ERROR' || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR')) }}
+    steps:
+      - name: The classifier could not compute the routed groups
+        run: |
+          echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
+          exit 1
 
   # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
@@ -2331,12 +2624,34 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_9
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_9.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the crash qualification archive
+        id: download_attempt_10
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: crash-qualification-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/crash-archive
+
+      - name: Download the crash qualification archive (second attempt)
+        if: ${{ steps.download_attempt_10.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: crash-qualification-archive-${{ github.sha }}
@@ -2688,16 +3003,17 @@ jobs:
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
-    # Shard 1 runs the session-secret suite and every handoff test except the
-    # acceptance matrix (or, in a merge gate that selected only them, the
-    # authority smoke tests). The other five shards split the matrix's cases by
-    # measured time (handoff-matrix-shards.py); shard 2 also runs the Claude
-    # Code follow suite, which keeps shard 1 well under the job's 30-minute
-    # aim. The report job below checks that every case ran exactly once.
+    # Shard 1 runs the session-secret suite and half of the handoff tests other
+    # than the acceptance matrix (or, in a merge gate that selected only them,
+    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
+    # split the matrix's cases. Both splits are by measured time
+    # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
+    # suite. The report job below checks that every case and every test ran
+    # exactly once.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6]') }}
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7]') }}
     timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
@@ -2797,7 +3113,18 @@ jobs:
           bin-cache: "true"
 
       - name: Download the refreshed bundle state
+        id: download_attempt_11
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ (needs.bundles.result == 'success' && env.PS_FULL == 'true') && steps.download_attempt_11.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -2918,6 +3245,22 @@ jobs:
           # none failed and exactly IGNORED are ignored. The mode turns every
           # unqualified-host skip into a failure.
           set -euo pipefail
+          # run-suite SUITE @FILE: run each exact name in FILE alone (one process per
+          # test, each expected to pass), append one `RUN-SUITE-TEST SUITE NAME
+          # SECONDS` line per test to $RUN_SUITE_RECORD, and fail on the first test
+          # that does not pass; a name that matches no test passes none, so it fails.
+          if [[ "${2:-}" == @* ]]; then
+            names="${2#@}"; record="${RUN_SUITE_RECORD:-/dev/null}"; count=0
+            while IFS= read -r name; do
+              [[ -n "$name" ]] || continue
+              start=$(date +%s)
+              "$0" "$1" 1 0 "$name"
+              echo "RUN-SUITE-TEST $1 $name $(( $(date +%s) - start ))" | tee -a "$record"
+              count=$((count + 1))
+            done < "$names"
+            (( count > 0 )) || { echo "FAIL: $names names no test" >&2; exit 1; }
+            exit 0
+          fi
           suite="$1"; passed_expected="$2"; ignored_expected="$3"; only="${4:-}"; skip="${5:-}"
           exe="$(sed -n "s/^$suite=//p" "$RUNNER_TEMP/e2e-executables")"
           log="$RUNNER_TEMP/$suite.log"
@@ -2966,15 +3309,38 @@ jobs:
         run: |
           "$RUNNER_TEMP/run-suite" session_secret_delivery_e2e 7 0
 
-      - name: Handoff crash recovery, all but the acceptance matrix (real isolation)
-        if: ${{ !cancelled() && matrix.shard == 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+      # The suite's tests other than the acceptance matrix run on shards 1 and 7, half
+      # each, balanced by measured seconds (handoff-test-seconds.yaml); the report job
+      # checks every one ran exactly once.
+      - name: Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)
+        if: ${{ !cancelled() && (matrix.shard == 1 || matrix.shard == 7) && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 16 0 "" explicit_handoff_acceptance_matrix_emits_retained_report
+          set -euo pipefail
+          helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
+          dir="$RUNNER_TEMP/handoff-tests"
+          mkdir -p "$dir"
+          exe="$(sed -n 's/^handoff_crash_recovery_e2e=//p' "$RUNNER_TEMP/e2e-executables")"
+          "$exe" --list > "$dir/listing"
+          index=1; [[ "$SHARD" == 7 ]] && index=2
+          python3 -I -B "$helper" tests-plan --listing "$dir/listing" --shards 2 --index "$index" > "$dir/plan"
+          echo "shard $SHARD runs: $(tr '\n' ' ' < "$dir/plan")"
+          RUN_SUITE_RECORD="$dir/ran" "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e "@$dir/plan"
+
+      - name: Upload this shard's non-matrix test record
+        if: ${{ always() && (matrix.shard == 1 || matrix.shard == 7) && env.PS_FULL == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: handoff-tests-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/handoff-tests
+          retention-days: 3
 
       # Each case runs alone in a fresh test process and prints its own report
       # line; the report job merges the lines and refuses a missing or repeated case.
       - name: Handoff acceptance matrix cases of this shard (real isolation)
-        if: ${{ !cancelled() && matrix.shard != 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        if: ${{ !cancelled() && matrix.shard != 1 && matrix.shard != 7 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -2982,7 +3348,9 @@ jobs:
           set -euo pipefail
           helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
           mkdir -p "$RUNNER_TEMP/handoff-cases"
-          python3 -I -B "$helper" plan --shards "$((SHARDS - 1))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
+          # Shards 2 to SHARDS-1 hold the matrix cases; shard 1 and the last shard run
+          # the suite's other tests.
+          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
           echo "shard $SHARD runs: $(tr '\n' ' ' < "$RUNNER_TEMP/handoff-cases/plan")"
           while IFS= read -r case_id; do
             [[ -n "$case_id" ]] || continue
@@ -2994,7 +3362,7 @@ jobs:
           done < "$RUNNER_TEMP/handoff-cases/plan"
 
       - name: Upload this shard's matrix case reports
-        if: ${{ always() && matrix.shard != 1 && env.PS_FULL == 'true' }}
+        if: ${{ always() && matrix.shard != 1 && matrix.shard != 7 && env.PS_FULL == 'true' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           # One name per shard across attempts: a rerun of a failed shard
@@ -3082,11 +3450,48 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Download the matrix case reports
+        id: download_attempt_12
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: handoff-matrix-cases-*
           path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the matrix case reports (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_12.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-matrix-cases-*
+          path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the non-matrix test records
+        id: download_attempt_13
+        timeout-minutes: 10
+        continue-on-error: true
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-tests-*
+          path: ${{ runner.temp }}/handoff-tests
+
+      - name: Download the non-matrix test records (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_13.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-tests-*
+          path: ${{ runner.temp }}/handoff-tests
+
+      - name: Every non-matrix handoff test ran exactly once
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py tests-merge \
+            --listing "$RUNNER_TEMP/handoff-tests/handoff-tests-1/listing" \
+            "$RUNNER_TEMP"/handoff-tests/handoff-tests-*/ran
 
       - name: Every acceptance-matrix case ran exactly once
         if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
@@ -3282,7 +3687,7 @@ jobs:
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
             --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
-          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192)
+          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
           if [ "$PLANT" = "wrong-log-owner" ]; then
             if out="$(timeout 120 "${setup[@]}" 2>&1)"; then
               echo "$out"; echo "host setup accepted a wrongly owned log directory" >&2; exit 1

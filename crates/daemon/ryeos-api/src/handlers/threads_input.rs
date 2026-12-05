@@ -1322,6 +1322,8 @@ mod tests {
             lifecycle_authority: Some(
                 ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
             ),
+            recording_depth: None,
+            turn_metrics: None,
             admitted_launch_capsule_hash: None,
             created_at: "2026-07-24T00:00:00Z".to_string(),
             updated_at: "2026-07-24T00:00:00Z".to_string(),

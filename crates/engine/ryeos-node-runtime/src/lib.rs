@@ -26,6 +26,7 @@ pub mod grant_use_ledger;
 pub mod identity;
 pub mod in_place_roots;
 pub mod item_revision;
+pub mod launch_trust_admit;
 pub mod operator_identity;
 
 pub mod remote_delegation;
