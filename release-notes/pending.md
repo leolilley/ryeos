@@ -58,7 +58,7 @@ Key links are gone: `ryeos key link-body`, `link-sign`, `link` and `unlink`, the
 
 A node that still holds link files refuses to start with `key_links_retired`, listing each link's key, principal and expiry, and `ryeos node doctor` lists the same files. A signed request for `node.key.link` or `node.key.unlink` is refused as an unknown operation. Items signed by a formerly linked key under an `own:`-scoped signer record stop verifying as its person's until the person's record adds the key. `ryeos node doctor` gains `principal_keys_without_grant`: keys a pinned record lists as active that hold no live grant here.
 
-Grants are no longer narrowed to one request's arguments: the grant field `offline_constraints`, the grant-use ledger, `ryeos-core-tools authorize-client --offline-bind` and the authorization policy's `single_use_grant_max_lifetime_secs` are gone. A grant that still carries `offline_constraints` is refused `grant_constraints_retired`; re-issue it without them. Offline-operation refusal records that name a removed refusal reason (the grant-constraint reasons and `key_link_grant_not_operator_issued`) are skipped when refusals are listed, so they drop from listings.
+Grants are no longer narrowed to one request's arguments: the grant field `offline_constraints`, the grant-use ledger, `ryeos-core-tools authorize-client --offline-bind` and the authorization policy's `single_use_grant_max_lifetime_secs` are gone. A grant that still carries `offline_constraints` is refused `grant_constraints_retired`; re-issue it without them. Offline-operation refusal records that name a removed refusal reason (the grant-constraint reasons and `key_link_grant_not_operator_issued`) are ignored: they drop from refusal listings, and they may be deleted.
 
 ## Upgrading an installed node from rc.1
 
@@ -137,6 +137,8 @@ Operator steps:
 
 Key links (`ryeos/key-link/v1`) are removed; see "Key links removed" above. The node never reads a link file again: start refuses `key_links_retired` while any remain, listing each.
 
+Detector: D8
+
 Operator steps:
 1. Nodes that never linked a key: none.
 2. Otherwise, with the node stopped, note the keys `ryeos node doctor` lists under `key_links_retired`.
@@ -147,12 +149,16 @@ Operator steps:
 
 The link store version that held `ryeos/key-link/v1` links and their withdrawals.
 
+Detector: D8
+
 Operator steps:
 1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
 
 ### version crates/engine/ryeos-node-runtime/src/grant_use_ledger.rs::GRANT_USE_SCHEMA_VERSION
 
 The ledger of uses of constrained grants is removed with the constraints themselves. Nothing reads it.
+
+Detector: none: nothing in this release reads `node/auth/grant-uses`; the directory left on an older node is inert
 
 Operator steps:
 1. Optionally remove `<app>/.ryeos/node/auth/grant-uses/` with the node stopped; nothing reads it.
@@ -161,6 +167,8 @@ Operator steps:
 ### version crates/engine/ryeos-node-runtime/src/node_policy/sections/authorization.rs::SCHEMA
 
 The authorization policy section is read at schema 3, which drops `single_use_grant_max_lifetime_secs`. A schema-2 section is refused by number.
+
+Detector: D4
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init there writes this release's profiles, whose authorization section is at schema 3.
