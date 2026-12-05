@@ -38,6 +38,9 @@ pub const ENDORSEMENT_DOMAIN: &str = "ryeos-endorsement-v2";
 pub const PUBLICATION_OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
 /// An admission claim.
 pub const ADMISSION_CLAIM_DOMAIN: &str = "ryeos-admission-claim-v3";
+/// A principal-record event. The id is Lillux's, the one the engine uses to
+/// build the event digest, so the two cannot drift.
+pub const PRINCIPAL_EVENT_DOMAIN: &str = lillux::signature::domains::PRINCIPAL_EVENT_DOMAIN;
 
 /// Every domain the wallet signs under, and its framing.
 pub const SIGNING_DOMAINS: &[(&str, Framing)] = &[
@@ -49,6 +52,7 @@ pub const SIGNING_DOMAINS: &[(&str, Framing)] = &[
     (ENDORSEMENT_DOMAIN, Framing::DigestOfPrefixed),
     (PUBLICATION_OPERATOR_DOMAIN, Framing::Prefixed),
     (ADMISSION_CLAIM_DOMAIN, Framing::DigestOfPrefixed),
+    (PRINCIPAL_EVENT_DOMAIN, Framing::DigestOfPrefixed),
 ];
 
 /// The domains that do not need the password again while the wallet is
@@ -114,6 +118,23 @@ mod tests {
     }
 
     #[test]
+    fn a_principal_event_signature_covers_the_event_digest_text() {
+        // The event digest is the SHA-256 of "<domain>\n" + body, and the
+        // signature covers that hex text: exactly the digest framing.
+        let body = br#"{"seq":1}"#;
+        let digest =
+            lillux::sha256_hex(format!("{PRINCIPAL_EVENT_DOMAIN}\n{{\"seq\":1}}").as_bytes());
+        assert_eq!(
+            framing_of(PRINCIPAL_EVENT_DOMAIN),
+            Some(Framing::DigestOfPrefixed)
+        );
+        assert_eq!(
+            frame(PRINCIPAL_EVENT_DOMAIN, body).unwrap(),
+            digest.into_bytes()
+        );
+    }
+
+    #[test]
     fn http_framing_matches_the_request_signing_vector() {
         let to_sign = ryeos_request_signing::string_to_sign(
             "post",
@@ -152,6 +173,8 @@ mod tests {
         }
         assert!(requires_step_up("a-domain-nobody-classified"));
         assert!(requires_step_up(KEY_LINK_DOMAIN));
+        assert!(requires_step_up(PRINCIPAL_EVENT_DOMAIN));
+        assert!(!NOT_STEP_UP.contains(&PRINCIPAL_EVENT_DOMAIN));
         assert!(requires_step_up(OFFLINE_OPERATION_AUTHORITY_DOMAIN));
         assert!(!requires_step_up(HTTP_REQUEST_DOMAIN));
     }

@@ -33,8 +33,9 @@ use serde::{Deserialize, Serialize};
 
 /// Schema tag of the signed event body.
 pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v1";
-/// Domain separator of the event digest.
-const SIGNING_DOMAIN: &str = "ryeos-principal-event-v1";
+/// Domain separator of the event digest; the id lives in Lillux so the wallet
+/// names the same domain without depending on the engine.
+pub const PRINCIPAL_EVENT_DOMAIN: &str = lillux::signature::domains::PRINCIPAL_EVENT_DOMAIN;
 /// Most events one record may hold.
 pub const MAX_PRINCIPAL_EVENTS: usize = 256;
 /// Most vouched digests one record may hold in total.
@@ -158,7 +159,19 @@ impl PrincipalEventBody {
         let body = serde_json::to_string(self).map_err(|error| {
             PrincipalRecordRefusal::Malformed(format!("serialize body: {error}"))
         })?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{PRINCIPAL_EVENT_DOMAIN}\n{body}"))
+    }
+
+    /// The domain and the serialized body a wallet signs for this event. The
+    /// wallet frames them as the digest of `"<domain>\n" + <body>`, which is
+    /// the text every event signature covers.
+    pub fn signing_domain_and_payload(
+        &self,
+    ) -> Result<(&'static str, Vec<u8>), PrincipalRecordRefusal> {
+        let body = serde_json::to_string(self).map_err(|error| {
+            PrincipalRecordRefusal::Malformed(format!("serialize body: {error}"))
+        })?;
+        Ok((PRINCIPAL_EVENT_DOMAIN, body.into_bytes()))
     }
 
     /// The event digest, 64 lowercase hex characters.
@@ -166,7 +179,10 @@ impl PrincipalEventBody {
         Ok(lillux::sha256_hex(self.signing_string()?.as_bytes()))
     }
 
-    fn shape_check(&self) -> Result<(), PrincipalRecordRefusal> {
+    /// Check the body's own shape: formats, ordering and which fields its
+    /// kind allows. Chain position and signatures are checked by
+    /// [`PrincipalRecord::verify`].
+    pub fn shape_check(&self) -> Result<(), PrincipalRecordRefusal> {
         let malformed = |reason: &str| Err(PrincipalRecordRefusal::Malformed(reason.to_owned()));
         if self.schema != PRINCIPAL_EVENT_SCHEMA {
             return malformed("unknown schema");

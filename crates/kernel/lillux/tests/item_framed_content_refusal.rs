@@ -4,7 +4,7 @@
 // refuses it.
 
 use ed25519_dalek::SigningKey;
-use lillux::signature::domains::SIGNING_DOMAINS;
+use lillux::signature::domains::{PRINCIPAL_EVENT_DOMAIN, SIGNING_DOMAINS};
 use lillux::signature::{
     ItemContentFramed, ItemSigningRefused, refuse_framed_item_content, sign_content,
     sign_content_at, sign_content_bounded, try_sign_content_at_with_options,
@@ -44,6 +44,35 @@ fn every_domain_framed_message_is_refused_as_item_content() {
             assert!(refuse_framed_item_content(&content).is_err());
         }
     }
+}
+
+#[test]
+fn an_item_framed_as_a_principal_event_is_refused() {
+    // A principal event signature covers the digest of the domain, a newline
+    // and the event body. An item whose content is that framed text would
+    // sign as an event, so the item signer refuses it in every form.
+    let body = concat!(
+        r#"{"schema":"ryeos/principal-event/v1","principal":"pid:v1:00","seq":1,"#,
+        r#""previous":"00","kind":"add_key","subject":"fp:00","signer":"fp:11"}"#
+    );
+    let content = format!("{PRINCIPAL_EVENT_DOMAIN}\n{body}");
+    assert!(SIGNING_DOMAINS.contains(&PRINCIPAL_EVENT_DOMAIN));
+    assert!(refuse_framed_item_content(&content).is_err());
+    let refused =
+        try_sign_content_at_with_options(&content, &key(), "#", None, AT, false).unwrap_err();
+    assert_eq!(
+        refused,
+        ItemSigningRefused::Framed(ItemContentFramed {
+            domain: PRINCIPAL_EVENT_DOMAIN
+        })
+    );
+    assert_eq!(refused.code(), "item_content_is_framed_message");
+    assert_eq!(
+        sign_content_bounded(&content, &key(), "#", None, 1 << 20).unwrap_err(),
+        "item_content_is_framed_message"
+    );
+    // Behind a shebang envelope it is still the signed text that is checked.
+    assert!(try_sign_content_at_with_options(&content, &key(), "#", None, AT, true).is_err());
 }
 
 #[test]

@@ -33,7 +33,7 @@ use lillux::crypto::key_file::{self, KeyFileAlgorithm, Unlock};
 use lillux::wallet_host::{
     Accepted, AgentConnection, AgentListener, LockedSeed, PeerIdentity, ProcessHardening,
 };
-use ryeos_client_transport::wallet::domains::{frame, requires_step_up};
+use ryeos_client_transport::wallet::domains::{Framing, frame, framing_of, requires_step_up};
 use ryeos_client_transport::wallet::prompt::{PasswordPrompt, TerminalPrompt, refusal_of};
 use ryeos_client_transport::wallet::protocol::{Request, ok_frame, refusal_frame};
 use ryeos_client_transport::wallet::{
@@ -133,6 +133,10 @@ struct JournalEntry {
     executable: String,
     domain: String,
     digest: String,
+    /// The digest of the message that was signed: for a digest-framed domain
+    /// the signed text itself (a principal event's digest), otherwise the
+    /// SHA-256 of the signed bytes.
+    signed_digest: String,
 }
 
 /// What the serving loop does after a request.
@@ -304,12 +308,17 @@ impl AgentState {
         if self.journal.len() == JOURNAL_KEPT {
             self.journal.pop_front();
         }
+        let signed_digest = match framing_of(domain) {
+            Some(Framing::DigestOfPrefixed) => String::from_utf8_lossy(&framed).into_owned(),
+            _ => lillux::sha256_hex(&framed),
+        };
         self.journal.push_back(JournalEntry {
             at: lillux::time::iso8601_now(),
             pid: peer.pid,
             executable: peer.executable.clone(),
             domain: domain.to_owned(),
             digest: lillux::sha256_hex(payload),
+            signed_digest,
         });
         Ok(json!({ "signature": B64.encode(signature.to_bytes()) }))
     }
@@ -411,6 +420,7 @@ impl AgentState {
                     "executable": entry.executable,
                     "domain": entry.domain,
                     "payload_digest": entry.digest,
+                    "signed_digest": entry.signed_digest,
                 }))
                 .collect::<Vec<_>>(),
         })
@@ -771,6 +781,47 @@ mod tests {
     }
 
     #[test]
+    fn a_principal_event_signature_asks_for_the_password_and_journals_the_event_digest() {
+        use ryeos_client_transport::wallet::domains::PRINCIPAL_EVENT_DOMAIN;
+        let fx = fixture(b"pw");
+        let now = Instant::now();
+        let mut state = unlocked(&fx, now);
+        let body = ryeos_engine::trust::PrincipalEventBody {
+            schema: ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA.to_owned(),
+            principal: format!("pid:v1:{}", "a".repeat(64)),
+            seq: 1,
+            previous: "a".repeat(64),
+            kind: ryeos_engine::trust::PrincipalEventKind::RetireKey,
+            subject: format!("fp:{}", "b".repeat(64)),
+            subject_public: None,
+            vouched: Vec::new(),
+            signer: format!("fp:{}", fx.fingerprint),
+            signer_public: "unused".to_owned(),
+        };
+        let (domain, payload) = body.signing_domain_and_payload().unwrap();
+        assert_eq!(domain, PRINCIPAL_EVENT_DOMAIN);
+        let request = |step_up: Option<&[u8]>| Request::Sign {
+            domain: domain.to_owned(),
+            payload: payload.clone(),
+            fingerprint: fx.fingerprint.clone(),
+            step_up_password: step_up.map(|pw| Zeroizing::new(pw.to_vec())),
+        };
+        let refused = state.handle(request(None), &peer(), now).0.unwrap_err();
+        assert_eq!(refused.code(), WALLET_STEP_UP_REQUIRED);
+        let signed = state.handle(request(Some(b"pw")), &peer(), now).0.unwrap();
+        let bytes = B64.decode(signed["signature"].as_str().unwrap()).unwrap();
+        let signature = lillux::crypto::Signature::from_slice(&bytes).unwrap();
+        let digest = body.digest().unwrap();
+        lillux::crypto::verify_ed25519(&fx.key.verifying_key(), digest.as_bytes(), &signature)
+            .unwrap();
+        let (status, _) = state.handle(Request::Status, &peer(), now);
+        let status = status.unwrap();
+        let entry = &status["recent_signatures"][0];
+        assert_eq!(entry["domain"], PRINCIPAL_EVENT_DOMAIN);
+        assert_eq!(entry["signed_digest"], digest);
+    }
+
+    #[test]
     fn every_domain_the_agent_signs_under_is_step_up_unless_classified_otherwise() {
         let fx = fixture(b"pw");
         let now = Instant::now();
@@ -890,7 +941,14 @@ mod tests {
         fields.sort_unstable();
         assert_eq!(
             fields,
-            ["at", "domain", "executable", "payload_digest", "pid"]
+            [
+                "at",
+                "domain",
+                "executable",
+                "payload_digest",
+                "pid",
+                "signed_digest"
+            ]
         );
         assert_eq!(status["hardening"]["core_dumps_disabled"], true);
         assert!(status["hardening"]["keys_held"].as_u64() == Some(1));

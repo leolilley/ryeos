@@ -8,6 +8,11 @@
 //! The workspace guard in `tests/signing_domains_guard.rs` requires every
 //! signing-domain constant in the source to appear in this list.
 
+/// The domain of a principal-record event: every event signature covers the
+/// digest of `"<this domain>\n" + <event body JSON>`. The wallet and the
+/// engine both take the id from here.
+pub const PRINCIPAL_EVENT_DOMAIN: &str = "ryeos-principal-event-v1";
+
 /// The closed list of registered signing domains, all distinct.
 pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-admission-claim-v3",
@@ -16,7 +21,7 @@ pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-key-link-v1",
     "ryeos-offline-operation-authority-request-v1",
     "ryeos-offline-operation-request-v1",
-    "ryeos-principal-event-v1",
+    PRINCIPAL_EVENT_DOMAIN,
     "ryeos-principal-pin-v1",
     "ryeos-publication-index-v1",
     "ryeos-publication-node-v1",
