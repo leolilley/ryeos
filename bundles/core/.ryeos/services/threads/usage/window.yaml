@@ -1,0 +1,38 @@
+kind: service
+endpoint: threads.usage.window
+class: owner_filtered
+issues_authority: false
+required_caps: ["ryeos.execute.service.threads/usage/window"]
+schema:
+  window: string
+  scope: string?
+description: "Tokens, completed turns, tokens per second and unit-keyed spend for last_hour, today (UTC day) or last_7d, ending at the node clock; scope own is the caller's subjects, node is the operator's"
+disclosure:
+  principal:
+    - "/window"
+    - "/scope"
+    - "/window_start"
+    - "/window_end"
+    - "/attribution"
+    - "/totals/threads"
+    - "/totals/completed_turns"
+    - "/totals/input_tokens"
+    - "/totals/output_tokens"
+    - "/rows/*/provider_id"
+    - "/rows/*/model"
+    - "/rows/*/profile"
+    - "/rows/*/thread_count"
+    - "/rows/*/completed_turns"
+    - "/rows/*/input_tokens"
+    - "/rows/*/output_tokens"
+    - "/rows/*/spend"
+    - "/rows/*/spend_unavailable"
+    - "/spend_total"
+    - "/tokens_per_second"
+    - "/reason"
+    - "/duration"
+    - "/elapsed_seconds"
+    - "/threads_counted"
+    - "/threads_without_metrics"
+    - "/truncated"
+  max_items: 4096
