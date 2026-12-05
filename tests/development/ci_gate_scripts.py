@@ -1022,15 +1022,19 @@ class DeltaSince(unittest.TestCase):
         )
 
     def test_unlisted_ci_paths_positive_control(self):
-        tracked = ["newroot/tool.py", "newroot/sub/x.sh", "scripts/ci/a.sh", "crates/a/src/lib.rs", "README.md"]
+        tracked = ["newroot/tool.py", "newroot/sub/x.sh", "newroot/x", "scripts/ci/a.sh", "crates/a/src/lib.rs", "README.md"]
         for label, text, expected in (
-            ("run token", "      - run: python3 newroot/tool.py --flag\n", ["newroot/tool.py"]),
-            ("working directory", "        working-directory: ./newroot\n", ["newroot/"]),
-            ("quoted", "      - run: 'bash \"newroot/sub/x.sh\"'\n", ["newroot/sub/x.sh"]),
-            ("glob", "    paths: newroot/**/*.py\n", ["newroot/"]),
-            ("wiring prefix", "      - run: bash scripts/ci/a.sh\n", []),
-            ("selected elsewhere", "      - run: cargo test --manifest-path crates/a/src/lib.rs\n", []),
-            ("plain word", "      - name: newroot is a word here\n", []),
+            ("run token", "- run: python3 newroot/tool.py --flag\n", ["newroot/tool.py"]),
+            ("working directory", "working-directory: ./newroot\n", ["newroot/"]),
+            ("bare working directory", "working-directory: newroot\n", ["newroot/"]),
+            ("cd then run", "- run: cd newroot && ./x\n", ["newroot/"]),
+            ("quoted", "- run: 'bash \"newroot/sub/x.sh\"'\n", ["newroot/sub/x.sh"]),
+            ("glob", "paths: [newroot/**/*.py]\n", ["newroot/"]),
+            ("with value", "- uses: ./.github/actions/y\n  with:\n    path: newroot/tool.py\n", ["newroot/tool.py"]),
+            ("hashFiles", "key: ${{ hashFiles('newroot/tool.py') }}\n", ["newroot/tool.py"]),
+            ("step name", "- name: newroot things\n  run: true\n", []),
+            ("wiring prefix", "- run: bash scripts/ci/a.sh\n", []),
+            ("selected elsewhere", "- run: cargo test --manifest-path crates/a/src/lib.rs\n", []),
         ):
             with self.subTest(label):
                 self.assertEqual(classify_mod.unlisted_ci_paths(text, tracked), expected)

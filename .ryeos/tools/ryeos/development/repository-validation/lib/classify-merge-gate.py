@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T02:56:54Z:faf8c73c7fc71dbae5f9b6be324862f62afc718ebd7d4291016dc563236056a4:6OyLA07TOOUdBqayoo+7nGYRRpP198piYzpCkVpDpbifp3GfnR5rwaEAdi0uAwwJwhsIeSWmAdLHy7EXeSZLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:59:59Z:e4a70ede09f2d26841cb23f8b6b7e0e44d9e1b3dc0581646da09b8758f90775c:KF6oWSJSR1UVO5NVAwzrqyJLljUej3DNAHv5OpL63PXIZ/89FZvlsvUySiUGtjy0PwWzKYMHCt5l5yo6TCKuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1297,33 +1297,53 @@ CI_PATH_EXEMPTIONS = {
 CI_TOKEN_SPLIT = re.compile(r"""[\s"'`=:,;()<>|&\[\]]+|\$\{\{|\}\}""")
 
 
+CI_PATH_KEYS = {"run", "working-directory", "shell", "uses", "with", "env", "paths", "paths-ignore"}
+
+
+def ci_path_strings(node, inside: bool = False) -> list[str]:
+    """The workflow values that run or point at files; names and prose are left out."""
+    out: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "name":
+                continue
+            out += ci_path_strings(value, inside or key in CI_PATH_KEYS)
+    elif isinstance(node, list):
+        for value in node:
+            out += ci_path_strings(value, inside)
+    elif isinstance(node, str) and (inside or "hashFiles(" in node):
+        out.append(node)
+    return out
+
+
 def ci_named_paths(text: str, tracked: list[str]) -> list[str]:
-    """Every token of the workflow text that names a tracked repository path.
+    """Every token in the workflow's run-or-point-at-files values that names a
+    tracked repository path.
 
     A token counts when it equals a tracked file or is a directory that
-    contains tracked files; globs are cut at their first wildcard. A
-single-segment directory counts only when written as a path (`./name` or
-`name/`), so ordinary words that match a directory name are not reported.
+    contains tracked files; globs are cut at their first wildcard.
     """
+    import yaml
+
     files = set(tracked)
     directories = {f.rsplit("/", 1)[0] + "/" for f in tracked if "/" in f}
     for directory in list(directories):
         parts = directory.rstrip("/").split("/")
         directories.update("/".join(parts[:i]) + "/" for i in range(1, len(parts)))
     found = set()
-    for raw in CI_TOKEN_SPLIT.split(text):
-        token = re.split(r"[*{$]", raw)[0]
-        marked = token.startswith("./") or token.endswith("/")
-        while token.startswith("./"):
-            token = token[2:]
-        token = token.rstrip(".,;)")
-        if not token or token.startswith("/"):
-            continue
-        bare = token.rstrip("/")
-        if bare in files:
-            found.add(bare)
-        elif bare + "/" in directories and ("/" in bare or marked):
-            found.add(bare + "/")
+    for value in ci_path_strings(yaml.safe_load(text)):
+        for raw in CI_TOKEN_SPLIT.split(value):
+            token = re.split(r"[*{$]", raw)[0]
+            while token.startswith("./"):
+                token = token[2:]
+            token = token.rstrip(".,;)")
+            if not token or token.startswith("/"):
+                continue
+            bare = token.rstrip("/")
+            if bare in files:
+                found.add(bare)
+            elif bare and bare + "/" in directories:
+                found.add(bare + "/")
     return sorted(found)
 
 
