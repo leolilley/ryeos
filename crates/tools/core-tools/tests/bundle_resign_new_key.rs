@@ -96,6 +96,7 @@ fn trusting(keys: &[&SigningKey]) -> ryeos_engine::trust::TrustStore {
             label: "test".to_string(),
             scope: ryeos_engine::trust::SignerScope::everywhere(),
             endorsements: None,
+            retired: None,
         })
         .collect();
     ryeos_engine::trust::TrustStore::from_signer_entries(&entries).unwrap()
