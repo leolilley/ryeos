@@ -97,7 +97,16 @@ pub fn create_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> 
 pub fn load_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> {
     let bytes = crate::read_regular_file_bounded_no_follow(path, 64 * 1024)
         .with_context(|| format!("failed to read signing key: {}", path.display()))?;
-    let pem = std::str::from_utf8(&bytes)
+    signing_key_from_pem_bytes(&bytes, path)
+}
+
+/// Decode a PKCS#8 PEM signing key from bytes a caller already read, so a
+/// caller that inspected the file once does not open it a second time.
+pub fn signing_key_from_pem_bytes(
+    bytes: &[u8],
+    path: &std::path::Path,
+) -> anyhow::Result<SigningKey> {
+    let pem = std::str::from_utf8(bytes)
         .with_context(|| format!("signing key is not UTF-8: {}", path.display()))?;
     SigningKey::from_pkcs8_pem(pem)
         .with_context(|| format!("failed to decode signing key: {}", path.display()))
