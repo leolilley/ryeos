@@ -339,10 +339,11 @@ pub fn prove_connected_daemon(
     let encoded = rmp_serde::to_vec_named(&request)
         .map_err(|error| transport_error(error, "encode identity request"))?;
     let deadline = lillux::time::MonotonicDeadline::after(timeout);
-    let mut channel = stream.with_deadline(deadline);
-    write_frame(&mut channel, &encoded).map_err(DaemonIdentityError::Transport)?;
-    let frame = read_frame(&mut channel).map_err(DaemonIdentityError::Transport)?;
-    drop(channel);
+    let frame = {
+        let mut channel = stream.with_deadline(deadline);
+        write_frame(&mut channel, &encoded).map_err(DaemonIdentityError::Transport)?;
+        read_frame(&mut channel).map_err(DaemonIdentityError::Transport)?
+    };
 
     let response = decode_response(&frame)?;
     if peer.has_exited().map_err(DaemonIdentityError::Transport)? {
