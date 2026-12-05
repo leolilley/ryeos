@@ -56,7 +56,7 @@ default = []
 # need a manifest-stable copy of the `core` bundle (eliminates the
 # dev-tree manifest concurrency race documented in
 # `docs/operations/dev-tree-caveats.md`).
-test-support = []
+test-support = ["lillux/test-support"]
 
 # ── Unified core tools binary ──────────────────────────────────────
 # Subcommands: sign, fetch, verify, identity. Invoked by tool YAMLs

@@ -13,6 +13,7 @@ pub mod host_service;
 pub mod identity;
 pub mod inherited_pipes;
 pub mod invocation;
+pub mod item_signing;
 pub mod json;
 pub mod local_ipc;
 

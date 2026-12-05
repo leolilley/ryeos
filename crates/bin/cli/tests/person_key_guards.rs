@@ -286,3 +286,21 @@ fn a_prompted_password_lives_in_process_memory_only() {
     assert!(resolver.contains("RefusingPrompt"));
     assert!(resolver.contains("resolve_agent_only"));
 }
+
+#[test]
+fn core_tools_loads_a_person_key_only_through_the_one_prompted_path() {
+    // The publisher/operator key for item signing goes through
+    // `build_bundle::load_signing_key`, which opens a key file with
+    // `lillux::item_signing`. No other production code in core-tools loads a
+    // key file with the ordinary loader (the remaining loads are in tests).
+    let direct = ["lillux::crypto::load_signing", "_key("].concat();
+    assert_eq!(
+        files_containing("crates/tools/core-tools/src", &direct),
+        Vec::<String>::new()
+    );
+    let root = repo_root();
+    let build = production_text(&root.join("crates/tools/core-tools/src/actions/build_bundle.rs"));
+    assert!(build.contains("fresh_item_signing_key_at_terminal("));
+    let dev = ["lillux::crypto::load_signing", "_key("].concat();
+    assert!(!build.contains(&dev));
+}

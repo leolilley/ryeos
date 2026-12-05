@@ -127,6 +127,45 @@ fn the_descriptor_adoption_is_gated_to_test_builds_and_reads_no_environment() {
 }
 
 #[test]
+fn the_item_signing_unlock_seam_is_gated_to_test_builds() {
+    let src = workspace_root().join("crates/kernel/lillux/src");
+    let item = std::fs::read_to_string(src.join("item_signing.rs")).unwrap();
+    let gate = "#[cfg(any(test, feature = \"test-support\"))]\npub fn item_signing_key_with_unlock";
+    assert!(item.contains(gate), "the seam must be cfg-gated");
+    // Outside Lillux, only the one core-tools loader names it, behind the same gate.
+    let root = workspace_root();
+    let mut files = Vec::new();
+    files_with_extension(&root.join("crates"), ".rs", &mut files);
+    let name = ["item_signing_key_with", "_unlock"].concat();
+    let mut users = Vec::new();
+    for file in files {
+        let rel = relative(&root, &file);
+        if rel.starts_with("crates/kernel/lillux/")
+            || rel.ends_with("process_unlock_seams_guard.rs")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        if text.contains(&name) {
+            let at = text.find(&name).unwrap();
+            let before = &text[..at];
+            assert!(
+                before
+                    .trim_end()
+                    .ends_with("if let Ok(key) = lillux::item_signing::")
+                    && before.contains("#[cfg(any(test, feature = \"test-support\"))]"),
+                "{rel} names the seam outside a test-support gate"
+            );
+            users.push(rel);
+        }
+    }
+    assert_eq!(
+        users,
+        ["crates/tools/core-tools/src/actions/build_bundle.rs"]
+    );
+}
+
+#[test]
 fn no_crate_enables_lillux_test_support_in_its_normal_dependencies() {
     let root = workspace_root();
     let mut manifests = Vec::new();

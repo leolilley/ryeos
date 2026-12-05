@@ -13,8 +13,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use lillux::crypto::load_signing_key;
 use lillux::signature::{sign_content, strip_signature_lines};
+use ryeos_core_tools::actions::build_bundle::load_signing_key;
 
 fn main() {
     let key_path = ryeos_engine::roots::runtime_root()

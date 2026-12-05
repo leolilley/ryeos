@@ -36,6 +36,7 @@ pub fn fresh_item_signing_key(path: &Path) -> Result<lillux::crypto::SigningKey>
     prompt::fresh_signing_key(
         path,
         &TerminalPrompt,
+        None,
         ryeos_client_transport::signing::agent_only_requested(),
     )
     .map_err(anyhow::Error::from)

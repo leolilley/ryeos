@@ -23,7 +23,27 @@ pub use lillux::crypto::SigningKey;
 use lillux::signature::{compute_fingerprint, sign_content};
 
 /// Load a publisher signing key: a key file, or the known-public development key.
+///
+/// A key file is opened through the one in-process item-signing path
+/// (`lillux::item_signing`): a password asked fresh at the terminal every
+/// time, never cached.
 pub fn load_signing_key(path: &Path) -> Result<SigningKey> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Ok(key) = lillux::item_signing::item_signing_key_with_unlock(
+        path,
+        &lillux::crypto::key_file::process_unlock(),
+    ) {
+        return Ok(key);
+    }
+    let is_key_file = lillux::read_regular_file_bounded_no_follow(
+        path,
+        lillux::crypto::key_file::MAX_KEY_FILE_BYTES,
+    )
+    .ok()
+    .is_some_and(|bytes| lillux::crypto::key_file::read_header(&bytes).is_ok());
+    if is_key_file {
+        return lillux::item_signing::fresh_item_signing_key_at_terminal(path, None);
+    }
     ryeos_engine::trust::load_publisher_signing_key(path)
 }
 use ryeos_state::objects::{ItemSource, SourceManifest};

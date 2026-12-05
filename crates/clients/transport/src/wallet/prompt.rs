@@ -47,6 +47,7 @@ pub fn refusal_of(error: &anyhow::Error) -> WalletRefusal {
 pub fn fresh_signing_key(
     path: &Path,
     prompt: &dyn PasswordPrompt,
+    batch: Option<(usize, &str, &str)>,
     agent_only: bool,
 ) -> Result<lillux::crypto::SigningKey, WalletRefusal> {
     if agent_only {
@@ -55,16 +56,10 @@ pub fn fresh_signing_key(
             "item signing asks for the password itself and cannot run in an agent-only mode",
         ));
     }
-    let password = prompt.password(&format!("signing items with {}", path.display()))?;
-    let opened = key_file::open_path(path, &Unlock::none().with_password(&password))
-        .map_err(|error| refusal_of(&error))?;
-    if opened.algorithm != key_file::KeyFileAlgorithm::Ed25519 {
-        return Err(WalletRefusal::new(
-            WALLET_KEY_UNUSABLE,
-            "the key file does not hold an Ed25519 key",
-        ));
-    }
-    Ok(lillux::crypto::signing_key_from_seed(opened.seed()))
+    lillux::item_signing::fresh_item_signing_key(path, batch, |purpose| {
+        prompt.password(purpose).map_err(anyhow::Error::from)
+    })
+    .map_err(|error| refusal_of(&error))
 }
 
 /// Keep `password` as this process's unlock material so later loads of the
@@ -123,13 +118,13 @@ mod tests {
         .unwrap();
         let prompt = Counting(AtomicUsize::new(0));
         for expected in 1..=3 {
-            let opened = fresh_signing_key(&path, &prompt, false).unwrap();
+            let opened = fresh_signing_key(&path, &prompt, None, false).unwrap();
             assert_eq!(opened.verifying_key(), key.verifying_key());
             assert_eq!(prompt.0.load(Ordering::SeqCst), expected);
         }
         // An agent-only mode refuses outright and never asks.
         let before = prompt.0.load(Ordering::SeqCst);
-        let refused = fresh_signing_key(&path, &prompt, true).err().unwrap();
+        let refused = fresh_signing_key(&path, &prompt, None, true).err().unwrap();
         assert_eq!(refused.code(), super::super::WALLET_AGENT_REQUIRED);
         assert_eq!(prompt.0.load(Ordering::SeqCst), before);
     }
