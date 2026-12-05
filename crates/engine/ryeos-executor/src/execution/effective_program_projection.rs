@@ -217,7 +217,10 @@ impl<'a> EffectiveProgramProjectionSession<'a> {
             .hook_snapshots
             .dependency_proof
             .revalidate_under_authority_status(
-                &self.engine.launch_config_roots(&self.roots),
+                &self
+                    .engine
+                    .launch_config_roots(&self.roots)
+                    .map_err(DispatchError::from_config_roots)?,
                 self.project(),
             ) {
             LaunchConfigProofStatus::Current => Ok(()),
@@ -422,7 +425,9 @@ fn load_current_hook_snapshots(
     trust_store: &ryeos_engine::trust::TrustStore,
     project: Option<(&Path, &dyn AuthoritativeProjectContent)>,
 ) -> Result<LaunchConfigSnapshotSet, DispatchError> {
-    let config_roots = engine.launch_config_roots(roots);
+    let config_roots = engine
+        .launch_config_roots(roots)
+        .map_err(DispatchError::from_config_roots)?;
     let declarations = ryeos_engine::hooks::hook_source_declarations();
     match project {
         Some((project_root, project_content)) => {
@@ -568,7 +573,9 @@ fn capture_and_finalize_fresh_effective_program_once(
     DispatchError,
 > {
     validate_external_content_contract(engine, kind, &resolution)?;
-    let config_roots = engine.launch_config_roots(roots);
+    let config_roots = engine
+        .launch_config_roots(roots)
+        .map_err(DispatchError::from_config_roots)?;
     let snapshots = super::launch_preparation::load_launch_config_set_under_current_authority(
         &ryeos_engine::hooks::hook_source_declarations(),
         &config_roots,
@@ -660,7 +667,9 @@ pub(crate) fn validate_admitted_effective_program(
 > {
     validate_external_content_contract(engine, kind, &resolution)?;
 
-    let config_roots = engine.launch_config_roots(roots);
+    let config_roots = engine
+        .launch_config_roots(roots)
+        .map_err(DispatchError::from_config_roots)?;
     let project = materialization
         .map(|binding| binding.authoritative_project_content())
         .transpose()
@@ -851,7 +860,9 @@ fn capture_and_finalize_with_project_authority(
         ryeos_engine::effective_program::lock_validated_effective_program(resolution, validation)
     }
     .map_err(|error| DispatchError::Internal(anyhow::anyhow!(error)))?;
-    let config_roots = engine.launch_config_roots(roots);
+    let config_roots = engine
+        .launch_config_roots(roots)
+        .map_err(DispatchError::from_config_roots)?;
     let proof = ryeos_engine::effective_program::prove_finalization_authority(
         &candidate,
         engine
@@ -902,14 +913,41 @@ fn capture_and_validate_with_hook_snapshots(
         trust_store,
         snapshots,
     )
-    .map_err(DispatchError::Internal)
+    .map_err(hook_plan_error)
 }
 
 pub(crate) fn validate_captured_hook_plan_pre_spawn(
     plan: &EffectiveHookPlan,
 ) -> Result<(), DispatchError> {
     ryeos_app::effective_program_preparation::validate_captured_hook_plan_pre_spawn(plan)
-        .map_err(DispatchError::Internal)
+        .map_err(hook_plan_error)
+}
+
+/// A hook action the launch parser refuses is an authoring fault in the
+/// launched content: a typed configuration refusal naming the layer and hook,
+/// not an internal error. Every other failure stays internal.
+fn hook_plan_error(error: anyhow::Error) -> DispatchError {
+    use ryeos_app::effective_program_preparation::HookActionInvalid;
+    use ryeos_handler_protocol::LaunchDiagnosticScalarWire;
+    let Some(invalid) = error.downcast_ref::<HookActionInvalid>() else {
+        return DispatchError::Internal(error);
+    };
+    DispatchError::LaunchPreparationFailed {
+        code: HookActionInvalid::CODE.to_owned(),
+        message: invalid.to_string(),
+        classification: "configuration".to_owned(),
+        binding: None,
+        details: Box::new(std::collections::BTreeMap::from([
+            (
+                "layer".to_owned(),
+                LaunchDiagnosticScalarWire::String(invalid.layer.clone()),
+            ),
+            (
+                "hook_id".to_owned(),
+                LaunchDiagnosticScalarWire::String(invalid.hook_id.clone()),
+            ),
+        ])),
+    }
 }
 
 /// Content admission failures stay internal, except a large object scrub
@@ -929,6 +967,44 @@ mod tests {
     };
     use ryeos_engine::resolution::TrustClass;
     use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn hook_snapshots_over_a_project_at_the_node_config_directory_refuse_with_a_code() {
+        let app = tempfile::tempdir().unwrap();
+        let own = app.path().canonicalize().unwrap();
+        std::fs::create_dir_all(own.join(".ryeos")).unwrap();
+        let parsers = || {
+            ryeos_engine::parsers::ParserDispatcher::new(
+                ryeos_engine::parsers::ParserRegistry::empty(),
+                std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+            )
+        };
+        let engine = ryeos_engine::engine::Engine::new(
+            ryeos_engine::kind_registry::KindRegistry::empty(),
+            parsers(),
+            Vec::new(),
+        )
+        .with_node_config_root(own.clone());
+        let roots = engine.resolution_roots(
+            Some(own),
+            ryeos_engine::contracts::LogicalProject::Absent(
+                ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
+            ),
+        );
+        let refused = load_current_hook_snapshots(
+            &engine,
+            &roots,
+            &parsers(),
+            &ryeos_engine::trust::TrustStore::empty(),
+            None,
+        )
+        .expect_err("a project at the node-config directory must refuse");
+        assert_eq!(refused.code(), "config_root_ambiguous");
+        assert_eq!(
+            refused.http_status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
 
     #[test]
     fn authored_external_content_rejection_is_a_non_retryable_caller_error() {
@@ -1034,5 +1110,32 @@ mod tests {
         invalid.operator.hooks[0].result = HookResultMode::Observation;
         let error = validate_captured_hook_plan_pre_spawn(&invalid).unwrap_err();
         assert!(error.to_string().contains("undeclared root `state`"));
+    }
+
+    #[test]
+    fn an_authored_hook_action_the_parser_refuses_is_a_typed_configuration_refusal() {
+        let missing_bindings = plan(
+            serde_json::json!({
+                "item_id": "directive:test/summarize",
+                "thread": "inline",
+                "params": {},
+            }),
+            vec![],
+        );
+        let error = validate_captured_hook_plan_pre_spawn(&missing_bindings).unwrap_err();
+        assert_eq!(error.code(), "hook_action_invalid");
+        assert_eq!(
+            error.http_status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("missing field `ref_bindings`"),
+            "{message}"
+        );
+        let DispatchError::LaunchPreparationFailed { details, .. } = &error else {
+            panic!("expected a launch-preparation refusal, got {error:?}");
+        };
+        assert!(details.contains_key("hook_id") && details.contains_key("layer"));
     }
 }

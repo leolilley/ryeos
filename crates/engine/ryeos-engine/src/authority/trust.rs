@@ -22,15 +22,17 @@
 
 use ryeos_state::principal_id::PrincipalId;
 use ryeos_state::project_identity::{LogicalProject, LogicalProjectAbsence};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
+use lillux::crypto::VerifyingKey;
 
 mod bundle_lane;
 mod endorsement;
+mod holdings;
 mod key_link;
+mod keys;
 mod known_public;
 mod ownership;
 mod principal_pin;
@@ -40,6 +42,7 @@ mod publication_index;
 mod registry;
 pub use bundle_lane::*;
 pub use endorsement::*;
+pub use holdings::*;
 pub use key_link::*;
 pub use known_public::*;
 pub use ownership::*;
@@ -143,18 +146,24 @@ impl PublisherTrustDoc {
 
     /// Decode the `ed25519:<base64>` public key into a `VerifyingKey`.
     pub fn decode_verifying_key(&self) -> Result<VerifyingKey, EngineError> {
-        let b64 = self.public_key.strip_prefix("ed25519:").ok_or_else(|| {
-            EngineError::Internal("public_key must be ed25519:<base64> format".to_string())
-        })?;
-        let bytes: Vec<u8> = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| EngineError::Internal(format!("invalid base64 in public_key: {e}")))?;
-        let len = bytes.len();
-        let arr: [u8; 32] = bytes.try_into().map_err(|_| {
-            EngineError::Internal(format!("public_key must decode to 32 bytes, got {len}"))
-        })?;
-        VerifyingKey::from_bytes(&arr)
-            .map_err(|e| EngineError::Internal(format!("invalid Ed25519 public key: {e}")))
+        // A publisher trust document names no signer role, and the key it
+        // carries is a publisher's, so it is judged under the publisher row.
+        let key =
+            keys::tagged(&self.public_key, lillux::crypto::role::PUBLISHER).map_err(|error| {
+                EngineError::Internal(match error {
+                    keys::KeyRead::NotAdmitted(d) => {
+                        format!("public_key must be ed25519:<base64> format: {d}")
+                    }
+                    keys::KeyRead::Base64(d) => format!("invalid base64 in public_key: {d}"),
+                    keys::KeyRead::Length(n) => {
+                        format!("public_key must decode to 32 bytes, got {n}")
+                    }
+                    keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
+                })
+            })?;
+        key.as_ed25519()
+            .copied()
+            .ok_or_else(|| EngineError::Internal("invalid Ed25519 public key".to_string()))
     }
 
     /// Render to TOML text suitable for writing to disk.
@@ -318,6 +327,15 @@ pub struct TrustStore {
     /// resolved. Present only on a store loaded from the node registry with
     /// its event chain; every other store refuses ownership questions.
     succession: Option<std::sync::Arc<SuccessionGraph>>,
+    /// For each retired signer whose node-signed holdings record verified:
+    /// the digests of the content it still verifies (see
+    /// [`held_content_digests`]). A retired signer absent here holds nothing.
+    retired_holdings: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
+    /// Set on a store rebuilt from a launch envelope: each signer the daemon
+    /// reported retired, mapped to whether its retirement binds holdings.
+    /// The runtime has no registry records, so this is where it takes the
+    /// daemon's judgement from; it is never derived from a role.
+    envelope_retired: BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -337,6 +355,8 @@ impl TrustStore {
             endorsements: endorsement::EndorsementView::default(),
             launch_endorsements: None,
             succession: None,
+            retired_holdings: BTreeMap::new(),
+            envelope_retired: BTreeMap::new(),
         }
     }
 
@@ -359,11 +379,15 @@ impl TrustStore {
             endorsements: endorsement::EndorsementView::default(),
             launch_endorsements: None,
             succession: None,
+            retired_holdings: BTreeMap::new(),
+            envelope_retired: BTreeMap::new(),
         }
     }
 
-    /// The scoped signer list a runtime receives: the node root plus every
-    /// `active` or `retired` registry signer, sorted by fingerprint.
+    /// Every signer this store trusts as a scoped entry: the node root plus
+    /// every `active` or `retired` registry signer, sorted by fingerprint.
+    /// This is the full list, not what a runtime receives; launch builders
+    /// use [`TrustStore::runtime_signer_entries`].
     pub fn signer_entries(&self) -> Vec<TrustedSignerEntry> {
         let mut entries = Vec::with_capacity(self.signers.len());
         for signer in self.signers.values() {
@@ -387,6 +411,7 @@ impl TrustStore {
                 label: signer.label.clone().unwrap_or_default(),
                 scope,
                 endorsements: None,
+                retired: None,
             });
         }
         entries.sort_by(|a, b| a.fingerprint.cmp(&b.fingerprint));
@@ -399,29 +424,54 @@ impl TrustStore {
     pub fn from_signer_entries(entries: &[TrustedSignerEntry]) -> Result<Self, TrustError> {
         let mut signers = HashMap::new();
         let mut entry_scopes = HashMap::new();
+        let mut envelope_retired = BTreeMap::new();
+        let mut retired_holdings = BTreeMap::new();
         for entry in entries {
             let refusal = |reason: String| TrustError::RecordTampered {
                 path: PathBuf::from(format!("{}.yaml", entry.fingerprint)),
                 reason,
             };
-            let encoded = entry
-                .public_key
-                .strip_prefix("ed25519:")
-                .ok_or_else(|| refusal("public_key must be ed25519:<base64>".to_string()))?;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|e| refusal(format!("public_key is not valid base64: {e}")))?;
-            let array: [u8; 32] = bytes
-                .try_into()
-                .map_err(|_| refusal("public_key must decode to 32 bytes".to_string()))?;
-            let key = VerifyingKey::from_bytes(&array)
-                .map_err(|e| refusal(format!("public_key is not an Ed25519 key: {e}")))?;
+            // A launch-envelope signer entry carries a scope but no signer
+            // role, so its key is judged under the publisher row; every
+            // signer row admits the same algorithms.
+            let key = keys::tagged(&entry.public_key, lillux::crypto::role::PUBLISHER).map_err(
+                |error| {
+                    refusal(match error {
+                        keys::KeyRead::NotAdmitted(d) => {
+                            format!("public_key must be ed25519:<base64>: {d}")
+                        }
+                        keys::KeyRead::Base64(d) => format!("public_key is not valid base64: {d}"),
+                        keys::KeyRead::Length(_) => {
+                            "public_key must decode to 32 bytes".to_string()
+                        }
+                        keys::KeyRead::Invalid(d) => {
+                            format!("public_key is not an Ed25519 key: {d}")
+                        }
+                    })
+                },
+            )?;
+            let key = *key
+                .as_ed25519()
+                .ok_or_else(|| refusal("public_key is not an Ed25519 key".to_string()))?;
             if compute_fingerprint(&key) != entry.fingerprint {
                 return Err(refusal(
                     "public_key does not hash to the declared fingerprint".to_string(),
                 ));
             }
             entry.scope.validate().map_err(refusal)?;
+            if let Some(retired) = &entry.retired {
+                retired.validate(&entry.fingerprint).map_err(refusal)?;
+                if !retired.binds_holdings && is_known_public(&entry.fingerprint) {
+                    return Err(refusal(
+                        "a retired known-public signer must bind holdings".to_string(),
+                    ));
+                }
+                envelope_retired.insert(entry.fingerprint.clone(), retired.binds_holdings);
+                retired_holdings.insert(
+                    entry.fingerprint.clone(),
+                    std::sync::Arc::new(retired.holdings.clone()),
+                );
+            }
             signers.insert(
                 entry.fingerprint.clone(),
                 TrustedSigner {
@@ -440,8 +490,46 @@ impl TrustStore {
             endorsements: endorsement::EndorsementView::default(),
             launch_endorsements: None,
             succession: None,
+            retired_holdings,
+            envelope_retired,
         };
         store.apply_entry_endorsements(entries)?;
+        Ok(store)
+    }
+
+    /// This store with one more signer trusted in memory under `scope`,
+    /// unless the store already has a signer with that key. Every registry
+    /// record, retired status and holdings record of this store is kept, so
+    /// a retired publisher stays bound to what the node held. Callers that
+    /// need extra keys on top of the node's registry (an init profile, a
+    /// signing tool) use this rather than rebuilding a store from
+    /// [`TrustStore::signer_entries`], which carries neither.
+    pub fn with_added_signer(
+        &self,
+        key: &VerifyingKey,
+        label: &str,
+        scope: SignerScope,
+    ) -> Result<Self, TrustError> {
+        let fingerprint = compute_fingerprint(key);
+        if self.signers.contains_key(&fingerprint) {
+            return Ok(self.clone());
+        }
+        scope
+            .validate()
+            .map_err(|reason| TrustError::RecordTampered {
+                path: PathBuf::from(format!("{fingerprint}.yaml")),
+                reason,
+            })?;
+        let mut store = self.clone();
+        store.signers.insert(
+            fingerprint.clone(),
+            TrustedSigner {
+                fingerprint: fingerprint.clone(),
+                verifying_key: *key,
+                label: Some(label.to_string()),
+            },
+        );
+        store.entry_scopes.insert(fingerprint, scope);
         Ok(store)
     }
 
@@ -548,6 +636,8 @@ impl TrustStore {
             endorsements: endorsement::EndorsementView::default(),
             launch_endorsements: None,
             succession: None,
+            retired_holdings: BTreeMap::new(),
+            envelope_retired: BTreeMap::new(),
         })
     }
 
@@ -562,6 +652,13 @@ impl TrustStore {
         let records = load_signer_records(&signers_dir(app_root), &node_key)?;
         let chain = load_event_chain(&events_dir(app_root), &node_key)?;
         let links = KeyLinkLedger::load(app_root, &node_key)?.entries()?;
+        let retired: Vec<String> = records
+            .iter()
+            .filter(|record| {
+                record.status == SignerStatus::Retired && record.retirement_binds_holdings()
+            })
+            .map(|record| record.fingerprint.clone())
+            .collect();
         let pins = load_principal_pins(app_root, &node_key).map_err(|error| {
             TrustError::PrincipalPinInvalid {
                 reason: error.to_string(),
@@ -571,6 +668,18 @@ impl TrustStore {
             .with_succession_chain(&chain)
             .with_key_links(links)
             .with_principal_records(pins);
+        for fingerprint in retired {
+            match load_retired_holdings(app_root, &node_key, &fingerprint) {
+                Ok(holdings) => store = store.with_retired_holdings(holdings),
+                // Fail closed: the signer stays retired and holds nothing.
+                Err(error) => tracing::warn!(
+                    signer = %fingerprint,
+                    code = error.code(),
+                    error = %error,
+                    "retired signer's holdings record refused; it verifies nothing"
+                ),
+            }
+        }
         let ledger = EndorsementLedger::load(app_root, &node_key)?;
         let index = EndorsementIndex::build(&ledger, &store)?;
         tracing::debug!(
@@ -650,7 +759,47 @@ impl TrustStore {
             .snapshot_for(self.endorsements.gate(), logical_project.identity()?)
     }
 
-    /// The scoped signer list a launch carries: this store's entries, with the
+    /// The scoped signer list a runtime receives: [`TrustStore::signer_entries`]
+    /// with each retired signer carrying its retirement as this (the
+    /// daemon's) store judges it: whether it binds holdings and, when it
+    /// does, the content held (empty when the store has none, so the signer
+    /// verifies nothing). The status is set in one pass from each signer's
+    /// own record, so no retired signer can leave without it. Revoked
+    /// signers are not in the store's signer set and never appear. Every
+    /// launch builder takes its list from here, and the digest it seals is
+    /// over this list.
+    pub fn runtime_signer_entries(&self) -> Vec<TrustedSignerEntry> {
+        let mut entries = self.signer_entries();
+        for entry in &mut entries {
+            // A store rebuilt from an envelope has no records; its retirements
+            // came with the envelope and leave with any list it builds.
+            let binds_holdings = match self.records.get(&entry.fingerprint) {
+                Some(record) if record.status == SignerStatus::Retired => {
+                    record.retirement_binds_holdings()
+                }
+                Some(_) => continue,
+                None => match self.envelope_retired.get(&entry.fingerprint) {
+                    Some(binds) => *binds,
+                    None => continue,
+                },
+            };
+            let holdings = if binds_holdings {
+                self.retired_holdings
+                    .get(&entry.fingerprint)
+                    .map(|held| held.as_ref().clone())
+                    .unwrap_or_default()
+            } else {
+                BTreeSet::new()
+            };
+            entry.retired = Some(RetiredEntry {
+                binds_holdings,
+                holdings,
+            });
+        }
+        entries
+    }
+
+    /// The scoped signer list a launch carries: this store's runtime entries, with the
     /// endorsements `frozen` holds for `logical_project` attached to each
     /// authoring-role signer. Config loaders and runtimes built from the list
     /// judge those signers' items by the endorsements, and the list's digest
@@ -661,7 +810,7 @@ impl TrustStore {
         frozen: &TrustStore,
         logical_project: &LogicalProject,
     ) -> Vec<TrustedSignerEntry> {
-        let mut entries = self.signer_entries();
+        let mut entries = self.runtime_signer_entries();
         // Scoped entries are judged here, against the identity the launch
         // sealed, so a runtime that never sees that identity judges the same:
         // a scope naming this launch's project is unscoped for the launch, and
@@ -852,6 +1001,103 @@ impl TrustStore {
         self.signers.contains_key(fingerprint)
     }
 
+    /// Whether `fingerprint` has a registry record in `retired` status. A
+    /// retired signer still verifies the content the node held when it was
+    /// retired ([`TrustStore::retired_holds`]), but a new registration
+    /// (install, staged apply, set update) must refuse it; see
+    /// [`TrustStore::refuse_retired_for_new_registration`].
+    pub fn is_retired(&self, fingerprint: &str) -> bool {
+        self.envelope_retired.contains_key(fingerprint)
+            || self
+                .records
+                .get(fingerprint)
+                .is_some_and(|record| record.status == SignerStatus::Retired)
+    }
+
+    /// The typed refusal for admitting `path`, signed by `fingerprint`, into
+    /// a new registration: `Err(SignerRetired)` when the signer is retired,
+    /// `Ok(())` otherwise. Verification of what is already held does not call
+    /// this.
+    pub fn refuse_retired_for_new_registration(
+        &self,
+        fingerprint: &str,
+        path: &str,
+    ) -> Result<(), TrustError> {
+        match self.records.get(fingerprint) {
+            Some(record) if record.status == SignerStatus::Retired => {
+                Err(TrustError::SignerRetired {
+                    fingerprint: fingerprint.to_string(),
+                    label: record.label.clone(),
+                    path: path.to_string(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// This store with `holdings` recorded as what its signer still verifies
+    /// once retired. The node loads every retired signer's verified record
+    /// in [`TrustStore::load_node_registry`].
+    pub fn with_retired_holdings(mut self, holdings: RetiredHoldings) -> Self {
+        self.retired_holdings
+            .insert(holdings.fingerprint, std::sync::Arc::new(holdings.digests));
+        self
+    }
+
+    /// Whether `fingerprint` is a retired signer and `content_digest` names
+    /// content the node held when it was retired: the whole-file SHA-256,
+    /// the signature-stripped body digest or the signed body hash of a held
+    /// file, or the CAS hash of a held publication attestation. False for
+    /// every signer that is not retired.
+    pub fn retired_holds(&self, fingerprint: &str, content_digest: &str) -> bool {
+        self.is_retired(fingerprint)
+            && self
+                .retired_holdings
+                .get(fingerprint)
+                .is_some_and(|held| held.contains(content_digest))
+    }
+
+    /// The typed refusal for verifying `path` (named by `content_digest`, as
+    /// in [`TrustStore::retired_holds`]) signed by `fingerprint`:
+    /// `Err(SignerRetiredUnheld)`
+    /// when the signer is retired and the node did not hold that content when
+    /// it retired it, `Ok(())` otherwise. Active and revoked signers are not
+    /// judged here.
+    pub fn refuse_retired_unheld(
+        &self,
+        fingerprint: &str,
+        content_digest: &str,
+        path: &str,
+    ) -> Result<(), TrustError> {
+        // A launched runtime has no records: the daemon's judgement rides in
+        // the envelope. A daemon store judges from the record.
+        let (binds_holdings, label) = match self.records.get(fingerprint) {
+            Some(record) if record.status == SignerStatus::Retired => {
+                (record.retirement_binds_holdings(), record.label.clone())
+            }
+            Some(_) => return Ok(()),
+            None => match self.envelope_retired.get(fingerprint) {
+                Some(binds) => (
+                    *binds,
+                    self.signers
+                        .get(fingerprint)
+                        .and_then(|signer| signer.label.clone())
+                        .unwrap_or_default(),
+                ),
+                None => return Ok(()),
+            },
+        };
+        if binds_holdings && !self.retired_holds(fingerprint, content_digest) {
+            return Err(TrustError::SignerRetiredUnheld {
+                fingerprint: fingerprint.to_string(),
+                label,
+                path: path.to_string(),
+                digest: content_digest.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     /// Look up a signer's verifying key. Revoked signers are absent.
     pub fn get(&self, fingerprint: &str) -> Option<&TrustedSigner> {
         self.signers.get(fingerprint)
@@ -879,7 +1125,8 @@ impl TrustStore {
 
     /// A store holding only `fingerprint`'s signer (empty when it is not
     /// trusted here). Node documents verify against this, not the whole
-    /// store. The signer keeps its registry record and scope.
+    /// store. The signer keeps its registry record, scope and, when it is
+    /// retired, its holdings.
     pub fn restricted_to(&self, fingerprint: &str) -> Self {
         let signers: HashMap<String, TrustedSigner> = self
             .signers
@@ -908,6 +1155,18 @@ impl TrustStore {
             endorsements: endorsement::EndorsementView::default(),
             launch_endorsements: None,
             succession: None,
+            retired_holdings: self
+                .retired_holdings
+                .get(fingerprint)
+                .map(|held| (fingerprint.to_string(), held.clone()))
+                .into_iter()
+                .collect(),
+            envelope_retired: self
+                .envelope_retired
+                .get(fingerprint)
+                .map(|binds| (fingerprint.to_string(), *binds))
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -959,6 +1218,8 @@ impl TrustStore {
             append_fingerprint_field(&mut bytes, signer.label.as_deref().unwrap_or("").as_bytes());
         }
         append_fingerprint_field(&mut bytes, self.digest().as_bytes());
+        // The full signer list, retired signers included: this identifies the
+        // store, not what a runtime receives.
         append_fingerprint_field(
             &mut bytes,
             trusted_signers_digest(&self.signer_entries()).as_bytes(),
@@ -983,6 +1244,11 @@ impl TrustStore {
             })
             .sum::<usize>()
             + self.records.len() * 512
+            + self
+                .retired_holdings
+                .values()
+                .map(|held| held.len() * 96)
+                .sum::<usize>()
     }
 
     fn scope_decision(
@@ -1253,10 +1519,10 @@ pub fn verify_item_signature_with_hash(
             reason: format!("invalid base64 in signature: {e}"),
         })?;
 
-    let signature = Signature::from_slice(&sig_bytes).map_err(|e| {
+    let signature = lillux::crypto::KeySignature::from_bytes(&sig_bytes).map_err(|e| {
         EngineError::SignatureVerificationFailed {
             canonical_ref: String::new(),
-            reason: format!("invalid Ed25519 signature bytes: {e}"),
+            reason: format!("invalid Ed25519 signature bytes: {}: {e}", e.code()),
         }
     })?;
 
@@ -1272,13 +1538,23 @@ pub fn verify_item_signature_with_hash(
     match trust_store.get(fingerprint) {
         Some(signer) => {
             // Verify: signature is over the content_hash hex string
-            signer
-                .verifying_key
-                .verify(header.content_hash.as_bytes(), &signature)
-                .map_err(|_| EngineError::SignatureVerificationFailed {
+            keys::from_trusted(&signer.verifying_key)
+                .map_err(|reason| EngineError::SignatureVerificationFailed {
                     canonical_ref: String::new(),
-                    reason: "Ed25519 signature verification failed".into(),
+                    reason: format!("signer key refused: {reason}"),
+                })?
+                .verify(header.content_hash.as_bytes(), &signature)
+                .map_err(|error| EngineError::SignatureVerificationFailed {
+                    canonical_ref: String::new(),
+                    reason: format!("Ed25519 signature verification failed: {}", error.code()),
                 })?;
+
+            // A retired signer whose retirement binds holdings verifies only
+            // content the node held when it was retired. The signed body
+            // hash is one of the digests a holdings record lists per file.
+            // The path is left for the caller to fill, as for the other
+            // refusals here.
+            trust_store.refuse_retired_unheld(fingerprint, actual_hash, "")?;
 
             // Step 4: judge scope where the trust class forms.
             match trust_store.scope_decision(fingerprint, context, actual_hash) {
@@ -1403,7 +1679,6 @@ pub(crate) fn verify_resolved_item_content_with_hash(
                 &context,
             )
             .map_err(|e| patch_canonical_ref(e, &item.canonical_ref.to_string()))?;
-
             Ok(VerifiedItem {
                 resolved: item,
                 signer,
@@ -1442,6 +1717,17 @@ pub(crate) fn patch_canonical_ref(err: EngineError, canonical_ref: &str) -> Engi
             expected,
             actual,
         },
+        EngineError::Trust(TrustError::SignerRetiredUnheld {
+            fingerprint,
+            label,
+            path,
+            digest,
+        }) if path.is_empty() => EngineError::Trust(TrustError::SignerRetiredUnheld {
+            fingerprint,
+            label,
+            path: canonical_ref.to_owned(),
+            digest,
+        }),
         other => other,
     }
 }
@@ -1452,6 +1738,7 @@ pub(crate) fn patch_canonical_ref(err: EngineError, canonical_ref: &str) -> Engi
 mod tests {
     use super::*;
     use crate::contracts::SignatureEnvelope;
+    use lillux::crypto::Signature;
     use lillux::crypto::{Signer, SigningKey};
 
     fn sha256_hex(data: &[u8]) -> String {
@@ -2453,17 +2740,613 @@ mod tests {
         ));
     }
 
+    /// A daemon store with an active publisher, a retired publisher holding
+    /// `held`, and a retired authoring-role key. Returns the store and the
+    /// three fingerprints (active, retired publisher, retired author).
+    fn store_with_retired_signers(
+        held: BTreeSet<String>,
+    ) -> (TrustStore, String, String, String, SigningKey, SigningKey) {
+        let (_, active_vk, active_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let publisher_sk = SigningKey::from_bytes(&[91; 32]);
+        let author_sk = SigningKey::from_bytes(&[92; 32]);
+        let publisher_fp = compute_fingerprint(&publisher_sk.verifying_key());
+        let author_fp = compute_fingerprint(&author_sk.verifying_key());
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&active_vk, SignerStatus::Active),
+                publisher_record(&publisher_sk.verifying_key(), SignerStatus::Retired),
+                record_for(
+                    &author_sk.verifying_key(),
+                    SignerRole::ProjectAuthor,
+                    vec![SignerSpace::Bundle],
+                    &["*"],
+                    &[],
+                    SignerStatus::Retired,
+                ),
+            ],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(&publisher_fp, held));
+        (
+            store,
+            active_fp,
+            publisher_fp,
+            author_fp,
+            publisher_sk,
+            author_sk,
+        )
+    }
+
     #[test]
-    fn retired_signer_still_verifies() {
-        let (sk, vk, fp) = gen_key();
+    fn both_launch_builders_carry_each_retired_signer_with_its_retirement() {
+        let held: BTreeSet<String> = ["a".repeat(64), "b".repeat(64)].into();
+        let (store, active_fp, publisher_fp, author_fp, _, _) =
+            store_with_retired_signers(held.clone());
+        let launch = store.launch_signer_entries(&store, stated_project("p"));
+        let release = crate::launch::launch_envelope_types::trusted_signer_entries(&store);
+        for entries in [&launch, &release] {
+            let find = |fp: &str| {
+                entries
+                    .iter()
+                    .find(|entry| entry.fingerprint == fp)
+                    .unwrap_or_else(|| panic!("{fp} missing from the list"))
+            };
+            assert_eq!(find(&active_fp).retired, None);
+            assert_eq!(
+                find(&publisher_fp).retired,
+                Some(RetiredEntry {
+                    binds_holdings: true,
+                    holdings: held.clone(),
+                })
+            );
+            assert_eq!(
+                find(&author_fp).retired,
+                Some(RetiredEntry {
+                    binds_holdings: false,
+                    holdings: BTreeSet::new(),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_retired_publisher_without_a_holdings_record_carries_empty_holdings() {
+        let (_, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
         let store =
             TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
                 .unwrap();
-        let (content, envelope, header) = signed_with_header(&sk, &fp);
+        let entry = store
+            .runtime_signer_entries()
+            .into_iter()
+            .find(|entry| entry.fingerprint == fp)
+            .unwrap();
+        assert_eq!(
+            entry.retired,
+            Some(RetiredEntry {
+                binds_holdings: true,
+                holdings: BTreeSet::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_store_rebuilt_from_a_runtime_list_lists_its_retirements_again() {
+        let (store, ..) = store_with_retired_signers(["a".repeat(64)].into());
+        let entries = store.runtime_signer_entries();
+        assert!(entries.iter().any(|entry| entry.retired.is_some()));
+        let rebuilt = TrustStore::from_signer_entries(&entries).unwrap();
+        assert_eq!(rebuilt.runtime_signer_entries(), entries);
+        assert_eq!(
+            trusted_signers_digest(&rebuilt.runtime_signer_entries()),
+            trusted_signers_digest(&entries)
+        );
+    }
+
+    #[test]
+    fn every_retired_signer_leaves_with_a_retirement_and_no_other_does() {
+        let (store, ..) = store_with_retired_signers(["a".repeat(64)].into());
+        let entries = store.runtime_signer_entries();
+        let mut retired_seen = 0;
+        for entry in &entries {
+            let retired_in_registry = store.is_retired(&entry.fingerprint);
+            assert_eq!(entry.retired.is_some(), retired_in_registry);
+            retired_seen += usize::from(retired_in_registry);
+        }
+        assert_eq!(retired_seen, 2);
+    }
+
+    #[test]
+    fn a_revoked_signer_never_reaches_a_runtime_list() {
+        let (_, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let store =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Revoked)])
+                .unwrap();
+        assert!(
+            store
+                .runtime_signer_entries()
+                .iter()
+                .all(|entry| entry.fingerprint != fp)
+        );
+    }
+
+    #[test]
+    fn a_store_with_no_retired_signer_lists_and_digests_as_before() {
+        let (_, vk, _) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let store =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
+                .unwrap();
+        let launch = store.launch_signer_entries(&store, stated_project("p"));
+        let release = crate::launch::launch_envelope_types::trusted_signer_entries(&store);
+        assert_eq!(release, store.signer_entries());
+        assert_eq!(launch, store.signer_entries());
+        assert!(release.iter().all(|entry| entry.retired.is_none()));
+        for entry in &release {
+            let json = serde_json::to_value(entry).unwrap();
+            assert!(json.get("retired").is_none(), "{json}");
+        }
+        assert_eq!(
+            trusted_signers_digest(&release),
+            trusted_signers_digest(&store.signer_entries())
+        );
+    }
+
+    #[test]
+    fn the_signer_list_digest_changes_with_a_retired_signers_holdings() {
+        let (one, ..) = store_with_retired_signers(["a".repeat(64)].into());
+        let (two, ..) = store_with_retired_signers(["a".repeat(64), "b".repeat(64)].into());
+        let (empty, ..) = store_with_retired_signers(BTreeSet::new());
+        let digests =
+            [&one, &two, &empty].map(|s| trusted_signers_digest(&s.runtime_signer_entries()));
+        assert_ne!(digests[0], digests[1]);
+        assert_ne!(digests[0], digests[2]);
+        assert_ne!(digests[1], digests[2]);
+        // The same store digests the same.
+        assert_eq!(
+            digests[0],
+            trusted_signers_digest(&one.runtime_signer_entries())
+        );
+    }
+
+    #[test]
+    fn a_runtime_judges_a_retired_signer_from_the_envelope_as_the_daemon_does() {
+        let (publisher_sk, _, _) = gen_key();
+        let envelope = hash_prefix_envelope();
+        let publisher_fp = compute_fingerprint(&publisher_sk.verifying_key());
+        let held = build_signed_content("print('held')\n", &publisher_sk, &publisher_fp, &envelope);
+        let later =
+            build_signed_content("print('later')\n", &publisher_sk, &publisher_fp, &envelope);
+        let held_header = crate::item_resolution::parse_signature_header(&held, &envelope).unwrap();
+        let later_header =
+            crate::item_resolution::parse_signature_header(&later, &envelope).unwrap();
+
+        let (_, node_vk, _) = gen_key2();
+        let author_sk = SigningKey::from_bytes(&[92; 32]);
+        let author_fp = compute_fingerprint(&author_sk.verifying_key());
+        let author_item = build_signed_content("print('a')\n", &author_sk, &author_fp, &envelope);
+        let author_header =
+            crate::item_resolution::parse_signature_header(&author_item, &envelope).unwrap();
+        let daemon = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&publisher_sk.verifying_key(), SignerStatus::Retired),
+                record_for(
+                    &author_sk.verifying_key(),
+                    SignerRole::ProjectAuthor,
+                    vec![SignerSpace::Bundle],
+                    &["*"],
+                    &[],
+                    SignerStatus::Retired,
+                ),
+            ],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &publisher_fp,
+            held_content_digests(&held, &envelope),
+        ));
+        let runtime = TrustStore::from_signer_entries(
+            &daemon.launch_signer_entries(&daemon, stated_project("p")),
+        )
+        .unwrap();
+        assert!(runtime.is_retired(&publisher_fp) && runtime.is_retired(&author_fp));
+
         let (class, _) =
-            verify_item_signature(&content, &header, &envelope, &store, &bundle_ctx()).unwrap();
+            verify_item_signature(&held, &held_header, &envelope, &runtime, &bundle_ctx()).unwrap();
         assert_eq!(class, TrustClass::Trusted);
+        let refused =
+            verify_item_signature(&later, &later_header, &envelope, &runtime, &bundle_ctx())
+                .unwrap_err();
+        assert!(matches!(
+            refused,
+            EngineError::Trust(TrustError::SignerRetiredUnheld { .. })
+        ));
+        // The non-binding retired key verifies what it signed, in the runtime
+        // as in the daemon.
+        let (class, _) = verify_item_signature(
+            &author_item,
+            &author_header,
+            &envelope,
+            &runtime,
+            &bundle_ctx(),
+        )
+        .unwrap();
+        assert_eq!(class, TrustClass::Trusted);
+        let (daemon_class, _) = verify_item_signature(
+            &author_item,
+            &author_header,
+            &envelope,
+            &daemon,
+            &bundle_ctx(),
+        )
+        .unwrap();
+        assert_eq!(daemon_class, TrustClass::Trusted);
+    }
+
+    /// An active entry for `key` that tests turn into a retired one.
+    fn entry_for_key(key: &VerifyingKey) -> TrustedSignerEntry {
+        TrustedSignerEntry {
+            fingerprint: compute_fingerprint(key),
+            public_key: format!(
+                "ed25519:{}",
+                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+            ),
+            label: "test".to_string(),
+            scope: SignerScope::publisher_default(),
+            endorsements: None,
+            retired: None,
+        }
+    }
+
+    #[test]
+    fn a_retired_entry_that_binds_no_holdings_but_carries_some_is_refused() {
+        let (_, vk, _) = gen_key();
+        let mut entry = entry_for_key(&vk);
+        entry.retired = Some(RetiredEntry {
+            binds_holdings: false,
+            holdings: ["a".repeat(64)].into(),
+        });
+        match TrustStore::from_signer_entries(&[entry]).unwrap_err() {
+            TrustError::RecordTampered { reason, .. } => {
+                assert!(reason.contains("does not bind holdings"), "{reason}")
+            }
+            other => panic!("expected a tampered-record refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_retired_known_public_entry_must_bind_holdings() {
+        let dev = lillux::crypto::load_signing_key(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.dev-keys/PUBLISHER_DEV.pem")
+                .canonicalize()
+                .unwrap(),
+        )
+        .unwrap()
+        .verifying_key();
+        let mut entry = entry_for_key(&dev);
+        assert!(is_known_public(&entry.fingerprint));
+        entry.retired = Some(RetiredEntry {
+            binds_holdings: false,
+            holdings: BTreeSet::new(),
+        });
+        match TrustStore::from_signer_entries(&[entry.clone()]).unwrap_err() {
+            TrustError::RecordTampered { reason, .. } => {
+                assert!(reason.contains("known-public"), "{reason}")
+            }
+            other => panic!("expected a tampered-record refusal, got {other:?}"),
+        }
+        entry.retired = Some(RetiredEntry {
+            binds_holdings: true,
+            holdings: BTreeSet::new(),
+        });
+        let runtime = TrustStore::from_signer_entries(&[entry.clone()]).unwrap();
+        assert!(runtime.is_retired(&entry.fingerprint));
+    }
+
+    #[test]
+    fn a_retired_entry_with_an_unknown_field_is_refused_by_serde() {
+        let parsed = serde_json::from_value::<RetiredEntry>(serde_json::json!({
+            "binds_holdings": true,
+            "holdings": [],
+            "extra": 1,
+        }));
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn retired_signer_verifies_by_whether_its_retirement_binds_holdings() {
+        let (sk, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (held, envelope, held_header) = signed_with_header(&sk, &fp);
+        let later = build_signed_content("print('later')\n", &sk, &fp, &envelope);
+        let later_header =
+            crate::item_resolution::parse_signature_header(&later, &envelope).unwrap();
+
+        // A retired publisher's retirement binds holdings: held content
+        // verifies, content signed after retirement is refused.
+        let publisher =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap()
+                .with_retired_holdings(RetiredHoldings::new(
+                    &fp,
+                    held_content_digests(&held, &envelope),
+                ));
+        let (class, _) =
+            verify_item_signature(&held, &held_header, &envelope, &publisher, &bundle_ctx())
+                .unwrap();
+        assert_eq!(class, TrustClass::Trusted);
+        let refused =
+            verify_item_signature(&later, &later_header, &envelope, &publisher, &bundle_ctx())
+                .unwrap_err();
+        assert!(matches!(
+            refused,
+            EngineError::Trust(TrustError::SignerRetiredUnheld { .. })
+        ));
+
+        // A retired signer whose role does not bind holdings (a rotated
+        // authoring key) still verifies anything it signed.
+        let author = TrustStore::from_registry(
+            node_vk,
+            vec![record_for(
+                &vk,
+                SignerRole::ProjectAuthor,
+                vec![SignerSpace::Bundle],
+                &["*"],
+                &[],
+                SignerStatus::Retired,
+            )],
+        )
+        .unwrap();
+        for (content, header) in [(&held, &held_header), (&later, &later_header)] {
+            let (class, _) =
+                verify_item_signature(content, header, &envelope, &author, &bundle_ctx()).unwrap();
+            assert_eq!(class, TrustClass::Trusted);
+        }
+    }
+
+    #[test]
+    fn retired_publisher_is_refused_for_a_new_registration() {
+        let (_, active_vk, active_fp) = gen_key();
+        let (_, retired_vk, retired_fp) = gen_key3();
+        let (_, node_vk, node_fp) = gen_key2();
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&active_vk, SignerStatus::Active),
+                publisher_record(&retired_vk, SignerStatus::Retired),
+            ],
+        )
+        .unwrap();
+
+        assert!(store.is_retired(&retired_fp));
+        assert!(!store.is_retired(&active_fp));
+        assert!(!store.is_retired(&node_fp));
+        assert!(!store.is_retired("unknown"));
+
+        let error = store
+            .refuse_retired_for_new_registration(&retired_fp, ".ryeos/manifest.yaml")
+            .unwrap_err();
+        assert_eq!(error.code(), "trust_signer_retired");
+        let text = error.to_string();
+        assert!(text.starts_with("trust_signer_retired:"), "{text}");
+        assert!(text.contains(&retired_fp), "{text}");
+        assert!(text.contains(".ryeos/manifest.yaml"), "{text}");
+        store
+            .refuse_retired_for_new_registration(&active_fp, ".ryeos/manifest.yaml")
+            .unwrap();
+        store
+            .refuse_retired_for_new_registration(&node_fp, ".ryeos/manifest.yaml")
+            .unwrap();
+    }
+
+    /// A resolved bundle item whose source bytes are `content`, signed with
+    /// `envelope` under `header`.
+    fn resolved_bundle_item(
+        content: &str,
+        envelope: &SignatureEnvelope,
+        header: SignatureHeader,
+    ) -> ResolvedItem {
+        ResolvedItem {
+            logical_project: LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+            canonical_ref: crate::canonical_ref::CanonicalRef::parse("tool:test/held").unwrap(),
+            kind: "tool".to_string(),
+            source_path: PathBuf::from("/bundle/.ryeos/tools/test/held.py"),
+            source_space: crate::contracts::ItemSpace::Bundle,
+            source_root: crate::contracts::ItemSourceRoot::Bundle {
+                name: "core".to_string(),
+            },
+            resolved_from: "bundle:core".to_string(),
+            shadowed: Vec::new(),
+            probed_absent: Vec::new(),
+            materialized_project_root: None,
+            subject_resolution_authority: crate::contracts::SubjectResolutionAuthority::Projectless,
+            raw_content_digest: crate::item_resolution::content_hash(
+                &lillux::signature::strip_signature_lines(content),
+            ),
+            content_hash: crate::item_resolution::content_hash(content),
+            signature_header: Some(header),
+            source_format: crate::contracts::ResolvedSourceFormat {
+                extension: ".py".to_string(),
+                parser: "parser:test".to_string(),
+                signature: envelope.clone(),
+            },
+            metadata: crate::contracts::ItemMetadata::default(),
+        }
+    }
+
+    #[test]
+    fn retired_signer_held_item_verifies() {
+        let (sk, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (content, envelope, header) = signed_with_header(&sk, &fp);
+        let store =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap()
+                .with_retired_holdings(RetiredHoldings::new(
+                    &fp,
+                    held_content_digests(&content, &envelope),
+                ));
+        assert!(store.is_retired(&fp));
+        let whole = crate::item_resolution::content_hash(&content);
+        assert!(store.retired_holds(&fp, &whole));
+
+        let verified = verify_resolved_item_content_with_hash(
+            resolved_bundle_item(&content, &envelope, header),
+            &content,
+            &whole,
+            &store,
+        )
+        .expect("a retired signer verifies the content the node held at retirement");
+        assert_eq!(verified.trust_class, TrustClass::Trusted);
+        assert_eq!(verified.signer, Some(SignerFingerprint(fp)));
+    }
+
+    #[test]
+    fn a_retired_project_author_key_keeps_verifying_what_it_signed() {
+        let (_, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let record = record_for(
+            &vk,
+            SignerRole::ProjectAuthor,
+            vec![SignerSpace::Project],
+            &["*"],
+            &[],
+            SignerStatus::Retired,
+        );
+        assert!(!record.retirement_binds_holdings());
+        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        // No holdings record exists for it, and none is needed: a rotated
+        // key whose private half is not public keeps "retired verifies".
+        store
+            .refuse_retired_unheld(&fp, &"0".repeat(64), "project:item")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_retired_public_key_in_a_non_publisher_role_is_bound_to_its_holdings() {
+        let vk = crate::test_support::dev_publisher_verifying_key();
+        let fp = compute_fingerprint(&vk);
+        let (_, node_vk, _) = gen_key2();
+        let record = record_for(
+            &vk,
+            SignerRole::Operator,
+            vec![SignerSpace::Project],
+            &["*"],
+            &[],
+            SignerStatus::Retired,
+        );
+        assert!(record.retirement_binds_holdings());
+        let held = "a".repeat(64);
+        let store = TrustStore::from_registry(node_vk, vec![record])
+            .unwrap()
+            .with_retired_holdings(RetiredHoldings::new(&fp, [held.clone()].into()));
+        store
+            .refuse_retired_unheld(&fp, &held, "project:held")
+            .unwrap();
+        let refusal = store
+            .refuse_retired_unheld(&fp, &"b".repeat(64), "project:planted")
+            .unwrap_err();
+        assert_eq!(refusal.code(), "trust_signer_retired_unheld");
+    }
+
+    #[test]
+    fn retired_signer_unheld_item_is_refused() {
+        let (sk, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (held, held_envelope, _) = signed_with_header(&sk, &fp);
+        let store =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap()
+                .with_retired_holdings(RetiredHoldings::new(
+                    &fp,
+                    held_content_digests(&held, &held_envelope),
+                ));
+
+        // A file the retired key signed after retirement: valid signature,
+        // trusted key, but not content the node held.
+        let envelope = hash_prefix_envelope();
+        let later = build_signed_content("print('later')\n", &sk, &fp, &envelope);
+        let header = crate::item_resolution::parse_signature_header(&later, &envelope).unwrap();
+        let whole = crate::item_resolution::content_hash(&later);
+        assert!(!store.retired_holds(&fp, &whole));
+        let error = verify_resolved_item_content_with_hash(
+            resolved_bundle_item(&later, &envelope, header),
+            &later,
+            &whole,
+            &store,
+        )
+        .expect_err("a retired signer admits no content the node did not hold");
+        let EngineError::Trust(refusal) = &error else {
+            panic!("expected a typed trust refusal, got {error:?}");
+        };
+        assert_eq!(refusal.code(), "trust_signer_retired_unheld");
+        let text = error.to_string();
+        assert!(text.contains(&fp), "{text}");
+        let signed_body = content_hash_after_signature(&later, &envelope).unwrap();
+        assert!(text.contains(&signed_body), "{text}");
+
+        // Without a holdings record the retired signer holds nothing.
+        let bare =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap();
+        let held_whole = crate::item_resolution::content_hash(&held);
+        assert!(!bare.retired_holds(&fp, &held_whole));
+        assert_eq!(
+            bare.refuse_retired_unheld(&fp, &held_whole, "tool:test/held")
+                .unwrap_err()
+                .code(),
+            "trust_signer_retired_unheld"
+        );
+        // An active signer is never judged by holdings.
+        let active =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
+                .unwrap();
+        assert!(!active.retired_holds(&fp, &whole));
+        active
+            .refuse_retired_unheld(&fp, &whole, "tool:test/held")
+            .unwrap();
+    }
+
+    #[test]
+    fn an_added_signer_keeps_the_retired_publishers_holdings() {
+        let (sk, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (held, envelope, _) = signed_with_header(&sk, &fp);
+        let base =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap()
+                .with_retired_holdings(RetiredHoldings::new(
+                    &fp,
+                    held_content_digests(&held, &envelope),
+                ));
+        let (_, extra_vk, extra_fp) = gen_key3();
+        let derived = base
+            .with_added_signer(&extra_vk, "extra", SignerScope::publisher_default())
+            .unwrap();
+
+        assert!(derived.get(&extra_fp).is_some());
+        let held_whole = crate::item_resolution::content_hash(&held);
+        derived
+            .refuse_retired_unheld(&fp, &held_whole, "tool:test/held")
+            .unwrap();
+        let unheld = "f".repeat(64);
+        assert_eq!(
+            derived
+                .refuse_retired_unheld(&fp, &unheld, "tool:test/planted")
+                .unwrap_err()
+                .code(),
+            "trust_signer_retired_unheld"
+        );
+        // A key the store already trusts is left as it was.
+        let again = derived
+            .with_added_signer(&vk, "again", SignerScope::everywhere())
+            .unwrap();
+        assert!(again.refuse_retired_unheld(&fp, &unheld, "x").is_err());
     }
 
     #[test]
@@ -2616,6 +3499,42 @@ mod tests {
         SuccessionStatement::parse_and_verify(&good, &old_record).unwrap();
         let forged = statement.render_signed(&other_sk).unwrap();
         assert!(SuccessionStatement::parse_and_verify(&forged, &old_record).is_err());
+    }
+
+    #[test]
+    fn succession_statement_round_trips_and_refuses_unsigned_or_edited_text() {
+        let (old_sk, old_vk, _) = gen_key();
+        let (_, new_vk, _) = gen_key3();
+        let old_record = publisher_record(&old_vk, SignerStatus::Active);
+        let statement =
+            SuccessionStatement::new(&old_record.fingerprint, &new_vk, "2026-11-13T00:00:00Z");
+        let signed = statement.render_signed(&old_sk).unwrap();
+
+        let parsed = SuccessionStatement::parse_and_verify(&signed, &old_record).unwrap();
+        assert_eq!(parsed, statement);
+        assert_eq!(
+            SuccessionStatement::parse_unverified(&signed).unwrap(),
+            statement
+        );
+        assert_eq!(
+            parsed
+                .new_verifying_key(old_record.role)
+                .unwrap()
+                .as_bytes(),
+            new_vk.as_bytes()
+        );
+
+        let unsigned = serde_yaml::to_string(&statement).unwrap();
+        let error = SuccessionStatement::parse_and_verify(&unsigned, &old_record).unwrap_err();
+        assert!(error.contains("unsigned"), "{error}");
+
+        let edited = signed.replacen("issued_at: ", "issued_at: 9", 1);
+        assert_ne!(edited, signed);
+        let error = SuccessionStatement::parse_and_verify(&edited, &old_record).unwrap_err();
+        assert!(error.contains("edited after signing"), "{error}");
+
+        let other = publisher_record(&new_vk, SignerStatus::Active);
+        assert!(SuccessionStatement::parse_and_verify(&signed, &other).is_err());
     }
 
     // ── Content-hash tests ──────────────────────────────────────────

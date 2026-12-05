@@ -329,9 +329,10 @@ impl EnvelopeRoots {
 /// a project builds its list with `TrustStore::launch_signer_entries` instead,
 /// so its authoring signers carry the request's frozen endorsements; this plain
 /// form is for trees that are not an operator's project (a release source
-/// generation, whose configs are publisher-signed and never authored).
+/// generation, whose configs are publisher-signed and never authored). Like
+/// every launch list it carries each retired signer with its retirement.
 pub fn trusted_signer_entries(store: &TrustStore) -> Vec<TrustedSignerEntry> {
-    store.signer_entries()
+    store.runtime_signer_entries()
 }
 
 /// Intentionally open payload — shape is kind-defined.

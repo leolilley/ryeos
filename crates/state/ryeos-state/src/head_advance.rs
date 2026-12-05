@@ -266,10 +266,12 @@ impl HeadAdvanceRecord {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(&self.signature)
             .context("decode head advance signature")?;
-        let signature = lillux::crypto::Signature::from_slice(&signature)
-            .map_err(|error| anyhow!("parse head advance signature: {error}"))?;
-        lillux::crypto::Verifier::verify(key, canonical.as_bytes(), &signature)
-            .map_err(|error| anyhow!("head advance signature does not verify: {error}"))
+        crate::keys::verify_bytes(
+            &crate::keys::from_trusted(key)?,
+            canonical.as_bytes(),
+            &signature,
+            "head advance signature does not verify",
+        )
     }
 }
 

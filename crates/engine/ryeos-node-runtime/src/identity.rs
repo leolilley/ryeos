@@ -2,7 +2,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use lillux::crypto::{
+    KeyAlgorithm, KeySignature, PublicKey, Signature, Signer, SigningKey, VerifyingKey,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::grant_revocation::MAX_REVOCATION_REASON_BYTES;
@@ -65,26 +67,26 @@ impl PublicIdentityDoc {
     /// principal-id text. This proves the self-signature, not possession by a
     /// running process; live node authentication remains a separate boundary.
     pub fn verified_fingerprint(&self) -> Result<String> {
+        Ok(self.verified_key()?.0)
+    }
+
+    /// [`Self::verified_fingerprint`] with the verifying key it proved.
+    pub fn verified_key(&self) -> Result<(String, VerifyingKey)> {
         if self.kind != "identity/v1" {
             bail!("public node identity has an unsupported kind");
         }
-        let encoded = self
-            .signing_key
-            .strip_prefix("ed25519:")
+        // The refusal is the typed RoleKeyRefusal itself.
+        let public = lillux::crypto::admit_tagged(&self.signing_key, lillux::crypto::role::NODE)?;
+        let key = *public
+            .as_ed25519()
             .context("public node identity requires an ed25519 key")?;
-        let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-            .decode(encoded)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
-        let key = VerifyingKey::from_bytes(&bytes)?;
-        let fingerprint = lillux::sha256_hex(&bytes);
+        let fingerprint = public.fingerprint().to_hex();
         let principal = format!("fp:{fingerprint}");
         if self.principal_id != principal || self.signature.signer != principal {
             bail!("public node identity does not name its actual signing key");
         }
-        let signature = Signature::from_slice(
-            &base64::engine::general_purpose::STANDARD.decode(&self.signature.sig)?,
-        )?;
+        let signature = KeySignature::from_base64(&self.signature.sig)
+            .context("invalid public node identity self-signature")?;
         // Exactly the existing authoring contract in build_public_identity_at;
         // do not introduce a second signature envelope for host supervision.
         let payload = lillux::canonical_json(&serde_json::json!({
@@ -92,9 +94,10 @@ impl PublicIdentityDoc {
             "signing_key": self.signing_key, "created_at": self.created_at,
         }))?
         .into_bytes();
-        key.verify_strict(&payload, &signature)
+        public
+            .verify(&payload, &signature)
             .context("invalid public node identity self-signature")?;
-        Ok(fingerprint)
+        Ok((fingerprint, key))
     }
 }
 
@@ -251,9 +254,11 @@ impl NodeIdentity {
         &self.signing_key
     }
 
-    pub fn verify_hash(&self, hash_hex: &str, signature: &Signature) -> Result<()> {
-        self.verifying_key
-            .verify(hash_hex.as_bytes(), signature)
+    pub fn verify_hash(&self, hash_hex: &str, signature: &[u8]) -> Result<()> {
+        let key = PublicKey::from_ed25519(self.verifying_key).context("node key refused")?;
+        let signature =
+            KeySignature::from_bytes(signature).context("signature verification failed")?;
+        key.verify(hash_hex.as_bytes(), &signature)
             .context("signature verification failed")
     }
 }
@@ -964,8 +969,7 @@ fn load_grant_ignoring_revocation(
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(&header.signature_b64)
         .context("authorized-key signature is not valid base64")?;
-    let signature = Signature::from_slice(&sig_bytes)?;
-    node_identity.verify_hash(&header.content_hash, &signature)?;
+    node_identity.verify_hash(&header.content_hash, &sig_bytes)?;
 
     let header: GrantBodyHeader = toml::from_str(&body)
         .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
@@ -1032,16 +1036,14 @@ fn load_grant_ignoring_revocation(
     if grant.fingerprint != fingerprint {
         bail!("fingerprint mismatch");
     }
-    let encoded = grant
-        .public_key
-        .strip_prefix("ed25519:")
+    // The refusal is the typed RoleKeyRefusal itself, so a caller reads its
+    // code from the error rather than from the message.
+    let public =
+        lillux::crypto::admit_tagged(&grant.public_key, lillux::crypto::role::AUTHORIZED_KEY)?;
+    let public_key = *public
+        .as_ed25519()
         .ok_or_else(|| anyhow::anyhow!("invalid public key format"))?;
-    let key_bytes = base64::engine::general_purpose::STANDARD.decode(encoded)?;
-    let key_array: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("public key must be 32 bytes"))?;
-    let public_key = VerifyingKey::from_bytes(&key_array)?;
-    let computed = lillux::signature::compute_fingerprint(&public_key);
+    let computed = public.fingerprint().to_hex();
     if computed != fingerprint {
         bail!(
             "authorized-key grant public key computes to fingerprint {computed}, not {fingerprint}"
@@ -1288,12 +1290,12 @@ fn render_authorized_key_toml_for_subject(
     let key_bytes = base64::engine::general_purpose::STANDARD
         .decode(public_key_b64)
         .context("decode authorized-key public key")?;
-    let key_bytes: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("authorized-key public key must be 32 bytes"))?;
-    let public_key =
-        VerifyingKey::from_bytes(&key_bytes).context("decode authorized-key Ed25519 public key")?;
-    let computed_fingerprint = lillux::signature::compute_fingerprint(&public_key);
+    let public_key = lillux::crypto::admit_key(
+        PublicKey::from_raw(KeyAlgorithm::Ed25519, &key_bytes)
+            .context("decode authorized-key Ed25519 public key")?,
+        lillux::crypto::role::AUTHORIZED_KEY,
+    )?;
+    let computed_fingerprint = public_key.fingerprint().to_hex();
     if computed_fingerprint != fingerprint {
         bail!(
             "authorized-key fingerprint does not match its public key: declared {fingerprint}, computed {computed_fingerprint}"
@@ -1354,10 +1356,24 @@ pub fn sign_node_toml(body: &str, node_identity: &NodeIdentity) -> String {
 /// unsigned record, one signed by any other key, and one whose body was
 /// altered are all refused.
 pub fn verify_node_signed_toml(raw: &str, node_identity: &NodeIdentity) -> Result<String> {
+    verify_node_signed_toml_with_key(
+        raw,
+        node_identity.fingerprint(),
+        node_identity.verifying_key(),
+    )
+}
+
+/// [`verify_node_signed_toml`] for a reader that holds only the node's public
+/// key and fingerprint, such as a backup verified away from its node.
+pub fn verify_node_signed_toml_with_key(
+    raw: &str,
+    node_fingerprint: &str,
+    node_key: &VerifyingKey,
+) -> Result<String> {
     let (body, header) =
         lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)?;
     let header = header.ok_or_else(|| anyhow::anyhow!("unsigned record"))?;
-    if header.signer_fingerprint != node_identity.fingerprint() {
+    if header.signer_fingerprint != node_fingerprint {
         bail!("wrong signer");
     }
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
@@ -1366,8 +1382,13 @@ pub fn verify_node_signed_toml(raw: &str, node_identity: &NodeIdentity) -> Resul
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(&header.signature_b64)
         .context("record signature is not valid base64")?;
-    let signature = Signature::from_slice(&sig_bytes)?;
-    node_identity.verify_hash(&header.content_hash, &signature)?;
+    PublicKey::from_ed25519(*node_key)
+        .context("node key refused")?
+        .verify(
+            header.content_hash.as_bytes(),
+            &KeySignature::from_bytes(&sig_bytes).context("signature verification failed")?,
+        )
+        .context("signature verification failed")?;
     Ok(body.to_string())
 }
 

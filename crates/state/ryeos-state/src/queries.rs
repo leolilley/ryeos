@@ -1137,10 +1137,27 @@ pub fn execution_tree(
                 SELECT
                     e.parent_thread_id,
                     e.child_thread_id,
+                    -- The relation is the parent's signed decision: an edge
+                    -- derived from a `child_thread_spawned` event is `follow`
+                    -- or `spawned`, whatever the child's chain; a chain
+                    -- successor is `continued` only when the parent signed
+                    -- `thread_continued`. The verifier proves each label
+                    -- against the signed event and refuses an edge with none.
                     CASE
+                        WHEN MAX(CASE WHEN e.source_event_hash IS NOT NULL
+                                       AND e.spawn_reason = 'follow' THEN 1 ELSE 0 END) = 1
+                            THEN 'follow'
+                        WHEN MAX(CASE WHEN e.source_event_hash IS NOT NULL THEN 1 ELSE 0 END) = 1
+                            THEN 'spawned'
                         WHEN MAX(
                             CASE WHEN child.upstream_thread_id = e.parent_thread_id THEN 1 ELSE 0 END
-                        ) = 1 THEN 'continued'
+                        ) = 1
+                            AND EXISTS (
+                                SELECT 1 FROM events continued
+                                WHERE continued.thread_id = e.parent_thread_id
+                                  AND continued.event_type = 'thread_continued'
+                            )
+                            THEN 'continued'
                         WHEN MAX(CASE WHEN e.spawn_reason = 'follow' THEN 1 ELSE 0 END) = 1
                             THEN 'follow'
                         ELSE 'spawned'
@@ -1223,6 +1240,37 @@ pub fn execution_tree(
             .context("query execution_tree")?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("read execution_tree rows")
+    })
+}
+
+/// How many events of each type are stored for one thread. A single grouped
+/// count: it needs no bound, so it cannot answer partially.
+pub fn count_thread_events_by_type(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> anyhow::Result<std::collections::BTreeMap<String, u64>> {
+    db.with_sql(|connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_type, COUNT(*) FROM events \
+                 WHERE chain_root_id = ?1 AND thread_id = ?2 GROUP BY event_type",
+            )
+            .context("prepare count_thread_events_by_type")?;
+        let rows = statement
+            .query_map(rusqlite::params![chain_root_id, thread_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .context("query count_thread_events_by_type")?;
+        let mut counts = std::collections::BTreeMap::new();
+        for row in rows {
+            let (event_type, count) = row.context("read count_thread_events_by_type row")?;
+            counts.insert(
+                event_type,
+                u64::try_from(count).context("event count is negative")?,
+            );
+        }
+        Ok(counts)
     })
 }
 
@@ -4184,6 +4232,12 @@ mod tests {
             )?)
         })
         .unwrap();
+        // The parent's signed handoff is what makes `T-resume` a continuation.
+        db.with_sql(|connection| Ok(connection.execute(
+            "INSERT INTO events (event_hash, chain_root_id, chain_seq, thread_id, thread_seq, event_type, durability, ts, payload) \
+             VALUES (?, 'T-root', 9, 'T-root', 9, 'thread_continued', 'durable', '2026-01-01T00:00:09Z', X'00')",
+            ["f".repeat(64)],
+        )?)).unwrap();
         project_thread_edge(&db, "T-root", "T-root", "T-child", Some(1), Some("follow")).unwrap();
         project_thread_edge(
             &db,

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T15:47:45Z:9e6017817044e831c5270e83b43e3f41d3cb25fd0a2f23c7e46723b84f03f34e:8yXk74HpGesYIQIZJCuk7eHUY83PCDVWLs+utiQ360N9rj71zRRUVp6K1SBd28MKpcLW883vXj53Rukgn2AqAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T12:31:32Z:47dcd48a6fe21361834b772ed2672f41f1ba664afbcc16b61654f0db4b1fc702:6sPTT7VCFNpxiqnJ2DQUMJio6h/nH4zvqujK/3hh5NfyXnsGpJiCKCoo/7F4X0rMBaR5u2eLrq+/6xjhZCD0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -26,12 +26,25 @@ their exact capability grants.
 | `scheduler/resume`     | `scheduler.resume`    | Resume a paused schedule       |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | Re-pin a schedule to the owner's current grant generation |
 | `scheduler/explain`     | `scheduler.explain`   | Explain schedule timing and policy |
+| `scheduler/explain_fire` | `scheduler.explain_fire` | Explain one fire from its recorded history |
 | `scheduler/show_fires` | `scheduler.show_fires`| Show fire history for a schedule |
 
 Mutating scheduler services declare the corresponding capability scope
 (e.g., `ryeos.execute.service.scheduler/register`). Inspection descriptors
-for list, explain and show_fires declare no additional required_caps; their
+for list, explain, explain_fire and show_fires declare no additional required_caps; their
 authenticated caller and ownership filtering still follow the service contract.
+
+`scheduler.explain_fire` takes one `fire_id` (`<schedule_id>@<scheduled_at millis>`)
+and answers only from recorded data: why the fire exists (`exists`), the
+schedule authority and project it carries (`origin`), the schedule's misfire and
+overlap policy (`policy`), its status and outcome (`what_happened`), its
+`thread_id`, whether a terminal entry for it is in the schedule's `fires.jsonl`
+(`terminal.durable`), and a `path_class` read from the recorded trigger reason
+(`normal_dispatch`, `misfire_catch_up`, `misfire_skip`, `recovery`,
+`overlap_skip`). Where nothing is recorded the answer is the literal
+`not_recorded`. It writes nothing. A caller who may not see the schedule gets
+the same refusal whether or not the fire exists; a fire retired by a reset is
+not found.
 Ownership is enforced: only the schedule's creator (or an admin) can
 update, pause, resume, or deregister it.
 
@@ -45,6 +58,7 @@ ryeos scheduler pause <id>          # Pause execution
 ryeos scheduler resume <id>         # Resume after pause
 ryeos scheduler reauthorize <id>    # Re-pin to the current grant generation
 ryeos scheduler explain <id>        # Inspect timing and policy
+ryeos scheduler explain-fire <fire_id>  # One fire: why it exists, what happened, which thread
 ryeos scheduler show-fires <id>     # View fire history
 ```
 

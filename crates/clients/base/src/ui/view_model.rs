@@ -6532,19 +6532,18 @@ mod tests {
         let columns = table_columns(&binding);
         assert_eq!(
             columns.iter().map(|c| c.field.as_str()).collect::<Vec<_>>(),
-            ["canonical_ref", "item_kind", "space", "trust.class"]
+            ["canonical_ref", "kind", "space", "trust.class"]
         );
         let record = json!({
             "canonical_ref": "directive:ryeos/ops/base",
-            "item_kind": "directive",
+            "kind": "directive",
             "space": "bundle",
             "trust": { "class": "trusted" }
         });
-        let rows = project_table(&binding, &json!({ "items": [record.clone()] }), &columns, 0);
+        let rows = project_table(&binding, &json!({ "rows": [record.clone()] }), &columns, 0);
         assert_eq!(rows.len(), 1);
-        // The real field is `item_kind` (not `kind`) and trust is a nested
-        // object (`trust.class`, not a bare string) — both were silently dead
-        // under the rows widget's projection; the table binding resolves them.
+        // Trust is a nested object (`trust.class`, not a bare string); the
+        // table binding resolves the nested path.
         assert_eq!(
             rows[0].cells,
             ["directive:ryeos/ops/base", "directive", "bundle", "trusted"]

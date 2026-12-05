@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:0fac0aa7b64f793ae8a84779ec6089f46a890db9e52fd330ab4c4f6b33c7a351:xx7UdK9busGM4SWi/6QNaT+nRRLsLSIqqoBfqYUQetgB06ylxR0p6ERefAAAXmmiBmKxjANVu7MuJtCpZXbTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:22:18Z:7b37a086dd67e88c360bc826c3b22d865a575b4b35d014a9ed7756974a20d892:phkUzW8padti/IOVqa5GyUEUDRc5NXleB7yOTqcZKkqwXBz4Kj6VUlnaozTIMge9uaGGeka0Bo/CIB2s83stDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -125,17 +125,17 @@ policies:
       - ryeos.register.command.root.system
     bundle_source_caps:
       bundle-release:
-        - ryeos.execute.config.bundle-release/core-seed-build-products
-        - ryeos.execute.config.bundle-release/core-seed-capture-products
         - ryeos.execute.config.bundle-release/execution-environment-products
         - ryeos.execute.config.bundle-release/execution-tool-products
-        - ryeos.execute.config.bundle-release/native-build-products
         - ryeos.execute.config.bundle-release/native-qualification
-        - ryeos.execute.config.bundle-release/portable-build-products
         - ryeos.execute.config.bundle-release/portable-qualification
-        - ryeos.execute.config.bundle-release/portable-signed-capture-products
-        - ryeos.execute.config.bundle-release/signed-capture-products
-        - ryeos.execute.config.bundle-release/substrate-build-products
+        - ryeos.execute.config.release-execution/core-seed-build-products
+        - ryeos.execute.config.release-execution/core-seed-capture-products
+        - ryeos.execute.config.release-execution/native-build-products
+        - ryeos.execute.config.release-execution/portable-build-products
+        - ryeos.execute.config.release-execution/portable-signed-capture-products
+        - ryeos.execute.config.release-execution/signed-capture-products
+        - ryeos.execute.config.release-execution/substrate-build-products
         - ryeos.execute.service.bundle-release/authority-calibrate
         - ryeos.execute.service.bundle-release/authority-measure
         - ryeos.execute.service.bundle-release/bootstrap
@@ -632,6 +632,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -696,7 +697,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

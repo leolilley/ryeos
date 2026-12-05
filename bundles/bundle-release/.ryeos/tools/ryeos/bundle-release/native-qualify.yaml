@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-24T08:05:55Z:1d9f67a42d1c0ebc04789b93a0e6e73cfb21489906cf6c69ae8047c0a0d657f1:RnE7Y37776kjj+txrY552B0WiDXOvXxT7l3pZaodSZQsSUc74w/Ikd+65eKia0rPrqdaTnqudNB3YUYwxW0oDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:50Z:e5dabb759b7e20b25b200d29afd091d05b1d0142a1e9a6a02c487c0a750f60fa:+pCuHalq7j5va86biD++MVhiU2btpi/l/sClgjz8Fp+8hpecFbTpp2a1JkkBqa85bv9lRX/y6InpQRTILKAXDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/bundle-release
 name: native-qualify
 version: "1.0.0"
@@ -11,7 +11,7 @@ network_authority: isolated
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_native_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
   - id: subject
-    relationship_ref: config:bundle-release/signed-capture-products
+    relationship_ref: config:release-execution/signed-capture-products
     relationship: signed_native_bundle_to_qualifier_input
     kind: tree
     mount_root: execution_runtime

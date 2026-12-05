@@ -112,11 +112,55 @@ async fn cli_initialized_but_stopped_suggests_start() {
         .output()
         .await
         .expect("spawn ryeos");
-    assert!(!out.status.success(), "daemon-down CLI should fail");
+    assert_eq!(
+        out.status.code(),
+        Some(69),
+        "a stopped node has its own exit status"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("ryeos is initialized but not running. Run: ryeos start"),
         "expected lifecycle stopped guidance, got: {stderr}"
+    );
+
+    // Stale lifecycle metadata naming an address where something is listening:
+    // the node's state decides the status and nothing is sent to the address.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    listener
+        .set_nonblocking(true)
+        .expect("nonblocking listener");
+    ryeos_node::DaemonMetadata {
+        pid: Some(999_999),
+        bind: Some(listener.local_addr().expect("listener address").to_string()),
+        uds_path: Some(user_space.path().join("absent.sock")),
+        started_at: Some("now".to_string()),
+        version: Some("test".to_string()),
+        revision: None,
+        build_date: None,
+        app_root: state_path.clone(),
+    }
+    .write(&state_path)
+    .expect("write stale lifecycle metadata");
+    let stale = tokio::process::Command::new(&ryeos)
+        .arg("execute")
+        .arg("service:node/status")
+        .env("RYEOS_APP_ROOT", &state_path)
+        .env("HOME", user_space.path())
+        .env("XDG_RUNTIME_DIR", user_space.path())
+        .env_remove("RYEOSD_URL")
+        .output()
+        .await
+        .expect("spawn ryeos");
+    assert_eq!(
+        stale.status.code(),
+        Some(69),
+        "stale metadata is a node that is not running: {}",
+        String::from_utf8_lossy(&stale.stderr)
+    );
+    assert_eq!(
+        listener.accept().map(|_| ()).map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::WouldBlock),
+        "no request may reach the stale address"
     );
     drop(user_space);
 }
