@@ -182,6 +182,7 @@ pub mod trace_branch;
 pub mod trace_inspect;
 pub mod trust_list;
 pub mod usage_summary;
+pub mod usage_window;
 pub mod vault_delete;
 pub mod vault_list;
 pub mod vault_set;
@@ -250,6 +251,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
+    usage_window::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,
