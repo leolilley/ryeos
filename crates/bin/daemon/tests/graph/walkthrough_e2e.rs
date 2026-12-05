@@ -11,10 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::DaemonHarness;
-use common::fast_fixture::{
-    FastFixture, register_config_fixture_bundle, register_workflow_bundles,
-};
-use lillux::crypto::SigningKey;
+use common::fast_fixture::{FastFixture, register_workflow_bundles};
 use serde_json::{Value, json};
 
 const GRAPH: &str = "graph:ryeos/onboarding/walkthrough";
@@ -38,25 +35,10 @@ fn plant_secret(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A bundle holding one worker item, so the worker step sees one installed.
-/// The walkthrough only lists it, so its body is never read as a worker.
-fn plant_worker(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/workers/fixture");
-    std::fs::create_dir_all(&dir)?;
-    let body = "version: \"1.0.0\"\ncategory: fixture\ndescription: \"listed only\"\n";
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
-    std::fs::write(dir.join("listed.yaml"), signed)?;
-    Ok(())
-}
-
-async fn start(with_worker: bool) -> (DaemonHarness, FastFixture) {
-    let plant = move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+/// A standard node, whose bundles include workers.
+async fn start() -> (DaemonHarness, FastFixture) {
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| {
         register_workflow_bundles(state_path, fixture)?;
-        if with_worker {
-            register_config_fixture_bundle(state_path, "fixture-listed-worker", fixture, |root| {
-                plant_worker(root, &fixture.publisher)
-            })?;
-        }
         plant_secret(state_path)?;
         Ok(())
     };
@@ -101,7 +83,7 @@ fn next_of<'a>(steps: &'a [Value], id: &str) -> &'a str {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_node_walks_its_fixed_steps_in_order_and_reads_as_having_run_nothing() {
-    let (h, _fixture) = start(false).await;
+    let (h, _fixture) = start().await;
 
     // No model provider and no model routing is configured on this node.
     let steps = walk(&h).await;
@@ -125,8 +107,9 @@ async fn a_new_node_walks_its_fixed_steps_in_order_and_reads_as_having_run_nothi
             .is_some_and(|v| !v.is_empty())
     );
     assert!(facts["version"].as_str().is_some_and(|v| !v.is_empty()));
-    assert_eq!(step(&steps, "worker")["present"], false);
-    assert!(next_of(&steps, "worker").starts_with("No worker is installed."));
+    // The standard bundles carry workers, so a new standard node has one.
+    assert_eq!(step(&steps, "worker")["present"], true);
+    assert!(next_of(&steps, "worker").starts_with("A worker is installed."));
     assert_eq!(step(&steps, "first_run")["present"], false);
 
     // The walkthrough's own earlier run does not count as having run something.
@@ -135,8 +118,8 @@ async fn a_new_node_walks_its_fixed_steps_in_order_and_reads_as_having_run_nothi
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_installed_worker_and_an_earlier_run_are_shown_as_present() {
-    let (h, fixture) = start(true).await;
+async fn an_earlier_run_is_shown_as_present() {
+    let (h, fixture) = start().await;
     let project = tempfile::tempdir().expect("project tempdir");
     let dir = project.path().join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
@@ -152,8 +135,6 @@ async fn an_installed_worker_and_an_earlier_run_are_shown_as_present() {
     assert_eq!(status, 200, "body={body:#}");
 
     let steps = walk(&h).await;
-    assert_eq!(step(&steps, "worker")["present"], true);
-    assert!(next_of(&steps, "worker").starts_with("A worker is installed."));
     assert_eq!(step(&steps, "first_run")["present"], true);
     assert!(next_of(&steps, "first_run").starts_with("ryeos thread list"));
 }
@@ -163,7 +144,7 @@ async fn an_installed_worker_and_an_earlier_run_are_shown_as_present() {
 /// ref and definition digest.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unsigned_copy_with_other_steps_never_runs() {
-    let (h, _fixture) = start(false).await;
+    let (h, _fixture) = start().await;
     let (status, signed) = execute(&h, GRAPH, NO_PROJECT).await;
     assert_eq!(status, 200, "body={signed:#}");
     let digest = signed["result"]["result"]["effective_definition_digest"]
