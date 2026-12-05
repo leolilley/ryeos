@@ -583,16 +583,23 @@ fn enforce_hosted_policy_token_ttl(
 
 fn parse_public_key(input: &str) -> HandlerResult<(String, lillux::crypto::PublicKey, String)> {
     use crate::signature_check::KeyRefusal;
-    let key =
-        crate::signature_check::tagged_ed25519(input, "admitted member").map_err(|refusal| {
-            HandlerError::BadRequest(match refusal {
-                KeyRefusal::NotAdmitted(detail) => {
-                    format!("public_key must be in 'ed25519:<base64>' format: {detail}")
-                }
-                KeyRefusal::Base64 => "invalid base64 in public_key".to_string(),
-                KeyRefusal::Length => "ed25519 public key must be 32 bytes".to_string(),
-                KeyRefusal::Invalid(detail) => format!("invalid ed25519 public key: {detail}"),
-            })
+    let key = crate::signature_check::role_key(input, lillux::crypto::role::ADMITTED_MEMBER)
+        .map_err(|refusal| match refusal {
+            KeyRefusal::NotAdmitted(typed) => {
+                crate::signature_check::not_admitted_refusal("public_key", &typed)
+            }
+            KeyRefusal::Untagged(detail) => HandlerError::BadRequest(format!(
+                "public_key must be in '<algorithm>:<base64>' form: {detail}"
+            )),
+            KeyRefusal::Base64 => {
+                HandlerError::BadRequest("invalid base64 in public_key".to_string())
+            }
+            KeyRefusal::Length => {
+                HandlerError::BadRequest("ed25519 public key must be 32 bytes".to_string())
+            }
+            KeyRefusal::Invalid(detail) => {
+                HandlerError::BadRequest(format!("invalid ed25519 public key: {detail}"))
+            }
         })?;
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(key.raw_bytes());
     let fingerprint = key.fingerprint().to_hex();

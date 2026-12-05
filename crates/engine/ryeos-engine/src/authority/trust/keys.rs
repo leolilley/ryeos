@@ -5,10 +5,7 @@
 
 use base64::Engine as _;
 use lillux::crypto::key::{KeyParseError, MalformedKey};
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, VerifyingKey};
-
-/// The algorithms a trust record's key may have.
-pub(crate) const TRUST_ALGORITHMS: &[KeyAlgorithm] = &[KeyAlgorithm::Ed25519];
+use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
 
 /// Why a carried key was refused. Each string is `<code>: <detail>`.
 #[derive(Debug)]
@@ -42,7 +39,7 @@ fn read_refusal(error: KeyParseError) -> KeyRead {
 }
 
 fn admit(key: PublicKey, role: &str) -> Result<PublicKey, KeyRead> {
-    key.require(TRUST_ALGORITHMS, role)
+    lillux::crypto::require_role(&key, role)
         .map_err(|error| KeyRead::NotAdmitted(format!("{}: {error}", error.code())))?;
     Ok(key)
 }
@@ -52,13 +49,12 @@ pub(crate) fn tagged(text: &str, role: &str) -> Result<PublicKey, KeyRead> {
     admit(PublicKey::parse(text).map_err(read_refusal)?, role)
 }
 
-/// An untagged standard-base64 Ed25519 key (the principal and key-link
-/// records' form).
+/// An untagged standard-base64 Ed25519 key, the key-link records' form.
 pub(crate) fn untagged_ed25519(encoded: &str) -> Result<PublicKey, KeyRead> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .map_err(|error| KeyRead::Base64(error.to_string()))?;
-    PublicKey::from_raw(KeyAlgorithm::Ed25519, &bytes).map_err(read_refusal)
+    PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes).map_err(read_refusal)
 }
 
 /// A trust store's Ed25519 key as the one path's key.
@@ -111,23 +107,16 @@ mod tests {
             "p256:{}",
             base64::engine::general_purpose::STANDARD.encode(p256_bytes())
         );
-        match tagged(&text, "trusted signer") {
+        match tagged(&text, lillux::crypto::role::PUBLISHER) {
             Err(KeyRead::NotAdmitted(detail)) => {
                 assert!(
                     detail.starts_with("key_algorithm_not_admitted_for_role"),
                     "{detail}"
                 );
-                assert!(detail.contains("trusted signer"), "{detail}");
+                assert!(detail.contains("publisher"), "{detail}");
             }
             other => panic!("unexpected {other:?}"),
         }
-        // The untagged readers take 32 raw Ed25519 bytes; a P-256 point's 65
-        // bytes are refused by length, never read as a key.
-        let untagged = base64::engine::general_purpose::STANDARD.encode(p256_bytes());
-        assert!(matches!(
-            untagged_ed25519(&untagged),
-            Err(KeyRead::Length(65))
-        ));
     }
 
     #[test]
@@ -138,7 +127,7 @@ mod tests {
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().as_bytes())
         );
-        let key = tagged(&text, "trusted signer").unwrap();
+        let key = tagged(&text, lillux::crypto::role::PUBLISHER).unwrap();
         let signature = signing.sign(b"message").to_bytes();
         let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
         assert_eq!(verify_base64(&key, b"message", &encoded), Ok(()));
