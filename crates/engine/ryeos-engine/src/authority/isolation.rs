@@ -13027,6 +13027,63 @@ mod tests {
     }
 
     #[test]
+    fn job_controls_are_isolated_only_by_observed_backend_facts() {
+        let disabled = IsolationRuntime::disabled_for_authoring()
+            .inspection()
+            .clone();
+        assert!(
+            disabled
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("without an enforced sandbox"))
+        );
+        assert!(matches!(
+            disabled.job_memory_ceiling,
+            JobMemoryCeiling::Absent { .. }
+        ));
+        assert_eq!(
+            IsolationRuntime::disabled_for_authoring().job_scope_limits(),
+            None
+        );
+
+        let mut enforced = disabled;
+        enforced.backend.status = IsolationBackendStatus::Available;
+        enforced.host_direct = IsolationHostDirect::Unavailable;
+        assert!(
+            enforced
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("a private root"))
+        );
+        enforced
+            .backend
+            .effective_capabilities
+            .insert(IsolationCapability::FilesystemPrivateRoot);
+        assert!(
+            enforced
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("its own PID namespace"))
+        );
+        enforced
+            .backend
+            .effective_capabilities
+            .insert(IsolationCapability::FilesystemPidNamespaceProc);
+        assert_eq!(enforced.job_controls_gap(), None);
+        // A declared capability the probe did not qualify proves nothing.
+        let mut declared_only = enforced.clone();
+        declared_only.backend.effective_capabilities.clear();
+        declared_only
+            .backend
+            .declared_capabilities
+            .insert(IsolationCapability::FilesystemPrivateRoot);
+        assert!(declared_only.job_controls_gap().is_some());
+        enforced.host_direct = IsolationHostDirect::OperatorGranted;
+        assert!(
+            enforced
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("host-direct"))
+        );
+    }
+
+    #[test]
     fn captured_filesystem_guarantee_follows_the_node_ceilings_not_the_enforced_bit() {
         let host = GuaranteeHost::default();
         let inspection = |readable: &[&str], writable: &[&str]| {

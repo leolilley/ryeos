@@ -617,6 +617,35 @@ impl JobMemoryCeiling {
 }
 
 impl IsolationInspection {
+    /// Why a job could reach its own scope's cgroup controls, or None when it
+    /// cannot. Observed, never configured: an available enforced backend
+    /// that qualified a private root (no cgroup filesystem in view) and a
+    /// /proc of each job's own PID namespace, on a class that grants no
+    /// host-direct launch (those run as the node on the host).
+    pub fn job_controls_gap(&self) -> Option<String> {
+        if self.backend.status != IsolationBackendStatus::Available {
+            return Some("jobs run without an enforced sandbox".to_owned());
+        }
+        for (capability, what) in [
+            (IsolationCapability::FilesystemPrivateRoot, "a private root"),
+            (
+                IsolationCapability::FilesystemPidNamespaceProc,
+                "a /proc of its own PID namespace",
+            ),
+        ] {
+            if !self.backend.effective_capabilities.contains(&capability) {
+                return Some(format!("the backend did not qualify {what} for each job"));
+            }
+        }
+        if self.host_direct == super::policy::IsolationHostDirect::OperatorGranted {
+            return Some(
+                "the host class grants host-direct launches, which run as the node on the host"
+                    .to_owned(),
+            );
+        }
+        None
+    }
+
     /// Node permission to grant scoped launches a nested sandbox, read from
     /// the signed floor and proc ceiling exactly as the policy derives it.
     pub fn nested_sandbox(&self) -> bool {

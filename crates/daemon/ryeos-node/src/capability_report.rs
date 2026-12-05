@@ -955,6 +955,14 @@ fn add_scope_capabilities(
             &refusal,
         );
     }
+    add_job_memory(
+        view,
+        &isolation.job_memory_ceiling,
+        &host,
+        provider,
+        absent.clone(),
+    );
+    add_job_controls(view, isolation, &host, provider);
     add_scope_limits(
         view,
         &isolation.process_scope_resource_limits,
@@ -962,6 +970,71 @@ fn add_scope_capabilities(
         provider,
         absent,
     );
+}
+
+/// Each job scope's own memory ceiling: the envelope less the controller
+/// reserve, applied only where the delegation shows the envelope in force.
+pub const JOB_MEMORY_LIMIT: &str = "limits:job_memory";
+
+/// A job cannot raise its own scope's limits or move itself out of its scope:
+/// it sees no cgroup filesystem, cannot mount one, and its /proc names only
+/// its own processes.
+pub const JOB_CONTROLS_ISOLATED: &str = "isolation:job_controls";
+
+fn add_job_memory(
+    view: &mut HostCapabilities,
+    ceiling: &ryeos_engine::isolation::JobMemoryCeiling,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+    provider: &str,
+    absent: Option<String>,
+) {
+    if let Some(reason) = absent {
+        view.refuse(JOB_MEMORY_LIMIT, reason);
+        return;
+    }
+    match ceiling {
+        ryeos_engine::isolation::JobMemoryCeiling::Applied {
+            bytes,
+            maximum_processes,
+        } => view.provide(
+            JOB_MEMORY_LIMIT,
+            host.mechanism_source(),
+            provider,
+            format!(
+                "job_memory_ceiling_bytes {bytes}: every job scope gets memory.max {bytes}, \
+                 memory.swap.max 0 and pids.max {maximum_processes}, installed before its \
+                 first process runs; a job that exceeds it fails job_memory_limit_exceeded"
+            ),
+        ),
+        ryeos_engine::isolation::JobMemoryCeiling::Absent { reason } => {
+            view.refuse(JOB_MEMORY_LIMIT, reason.clone());
+        }
+    }
+}
+
+/// Observed, never configured: an enforced runtime whose qualified backend
+/// gives every job a private root (no cgroup filesystem in view) and a /proc
+/// of its own PID namespace, on a class that grants no host-direct launch.
+fn add_job_controls(
+    view: &mut HostCapabilities,
+    isolation: &ryeos_engine::isolation::IsolationInspection,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+    provider: &str,
+) {
+    match isolation.job_controls_gap() {
+        None => view.provide(
+            JOB_CONTROLS_ISOLATED,
+            host.mechanism_source(),
+            provider,
+            "job_controls_isolated: every job runs in the backend's private root with no \
+             cgroup filesystem and a /proc of its own PID namespace, and cannot mount or \
+             enter another; it cannot raise its own scope's limits or leave its scope",
+        ),
+        Some(reason) => view.refuse(
+            JOB_CONTROLS_ISOLATED,
+            format!("job_controls_isolated is false: {reason}; job ceilings are advisory"),
+        ),
+    }
 }
 
 /// `limits:scope` is a capability of the provider, proven only by the probe
