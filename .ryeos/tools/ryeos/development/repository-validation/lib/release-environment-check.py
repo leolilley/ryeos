@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T22:09:38Z:f8aa7798afd797b25d416019287d759974756bfe9c012bb5deea4b776ed5b059:mjr8Wgu9uPSEhPvsGsF7Irk1aWpf4azu/8myXM7jkM3z8E8TIZBWez9JUgsAkjiCUWSoHx+gOXjVmPl8YpEwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T23:43:59Z:50ee82f1eab15d5504b76c7c7f1a76bf8f9f00ecff998f54d9bb4ac9d79b1e98:Rb1cL3xPw6Cq1poCf7Qv0rMN15KBDpeGPNwjQl9lZ5eCbtICH68KgSRbNNun9nQYfXrj2l6rNrVLyhwyZ42bCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
-"""Every publishing job of every workflow waits for the release environment.
+"""Every publishing job of every workflow names the release environment.
 
 A job counts as publishing when it holds a write permission (contents,
 packages, id-token, attestations; write-all; its own `permissions:` or, when it
 declares none, the workflow's) or reads a secret other than GITHUB_TOKEN. Each
-such job must name `environment: release` (whose required reviewer approves a
-real publish) and, in a workflow with a dry-run mode, run only when not a dry
+such job must name `environment: release` (the environment that holds the
+publishing secrets) and, in a workflow with a dry-run mode, run only when not a dry
 run: its `if:` is a conjunction (terms joined by &&, no ||) with
 `!inputs.dry_run` among the terms. A workflow has a dry-run mode when it
 declares a `dry_run` input or any of it reads `inputs.dry_run`; one without it
-has no dry run to reach the gate, so every run waits for the reviewer (printed).
+has no dry run to keep out, so every run uses the environment (printed).
 A job that runs on a dry run must not name the release environment. A publishing job that
-is meant to run without the reviewer is listed in EXEMPT below with a one-line
+is meant to run without the environment is listed in EXEMPT below with a one-line
 reason, printed on every run.
 
   release-environment-check.py check       check .github/workflows/*.yml
@@ -34,7 +34,7 @@ import yaml
 ENVIRONMENT = "release"
 # (workflow file, job) -> why it publishes without the release environment.
 EXEMPT: dict[tuple[str, str], str] = {
-    ("build-controller-from-release.yml", "build"): "no publisher key; builds only from a release that already passed the release approval (the Coordinator, 2 Dec)",
+    ("build-controller-from-release.yml", "build"): "no publisher key; builds only from a release that already published (the Coordinator, 2 Dec)",
 }
 WRITE = {"contents", "packages", "id-token", "attestations"}
 # Secret name prefixes that confer no publishing authority, with why. A job
@@ -117,7 +117,7 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
                 if not is_guarded:
                     found.append(f"{where} publishes but its if: is not a conjunction with !inputs.dry_run")
                 elif env_name == ENVIRONMENT and not dry_run_mode:
-                    notes.append(f"gated, no dry-run mode: {where} publishes ({', '.join(why)}); every run waits for the release reviewer")
+                    notes.append(f"gated, no dry-run mode: {where} publishes ({', '.join(why)}); every run uses the release environment")
             elif env_name == ENVIRONMENT and not is_guarded:
                 found.append(f"{where} names the release environment but runs on a dry run")
     for key in sorted(set(EXEMPT) - seen_exempt):
@@ -135,7 +135,7 @@ def check(root: Path) -> int:
         print(f"::error::{f}")
     if found:
         return 1
-    print("release environment: every publishing job waits for it or is listed above; no dry-run job names it")
+    print("release environment: every publishing job names it or is listed above; no dry-run job names it")
     return 0
 
 
@@ -190,8 +190,8 @@ def self_test(root: Path) -> int:
             "    permissions:\n      packages: write\n    steps:\n      - run: echo\n")
         got, notes = faults(work)
         assert not got, f"self-test: a gated job in a workflow with no dry-run mode was refused ({got})"
-        assert any("qualify-planted.yml job build" in n and "every run waits" in n for n in notes), notes
-        print("accepted as expected: a gated job in a workflow with no dry-run mode (every run waits, printed)")
+        assert any("qualify-planted.yml job build" in n and "every run uses the release environment" in n for n in notes), notes
+        print("accepted as expected: a gated job in a workflow with no dry-run mode (every run uses the environment, printed)")
     print("release environment self-test passed")
     return 0
 
