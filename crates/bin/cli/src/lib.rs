@@ -38,6 +38,7 @@ mod lifecycle_registry;
 mod lifecycle_release_records;
 mod lifecycle_trust;
 pub mod node_descriptors;
+mod node_upgrade;
 pub mod offline_apply;
 pub mod offline_dispatch;
 pub mod presenter;

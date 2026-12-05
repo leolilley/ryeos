@@ -1,0 +1,1392 @@
+//! `ryeos node upgrade`: one checked path that brings an existing node onto
+//! newly installed binaries and a newly installed bundle tree.
+//!
+//! The verb observes the node with read-only detectors, turns what they found
+//! into an ordered plan of exact commands, and prints that plan with a digest.
+//! Detectors never change anything, never escalate privilege and never start a
+//! daemon. The plan builder is a pure function over [`Facts`], so the plan can
+//! be reproduced from the same facts and executed step by step later.
+//!
+//! The plan, in order: stop the node, retire and set up the host association
+//! when it is stale, one `ryeos init` that replaces whatever the new install
+//! needs replaced, the runtime-store epoch reset, clearing a restart
+//! inhibition, then `ryeos node doctor` and `ryeos start`.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::lifecycle_commands::{ReportedLocalFailure, parse_byte_size, parse_or_render_help};
+
+/// Refusal code: the plan holds a finding no step can cure.
+pub const CODE_PLAN_BLOCKED: &str = "upgrade_plan_blocked";
+/// Refusal code: applying a plan is not available yet.
+pub const CODE_APPLY_UNAVAILABLE: &str = "upgrade_apply_unavailable";
+/// Refusal code: the confirmed digest is not the plan observed now.
+pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
+
+/// The word printed where a value a step needs has not been supplied.
+const MISSING: &str = "MISSING";
+
+// ── Facts ───────────────────────────────────────────────────────────────
+
+/// What the detectors observed about one node and one install. Everything the
+/// plan depends on is here; building the plan reads nothing else.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    pub app_root: PathBuf,
+    /// The bundle tree the install wrote, which `ryeos init` reads.
+    pub source: PathBuf,
+    /// Whether `--source` was passed, so the apply command can repeat it.
+    pub source_explicit: bool,
+    /// A daemon is running (or starting, or failed and not yet stopped).
+    pub running: bool,
+    /// The host values the operator passed on this command line.
+    pub host_flags: HostValues,
+    pub host_binding: HostBinding,
+    pub journal: JournalState,
+    /// Whether the installed bundle manifests verify and capture offline.
+    pub bundles: Health,
+    /// Whether the node's signed policy generation loads.
+    pub policy: Health,
+    /// The substrate identity the node recorded when it was initialized.
+    pub recorded_substrate: Observed<RecordedSubstrate>,
+    /// The identity digest of the native binaries now installed.
+    pub new_substrate_digest: Observed<String>,
+    /// The operator-schema epoch stamped on the runtime store; `None` when
+    /// the node has no runtime store yet.
+    pub stored_epoch: Observed<Option<u32>>,
+    pub current_epoch: u32,
+    /// A restart-inhibition record is present (or unreadable).
+    pub restart_inhibited: bool,
+}
+
+/// A fact that could not be observed carries the reason instead.
+pub type Observed<T> = std::result::Result<T, String>;
+
+/// The four values `ryeos node host setup` needs. Each is optional so the same
+/// type carries flags as given, values read from a binding, and the resolved
+/// set a step prints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct HostValues {
+    pub node_memory_bytes: Option<u64>,
+    pub node_processes: Option<u32>,
+    pub controller_reserve_bytes: Option<u64>,
+    pub controller_oom_score_adj: Option<i16>,
+}
+
+/// What the node's host association looks like to an unprivileged reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostBinding {
+    /// The node never ran host setup.
+    Absent,
+    /// The binding reads under the current schema.
+    Current { values: HostValues },
+    /// The binding was written under an older schema; it is never read.
+    Stale,
+    /// The binding could not be read as this account.
+    Unreadable { reason: String },
+}
+
+/// The state of the host upgrade journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JournalState {
+    /// No upgrade is open.
+    None,
+    /// An upgrade reached restore-ready; the existing state machine finishes it.
+    RestoreReady,
+    /// An upgrade is open and has not reached restore-ready.
+    Open { phase: String },
+    /// The journal exists but could not be read.
+    Unreadable { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    Sound,
+    NeedsReplacement { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RecordedSubstrate {
+    pub image_digest: String,
+    pub protocol: u32,
+    pub node_profile: Option<String>,
+    pub host_class: Option<String>,
+}
+
+// ── Plan ────────────────────────────────────────────────────────────────
+
+/// One command of the plan. `argv` is the exact command line; a value the
+/// operator still has to supply is the word `MISSING` and its flag is listed
+/// in `missing`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Step {
+    pub kind: &'static str,
+    pub title: String,
+    pub argv: Vec<String>,
+    /// The step needs administrator rights.
+    pub administrator: bool,
+    pub missing: Vec<String>,
+    /// What the step costs or what the operator must do afterwards.
+    pub notes: Vec<String>,
+}
+
+/// A finding no step can cure; the plan cannot be applied while one exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Blocker {
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    pub app_root: PathBuf,
+    pub source: PathBuf,
+    /// One line per detector result, whether or not it needs a step.
+    pub findings: Vec<String>,
+    pub steps: Vec<Step>,
+    pub blockers: Vec<Blocker>,
+    /// The detector facts the steps were derived from.
+    pub facts: serde_json::Value,
+    /// Flags to repeat on the apply command so it reproduces this plan.
+    pub apply_flags: Vec<String>,
+}
+
+impl Plan {
+    /// Nothing to do: no step and no blocker.
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.blockers.is_empty()
+    }
+}
+
+/// Choose the four host values: a flag wins; otherwise a binding that is
+/// current supplies the value; a stale, unreadable or absent binding never
+/// does.
+pub fn resolve_host_values(flags: &HostValues, binding: &HostBinding) -> HostValues {
+    let current = match binding {
+        HostBinding::Current { values } => Some(values),
+        _ => None,
+    };
+    HostValues {
+        node_memory_bytes: flags
+            .node_memory_bytes
+            .or(current.and_then(|c| c.node_memory_bytes)),
+        node_processes: flags
+            .node_processes
+            .or(current.and_then(|c| c.node_processes)),
+        controller_reserve_bytes: flags
+            .controller_reserve_bytes
+            .or(current.and_then(|c| c.controller_reserve_bytes)),
+        controller_oom_score_adj: flags
+            .controller_oom_score_adj
+            .or(current.and_then(|c| c.controller_oom_score_adj)),
+    }
+}
+
+fn path_arg(path: &Path) -> String {
+    path.display().to_string()
+}
+
+/// Append `--flag [value]` unless the flag is already on the command line.
+fn add_flag(argv: &mut Vec<String>, flag: &str, value: Option<&str>) {
+    if argv.iter().any(|arg| arg == flag) {
+        return;
+    }
+    argv.push(flag.to_owned());
+    if let Some(value) = value {
+        argv.push(value.to_owned());
+    }
+}
+
+fn step(kind: &'static str, title: &str, argv: Vec<String>) -> Step {
+    Step {
+        kind,
+        title: title.to_owned(),
+        argv,
+        administrator: false,
+        missing: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+fn host_setup_step(app: &str, values: &HostValues) -> Step {
+    let mut argv: Vec<String> = ["ryeos", "node", "host", "setup", "--confirm", "--app-root"]
+        .iter()
+        .map(|part| (*part).to_owned())
+        .collect();
+    argv.push(app.to_owned());
+    let mut missing = Vec::new();
+    let mut value = |flag: &str, given: Option<String>| {
+        if given.is_none() {
+            missing.push(flag.to_owned());
+        }
+        argv.push(flag.to_owned());
+        argv.push(given.unwrap_or_else(|| MISSING.to_owned()));
+    };
+    value(
+        "--node-memory-bytes",
+        values.node_memory_bytes.map(|v| v.to_string()),
+    );
+    value(
+        "--node-processes",
+        values.node_processes.map(|v| v.to_string()),
+    );
+    value(
+        "--controller-reserve-bytes",
+        values.controller_reserve_bytes.map(|v| v.to_string()),
+    );
+    value(
+        "--controller-oom-score-adj",
+        values.controller_oom_score_adj.map(|v| v.to_string()),
+    );
+    let mut setup = step("host_setup", "set up the host association again", argv);
+    setup.administrator = true;
+    setup.missing = missing;
+    setup
+}
+
+/// Whether the offered native substrate differs from the recorded one.
+fn substrate_changed(facts: &Facts) -> bool {
+    match (&facts.recorded_substrate, &facts.new_substrate_digest) {
+        (Ok(recorded), Ok(new)) => &recorded.image_digest != new,
+        _ => false,
+    }
+}
+
+/// Build the plan from the facts. Pure: the same facts give the same plan.
+pub fn build_plan(facts: &Facts) -> Plan {
+    let app = path_arg(&facts.app_root);
+    let source = path_arg(&facts.source);
+    let mut findings = Vec::new();
+    let mut blockers = Vec::new();
+    // Steps between "stop" and "doctor": everything that changes the node.
+    let mut work: Vec<Step> = Vec::new();
+
+    // Host association.
+    let mut host_path = "none";
+    let mut host_values = None;
+    match &facts.host_binding {
+        HostBinding::Absent => {
+            findings.push("host binding: none (the node never ran host setup)".to_owned());
+        }
+        HostBinding::Current { .. } => {
+            host_path = "current";
+            findings.push(
+                "host binding: current; a supervised daemon replacement is carried by the host upgrade journal"
+                    .to_owned(),
+            );
+        }
+        HostBinding::Unreadable { reason } => {
+            host_path = "unreadable";
+            findings.push(format!(
+                "host binding: could not be read without administrator rights ({reason}); no host step planned"
+            ));
+        }
+        HostBinding::Stale => {
+            host_path = "stale";
+            findings.push(
+                "host binding: written under an older schema; it is retired and set up again"
+                    .to_owned(),
+            );
+            let mut retire = step(
+                "host_retire",
+                "retire the stale host association",
+                ["ryeos", "node", "host", "retire", "--confirm", "--app-root"]
+                    .iter()
+                    .map(|part| (*part).to_owned())
+                    .chain([app.clone()])
+                    .collect(),
+            );
+            retire.administrator = true;
+            work.push(retire);
+            let values = resolve_host_values(&facts.host_flags, &facts.host_binding);
+            let setup = host_setup_step(&app, &values);
+            host_values = Some(values);
+            work.push(setup);
+        }
+    }
+
+    // Host upgrade journal.
+    match &facts.journal {
+        JournalState::None => {}
+        JournalState::RestoreReady => {
+            findings.push("host upgrade journal: restore-ready".to_owned());
+        }
+        JournalState::Open { phase } => blockers.push(Blocker {
+            kind: "host_upgrade_journal_open",
+            detail: format!(
+                "a host upgrade is open in phase `{phase}` and has not reached restore-ready; finish the open upgrade, or retire the host association with `ryeos node host retire --confirm --app-root {app}`"
+            ),
+        }),
+        JournalState::Unreadable { reason } => blockers.push(Blocker {
+            kind: "host_upgrade_journal_unreadable",
+            detail: format!(
+                "the host upgrade journal could not be read ({reason}); finish the open upgrade, or retire the host association with `ryeos node host retire --confirm --app-root {app}`"
+            ),
+        }),
+    }
+
+    // Bundles, policy generation and substrate identity merge into one init.
+    let mut init_reasons: Vec<String> = Vec::new();
+    let mut init_notes: Vec<String> = Vec::new();
+    let mut init_missing: Vec<String> = Vec::new();
+    let mut replace_policy = false;
+    let mut replace_substrate = false;
+
+    match &facts.bundles {
+        Health::Sound => findings.push("installed bundles: verify and load offline".to_owned()),
+        Health::NeedsReplacement { reason } => {
+            findings.push(format!("installed bundles: need replacement ({reason})"));
+            init_reasons.push(format!("bundles need replacement from {source}: {reason}"));
+        }
+    }
+    match &facts.policy {
+        Health::Sound => findings.push("policy generation: loads".to_owned()),
+        Health::NeedsReplacement { reason } => {
+            findings.push(format!("policy generation: does not load ({reason})"));
+            replace_policy = true;
+            init_notes.push(
+                "the policy generation is replaced by the shipped profile; policy sections you applied yourself must be re-applied afterwards"
+                    .to_owned(),
+            );
+        }
+    }
+    match (&facts.recorded_substrate, &facts.new_substrate_digest) {
+        (_, Err(reason)) => {
+            findings.push(format!(
+                "substrate identity: new binaries unreadable ({reason})"
+            ));
+            blockers.push(Blocker {
+                kind: "substrate_identity_unknown",
+                detail: format!(
+                    "the identity of the newly installed native binaries could not be computed: {reason}"
+                ),
+            });
+        }
+        (Err(reason), Ok(new)) => {
+            findings.push(format!(
+                "substrate identity: new {new}; the recorded identity is unreadable ({reason}); no replacement planned"
+            ));
+        }
+        (Ok(recorded), Ok(new)) if recorded.image_digest == *new => {
+            findings.push(format!("substrate identity: unchanged ({new})"));
+        }
+        (Ok(recorded), Ok(new)) => {
+            findings.push(format!(
+                "substrate identity: recorded {} -> new {new}",
+                recorded.image_digest
+            ));
+            if recorded.protocol != ryeos_node::native_substrate::NATIVE_SUBSTRATE_PROTOCOL {
+                blockers.push(Blocker {
+                    kind: "substrate_protocol_differs",
+                    detail: format!(
+                        "the recorded substrate protocol is {} and the native substrate offers {}; a node's substrate protocol does not change",
+                        recorded.protocol,
+                        ryeos_node::native_substrate::NATIVE_SUBSTRATE_PROTOCOL
+                    ),
+                });
+            } else {
+                replace_substrate = true;
+                replace_policy = true;
+                init_notes.push(format!(
+                    "the recorded substrate identity {} is replaced by {new}",
+                    recorded.image_digest
+                ));
+                init_notes.push(
+                    "the policy generation is replaced by the shipped profile; policy sections you applied yourself must be re-applied afterwards"
+                        .to_owned(),
+                );
+            }
+        }
+    }
+
+    if !init_reasons.is_empty() || replace_policy || replace_substrate {
+        let mut argv: Vec<String> = ["ryeos", "init"].iter().map(|p| (*p).to_owned()).collect();
+        add_flag(&mut argv, "--non-interactive", None);
+        add_flag(&mut argv, "--source", Some(&source));
+        add_flag(&mut argv, "--app-root", Some(&app));
+        if replace_policy {
+            // The replacement installs a named profile for the recorded host
+            // class; both come from the identity the node recorded.
+            let recorded = facts.recorded_substrate.as_ref().ok();
+            match recorded.and_then(|r| r.node_profile.as_deref()) {
+                Some(profile) => add_flag(&mut argv, "--node-profile", Some(profile)),
+                None => {
+                    init_missing.push("--node-profile".to_owned());
+                    add_flag(&mut argv, "--node-profile", Some(MISSING));
+                }
+            }
+            if let Some(class) = recorded.and_then(|r| r.host_class.as_deref()) {
+                add_flag(&mut argv, "--host-class", Some(class));
+            }
+            add_flag(&mut argv, "--replace-node-policy-generation", None);
+            add_flag(
+                &mut argv,
+                "--confirm-node-policy-generation-replacement",
+                None,
+            );
+        }
+        if replace_substrate && let Ok(new) = &facts.new_substrate_digest {
+            add_flag(&mut argv, "--substrate-image-digest", Some(new));
+            add_flag(
+                &mut argv,
+                "--substrate-protocol",
+                Some(&ryeos_node::native_substrate::NATIVE_SUBSTRATE_PROTOCOL.to_string()),
+            );
+            add_flag(&mut argv, "--replace-substrate-identity", None);
+            add_flag(&mut argv, "--confirm-substrate-identity-replacement", None);
+        }
+        let mut init = step("init", "install the bundle tree", argv);
+        init.missing = init_missing;
+        init.notes = init_reasons;
+        init.notes.extend(dedup(init_notes));
+        work.push(init);
+    }
+
+    // Runtime store epoch.
+    match (&facts.stored_epoch, facts.current_epoch) {
+        (Err(reason), _) => {
+            findings.push(format!("runtime epoch: unreadable ({reason})"));
+            blockers.push(Blocker {
+                kind: "runtime_epoch_unreadable",
+                detail: format!("the runtime store's schema epoch could not be read: {reason}"),
+            });
+        }
+        (Ok(None), current) => {
+            findings.push(format!(
+                "runtime epoch: no runtime store yet (current {current})"
+            ));
+        }
+        (Ok(Some(stored)), current) if *stored == current => {
+            findings.push(format!("runtime epoch: {stored} (current)"));
+        }
+        (Ok(Some(stored)), current) if *stored < current => {
+            findings.push(format!("runtime epoch: stored {stored}, current {current}"));
+            let command =
+                ryeos_app::execution_history_reset::runtime_epoch_cutover_command(*stored, current);
+            let mut argv: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+            add_flag(&mut argv, "--app-root", Some(&app));
+            let mut reset = step(
+                "epoch_reset",
+                "reset execution history across the runtime schema cut",
+                argv,
+            );
+            reset.notes.push(
+                "this discards the node's execution history; nothing else is removed".to_owned(),
+            );
+            work.push(reset);
+        }
+        (Ok(Some(stored)), current) => {
+            findings.push(format!("runtime epoch: stored {stored}, current {current}"));
+            blockers.push(Blocker {
+                kind: "runtime_epoch_downgrade",
+                detail: format!(
+                    "the runtime store is at schema epoch {stored}, newer than the {current} these binaries read; install binaries of at least that epoch (the store is never converted downward)"
+                ),
+            });
+        }
+    }
+
+    // Restart inhibition: only worth clearing when something else changes.
+    if facts.restart_inhibited {
+        findings.push("restart inhibition: recorded".to_owned());
+        if !work.is_empty() {
+            work.push(step(
+                "allow_restart",
+                "clear the restart inhibition",
+                vec![
+                    "ryeos".to_owned(),
+                    "node".to_owned(),
+                    "allow-restart".to_owned(),
+                    "--app-root".to_owned(),
+                    app.clone(),
+                ],
+            ));
+        }
+    }
+
+    let mut steps = Vec::new();
+    if !work.is_empty() {
+        if facts.running {
+            steps.push(step(
+                "stop",
+                "stop the node",
+                vec![
+                    "ryeos".to_owned(),
+                    "stop".to_owned(),
+                    "--app-root".to_owned(),
+                    app.clone(),
+                ],
+            ));
+        }
+        steps.extend(work);
+        for (kind, title, verb) in [
+            ("doctor", "check the node", vec!["node", "doctor"]),
+            ("start", "start the node", vec!["start"]),
+        ] {
+            let mut argv: Vec<String> = vec!["ryeos".to_owned()];
+            argv.extend(verb.into_iter().map(str::to_owned));
+            argv.push("--app-root".to_owned());
+            argv.push(app.clone());
+            steps.push(step(kind, title, argv));
+        }
+    }
+
+    let mut apply_flags = Vec::new();
+    if facts.source_explicit {
+        apply_flags.push("--source".to_owned());
+        apply_flags.push(source.clone());
+    }
+    for (flag, value) in [
+        (
+            "--node-memory-bytes",
+            facts.host_flags.node_memory_bytes.map(|v| v.to_string()),
+        ),
+        (
+            "--node-processes",
+            facts.host_flags.node_processes.map(|v| v.to_string()),
+        ),
+        (
+            "--controller-reserve-bytes",
+            facts
+                .host_flags
+                .controller_reserve_bytes
+                .map(|v| v.to_string()),
+        ),
+        (
+            "--controller-oom-score-adj",
+            facts
+                .host_flags
+                .controller_oom_score_adj
+                .map(|v| v.to_string()),
+        ),
+    ] {
+        if let Some(value) = value {
+            apply_flags.push(flag.to_owned());
+            apply_flags.push(value);
+        }
+    }
+
+    let facts_json = json!({
+        "source": source,
+        "running": facts.running,
+        "host_path": host_path,
+        "host_values": host_values,
+        "recorded_substrate_digest": facts.recorded_substrate.as_ref().ok().map(|r| r.image_digest.clone()),
+        "new_substrate_digest": facts.new_substrate_digest.as_ref().ok(),
+        "stored_epoch": facts.stored_epoch.as_ref().ok().cloned().flatten(),
+        "current_epoch": facts.current_epoch,
+    });
+
+    Plan {
+        app_root: facts.app_root.clone(),
+        source: facts.source.clone(),
+        findings,
+        steps,
+        blockers,
+        facts: facts_json,
+        apply_flags,
+    }
+}
+
+fn dedup(lines: Vec<String>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for line in lines {
+        if !seen.contains(&line) {
+            seen.push(line);
+        }
+    }
+    seen
+}
+
+/// `sha256:<hex>` over the canonical JSON of the whole plan, so any change to a
+/// step, a value or a detector fact changes it.
+pub fn plan_digest(plan: &Plan) -> Result<String> {
+    let value = serde_json::to_value(plan).context("serialize the upgrade plan")?;
+    let canonical = lillux::canonical_json(&value).map_err(|error| anyhow::anyhow!("{error}"))?;
+    Ok(format!(
+        "sha256:{}",
+        lillux::sha256_hex(canonical.as_bytes())
+    ))
+}
+
+// ── Detectors ───────────────────────────────────────────────────────────
+
+/// D1: whether a daemon is running. A node with no initialization is refused.
+async fn detect_running(env: &ryeos_node::LocalLifecycleEnv) -> Result<bool> {
+    match ryeos_node::status::status(env).await? {
+        ryeos_node::LifecycleStatus::Stopped { .. } => Ok(false),
+        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => anyhow::bail!(
+            "there is no initialized node at {} to upgrade: {}",
+            env.config().app_root.display(),
+            diagnostics.message
+        ),
+        _ => Ok(true),
+    }
+}
+
+/// D2: the host association as this account can read it, and the host upgrade
+/// journal. Reads only; a stale binding is recognized by its refusal and its
+/// contents are never read.
+fn detect_host(app_root: &Path) -> (HostBinding, JournalState) {
+    match ryeos_node::supervision::InstalledService::discover_app_root(app_root) {
+        Ok(None) => (HostBinding::Absent, JournalState::None),
+        Ok(Some(service)) => {
+            let limits = service.binding.runtime.node_resources;
+            let values = HostValues {
+                node_memory_bytes: Some(limits.maximum_memory_bytes),
+                node_processes: Some(limits.maximum_processes),
+                controller_reserve_bytes: Some(service.binding.controller_reserve_bytes),
+                controller_oom_score_adj: Some(service.binding.controller_oom_score_adj),
+            };
+            let journal = match service.open_upgrade_phase() {
+                Ok(None) => JournalState::None,
+                Ok(Some(ryeos_node::supervision::UpgradePhase::RestoreReady)) => {
+                    JournalState::RestoreReady
+                }
+                Ok(Some(ryeos_node::supervision::UpgradePhase::Installing)) => JournalState::Open {
+                    phase: "installing".to_owned(),
+                },
+                Err(error) => JournalState::Unreadable {
+                    reason: format!("{error:#}"),
+                },
+            };
+            (HostBinding::Current { values }, journal)
+        }
+        Err(error) => {
+            let stale = error.chain().any(|cause| {
+                cause
+                    .downcast_ref::<ryeos_node::supervision::HostServiceBindingStale>()
+                    .is_some()
+            });
+            let binding = if stale {
+                HostBinding::Stale
+            } else {
+                HostBinding::Unreadable {
+                    reason: format!("{error:#}"),
+                }
+            };
+            (binding, JournalState::None)
+        }
+    }
+}
+
+/// D3: the offline path the daemon takes at start to capture the installed
+/// bundle generation.
+fn detect_bundles(app_root: &Path) -> Health {
+    let capture = || -> Result<()> {
+        let trust =
+            ryeos_engine::trust::TrustStore::load_node_registry(app_root).map_err(|error| {
+                anyhow::anyhow!("load node signer registry ({}): {error}", error.code())
+            })?;
+        let (records, _skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root,
+            trust_store: &trust,
+        }
+        .load_bundle_section_reporting_skipped()
+        .context("load bundle section from node config")?;
+        ryeos_node_runtime::engine_init::VerifiedBundleGeneration::capture(records, &trust)
+            .context("capture verified bundle generation")?;
+        Ok(())
+    };
+    match capture() {
+        Ok(()) => Health::Sound,
+        Err(error) => Health::NeedsReplacement {
+            reason: format!("{error:#}"),
+        },
+    }
+}
+
+/// D4: the signed policy generation, compiled as the daemon compiles it.
+fn detect_policy(app_root: &Path) -> Health {
+    match crate::node_descriptors::load_verified_policy_snapshot(app_root) {
+        Ok(_) => Health::Sound,
+        Err(error) => Health::NeedsReplacement {
+            reason: format!("{error:#}"),
+        },
+    }
+}
+
+/// D5: the recorded substrate identity.
+fn detect_recorded_substrate(app_root: &Path) -> Observed<RecordedSubstrate> {
+    ryeos_node::load_recorded_substrate_identity(app_root)
+        .map(|identity| RecordedSubstrate {
+            image_digest: identity.image_digest,
+            protocol: identity.protocol,
+            node_profile: identity.node_profile,
+            host_class: identity.host_class,
+        })
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// D5: the identity digest of the native binaries beside the running `ryeos`;
+/// when that directory holds no `ryeosd`, the `<prefix>/bin` of the install a
+/// `<prefix>/share/ryeos` source belongs to.
+fn detect_new_substrate(source: &Path) -> Observed<String> {
+    let running = std::env::current_exe()
+        .map_err(|error| format!("locate the running ryeos binary: {error}"))?;
+    let running_dir = running
+        .parent()
+        .ok_or_else(|| format!("running binary {} has no directory", running.display()))?
+        .to_path_buf();
+    let bin_dir = if running_dir.join("ryeosd").exists() {
+        running_dir
+    } else {
+        let prefix = source
+            .parent()
+            .filter(|_| source.file_name().is_some_and(|name| name == "ryeos"))
+            .and_then(Path::parent)
+            .ok_or_else(|| {
+                format!(
+                    "{} holds no ryeosd and the bundle source {} is not a <prefix>/share/ryeos tree",
+                    running_dir.display(),
+                    source.display()
+                )
+            })?;
+        prefix.join("bin")
+    };
+    ryeos_node::native_substrate::native_substrate_image_digest(&bin_dir)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// D6: the runtime store's stored epoch, from the store path the daemon
+/// resolves for this app root.
+fn detect_stored_epoch(app_root: &Path) -> Observed<Option<u32>> {
+    let config =
+        ryeos_node_runtime::config::Config::load(&ryeos_node_runtime::config::ConfigSources {
+            app_root: Some(app_root.to_path_buf()),
+            ..Default::default()
+        })
+        .map_err(|error| format!("{error:#}"))?;
+    ryeos_app::runtime_db::stored_runtime_operator_schema_epoch(&config.db_path)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// D6: a restart-inhibition record is present; one that cannot be read counts,
+/// because `allow-restart` removes it.
+fn detect_restart_inhibited(app_root: &Path) -> bool {
+    let state = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    !matches!(
+        ryeos_node::lifecycle_marker::read_restart_inhibition(&state),
+        Ok(None)
+    )
+}
+
+async fn observe(
+    env: &ryeos_node::LocalLifecycleEnv,
+    source: PathBuf,
+    source_explicit: bool,
+    host_flags: HostValues,
+) -> Result<Facts> {
+    let app_root = env.config().app_root.clone();
+    let running = detect_running(env).await?;
+    let (host_binding, journal) = detect_host(&app_root);
+    Ok(Facts {
+        running,
+        host_flags,
+        host_binding,
+        journal,
+        bundles: detect_bundles(&app_root),
+        policy: detect_policy(&app_root),
+        recorded_substrate: detect_recorded_substrate(&app_root),
+        new_substrate_digest: detect_new_substrate(&source),
+        stored_epoch: detect_stored_epoch(&app_root),
+        current_epoch: ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch(),
+        restart_inhibited: detect_restart_inhibited(&app_root),
+        app_root,
+        source,
+        source_explicit,
+    })
+}
+
+// ── Command ─────────────────────────────────────────────────────────────
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node upgrade",
+    about = "Plan the upgrade of an existing node to newly installed binaries and bundles.",
+    long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan.",
+    no_binary_name = true
+)]
+struct NodeUpgradeArgs {
+    /// Bundle tree to install from. Defaults to the bundle tree beside the
+    /// running binary (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
+    #[arg(long)]
+    source: Option<PathBuf>,
+
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Print the plan and change nothing, even with --confirm.
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Apply the plan with this digest (`sha256:<hex>`, from a plan print).
+    #[arg(long, value_name = "PLAN_DIGEST")]
+    confirm: Option<String>,
+
+    /// Finite enclosing memory ceiling for host setup, in bytes or with a
+    /// unit; used only when the host association must be set up again.
+    #[arg(long, value_parser = parse_byte_size)]
+    node_memory_bytes: Option<u64>,
+
+    /// Finite enclosing task ceiling for host setup.
+    #[arg(long)]
+    node_processes: Option<u32>,
+
+    /// Memory kept for the daemon inside the memory ceiling, for host setup.
+    #[arg(long, value_parser = parse_byte_size)]
+    controller_reserve_bytes: Option<u64>,
+
+    /// The daemon's oom_score_adj for host setup, -999 to -1.
+    #[arg(long, allow_hyphen_values = true)]
+    controller_oom_score_adj: Option<i16>,
+
+    /// Emit the plan as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+/// Quote one word for display in a shell command line.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./:=@%+,".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+fn command_line(argv: &[String]) -> String {
+    argv.iter()
+        .map(|word| shell_word(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The apply command for a plan with this digest.
+fn apply_line(plan: &Plan, digest: &str) -> String {
+    let mut argv = vec![
+        "ryeos".to_owned(),
+        "node".to_owned(),
+        "upgrade".to_owned(),
+        "--app-root".to_owned(),
+        path_arg(&plan.app_root),
+    ];
+    argv.extend(plan.apply_flags.iter().cloned());
+    argv.push("--confirm".to_owned());
+    argv.push(digest.to_owned());
+    command_line(&argv)
+}
+
+fn plan_lines(plan: &Plan, digest: Option<&str>) -> Vec<String> {
+    let mut lines = Vec::new();
+    if plan.is_empty() {
+        lines.push("nothing to upgrade".to_owned());
+        return lines;
+    }
+    lines.push(format!("upgrade plan for {}", plan.app_root.display()));
+    lines.push(format!("source: {}", plan.source.display()));
+    for finding in &plan.findings {
+        lines.push(format!("  {finding}"));
+    }
+    for blocker in &plan.blockers {
+        lines.push(format!("blocked ({}): {}", blocker.kind, blocker.detail));
+    }
+    for (index, step) in plan.steps.iter().enumerate() {
+        let marker = if step.administrator {
+            " [administrator]"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "{}. {}{marker}: {}",
+            index + 1,
+            step.title,
+            command_line(&step.argv)
+        ));
+        for flag in &step.missing {
+            lines.push(format!("     {MISSING}: pass {flag} to this command"));
+        }
+        for note in &step.notes {
+            lines.push(format!("     {note}"));
+        }
+    }
+    if let Some(digest) = digest {
+        lines.push(format!("plan digest: {digest}"));
+        lines.push(format!("apply with: {}", apply_line(plan, digest)));
+    }
+    lines
+}
+
+fn plan_json(plan: &Plan, digest: Option<&str>) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(plan)?;
+    value["nothing_to_upgrade"] = json!(plan.is_empty());
+    value["plan_digest"] = json!(digest);
+    value["apply_with"] = json!(digest.map(|digest| apply_line(plan, digest)));
+    Ok(value)
+}
+
+/// A typed refusal: the code is its own field, never only a message prefix.
+struct Refusal {
+    code: &'static str,
+    detail: String,
+}
+
+/// Print the plan and, when there is one, the refusal that follows it: one
+/// JSON object in machine mode, the plan lines and a banner otherwise.
+fn emit(
+    console: &crate::tty::Console,
+    json_output: bool,
+    plan: &Plan,
+    digest: Option<&str>,
+    refusal: Option<&Refusal>,
+) -> Result<()> {
+    if json_output {
+        let mut value = plan_json(plan, digest)?;
+        if let Some(refusal) = refusal {
+            value["refusal"] = json!({ "code": refusal.code, "detail": refusal.detail });
+        }
+        crate::tty::write_json(&value)?;
+    } else {
+        console.text(&plan_lines(plan, digest).join("\n"))?;
+        if let Some(refusal) = refusal {
+            let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Danger, "REFUSED");
+            banner.detail = Some(refusal.detail.clone());
+            banner
+                .rows
+                .push(crate::tty::Row::key_value("code", refusal.code));
+            console.status(&banner)?;
+        }
+    }
+    match refusal {
+        Some(refusal) => {
+            Err(ReportedLocalFailure(format!("{}: {}", refusal.code, refusal.detail)).into())
+        }
+        None => Ok(()),
+    }
+}
+
+/// The confirmed digest names another plan than the one observed now: the
+/// node or the installed tree changed since the dry run, or the digest was
+/// mistyped. Nothing is applied; the operator re-runs the dry run.
+fn plan_changed(confirmed: &str, current: Option<&str>) -> Refusal {
+    Refusal {
+        code: CODE_PLAN_CHANGED,
+        detail: format!(
+            "--confirm names plan {confirmed} but the plan observed now is {}; run the dry run again",
+            current.unwrap_or("empty")
+        ),
+    }
+}
+
+/// Placeholder for the apply step. A later piece replaces this function with
+/// the step executor; until then a confirmed plan is refused by code.
+fn apply_unavailable() -> Refusal {
+    Refusal {
+        code: CODE_APPLY_UNAVAILABLE,
+        detail: "applying an upgrade plan is not available yet; run the printed steps in order"
+            .to_owned(),
+    }
+}
+
+pub async fn run_node_upgrade_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeUpgradeArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let env = ryeos_node::LocalLifecycleEnv::load(args.app_root.clone())?;
+    let source = crate::lifecycle_commands::resolve_bundle_source(args.source.clone())?;
+    let host_flags = HostValues {
+        node_memory_bytes: args.node_memory_bytes,
+        node_processes: args.node_processes,
+        controller_reserve_bytes: args.controller_reserve_bytes,
+        controller_oom_score_adj: args.controller_oom_score_adj,
+    };
+    let facts = observe(&env, source, args.source.is_some(), host_flags).await?;
+    let plan = build_plan(&facts);
+    let digest = if plan.is_empty() {
+        None
+    } else {
+        Some(plan_digest(&plan)?)
+    };
+    // A plan with a blocker has nothing to apply, so it carries no digest.
+    let shown = if plan.blockers.is_empty() {
+        digest.as_deref()
+    } else {
+        None
+    };
+    let refusal = if plan.blockers.is_empty() {
+        match (&args.confirm, args.dry_run || plan.is_empty()) {
+            (Some(confirmed), false) if Some(confirmed.as_str()) != digest.as_deref() => {
+                Some(plan_changed(confirmed, digest.as_deref()))
+            }
+            (Some(_), false) => Some(apply_unavailable()),
+            _ => None,
+        }
+    } else {
+        Some(Refusal {
+            code: CODE_PLAN_BLOCKED,
+            detail: plan
+                .blockers
+                .iter()
+                .map(|blocker| format!("{}: {}", blocker.kind, blocker.detail))
+                .collect::<Vec<_>>()
+                .join("; "),
+        })
+    };
+    emit(console, args.json, &plan, shown, refusal.as_ref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD_DIGEST: &str =
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const NEW_DIGEST: &str =
+        "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+    fn recorded() -> RecordedSubstrate {
+        RecordedSubstrate {
+            image_digest: OLD_DIGEST.to_owned(),
+            protocol: 1,
+            node_profile: Some("standard".to_owned()),
+            host_class: Some("local".to_owned()),
+        }
+    }
+
+    /// A node that needs nothing: stopped, sound, same substrate, same epoch.
+    fn settled() -> Facts {
+        Facts {
+            app_root: PathBuf::from("/srv/node"),
+            source: PathBuf::from("/usr/share/ryeos"),
+            source_explicit: false,
+            running: false,
+            host_flags: HostValues::default(),
+            host_binding: HostBinding::Absent,
+            journal: JournalState::None,
+            bundles: Health::Sound,
+            policy: Health::Sound,
+            recorded_substrate: Ok(recorded()),
+            new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
+            stored_epoch: Ok(Some(7)),
+            current_epoch: 7,
+            restart_inhibited: false,
+        }
+    }
+
+    fn kinds(plan: &Plan) -> Vec<&'static str> {
+        plan.steps.iter().map(|step| step.kind).collect()
+    }
+
+    fn all_values() -> HostValues {
+        HostValues {
+            node_memory_bytes: Some(8 << 30),
+            node_processes: Some(512),
+            controller_reserve_bytes: Some(1 << 30),
+            controller_oom_score_adj: Some(-500),
+        }
+    }
+
+    #[test]
+    fn a_settled_node_has_an_empty_plan() {
+        let plan = build_plan(&settled());
+        assert!(plan.is_empty());
+        assert_eq!(plan_lines(&plan, None), vec!["nothing to upgrade"]);
+        let mut running = settled();
+        running.running = true;
+        assert!(build_plan(&running).is_empty());
+    }
+
+    #[test]
+    fn steps_run_in_the_fixed_order() {
+        let mut facts = settled();
+        facts.running = true;
+        facts.host_binding = HostBinding::Stale;
+        facts.bundles = Health::NeedsReplacement {
+            reason: "manifest unsigned".to_owned(),
+        };
+        facts.stored_epoch = Ok(Some(5));
+        facts.restart_inhibited = true;
+        let plan = build_plan(&facts);
+        assert_eq!(
+            kinds(&plan),
+            [
+                "stop",
+                "host_retire",
+                "host_setup",
+                "init",
+                "epoch_reset",
+                "allow_restart",
+                "doctor",
+                "start"
+            ]
+        );
+        assert!(plan.blockers.is_empty());
+        let administrator: Vec<_> = plan
+            .steps
+            .iter()
+            .filter(|step| step.administrator)
+            .map(|step| step.kind)
+            .collect();
+        assert_eq!(administrator, ["host_retire", "host_setup"]);
+        assert_eq!(
+            plan.steps[0].argv,
+            ["ryeos", "stop", "--app-root", "/srv/node"]
+        );
+    }
+
+    #[test]
+    fn a_stopped_node_has_no_stop_step() {
+        let mut facts = settled();
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        assert_eq!(kinds(&plan), ["epoch_reset", "doctor", "start"]);
+        assert!(plan.steps[0].argv.join(" ").starts_with(
+            "ryeos node reset execution-history --confirm --schema-cut-from 5 --schema-cut-to 7"
+        ));
+    }
+
+    #[test]
+    fn a_restart_inhibition_alone_is_not_an_upgrade() {
+        let mut facts = settled();
+        facts.restart_inhibited = true;
+        assert!(build_plan(&facts).is_empty());
+    }
+
+    #[test]
+    fn one_init_merges_every_detector_without_repeating_a_flag() {
+        let mut facts = settled();
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        facts.policy = Health::NeedsReplacement {
+            reason: "stale".to_owned(),
+        };
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        let plan = build_plan(&facts);
+        let inits: Vec<_> = plan.steps.iter().filter(|s| s.kind == "init").collect();
+        assert_eq!(inits.len(), 1);
+        let argv = &inits[0].argv;
+        let flags: Vec<_> = argv.iter().filter(|a| a.starts_with("--")).collect();
+        let mut unique = flags.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(flags.len(), unique.len(), "{argv:?}");
+        assert_eq!(
+            argv.join(" "),
+            format!(
+                "ryeos init --non-interactive --source /usr/share/ryeos --app-root /srv/node \
+                 --node-profile standard --host-class local \
+                 --replace-node-policy-generation --confirm-node-policy-generation-replacement \
+                 --substrate-image-digest {NEW_DIGEST} --substrate-protocol 1 \
+                 --replace-substrate-identity --confirm-substrate-identity-replacement"
+            )
+        );
+        assert!(
+            inits[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("bundles need replacement"))
+        );
+        assert!(
+            inits[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("must be re-applied"))
+        );
+    }
+
+    #[test]
+    fn a_bundle_failure_alone_gives_the_plain_init() {
+        let mut facts = settled();
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert_eq!(
+            plan.steps[0].argv.join(" "),
+            "ryeos init --non-interactive --source /usr/share/ryeos --app-root /srv/node"
+        );
+    }
+
+    #[test]
+    fn a_policy_failure_without_a_recorded_profile_prints_missing() {
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement {
+            reason: "stale".to_owned(),
+        };
+        facts.recorded_substrate = Err("unreadable".to_owned());
+        let plan = build_plan(&facts);
+        let init = &plan.steps[0];
+        assert_eq!(init.missing, ["--node-profile"]);
+        assert!(init.argv.join(" ").contains("--node-profile MISSING"));
+    }
+
+    #[test]
+    fn host_flags_win_and_a_current_binding_fills_the_rest() {
+        let flags = HostValues {
+            node_processes: Some(64),
+            ..HostValues::default()
+        };
+        let resolved = resolve_host_values(
+            &flags,
+            &HostBinding::Current {
+                values: all_values(),
+            },
+        );
+        assert_eq!(resolved.node_processes, Some(64));
+        assert_eq!(resolved.node_memory_bytes, Some(8 << 30));
+    }
+
+    #[test]
+    fn a_stale_binding_is_never_prefilled() {
+        let flags = HostValues {
+            node_memory_bytes: Some(1 << 30),
+            ..HostValues::default()
+        };
+        for binding in [
+            HostBinding::Stale,
+            HostBinding::Absent,
+            HostBinding::Unreadable {
+                reason: "denied".to_owned(),
+            },
+        ] {
+            let resolved = resolve_host_values(&flags, &binding);
+            assert_eq!(resolved.node_memory_bytes, Some(1 << 30));
+            assert_eq!(resolved.node_processes, None);
+            assert_eq!(resolved.controller_reserve_bytes, None);
+            assert_eq!(resolved.controller_oom_score_adj, None);
+        }
+    }
+
+    #[test]
+    fn host_setup_prints_missing_for_each_unsupplied_value() {
+        let mut facts = settled();
+        facts.host_binding = HostBinding::Stale;
+        facts.host_flags = HostValues {
+            node_memory_bytes: Some(1024),
+            node_processes: Some(8),
+            ..HostValues::default()
+        };
+        let plan = build_plan(&facts);
+        let setup = plan.steps.iter().find(|s| s.kind == "host_setup").unwrap();
+        assert_eq!(
+            setup.argv.join(" "),
+            "ryeos node host setup --confirm --app-root /srv/node --node-memory-bytes 1024 \
+             --node-processes 8 --controller-reserve-bytes MISSING --controller-oom-score-adj MISSING"
+        );
+        assert_eq!(
+            setup.missing,
+            ["--controller-reserve-bytes", "--controller-oom-score-adj"]
+        );
+    }
+
+    #[test]
+    fn a_current_binding_adds_no_host_step() {
+        let mut facts = settled();
+        facts.host_binding = HostBinding::Current {
+            values: all_values(),
+        };
+        facts.journal = JournalState::RestoreReady;
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        assert_eq!(kinds(&plan), ["epoch_reset", "doctor", "start"]);
+        assert!(
+            plan.findings
+                .iter()
+                .any(|f| f.contains("host binding: current"))
+        );
+    }
+
+    #[test]
+    fn an_open_journal_and_an_epoch_downgrade_block_the_plan() {
+        let mut facts = settled();
+        facts.journal = JournalState::Open {
+            phase: "installing".to_owned(),
+        };
+        facts.stored_epoch = Ok(Some(9));
+        let plan = build_plan(&facts);
+        let blocked: Vec<_> = plan.blockers.iter().map(|b| b.kind).collect();
+        assert_eq!(
+            blocked,
+            ["host_upgrade_journal_open", "runtime_epoch_downgrade"]
+        );
+        assert!(plan.steps.is_empty());
+        assert!(!plan.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_new_substrate_blocks_the_plan() {
+        let mut facts = settled();
+        facts.new_substrate_digest = Err("no ryeosd".to_owned());
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "substrate_identity_unknown");
+    }
+
+    #[test]
+    fn the_digest_is_stable_and_follows_every_step_value() {
+        let mut facts = settled();
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        let digest = plan_digest(&plan).unwrap();
+        assert!(digest.starts_with("sha256:"));
+        assert_eq!(digest.len(), "sha256:".len() + 64);
+        assert_eq!(digest, plan_digest(&build_plan(&facts)).unwrap());
+
+        let mut other_epoch = facts.clone();
+        other_epoch.stored_epoch = Ok(Some(4));
+        assert_ne!(digest, plan_digest(&build_plan(&other_epoch)).unwrap());
+
+        let mut other_root = facts.clone();
+        other_root.app_root = PathBuf::from("/srv/other");
+        assert_ne!(digest, plan_digest(&build_plan(&other_root)).unwrap());
+
+        let mut stale_a = facts.clone();
+        stale_a.host_binding = HostBinding::Stale;
+        let mut stale_b = stale_a.clone();
+        stale_b.host_flags.node_processes = Some(9);
+        assert_ne!(
+            plan_digest(&build_plan(&stale_a)).unwrap(),
+            plan_digest(&build_plan(&stale_b)).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_printed_plan_ends_with_the_digest_and_the_apply_command() {
+        let mut facts = settled();
+        facts.stored_epoch = Ok(Some(5));
+        facts.source_explicit = true;
+        facts.host_flags.node_processes = Some(9);
+        let plan = build_plan(&facts);
+        let digest = plan_digest(&plan).unwrap();
+        let lines = plan_lines(&plan, Some(&digest));
+        let n = lines.len();
+        assert_eq!(lines[n - 2], format!("plan digest: {digest}"));
+        assert_eq!(
+            lines[n - 1],
+            format!(
+                "apply with: ryeos node upgrade --app-root /srv/node --source /usr/share/ryeos \
+                 --node-processes 9 --confirm {digest}"
+            )
+        );
+    }
+
+    #[test]
+    fn paths_with_spaces_are_quoted_for_display() {
+        assert_eq!(shell_word("/srv/my node"), "'/srv/my node'");
+        assert_eq!(shell_word("/srv/node"), "/srv/node");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+    }
+}

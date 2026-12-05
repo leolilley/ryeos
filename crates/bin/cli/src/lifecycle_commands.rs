@@ -66,7 +66,7 @@ use crate::error::CliError;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-struct ReportedLocalFailure(String);
+pub(crate) struct ReportedLocalFailure(pub(crate) String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalCommandDescriptor {
@@ -135,6 +135,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "allow-restart"],
         summary: "Clear a node's restart inhibition after resolving why it stopped itself",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "upgrade"],
+        summary: "Plan the upgrade of an existing node to newly installed binaries and bundles: read-only detectors, the ordered commands, and a plan digest",
         category: "lifecycle",
     },
     LocalCommandDescriptor {
@@ -510,6 +515,12 @@ pub async fn try_dispatch(
         }
         ("node", Some("allow-restart")) => {
             run_node_allow_restart_command(&argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("upgrade")) => {
+            crate::node_upgrade::run_node_upgrade_command(&argv[2..], console)
+                .await
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("substrate-digest")) => {
@@ -950,7 +961,7 @@ fn host_provision_arguments(
 /// unit: binary `KiB`, `MiB`, `GiB`, `TiB` or decimal `KB`, `MB`, `GB`, `TB`
 /// (`B` for bytes). Case-sensitive, one optional space, no fractions, and a
 /// value that overflows 64 bits is refused.
-fn parse_byte_size(text: &str) -> std::result::Result<u64, String> {
+pub(crate) fn parse_byte_size(text: &str) -> std::result::Result<u64, String> {
     let trimmed = text.trim();
     let split = trimmed
         .find(|c: char| !c.is_ascii_digit())
@@ -1058,7 +1069,7 @@ fn bundle_source_beside(binary: &Path) -> Result<PathBuf> {
 
 /// The explicit `--source`, or the bundle tree beside the running binary.
 /// A default that does not exist is refused here, naming the path and the flag.
-fn resolve_bundle_source(explicit: Option<PathBuf>) -> Result<PathBuf> {
+pub(crate) fn resolve_bundle_source(explicit: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(source) = explicit {
         return Ok(source);
     }
