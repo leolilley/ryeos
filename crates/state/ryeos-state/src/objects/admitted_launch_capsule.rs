@@ -532,6 +532,21 @@ pub enum AdmittedDirectCommandClosure {
 }
 
 impl AdmittedExecutionClosure {
+    /// The signed protocol descriptor retained at admission, whichever driver
+    /// launched the run.
+    pub fn protocol_descriptor_document(&self) -> &str {
+        match self {
+            Self::ManagedRuntime {
+                protocol_descriptor_document,
+                ..
+            }
+            | Self::DirectItemExecutor {
+                protocol_descriptor_document,
+                ..
+            } => protocol_descriptor_document,
+        }
+    }
+
     pub fn launch_driver(&self) -> ExecutionLaunchDriver {
         match self {
             Self::ManagedRuntime { .. } => ExecutionLaunchDriver::ManagedRuntime,
