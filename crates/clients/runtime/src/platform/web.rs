@@ -153,7 +153,7 @@ pub fn console_note(message: &str) {
 /// documents need a prepare-first document host this page is not, and stay
 /// refused.
 pub fn web_adapter() -> crate::effects::AdapterHandler {
-    use ryeos_client_base::ui::{RyeOsEffect, RyeOsEffectKind};
+    use ryeos_client_base::ui::{RyeosEffect, RyeosEffectKind};
 
     use crate::effects::AdapterFuture;
 
@@ -161,24 +161,24 @@ pub fn web_adapter() -> crate::effects::AdapterHandler {
         RuntimeError::BindingRequest(format!("{what}: {}", js_message(error)))
     }
 
-    Rc::new(|effect: RyeOsEffect| -> AdapterFuture {
+    Rc::new(|effect: RyeosEffect| -> AdapterFuture {
         Box::pin(async move {
             match effect.kind {
-                RyeOsEffectKind::SetLocationHash { hash } => {
+                RyeosEffectKind::SetLocationHash { hash } => {
                     window()
                         .location()
                         .set_hash(&hash)
                         .map_err(|error| host("location hash", &error))?;
                     Ok(None)
                 }
-                RyeOsEffectKind::CopyToClipboard { text } => {
+                RyeosEffectKind::CopyToClipboard { text } => {
                     let promise = window().navigator().clipboard().write_text(&text);
                     JsFuture::from(promise)
                         .await
                         .map_err(|error| host("clipboard", &error))?;
                     Ok(None)
                 }
-                RyeOsEffectKind::OpenUrl { url } => {
+                RyeosEffectKind::OpenUrl { url } => {
                     // With noopener the call may return no window even when it
                     // opened one: this records that the call returned, never
                     // that a window was seen opening.
@@ -193,7 +193,7 @@ pub fn web_adapter() -> crate::effects::AdapterHandler {
                         "action": "open_url", "dispatch": "returned", "opened": "unknown",
                     })))
                 }
-                RyeOsEffectKind::ReplaceSession { launch_url, .. } => {
+                RyeosEffectKind::ReplaceSession { launch_url, .. } => {
                     let location = window().location();
                     let base = location.href().map_err(|error| host("location", &error))?;
                     let launch = web_sys::Url::new_with_base(&launch_url, &base)

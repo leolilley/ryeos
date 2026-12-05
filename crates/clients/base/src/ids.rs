@@ -110,9 +110,9 @@ pub enum UiViewMountOwner {
 /// layout addresses themselves.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
-pub struct RyeOsViewInstanceKey(String);
+pub struct RyeosViewInstanceKey(String);
 
-impl RyeOsViewInstanceKey {
+impl RyeosViewInstanceKey {
     pub fn shared_dialog(
         presentation_id: &PresentationId,
         mount_id: &str,
@@ -218,7 +218,7 @@ impl RyeOsViewInstanceKey {
     }
 }
 
-impl<'de> Deserialize<'de> for RyeOsViewInstanceKey {
+impl<'de> Deserialize<'de> for RyeosViewInstanceKey {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
         Self::from_canonical(&value)
@@ -226,7 +226,7 @@ impl<'de> Deserialize<'de> for RyeOsViewInstanceKey {
     }
 }
 
-impl fmt::Display for RyeOsViewInstanceKey {
+impl fmt::Display for RyeosViewInstanceKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -262,12 +262,12 @@ mod presentation_tests {
         let a = SurfaceInstanceId::try_new("a").unwrap();
         let b = SurfaceInstanceId::try_new("b").unwrap();
         let keys = [
-            RyeOsViewInstanceKey::shared_dialog(&first, "left").unwrap(),
-            RyeOsViewInstanceKey::shared_dialog(&second, "left").unwrap(),
-            RyeOsViewInstanceKey::surface_tile(&first, &a, TileId::new(1)),
-            RyeOsViewInstanceKey::surface_tile(&first, &b, TileId::new(1)),
-            RyeOsViewInstanceKey::surface_dialog(&first, &a, "left").unwrap(),
-            RyeOsViewInstanceKey::surface_dialog(&first, &b, "left").unwrap(),
+            RyeosViewInstanceKey::shared_dialog(&first, "left").unwrap(),
+            RyeosViewInstanceKey::shared_dialog(&second, "left").unwrap(),
+            RyeosViewInstanceKey::surface_tile(&first, &a, TileId::new(1)),
+            RyeosViewInstanceKey::surface_tile(&first, &b, TileId::new(1)),
+            RyeosViewInstanceKey::surface_dialog(&first, &a, "left").unwrap(),
+            RyeosViewInstanceKey::surface_dialog(&first, &b, "left").unwrap(),
         ];
         assert_eq!(
             keys.iter().collect::<std::collections::BTreeSet<_>>().len(),
@@ -276,11 +276,11 @@ mod presentation_tests {
         for key in keys {
             assert!(key.mount_owner().is_some());
             assert_eq!(
-                RyeOsViewInstanceKey::from_canonical(key.as_str()),
+                RyeosViewInstanceKey::from_canonical(key.as_str()),
                 Some(key.clone())
             );
             assert_eq!(
-                serde_json::from_value::<RyeOsViewInstanceKey>(serde_json::to_value(&key).unwrap())
+                serde_json::from_value::<RyeosViewInstanceKey>(serde_json::to_value(&key).unwrap())
                     .unwrap(),
                 key
             );
@@ -305,11 +305,11 @@ mod presentation_tests {
             "view-set:1:slot:left",
         ] {
             assert!(
-                RyeOsViewInstanceKey::from_canonical(value).is_none(),
+                RyeosViewInstanceKey::from_canonical(value).is_none(),
                 "{value}"
             );
             assert!(
-                serde_json::from_value::<RyeOsViewInstanceKey>(serde_json::json!(value)).is_err(),
+                serde_json::from_value::<RyeosViewInstanceKey>(serde_json::json!(value)).is_err(),
                 "{value}"
             );
         }
