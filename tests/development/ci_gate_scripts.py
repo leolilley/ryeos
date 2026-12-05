@@ -611,6 +611,24 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
         self.assertIn("exit 1", job["steps"][-1]["run"])
 
+    def test_the_test_shards_wait_for_the_cheap_policy_jobs(self):
+        # The shards run an hour; the policy jobs take minutes and fail in most red
+        # runs. A shard that does not wait for them keeps running a doomed run.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        for name in ("test-shard", "e2e-shard"):
+            job = jobs[name]
+            for need in ("static-policy", "rust-policy"):
+                self.assertIn(need, job["needs"], name)
+                self.assertIn(f"needs.{need}.result != 'failure'", job["if"], name)
+            # A status function drops the implicit "every need succeeded", so every
+            # original need is named, or a failed archive would no longer skip the shard.
+            self.assertIn("!cancelled()", job["if"], name)
+            for need in job["needs"]:
+                if need not in ("static-policy", "rust-policy"):
+                    self.assertIn(f"needs.{need}.result == 'success'", job["if"], f"{name} {need}")
+
     def test_a_full_run_classifies_the_routed_groups(self):
         # A full run (next's push, a run_tests dispatch) skips the gate classification but
         # must still set e2e_routed_all and e2e_exclude, or the routed tests would run in
