@@ -457,14 +457,22 @@ pub fn provision_host_service(
     daemon.require_owner(0)?;
     daemon.require_executable()?;
 
-    let process_scopes =
-        lillux::ProcessScopeConfiguration::provision_host_delegation(&association_name)
-            .map_err(anyhow::Error::msg)?;
+    // One manager for the association, read from its records or probed once
+    // when it has none; the publisher goes through the same one.
+    let manager = lillux::host_service_manager_for(&association_name)?;
+    let process_scopes = lillux::ProcessScopeConfiguration::provision_host_service_delegation(
+        manager,
+        &association_name,
+    )
+    .map_err(anyhow::Error::msg)?;
     let publisher_name = publisher_service_name(&association_name);
     let bundle_publisher_process_scopes = match &bundle_publisher {
         Some(_) => Some(
-            lillux::ProcessScopeConfiguration::provision_host_delegation(&publisher_name)
-                .map_err(anyhow::Error::msg)?,
+            lillux::ProcessScopeConfiguration::provision_host_service_delegation(
+                manager,
+                &publisher_name,
+            )
+            .map_err(anyhow::Error::msg)?,
         ),
         None => None,
     };

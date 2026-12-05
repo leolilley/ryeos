@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-12-05T01:23:15Z:69a752a9ae1f864d82150f5ec05a426d5dce89b72c8d3eef4c3c8a5285f6ee42:K2Ffi8KIJaJqcF/cy/0wRAuB7WvvdQymS0K50RqxnNI5SbyrazLOUM8pIX2VjGjhYsYUVL2OpoOkQsJvwDOkBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T20:20:04Z:718c273dbcb321767eaca2f4e0e55570268fb90de40188e10f12d18667e3a2a1:KPwuOG4DNGkD5bf6T8Hu16uLCsJwQrN2EoJiDPVfCvGN0Fcs7JyLl/eWaB7wnD8CG8kiH5+wjOr9Wr5ZeCeqCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
-version: "1.2.0"
+version: "1.2.1"
 description: >
   Supported RyeOS host, architecture, packaging, container, isolation, and
   filesystem boundaries.
@@ -26,10 +26,14 @@ not mean every distribution currently runs on every operating system or CPU.
 | macOS and other Unix systems | Not distributed | Not supported | Some libraries have Unix fallbacks, but the complete distribution depends on Linux-target payloads and Linux-only activation/durability guarantees. The current enforced isolation bundle is Linux-only. |
 | Windows | Not distributed | Not supported | Process isolation and several filesystem guarantees do not have a production backend. |
 
-The host floor is Linux 6.9 or newer and glibc 2.39 or newer. The
-distributions that meet it are Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04
-with the HWE kernel (its stock 6.8 kernel is below the floor), Fedora, Arch and
-Void. `ryeos init` refuses a host below the floor before it writes anything,
+The host floor is Linux 6.9 or newer and glibc 2.34 or newer. The glibc number
+is the highest any shipped binary needs, and the release build checks that the
+floor equals it. The kernel is a separate requirement, for the process control
+the node uses, and is usually the one that binds. Tested and promised: Debian 13
+or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel (its stock 6.8 kernel
+is below the floor), Fedora, Arch and Void. Any other host that meets both floors
+runs without that promise. Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15)
+have a new enough glibc but need a newer kernel. `ryeos init` refuses a host below the floor before it writes anything,
 naming what is missing (`kernel_feature_missing`, `glibc_below_floor` or
 `glibc_missing`); `ryeos node doctor` reports the same in its `host_floor` row;
 and the release installer checks it before it fetches anything. A host whose

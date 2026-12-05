@@ -137,9 +137,41 @@ pub fn provision_host_service(
     policy: &HostServicePolicy,
 ) -> Result<()> {
     policy.validate()?;
-    match host_service_manager().map_err(anyhow::Error::new)?.manager {
+    match host_service_manager_for(name)? {
         HostServiceManager::Runit => runit::provision(name, launch),
         HostServiceManager::Systemd => systemd::provision(name, launch, policy),
+    }
+}
+
+/// The service manager one named association goes through. The records decide
+/// first: an association recorded under one manager stays with it, whatever
+/// the host probes as now; records under both are refused, never chosen
+/// between; with records under neither, the probe chooses and its refusal is
+/// returned as is. Provision, retire and the delegation choice all ask here,
+/// so a host whose supervisor changed after setup cannot split one
+/// association across two managers.
+pub fn host_service_manager_for(name: &str) -> Result<HostServiceManager> {
+    select_manager(
+        name,
+        runit::discover(name)?.is_some(),
+        systemd::has_records(name)?,
+        || Ok(host_service_manager().map_err(anyhow::Error::new)?.manager),
+    )
+}
+
+fn select_manager(
+    name: &str,
+    runit_recorded: bool,
+    systemd_recorded: bool,
+    probe: impl FnOnce() -> Result<HostServiceManager>,
+) -> Result<HostServiceManager> {
+    match (runit_recorded, systemd_recorded) {
+        (true, true) => anyhow::bail!(
+            "host_service_association_conflict: `{name}` is associated with both runit and systemd; refusing to choose"
+        ),
+        (true, false) => Ok(HostServiceManager::Runit),
+        (false, true) => Ok(HostServiceManager::Systemd),
+        (false, false) => probe(),
     }
 }
 
@@ -190,15 +222,63 @@ pub fn list_host_services(prefix: &str) -> Result<Option<Vec<HostServiceAssociat
 /// records, so a caller retires exactly what it inspected. `Ok(false)` means
 /// no association existed; leftovers of an interrupted retirement are removed.
 pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<bool> {
-    if systemd::has_records(name)? {
-        return systemd::retire(name, expected);
-    }
-    match host_service_manager().map(|probe| probe.manager) {
-        Ok(HostServiceManager::Systemd) => systemd::retire(name, expected),
-        _ => runit::retire(name, expected),
+    // The recorded manager retires it; with no records of either, runit's
+    // retire removes interrupted leftovers and returns `Ok(false)`, and a
+    // host that probes as systemd with leftovers of an interrupted systemd
+    // setup is handled by the systemd records check inside `systemd::retire`.
+    match (
+        systemd::has_records(name)?,
+        runit::discover(name)?.is_some(),
+    ) {
+        (true, true) => anyhow::bail!(
+            "host_service_association_conflict: `{name}` is associated with both runit and systemd; refusing to choose"
+        ),
+        (true, false) => systemd::retire(name, expected),
+        (false, true) => runit::retire(name, expected),
+        (false, false) => match host_service_manager().map(|probe| probe.manager) {
+            Ok(HostServiceManager::Systemd) => systemd::retire(name, expected),
+            _ => runit::retire(name, expected),
+        },
     }
 }
 
 pub use installation::{
     exec_install_transaction, run_as_administrator, validate_install_transaction,
 };
+
+#[cfg(test)]
+mod manager_selection_tests {
+    use super::*;
+
+    fn probe_systemd() -> Result<HostServiceManager> {
+        Ok(HostServiceManager::Systemd)
+    }
+
+    fn probe_must_not_run() -> Result<HostServiceManager> {
+        panic!("recorded associations are never re-probed")
+    }
+
+    #[test]
+    fn recorded_runit_association_stays_with_runit_on_a_host_that_now_probes_as_systemd() {
+        let chosen = select_manager("ryeos-a", true, false, probe_must_not_run).unwrap();
+        assert_eq!(chosen, HostServiceManager::Runit);
+    }
+
+    #[test]
+    fn recorded_systemd_association_stays_with_systemd() {
+        let chosen = select_manager("ryeos-a", false, true, probe_must_not_run).unwrap();
+        assert_eq!(chosen, HostServiceManager::Systemd);
+    }
+
+    #[test]
+    fn records_under_both_managers_are_refused_not_chosen_between() {
+        let error = select_manager("ryeos-a", true, true, probe_must_not_run).unwrap_err();
+        assert!(format!("{error:#}").starts_with("host_service_association_conflict"));
+    }
+
+    #[test]
+    fn an_association_with_no_records_goes_to_the_probe() {
+        let chosen = select_manager("ryeos-a", false, false, probe_systemd).unwrap();
+        assert_eq!(chosen, HostServiceManager::Systemd);
+    }
+}

@@ -324,8 +324,10 @@ pub(super) fn render_unit(
     unit.push_str("[Service]\n");
     unit.push_str("Type=exec\n");
     unit.push_str(&format!("ExecStart={exec_start}\n"));
-    // systemd starts a service with an empty environment of its own; only
-    // these exact assignments reach the daemon.
+    // The unit lists the variables the daemon is to have. systemd adds a few
+    // of its own to every service (PATH, LANG, INVOCATION_ID, JOURNAL_STREAM
+    // and the like) and nothing from any caller; the installed smoke checks
+    // the daemon's environment as started against the listed set plus those.
     for (variable, value) in &launch.environment {
         require_environment_name(variable)?;
         unit.push_str(&format!(

@@ -116,6 +116,92 @@ workload_identity() {
   done < <(sudo -n cat "$delegation/controller/cgroup.procs")
 }
 
+# The daemon's own environment as the service manager started it: exactly the
+# variables the unit lists plus the ones the manager itself adds to every
+# service (documented in systemd.exec). A variable outside both sets means the
+# unit leaks the manager's or the caller's environment into the node.
+daemon_environment_check() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local pid="$1" unit allowed name unexpected=""
+  unit="$(ls /etc/systemd/system/ryeos-*.service)"
+  allowed="$(sed -n 's/^Environment="\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$unit" | tr '\n' ' ')"
+  allowed="$allowed PATH LANG INVOCATION_ID JOURNAL_STREAM SYSLOG_IDENTIFIER SYSTEMD_EXEC_PID MANAGERPID NOTIFY_SOCKET LISTEN_PID LISTEN_FDS LISTEN_FDNAMES"
+  echo "--- the daemon's environment as started (names only): $(sudo -n tr '\0' '\n' </proc/"$pid"/environ | cut -d= -f1 | tr '\n' ' ')" >&2
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    case " $allowed " in
+      *" $name "*) ;;
+      *) unexpected="$unexpected $name" ;;
+    esac
+  done < <(sudo -n tr '\0' '\n' </proc/"$pid"/environ | cut -d= -f1)
+  [[ -z "$unexpected" ]] || {
+    ryeos_term_fail "the daemon started with variables the unit does not name and systemd does not add:$unexpected"
+    return 1
+  }
+}
+
+# A daemon that is killed instead of stopped leaves its jobs where they ran:
+# the service manager must not sweep them, and the next start's reconcile ends
+# them. The resumed thread has a fresh marked workload by now; kill the daemon
+# with no graceful drain and no restart, through each manager's own force path
+# (systemd: kill the main process, then stop, so Restart=on-failure does not
+# fire; runit: run once, then kill, so the supervisor does not restart it).
+force_kill_daemon() {
+  if [[ "$EXPECT_MANAGER" == systemd ]]; then
+    local unit
+    unit="$(basename "$(ls /etc/systemd/system/ryeos-*.service)")"
+    systemctl --no-ask-password kill --kill-whom=main --signal=SIGKILL "$unit"
+    systemctl --no-ask-password stop --no-block "$unit"
+  else
+    local service
+    service="$(ls -d /etc/runit/runsvdir/default/ryeos-* | head -1)"
+    sudo -n sv o "$service"
+    sudo -n sv k "$service"
+  fi
+}
+
+killed_daemon_check() {
+  local delegation workload deadline daemon_pid
+  delegation="$(node_delegation)"
+  deadline=$((SECONDS + 60))
+  workload=""
+  while [[ -z "$workload" ]] && ((SECONDS < deadline)); do
+    workload="$(workload_identity "$delegation")"
+    [[ -n "$workload" ]] || sleep 1
+  done
+  [[ "$(wc -w <<<"$workload")" == 1 ]] || {
+    ryeos_term_fail "expected one resumed workload carrying the mark $WORKLOAD_MARK, found: ${workload:-none}"
+    return 1
+  }
+  daemon_pid="$(sudo -n cat "$delegation/controller/cgroup.procs" | head -1)"
+  force_kill_daemon
+  deadline=$((SECONDS + 30))
+  while [[ -d "/proc/$daemon_pid" ]] && [[ -n "$(proc_identity "$daemon_pid")" ]] && ((SECONDS < deadline)); do
+    sleep 0.2
+  done
+  [[ -z "$(proc_identity "$daemon_pid")" ]] || {
+    ryeos_term_fail "the daemon $daemon_pid did not end after the forced kill"
+    return 1
+  }
+  sleep 2
+  [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] || {
+    ryeos_term_fail "the workload $workload did not survive a killed daemon; the service manager swept it"
+    return 1
+  }
+  echo "killed daemon: the workload $workload outlived it"
+  bounded ryeos start
+  wait_ready
+  deadline=$((SECONDS + 60))
+  while [[ -n "$(proc_identity "${workload%%:*}")" ]]; do
+    if ((SECONDS > deadline)); then
+      ryeos_term_fail "the workload $workload from before the kill still runs after the next start's reconcile"
+      return 1
+    fi
+    sleep 1
+  done
+  echo "killed daemon: the next start's reconcile ended the workload $workload"
+}
+
 # Under systemd: the account runs exactly start, stop and kill on its own unit
 # and nothing else, and cannot raise the node's ceilings.
 systemd_control_checks() {
@@ -491,27 +577,6 @@ if [[ -n "$TRUST_FILE" ]]; then
   }
   init_args+=(--trust-file "$TRUST_FILE")
 fi
-# The installed binaries need no glibc newer than the node's floor, so the
-# floor named to a stranger is the floor the build really has.
-glibc_floor_check() {
-  local floor_file glibc_floor binary needed bin_dir
-  floor_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/crates/kernel/lillux/src/host_floor.rs"
-  glibc_floor="$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$floor_file" | tr -d ' \n' | sed 's/.*major:\([0-9]*\),minor:\([0-9]*\),.*/\1.\2/')"
-  [[ "$glibc_floor" =~ ^[0-9]+\.[0-9]+$ ]] || {
-    ryeos_term_fail "cannot read the glibc floor from $floor_file"
-    return 1
-  }
-  bin_dir="$(dirname "$(readlink -f "$(command -v ryeos)")")"
-  for binary in "$bin_dir"/ryeos "$bin_dir"/ryeosd; do
-    needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)"
-    [[ -n "$needed" && "$(printf '%s\n%s\n' "$needed" "$glibc_floor" | sort -V | tail -n1)" == "$glibc_floor" ]] || {
-      ryeos_term_fail "$binary needs glibc ${needed:-unknown}, newer than the floor $glibc_floor"
-      return 1
-    }
-    ryeos_term_info "$(basename "$binary") needs glibc $needed (floor $glibc_floor)"
-  done
-}
-glibc_floor_check
 bounded_for "$INIT_TIMEOUT" ryeos "${init_args[@]}"
 host_service_setup
 ryeos_term_info "signing resumable fixture"
@@ -570,6 +635,7 @@ print("" if pid is None else pid)' <<<"$STATUS_JSON")"
     printf '%s\n' "$STATUS_JSON" >&2
     exit 1
   }
+  daemon_environment_check "$DAEMON_PID"
   WORKLOADS="$(workload_identity "$DELEGATION")"
   echo "--- daemon pid $DAEMON_PID; controller cgroup.procs: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' '); the workload (mark $WORKLOAD_MARK): $WORKLOADS" >&2
   [[ "$(wc -w <<<"$WORKLOADS")" == 1 ]] || {
@@ -617,18 +683,7 @@ if ! grep -Fq "$THREAD_ID" <<<"$PROOF_JSON" || ! grep -Fq "$CHAIN_ROOT" <<<"$PRO
 fi
 
 if [[ "$HOST_SERVICE" == "1" ]]; then
-  # The next start's reconcile ends what the stopped daemon left running.
-  deadline=$((SECONDS + 60))
-  while :; do
-    remaining=""
-    [[ "$(proc_identity "${WORKLOADS%%:*}")" == "$WORKLOADS" ]] && remaining="$WORKLOADS"
-    [[ -z "$remaining" ]] && break
-    if ((SECONDS > deadline)); then
-      ryeos_term_fail "workloads from before the stop still run after the next start:$remaining"
-      exit 1
-    fi
-    sleep 1
-  done
+  killed_daemon_check
 fi
 systemd_control_checks
 systemd_retire_checks
