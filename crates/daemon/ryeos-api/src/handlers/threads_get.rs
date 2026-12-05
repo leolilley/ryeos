@@ -60,8 +60,26 @@ pub async fn handle(
                 .map(ryeos_state::objects::canonical_value_digest)
                 .transpose()
                 .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+            // Counted from the thread's start and result project snapshots at
+            // read, never stored; null where there is nothing to compare. A
+            // count that cannot be made (a collected snapshot) reads as null
+            // and is logged, so a thread read never fails on it.
+            let edit_counts = state
+                .acquire_cas_read()
+                .and_then(|cas_read| {
+                    ryeos_app::edit_counts::edit_counts_for_thread(cas_read.cas(), &view.thread)
+                })
+                .unwrap_or_else(|error| {
+                    tracing::warn!(
+                        thread_id = %req.thread_id,
+                        error = %format!("{error:#}"),
+                        "edit counts unavailable"
+                    );
+                    None
+                });
             serde_json::to_value(serde_json::json!({
                 "thread": view,
+                "edit_counts": edit_counts,
                 "result": result,
                 "result_digest": result_digest,
                 "artifacts": artifacts,

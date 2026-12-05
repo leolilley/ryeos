@@ -62,6 +62,31 @@ pub fn edit_counts_between(
     count_files(cas, base.tree().files(), result.tree().files())
 }
 
+/// The edit a settled thread made to its pinned project, or `None` when no
+/// two snapshots exist to compare: a thread without a pinned project (none,
+/// or a live checkout, which keeps no start snapshot), one still running, or
+/// one that settled without retaining a result snapshot. Identical start and
+/// result snapshots are an edit of zeros.
+pub fn edit_counts_for_thread(
+    cas: &lillux::CasStore,
+    thread: &crate::state_store::ThreadDetail,
+) -> Result<Option<EditCounts>> {
+    let Some(ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
+        snapshot_hash,
+        ..
+    }) = &thread.project_authority
+    else {
+        return Ok(None);
+    };
+    let Some(result_hash) = &thread.result_project_snapshot_hash else {
+        return Ok(None);
+    };
+    if !crate::state_store::is_terminal_status(&thread.status) {
+        return Ok(None);
+    }
+    edit_counts_between(cas, snapshot_hash, result_hash).map(Some)
+}
+
 fn count_files(
     cas: &lillux::CasStore,
     base: &BTreeMap<String, ProjectFile>,
@@ -70,7 +95,9 @@ fn count_files(
     let mut counts = EditCounts::NONE;
     let mut files_read = 0usize;
     let mut bytes_read = 0u64;
-    let paths = base.keys().chain(result.keys().filter(|p| !base.contains_key(*p)));
+    let paths = base
+        .keys()
+        .chain(result.keys().filter(|p| !base.contains_key(*p)));
     for path in paths {
         let (old, new) = (base.get(path), result.get(path));
         if old == new {
