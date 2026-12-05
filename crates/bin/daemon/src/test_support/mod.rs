@@ -1883,10 +1883,28 @@ impl DaemonHarness {
     /// kernel hands a freed port to any other process. When the old port is
     /// taken, the replacement binds `:0` on the same address and the harness
     /// reads the new endpoint from `daemon.json` once it publishes.
+    ///
+    /// This is not race-free. The probe is dropped before the daemon starts,
+    /// and the daemon binds only after its own bootstrap (config load, bundle
+    /// recovery, initialization checks), so a port another process takes in
+    /// that window still fails the replacement's bind. The probe closes the
+    /// long gap a test leaves between stopping a daemon and respawning it, not
+    /// the daemon's start-up time.
     fn respawn_bind(&self) -> SocketAddr {
         match std::net::TcpListener::bind(self.bind) {
             Ok(_probe) => self.bind,
             Err(_) => SocketAddr::new(self.bind.ip(), 0),
+        }
+    }
+
+    /// A respawn that fell back to a new endpoint says so on the test's
+    /// stderr, so a peer that pinned the old endpoint fails with the move
+    /// named instead of at a route that silently points at another process.
+    fn note_moved_endpoint(before: SocketAddr, after: SocketAddr) {
+        if before != after {
+            eprintln!(
+                "test harness: respawned daemon moved from {before} to {after}; the old port was taken"
+            );
         }
     }
 
@@ -1938,6 +1956,7 @@ impl DaemonHarness {
         // is free. Cross-node recovery peers must not need an out-of-band
         // route rewrite merely because this test process replaced the daemon
         // generation.
+        let bind_before = self.bind;
         let bind = self.respawn_bind();
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
@@ -1966,6 +1985,7 @@ impl DaemonHarness {
         )
         .await?;
         self.bind = read_actual_bind(&daemon_json)?;
+        Self::note_moved_endpoint(bind_before, self.bind);
 
         wait_for_daemon_ready(
             &mut self.child,
@@ -2029,6 +2049,7 @@ impl DaemonHarness {
 
         // 4. Re-spawn on the old endpoint, or on `:0` when something else
         // holds it; read the actual bind from daemon.json.
+        let bind_before = self.bind;
         let bind = self.respawn_bind();
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
@@ -2055,6 +2076,7 @@ impl DaemonHarness {
         )
         .await?;
         self.bind = read_actual_bind(&daemon_json)?;
+        Self::note_moved_endpoint(bind_before, self.bind);
 
         wait_for_daemon_ready(
             &mut self.child,
