@@ -4,9 +4,9 @@
 //! The row asks the running daemon through `service:bundle/list`, which lists
 //! the declarations of the bundles it lists. It is information, never a
 //! guarantee: the depths are declared by installed items, not measured by the
-//! node, and a run's own record is on its thread. The row WARNs only when an
-//! installed item's declaration was refused (it names a protocol the item does
-//! not run under), which only an operator is told.
+//! node, and a run's own record is on its thread. Only the node's operator
+//! receives the listing. The row WARNs only when an installed item's
+//! declaration was refused (it names a protocol the item does not run under).
 
 use std::path::Path;
 use std::time::Duration;
@@ -70,7 +70,7 @@ fn from_answer(answer: &Value) -> CheckResult {
             NA,
             json!({
                 "state": "not_checked",
-                "note": "the running daemon's bundle list carries no recording depths",
+                "note": "the daemon's bundle list returned no recording depths: it is an older daemon, or the caller is not the node's operator (only an operator receives them)",
             }),
         );
     }
@@ -135,7 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn an_old_daemon_without_the_field_is_not_checked() {
-        assert_eq!(from_answer(&json!({ "bundles": [] })).status, NA);
+    fn an_answer_without_the_field_is_not_checked_and_says_why() {
+        let check = from_answer(&json!({ "bundles": [] }));
+        assert_eq!(check.status, NA);
+        let note = check.detail["note"].as_str().unwrap();
+        assert!(
+            note.contains("older daemon") && note.contains("not the node's operator"),
+            "{note}"
+        );
     }
 }
