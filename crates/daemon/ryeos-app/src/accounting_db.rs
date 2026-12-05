@@ -11875,7 +11875,7 @@ mod tests {
     use super::*;
     use crate::state_store::test_native::TestAccountingDb;
     use ryeos_accounting::{
-        ClosedBillableDimensionSet, Currency, FinalityContract, SPEND_TARIFF_SCHEMA_VERSION,
+        ClosedBillableDimensionSet, FinalityContract, SPEND_TARIFF_SCHEMA_VERSION,
         SpendBoundCommitments, UnitCount,
     };
 
@@ -11914,7 +11914,7 @@ mod tests {
     fn tariff_io() -> SpendTariffDocument {
         SpendTariffDocument {
             schema_version: SPEND_TARIFF_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "gen-1".to_string(),
             // 2000/10000 nanos per unit: the canonical test bounds below
             // reproduce the shared "0.5" sealed maximum exactly.
@@ -11936,7 +11936,7 @@ mod tests {
     fn tariff_tiny_with_flat() -> SpendTariffDocument {
         SpendTariffDocument {
             schema_version: SPEND_TARIFF_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "gen-1".to_string(),
             input_per_million: Some(usd("0.000000001")),
             output_per_million: None,
@@ -11982,7 +11982,7 @@ mod tests {
                 tariff_contract_digest: tariff.digest().unwrap(),
                 request_limit_digest: digest_of("request-limit"),
                 covered_dimensions: tariff.covered_dimensions.clone(),
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
                 pricing_generation: tariff.pricing_generation.clone(),
                 expires_at_ms,
             },
@@ -12004,7 +12004,7 @@ mod tests {
             maximum: usd(maximum),
             certificate: SpendBoundCertificate::ProviderEnforcedChargeCap {
                 request_cap_contract_digest: digest_of(tag),
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
             },
         };
         authority.reconciliation = ChargeReconciliationAuthority::ProviderReportedFinalCharge {
@@ -12145,7 +12145,7 @@ mod tests {
             meter,
             tariff: ryeos_accounting::ResourceTariffDocument {
                 version: ryeos_accounting::RESOURCE_TARIFF_VERSION,
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
                 pricing_generation: "gpu-rate-1".to_string(),
                 charge_class: ryeos_accounting::ResourceChargeClass::InternalAllocation,
                 rate_per_million_milliseconds: usd("1"),

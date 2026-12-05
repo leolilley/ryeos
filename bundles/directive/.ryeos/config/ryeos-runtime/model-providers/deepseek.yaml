@@ -89,8 +89,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: deepseek-standard-api-2026-08
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: deepseek-2026-08
         cache_read_per_million: "0.003625"
         cache_miss_per_million: "0.435"
@@ -103,8 +103,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: deepseek-standard-api-2026-08
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: deepseek-2026-08
         cache_read_per_million: "0.0028"
         cache_miss_per_million: "0.14"

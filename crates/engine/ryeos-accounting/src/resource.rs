@@ -5,11 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Currency, HexDigest, UsdNanos};
+use crate::{HexDigest, UsdNanos, validate_unit};
 
 pub const RESOURCE_ACCOUNTING_AUTHORITY_VERSION: u32 = 1;
 pub const RESOURCE_METER_CONTRACT_VERSION: u32 = 1;
-pub const RESOURCE_TARIFF_VERSION: u32 = 1;
+pub const RESOURCE_TARIFF_VERSION: u32 = 2;
 pub const RESOURCE_USAGE_OBSERVATION_VERSION: u32 = 1;
 pub const RESOURCE_RATED_CHARGE_VERSION: u32 = 1;
 pub const RESOURCE_BUDGET_TRANSITION_VERSION: u32 = 1;
@@ -91,7 +91,8 @@ pub enum ResourceChargeClass {
 #[serde(deny_unknown_fields)]
 pub struct ResourceTariffDocument {
     pub version: u32,
-    pub currency: Currency,
+    /// The unit the rate is stated in (opaque, see [`crate::validate_unit`]).
+    pub unit: String,
     pub pricing_generation: String,
     pub charge_class: ResourceChargeClass,
     pub rate_per_million_milliseconds: UsdNanos,
@@ -109,6 +110,7 @@ impl ResourceTariffDocument {
                 self.version
             ));
         }
+        validate_unit(&self.unit).map_err(|error| error.to_string())?;
         validate_token("pricing_generation", &self.pricing_generation)?;
         if self.rate_per_million_milliseconds.is_zero() {
             return Err("resource tariff rate must be positive".to_string());
@@ -937,7 +939,7 @@ mod tests {
     fn tariff() -> ResourceTariffDocument {
         ResourceTariffDocument {
             version: RESOURCE_TARIFF_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "local-a6000-2026-09".to_string(),
             charge_class: ResourceChargeClass::InternalAllocation,
             rate_per_million_milliseconds: UsdNanos::parse_canonical("0.5").unwrap(),
@@ -945,6 +947,20 @@ mod tests {
             minimum_billable_milliseconds: 1_000,
             expires_at_ms: None,
         }
+    }
+
+    #[test]
+    fn resource_tariff_refuses_a_bad_unit_and_version_one() {
+        for bad in ["", "USD", "a b", "us--d"] {
+            let mut t = tariff();
+            t.unit = bad.to_string();
+            let error = t.validate().unwrap_err();
+            assert!(error.contains("amount_unit_invalid"), "{bad}: {error}");
+        }
+        let mut old = tariff();
+        old.version = 1;
+        assert!(old.validate().unwrap_err().contains("unsupported resource tariff version 1"));
+        tariff().validate().unwrap();
     }
 
     #[test]

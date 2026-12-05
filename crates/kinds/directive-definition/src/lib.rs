@@ -14,9 +14,10 @@ use serde_json::Value;
 use url::Url;
 
 use ryeos_accounting::{
-    BillableDimension, ChargeReconciliationAuthority, ClosedBillableDimensionSet, Currency,
+    BillableDimension, ChargeReconciliationAuthority, ClosedBillableDimensionSet,
     FinalityContract, HexDigest, ProviderAccountingAuthority, ProviderChargeCapContract,
-    SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument, UsdNanos,
+    SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument, UsdNanos, require_same_unit,
+    validate_unit,
 };
 
 mod cache_marks;
@@ -930,7 +931,10 @@ pub struct StreamUsageConfig {
     #[serde(default)]
     pub reported_cost_path: Option<String>,
     #[serde(default)]
-    pub reported_cost_unit: Option<ReportedCostUnit>,
+    /// The unit the provider reports its charge in: an opaque label
+    /// checked by `validate_unit` at config load and required to equal the
+    /// route's tariff or cap unit.
+    pub reported_cost_unit: Option<String>,
     #[serde(default)]
     pub cost_details_path: Option<String>,
     #[serde(default)]
@@ -950,12 +954,6 @@ pub struct StreamUsageConfig {
     /// snapshot per response.
     #[serde(default)]
     pub single_snapshot: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReportedCostUnit {
-    Usd,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1197,6 +1195,41 @@ fn validate_subject_label(label: &str, value: &str) -> std::result::Result<(), S
 }
 
 impl SpendAuthorityConfig {
+    /// The signed tariff and cap documents, and the units they and the
+    /// provider's reported-cost declaration state. A unit that is not a unit,
+    /// or a reported-cost unit that differs from the route's tariff or cap
+    /// unit, is refused at config load (`amount_unit_invalid`,
+    /// `amount_unit_mismatch` with `at: "config"`).
+    pub fn validate_documents(&self, provider: &ProviderConfig) -> std::result::Result<(), String> {
+        if let Some(tariff) = &self.tariff {
+            tariff.validate()?;
+        }
+        if let Some(cap) = &self.request_charge_cap {
+            cap.validate()?;
+        }
+        let reported_cost_unit = provider
+            .schemas
+            .as_ref()
+            .and_then(|schemas| schemas.streaming.as_ref())
+            .and_then(|streaming| streaming.metadata.as_ref())
+            .and_then(|metadata| metadata.usage.as_ref())
+            .and_then(|usage| usage.reported_cost_unit.as_deref());
+        if let Some(reported) = reported_cost_unit {
+            validate_unit(reported).map_err(|error| error.to_string())?;
+            for declared in [
+                self.tariff.as_ref().map(|tariff| tariff.unit.as_str()),
+                self.request_charge_cap.as_ref().map(|cap| cap.unit.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                require_same_unit(reported, declared, "config", None)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self, provider: &ProviderConfig) -> std::result::Result<(), String> {
         validate_subject_label("billing_principal", &self.billing_principal)?;
         validate_subject_label(
@@ -1204,12 +1237,7 @@ impl SpendAuthorityConfig {
             &self.credential_authority_generation,
         )?;
         validate_subject_label("pricing_contract_subject", &self.pricing_contract_subject)?;
-        if let Some(tariff) = &self.tariff {
-            tariff.validate()?;
-        }
-        if let Some(cap) = &self.request_charge_cap {
-            cap.validate()?;
-        }
+        self.validate_documents(provider)?;
         if provider
             .pricing
             .as_ref()
@@ -1332,7 +1360,7 @@ pub fn resolve_accounting_authority(
             maximum: cap.maximum,
             certificate: SpendBoundCertificate::ProviderEnforcedChargeCap {
                 request_cap_contract_digest: contract_digest_of(cap)?,
-                currency: Currency::Usd,
+                unit: cap.unit.clone(),
             },
         }
     } else if let Some(tariff) = spend_authority.and_then(|sa| sa.tariff.as_ref()) {
@@ -1370,7 +1398,7 @@ pub fn resolve_accounting_authority(
                             tariff_contract_digest: contract_digest_of(tariff)?,
                             request_limit_digest,
                             covered_dimensions: tariff.covered_dimensions.clone(),
-                            currency: Currency::Usd,
+                            unit: tariff.unit.clone(),
                             pricing_generation: tariff.pricing_generation.clone(),
                             expires_at_ms: tariff.expires_at_ms,
                         },
@@ -1768,6 +1796,11 @@ impl ProviderConfig {
             let profile_context = format!("{context} profile {}", profile.name);
             resolved.validate_cache_marks_route(&profile_context)?;
             resolved.validate_cache_included_in_input_tariff(&profile_context)?;
+            if let Some(spend_authority) = resolved.spend_authority.as_ref() {
+                spend_authority
+                    .validate_documents(&resolved)
+                    .map_err(|error| anyhow::anyhow!("provider config{profile_context}: {error}"))?;
+            }
             if let Some(tool_choice) = resolved
                 .schemas
                 .as_ref()
@@ -4341,8 +4374,8 @@ profiles:
                 "credential_authority_generation": "g",
                 "pricing_contract_subject": "s",
                 "tariff": {
-                    "schema_version": 1,
-                    "currency": "usd",
+                    "schema_version": 2,
+                    "unit": "usd",
                     "pricing_generation": "t",
                     "input_per_million": "1",
                     "output_per_million": "2",
@@ -4507,6 +4540,92 @@ profiles:
         )
         .validate("")
         .unwrap();
+    }
+
+    const COVERED: &str = "[input_tokens, output_tokens, cache_read_tokens, cache_write_tokens]";
+
+    fn reported_in(unit: &str) -> String {
+        format!("reported_cost_path: cost\n        reported_cost_unit: {unit}")
+    }
+
+    #[test]
+    fn a_reported_cost_unit_must_equal_the_tariff_unit_at_config_load() {
+        with_tariff(COVERED, &reported_in("usd"))
+            .validate("")
+            .unwrap();
+        let error = with_tariff(COVERED, &reported_in("eur"))
+            .validate("")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("amount_unit_mismatch"), "{error}");
+        assert!(error.contains("at config"), "{error}");
+        assert!(error.contains("`eur`") && error.contains("`usd`"), "{error}");
+    }
+
+    #[test]
+    fn a_reported_cost_unit_that_is_not_a_unit_is_refused_at_config_load() {
+        let error = with_tariff(COVERED, &reported_in("USD"))
+            .validate("")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("amount_unit_invalid"), "{error}");
+    }
+
+    #[test]
+    fn a_tariff_with_a_bad_unit_or_version_one_is_refused_at_config_load() {
+        let mut provider = with_tariff(COVERED, "");
+        if let Some(tariff) = provider
+            .spend_authority
+            .as_mut()
+            .and_then(|authority| authority.tariff.as_mut())
+        {
+            tariff.unit = "Usd".to_string();
+        }
+        let error = provider.validate("").unwrap_err().to_string();
+        assert!(error.contains("amount_unit_invalid"), "{error}");
+
+        let mut provider = with_tariff(COVERED, "");
+        if let Some(tariff) = provider
+            .spend_authority
+            .as_mut()
+            .and_then(|authority| authority.tariff.as_mut())
+        {
+            tariff.schema_version = 1;
+        }
+        let error = provider.validate("").unwrap_err().to_string();
+        assert!(error.contains("unsupported tariff schema_version 1"), "{error}");
+    }
+
+    #[test]
+    fn a_version_one_tariff_document_does_not_parse() {
+        let old = serde_json::json!({
+            "billing_principal": "p",
+            "credential_authority_generation": "g",
+            "pricing_contract_subject": "s",
+            "tariff": {
+                "schema_version": 1,
+                "currency": "usd",
+                "pricing_generation": "t",
+                "input_per_million": "1",
+                "output_per_million": "2",
+                "covered_dimensions": ["input_tokens", "output_tokens"]
+            }
+        });
+        assert!(serde_json::from_value::<SpendAuthorityConfig>(old).is_err());
+    }
+
+    #[test]
+    fn a_profile_tariff_unit_is_checked_against_the_reported_cost_unit() {
+        let provider = load(
+            "",
+            concat!(
+                "    spend_authority:\n      billing_principal: p\n      credential_authority_generation: g\n      pricing_contract_subject: s\n      tariff:\n        schema_version: 2\n        unit: eur\n        pricing_generation: t\n        input_per_million: \"1\"\n        output_per_million: \"2\"\n        covered_dimensions: [input_tokens, output_tokens]\n"
+            ),
+            &reported_in("usd"),
+        );
+        let error = provider.validate("").unwrap_err().to_string();
+        assert!(error.contains("amount_unit_mismatch"), "{error}");
+        assert!(error.contains("profile marked"), "{error}");
     }
 }
 
@@ -4739,8 +4858,8 @@ profiles:
       credential_authority_generation: g
       pricing_contract_subject: s
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: t
         input_per_million: "1"
         output_per_million: "5"
@@ -4752,8 +4871,8 @@ profiles:
       credential_authority_generation: g
       pricing_contract_subject: s
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: t
         input_per_million: "0"
         output_per_million: "0"

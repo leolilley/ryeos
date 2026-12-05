@@ -139,6 +139,10 @@ Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
 
+Operator note for the spend unit cut, epoch 156 (provisional number: 155 is held by another change, and the next free epoch is taken when this merges).
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` on its next upgrade; the reset accepts any earlier epoch in one step. The admitted launch capsule is now schema 44: the sealed financial authority names the unit of its spend bound, where schema 43 named a currency. Capsules sealed earlier are refused rather than read, so the reset clears them.
+
 Operator note for the settled recording depth cut, epoch 154.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 153 --schema-cut-to 154` on its next upgrade. The thread snapshot is now schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.

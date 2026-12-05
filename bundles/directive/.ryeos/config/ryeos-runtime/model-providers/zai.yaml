@@ -83,8 +83,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: zai-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: zai-2026-07
         input_per_million: "1.4"
         output_per_million: "4.4"
@@ -101,8 +101,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: zai-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: zai-2026-07
         input_per_million: "0"
         output_per_million: "0"

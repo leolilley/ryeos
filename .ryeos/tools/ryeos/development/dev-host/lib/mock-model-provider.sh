@@ -151,8 +151,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: mock-tariff-2026-12
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: mock-2026-12
         input_per_million: "1"
         output_per_million: "2"

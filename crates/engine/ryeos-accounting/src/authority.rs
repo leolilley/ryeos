@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::money::UsdNanos;
+use crate::unit::{require_same_unit, validate_unit};
 
 /// A lowercase hex sha-256 digest. Wire decoding validates the shape; an
 /// arbitrary string can never enter through serde.
@@ -106,13 +107,6 @@ impl<'de> Deserialize<'de> for ClosedBillableDimensionSet {
     }
 }
 
-/// The only currency in this version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Currency {
-    Usd,
-}
-
 /// Finality semantics of a provider-reported final charge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,7 +135,9 @@ pub enum SpendBoundCertificate {
     /// server-enforced maximum total charge for that request.
     ProviderEnforcedChargeCap {
         request_cap_contract_digest: HexDigest,
-        currency: Currency,
+        /// The unit of the contract's maximum; must equal the cap
+        /// contract's own unit.
+        unit: String,
     },
     /// A conservative maximum mechanically derived from the frozen request,
     /// bounded input/output units, and a signed tariff covering every
@@ -150,7 +146,8 @@ pub enum SpendBoundCertificate {
         tariff_contract_digest: HexDigest,
         request_limit_digest: HexDigest,
         covered_dimensions: ClosedBillableDimensionSet,
-        currency: Currency,
+        /// The unit of the tariff's rates; must equal the tariff's own unit.
+        unit: String,
         pricing_generation: String,
         /// Absent only when the tariff contract states the bound is
         /// indefinite or irrevocably fixed for the exact prepared request.
@@ -251,6 +248,19 @@ impl ProviderAccountingAuthority {
         {
             tariff.validate()?;
         }
+        if let SpendBoundAuthority::Paid { certificate, .. } = &self.spend_bound {
+            let certificate_unit = match certificate {
+                SpendBoundCertificate::ProviderEnforcedChargeCap { unit, .. }
+                | SpendBoundCertificate::DerivedWorstCaseCharge { unit, .. } => unit,
+            };
+            validate_unit(certificate_unit).map_err(|error| error.to_string())?;
+            if let ChargeReconciliationAuthority::DeterministicTariff { tariff } =
+                &self.reconciliation
+            {
+                require_same_unit(certificate_unit, &tariff.unit, "config", None)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
         Ok(())
     }
 
@@ -317,9 +327,11 @@ pub fn credential_binding_digest<N: AsRef<str>, V: AsRef<str>>(
 #[serde(deny_unknown_fields)]
 pub struct SpendTariffDocument {
     pub schema_version: u32,
-    pub currency: Currency,
+    /// The unit every rate below is stated in (opaque, see
+    /// [`crate::validate_unit`]).
+    pub unit: String,
     pub pricing_generation: String,
-    /// Per-million-unit rates for token dimensions, canonical decimal USD.
+    /// Per-million-unit rates for token dimensions, canonical decimals in `unit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_per_million: Option<UsdNanos>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,7 +344,7 @@ pub struct SpendTariffDocument {
     pub cache_miss_per_million: Option<UsdNanos>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_per_million: Option<UsdNanos>,
-    /// Flat surcharge per request, canonical decimal USD.
+    /// Flat surcharge per request, canonical decimal in `unit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_request: Option<UsdNanos>,
     /// Every dimension this route can bill. The certificate is valid only
@@ -342,7 +354,7 @@ pub struct SpendTariffDocument {
     pub expires_at_ms: Option<i64>,
 }
 
-pub const SPEND_TARIFF_SCHEMA_VERSION: u32 = 1;
+pub const SPEND_TARIFF_SCHEMA_VERSION: u32 = 2;
 
 impl SpendTariffDocument {
     pub fn validate(&self) -> Result<(), String> {
@@ -352,6 +364,7 @@ impl SpendTariffDocument {
                 self.schema_version
             ));
         }
+        validate_unit(&self.unit).map_err(|error| error.to_string())?;
         if self.pricing_generation.is_empty() {
             return Err("tariff pricing_generation must be non-empty".to_string());
         }
@@ -418,7 +431,8 @@ impl SpendTariffDocument {
 #[serde(deny_unknown_fields)]
 pub struct ProviderChargeCapContract {
     pub schema_version: u32,
-    pub currency: Currency,
+    /// The unit of `maximum` and of the cap value in the request body.
+    pub unit: String,
     /// JSON pointer into the prepared request body where the server-enforced
     /// maximum total charge is set (e.g. `/max_cost_usd`).
     pub cap_field_pointer: String,
@@ -428,7 +442,7 @@ pub struct ProviderChargeCapContract {
     pub finality: FinalityContract,
 }
 
-pub const PROVIDER_CHARGE_CAP_SCHEMA_VERSION: u32 = 1;
+pub const PROVIDER_CHARGE_CAP_SCHEMA_VERSION: u32 = 2;
 
 impl ProviderChargeCapContract {
     pub fn validate(&self) -> Result<(), String> {
@@ -438,6 +452,7 @@ impl ProviderChargeCapContract {
                 self.schema_version
             ));
         }
+        validate_unit(&self.unit).map_err(|error| error.to_string())?;
         if !self.cap_field_pointer.starts_with('/') {
             return Err("cap_field_pointer must be a JSON pointer".to_string());
         }
@@ -464,7 +479,7 @@ mod tests {
     fn tariff() -> SpendTariffDocument {
         SpendTariffDocument {
             schema_version: SPEND_TARIFF_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "gen-1".to_string(),
             input_per_million: Some(UsdNanos::parse_canonical("3").unwrap()),
             output_per_million: Some(UsdNanos::parse_canonical("15").unwrap()),
@@ -500,7 +515,7 @@ mod tests {
                     tariff_contract_digest: t.digest().unwrap(),
                     request_limit_digest: digest_of("request-limit"),
                     covered_dimensions: t.covered_dimensions.clone(),
-                    currency: Currency::Usd,
+                    unit: "usd".to_string(),
                     pricing_generation: "gen-1".to_string(),
                     expires_at_ms: None,
                 },
@@ -689,5 +704,78 @@ mod tests {
             .unwrap()
             .insert("unknown".to_string(), serde_json::Value::Null);
         assert!(serde_json::from_value::<ProviderAccountingAuthority>(extra).is_err());
+    }
+
+    fn cap() -> ProviderChargeCapContract {
+        ProviderChargeCapContract {
+            schema_version: PROVIDER_CHARGE_CAP_SCHEMA_VERSION,
+            unit: "usd".to_string(),
+            cap_field_pointer: "/max_cost".to_string(),
+            maximum: UsdNanos::parse_canonical("1").unwrap(),
+            finality: FinalityContract {
+                final_on_response: true,
+                max_reported_fraction_digits: 9,
+                byok_zero_is_final: false,
+            },
+        }
+    }
+
+    #[test]
+    fn tariff_and_cap_refuse_a_bad_unit_at_validate() {
+        for bad in ["", "USD", "us_d", "-usd", "abcdefghijklmnopq"] {
+            let mut t = tariff();
+            t.unit = bad.to_string();
+            let error = t.validate().unwrap_err();
+            assert!(error.contains("amount_unit_invalid"), "{bad}: {error}");
+            let mut c = cap();
+            c.unit = bad.to_string();
+            let error = c.validate().unwrap_err();
+            assert!(error.contains("amount_unit_invalid"), "{bad}: {error}");
+        }
+        tariff().validate().unwrap();
+        cap().validate().unwrap();
+    }
+
+    #[test]
+    fn version_one_documents_are_refused_and_never_read() {
+        let mut t = tariff();
+        t.schema_version = 1;
+        assert!(t.validate().unwrap_err().contains("unsupported tariff schema_version 1"));
+        let mut c = cap();
+        c.schema_version = 1;
+        assert!(c.validate().unwrap_err().contains("unsupported charge-cap schema_version 1"));
+        // The version-1 field is not read as a unit: the old shape does not parse.
+        let old = serde_json::json!({
+            "schema_version": 1,
+            "currency": "usd",
+            "pricing_generation": "gen-1",
+            "input_per_million": "3",
+            "output_per_million": "15",
+            "covered_dimensions": ["input_tokens", "output_tokens"],
+        });
+        assert!(serde_json::from_value::<SpendTariffDocument>(old).is_err());
+        let missing_unit = serde_json::json!({
+            "schema_version": 2,
+            "pricing_generation": "gen-1",
+            "input_per_million": "3",
+            "output_per_million": "15",
+            "covered_dimensions": ["input_tokens", "output_tokens"],
+        });
+        assert!(serde_json::from_value::<SpendTariffDocument>(missing_unit).is_err());
+    }
+
+    #[test]
+    fn a_certificate_unit_that_differs_from_its_tariff_is_refused() {
+        let mut a = authority();
+        if let SpendBoundAuthority::Paid {
+            certificate: SpendBoundCertificate::DerivedWorstCaseCharge { unit, .. },
+            ..
+        } = &mut a.spend_bound
+        {
+            *unit = "eur".to_string();
+        }
+        let error = a.sealed().unwrap().validate().unwrap_err();
+        assert!(error.contains("amount_unit_mismatch"), "{error}");
+        assert!(error.contains("at config"), "{error}");
     }
 }

@@ -13,6 +13,7 @@ pub mod money;
 pub mod resource;
 pub mod rpc;
 pub mod state;
+pub mod unit;
 pub mod usage_status;
 
 pub use admission::{
@@ -21,7 +22,7 @@ pub use admission::{
 };
 pub use authority::{
     BillableDimension, CREDENTIAL_BINDING_MAC_CONTRACT, ChargeReconciliationAuthority,
-    ClosedBillableDimensionSet, Currency, FinalityContract, HexDigest,
+    ClosedBillableDimensionSet, FinalityContract, HexDigest,
     PROVIDER_CHARGE_CAP_SCHEMA_VERSION, ProviderAccountingAuthority, ProviderChargeCapContract,
     SPEND_TARIFF_SCHEMA_VERSION, SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument,
     credential_binding_digest,
@@ -30,6 +31,10 @@ pub use event::{
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_VERSION, ProviderAttemptBudgetTransitionV1, transition_id,
 };
 pub use money::{MoneyError, NANOS_PER_USD, UsdNanos, reported_decimal_scale};
+pub use unit::{
+    Amount, AmountArithmeticError, AmountSet, AmountUnitInvalid, AmountUnitMismatch, MAX_UNIT_BYTES,
+    MAX_UNIT_ECHO_BYTES, require_same_unit, validate_unit,
+};
 pub use resource::{
     RESOURCE_ACCOUNTING_AUTHORITY_VERSION, RESOURCE_BUDGET_TRANSITION_VERSION,
     RESOURCE_METER_CONTRACT_VERSION, RESOURCE_OPERATION_BINDING_VERSION,
