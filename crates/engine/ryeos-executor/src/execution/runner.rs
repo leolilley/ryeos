@@ -6469,7 +6469,8 @@ pub async fn run_and_wait(
     let wait_requires_process_scope = with_host_access_containment(
         admitted_root_requires_process_scope(&wait_launch_metadata, state.isolation.is_enforced())?,
         params.host_access.as_ref(),
-    );
+    )
+    .with_job_ceiling(state.isolation.job_scope_limits().is_some());
     let dispatch_effect_identity = if let Some(prepared) = params.effect_authority.as_ref() {
         if !params
             .resolved
@@ -8255,7 +8256,8 @@ async fn dispatch_detached_bg_task(
         &admitted_launch_metadata,
         bg_state.isolation.is_enforced(),
     ) {
-        Ok(required) => with_host_access_containment(required, bg_host_access.as_ref()),
+        Ok(required) => with_host_access_containment(required, bg_host_access.as_ref())
+            .with_job_ceiling(bg_state.isolation.job_scope_limits().is_some()),
         Err(error) => {
             tracing::error!(thread_id = %bg_thread_id, %error, "invalid retained process-scope requirement");
             let _ = fail_settled_unattached_thread(

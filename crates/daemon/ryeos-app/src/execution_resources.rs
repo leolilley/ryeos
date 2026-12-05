@@ -283,6 +283,24 @@ pub fn apply_job_memory_outcome(
     }
 }
 
+/// Where the node applies a per-job ceiling, a job whose scope could not be
+/// planned, allocated, limited or bound is refused as
+/// `job_memory_limit_unavailable`; it never runs in the controller's leaf.
+/// Reaching the delegation's descendant or task budget at allocation is
+/// this refusal too.
+pub fn require_job_scope(state: &crate::state::AppState, error: anyhow::Error) -> anyhow::Error {
+    let Some(limits) = state.isolation.job_scope_limits() else {
+        return error;
+    };
+    if error.downcast_ref::<JobMemoryLimitUnavailable>().is_some() {
+        return error;
+    }
+    anyhow::Error::new(JobMemoryLimitUnavailable {
+        limit_bytes: limits.maximum_memory_bytes,
+        reason: format!("{error:#}"),
+    })
+}
+
 /// Install the node's per-job limits on an unused scope (memory.max, swap 0,
 /// pids.max and the whole-scope OOM kill, each read back) before anything
 /// runs in it.
