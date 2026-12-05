@@ -506,7 +506,7 @@ async fn project_copy_of_core_python_runtime_is_refused() {
     assert_eq!(status, reqwest::StatusCode::CONFLICT, "body={body:#}");
     assert_eq!(
         body.get("code").and_then(Value::as_str),
-        Some("reserved_namespace_shadow"),
+        Some("project_item_shadows_installed_bundle"),
         "body={body:#}"
     );
     assert_eq!(

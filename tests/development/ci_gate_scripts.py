@@ -555,7 +555,10 @@ class WorkflowWiring(unittest.TestCase):
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
         script = next(s["run"] for s in jobs["classify"]["steps"] if s.get("id") == "classify")
         full = script.split('if [[ "$EVENT" != workflow_dispatch || "$MERGE_GATES" != true ]]; then', 1)[1]
-        full = full.split("\n          fi\n", 1)[0]
+        # yaml.safe_load strips the run block's indentation, so the full-run branch ends
+        # at the first unindented `fi`; the slice must stop there.
+        full = full.split("\nfi\n", 1)[0]
+        self.assertNotIn("Gate: full (classifier failed)", full, "the slice reached the merge-gate branch")
         self.assertIn("classify-merge-gate.py --base-ref origin/next --rule wide", full)
         want = 'grep -E \'^(e2e_routed_all|e2e_exclude)=\' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"'
         self.assertIn(want, full)
@@ -591,6 +594,23 @@ class WorkflowWiring(unittest.TestCase):
             if "actions/download-artifact@" in str(step.get("uses", "")) and "timeout-minutes" not in step
         ]
         self.assertEqual(unbounded, [])
+
+    def test_the_non_matrix_handoff_tests_split_across_shards_one_and_seven(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["process-scope-e2e"]
+        self.assertIn("[1, 2, 3, 4, 5, 6, 7]", job["strategy"]["matrix"]["shard"])
+        steps = {step.get("name"): step for step in job["steps"]}
+        matrix = steps["Handoff acceptance matrix cases of this shard (real isolation)"]
+        self.assertIn("matrix.shard != 1 && matrix.shard != 7", matrix["if"])
+        self.assertIn('plan --shards "$((SHARDS - 2))"', matrix["run"])
+        half = steps["Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)"]
+        self.assertIn("(matrix.shard == 1 || matrix.shard == 7)", half["if"])
+        self.assertIn("tests-plan --listing", half["run"])
+        self.assertIn('run-suite" handoff_crash_recovery_e2e "@$dir/plan"', half["run"])
+        report = {step.get("name"): step for step in jobs["process-scope-e2e-report"]["steps"]}
+        self.assertIn("tests-merge", report["Every non-matrix handoff test ran exactly once"]["run"])
 
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
@@ -1334,6 +1354,12 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/repository-validation/lib/pre-review.yaml":
+            "data under the tool kind's excluded lib/; its only reader, pre-review.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
+            "reads its test lines without a YAML library and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).

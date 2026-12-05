@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T16:54:02Z:b356e49b5750ce79cd5d8f14dddcd1cf7c8721b7e29c24a23a563fd6ae301317:7wlPIVczYHCWoXUWwTggxYG5fLxVnmO5bJneSHtUpVvc9/LqfIvQfFTT67GM1GWIwmwgFPzsI2X7boJ/NCMZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:52:10Z:4d3a13d76d7c9cb22fa1f33a45e9d3e2069d774576f769744d348150f549faf9:+BQL6Yuzfk4mRtIOmSlcL0Aww755YlGf5iMKIb9n2I+y1PNg+Iyos6SA+Vofox22vDayafUyo3YY2Hnb3I37BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -135,13 +135,17 @@ The fix, named exactly in each row and refusal, is
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](external-execution.md#ryeos-node-external-execution-retire).
 
-Operator note for the bundle last-used cut, epoch 154.
-
-Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 153 --schema-cut-to 154` on its next upgrade. The runtime store gains a per-bundle last-used time: when an admitted launch resolves its item from an installed bundle, the node records the time against that bundle's name, at most once an hour per bundle. `bundle.list` shows it to an operator as `last_used_at` (RFC 3339, or null when no launch has been recorded); other callers do not see it. No node policy changes in this cut.
-
 Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
+
+Operator note for the bundle last-used cut, epoch 155.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 154 --schema-cut-to 155` on its next upgrade. The runtime store gains a per-bundle last-used time: when an admitted launch resolves its item from an installed bundle, the node records the time against that bundle's name, at most once an hour per bundle. `bundle.list` shows it to an operator as `last_used_at` (RFC 3339, or null when no launch has been recorded); other callers do not see it. No node policy changes in this cut.
+
+Operator note for the settled recording depth cut, epoch 154.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 153 --schema-cut-to 154` on its next upgrade. The thread snapshot is now schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
 
 Operator note for the retained recording depth cut, epoch 153.
 

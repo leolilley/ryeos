@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-04T16:28:43Z:bf049a10d25bfb03186695e4caa2188400692cfa060d8ca69e17389e0979dd00:VFUZZGCV48Xm0e1PLnEnzPnVcARX1GQDdLb9WtyK1ACvacnja2AN5WpUbeHJPpvxW6k40nsuQDO+eDoFw91ZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Measured seconds of each handoff_crash_recovery_e2e test other than the
+# acceptance matrix test, each run alone under real process scopes, read by
+# handoff-matrix-shards.py tests-plan to split them across two shards: ci.yml
+# 47364206251 (a probe on next 3328dc604), job 145168996143. A test missing
+# here, or named here but gone from the binary, fails the plan. Refresh from a
+# report job's tests-merge table when the tests change.
+seconds:
+  durable_stop_cut_on_created_remote_adoption_settles_before_target_recovery: 139.8
+  real_portable_worker_completes_cross_site_handoff: 131.9
+  target_operator_grant_change_after_source_cut_fences_then_exact_restore_recovers: 122.1
+  projected_target_attachment_survives_worker_reap_before_receipt_recovery: 101.7
+  permanent_adoption_receipt_folds_after_many_failed_contact_attempts: 100.1
+  source_abort_receipt_folds_offline_after_many_failed_contact_attempts: 97.9
+  post_cut_handoff_without_a_receipt_redrives_after_many_peer_failures: 95.5
+  source_adoption_receipt_folds_offline_after_many_failed_contact_attempts: 87.6
+  failed_terminal_fetch_retries_in_the_same_source_process: 70.9
+  target_operator_grant_change_after_preflight_refuses_pre_cut_handoff: 69.5
+  source_abort_recovery_survives_sigkill_at_each_durable_seam: 54.2
+  target_abort_receipt_survives_terminal_job_retention: 36.7
+  settled_portable_command_lost_ack_replays_after_real_daemon_restart: 30.2
+  startup_reconcile_leaves_real_source_placement_to_handoff_recovery: 23.7
+  portable_worker_fixture_launches_and_binds_a_real_hosted_session: 20.6
+  portable_worker_source_compiles_current_structured_session_profile: 0.1

@@ -3012,11 +3012,18 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // decode refuses, so it is a predecessor and is reset without decoding:
 // `--schema-cut-from 152 --schema-cut-to 153`.
 //
-// Epoch 154: bundle last-used. The new `bundle_last_used` table holds, per
+// Epoch 154: the thread snapshot is schema 15. A terminal snapshot records the
+// run's `recording_depth`, the depth its protocol declared against what the
+// daemon counted among the stored events at settle. An epoch-153 store holds
+// snapshots without it, which the strict snapshot decode refuses, so it is a
+// predecessor and is reset without decoding:
+// `--schema-cut-from 153 --schema-cut-to 154`.
+//
+// Epoch 155: bundle last-used. The new `bundle_last_used` table holds, per
 // installed bundle name, the time an item resolved from that bundle was last
-// launched. A pre-154 store lacks the table, so it is a predecessor and is
-// reset without decoding: `--schema-cut-from 153 --schema-cut-to 154`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 154;
+// launched. A pre-155 store lacks the table, so it is a predecessor and is
+// reset without decoding: `--schema-cut-from 154 --schema-cut-to 155`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 155;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
