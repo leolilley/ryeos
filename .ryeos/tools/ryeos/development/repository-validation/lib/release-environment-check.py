@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T23:43:59Z:50ee82f1eab15d5504b76c7c7f1a76bf8f9f00ecff998f54d9bb4ac9d79b1e98:Rb1cL3xPw6Cq1poCf7Qv0rMN15KBDpeGPNwjQl9lZ5eCbtICH68KgSRbNNun9nQYfXrj2l6rNrVLyhwyZ42bCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:32:17Z:2b9a8b44c6511faceded6a1b45835b74a9236371722515f02dcfb811a961bd5c:e10XB0mDh1NIER8a65XoLMwclcPEQIyz5RR5uLTDcF5UAlebW4Abet0RineSV765ucmDlnbru+Zd3Hz5egt7AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -18,6 +18,15 @@ A job that runs on a dry run must not name the release environment. A publishing
 is meant to run without the environment is listed in EXEMPT below with a one-line
 reason, printed on every run.
 
+The check also refuses any read of a release secret (RELEASE_SECRETS, today
+RYEOS_PUBLISHER_KEY) outside `environment: release`: in a job's step env,
+`with:`, `run:`, job env or container, in an EXEMPT job (exemption never covers
+the key), in a workflow-level `env:` (inherited by every job), and by a job that
+calls a reusable workflow with `secrets: inherit` or maps a release secret (a
+called workflow cannot be put behind the environment by its caller). It cannot
+see GitHub's secret store: that the key lives only in the release environment is
+confirmed read-only by the Coordinator, not by this check.
+
   release-environment-check.py check       check .github/workflows/*.yml
   release-environment-check.py self-test   planted faults refused, the tree passes
 """
@@ -35,14 +44,23 @@ ENVIRONMENT = "release"
 # (workflow file, job) -> why it publishes without the release environment.
 EXEMPT: dict[tuple[str, str], str] = {
     ("build-controller-from-release.yml", "build"): "no publisher key; builds only from a release that already published (the Coordinator, 2 Dec)",
+    ("qualify-composition-images.yml", "build"): "dev key only, no release secret; outputs are dev-signed candidates, never promotable to an official release (ruling 1.185)",
 }
+# Secrets that live only in the release environment: no job may read one
+# without naming that environment, and none may sit in a workflow-level env.
+RELEASE_SECRETS = {"RYEOS_PUBLISHER_KEY"}
 WRITE = {"contents", "packages", "id-token", "attestations"}
 # Secret name prefixes that confer no publishing authority, with why. A job
 # reading only these (and GITHUB_TOKEN) is not publishing on that account.
 NON_PUBLISHING_SECRETS = {
     "SCCACHE_R2_": "compile-cache credentials; where they may be read is held by runner-host/lib/sccache-scope.py",
 }
-SECRET = re.compile(r"secrets\.([A-Za-z0-9_]+)")
+SECRET = re.compile(r"secrets\.([A-Za-z0-9_]+)|secrets\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]")
+
+
+def secret_names(text: str) -> set[str]:
+    return {a or b for a, b in SECRET.findall(text)}
+
 # A compile cache can be poisoned by any of its writers, so nothing released is
 # built through it: a gated or exempt job must not read its credentials, use its
 # action or set its wrapper.
@@ -78,7 +96,7 @@ def publishing(job: dict, workflow_perms) -> list[str]:
         reasons += [f"{k}: write" for k, v in perms.items() if k in WRITE and v == "write"]
     elif perms == "write-all":
         reasons.append("write-all")
-    names = set(SECRET.findall(yaml.safe_dump(job, sort_keys=False)))
+    names = secret_names(yaml.safe_dump(job, sort_keys=False))
     reasons += [
         f"secrets.{n}" for n in sorted(names - {"GITHUB_TOKEN"})
         if not any(n.startswith(prefix) for prefix in NON_PUBLISHING_SECRETS)
@@ -95,6 +113,8 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
         doc = yaml.safe_load(text) or {}
         workflow_perms = doc.get("permissions")
         dry_run_mode = has_dry_run(doc, text)
+        for n in sorted(secret_names(yaml.safe_dump(doc.get("env") or {}, sort_keys=False)) & RELEASE_SECRETS):
+            found.append(f"{path.name} reads secrets.{n} in a workflow-level env: (inherited by every job, outside environment: {ENVIRONMENT})")
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
@@ -104,6 +124,15 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
             why = publishing(job, workflow_perms)
             where = f"{path.name} job {name}"
             key = (path.name, name)
+            for n in sorted(secret_names(yaml.safe_dump(job, sort_keys=False)) & RELEASE_SECRETS):
+                if env_name != ENVIRONMENT:
+                    found.append(f"{where} reads secrets.{n} without environment: {ENVIRONMENT}")
+            if "uses" in job:
+                passed = job.get("secrets")
+                if passed == "inherit":
+                    found.append(f"{where} calls a reusable workflow with secrets: inherit (a called workflow cannot be put behind environment: {ENVIRONMENT})")
+                elif isinstance(passed, dict) and secret_names(yaml.safe_dump(passed)) & RELEASE_SECRETS:
+                    found.append(f"{where} maps a release secret in secrets: to a reusable workflow (a called workflow cannot be put behind environment: {ENVIRONMENT})")
             uses_cache = bool(COMPILE_CACHE.search(yaml.safe_dump(job, sort_keys=False)))
             if uses_cache and (env_name == ENVIRONMENT or key in EXEMPT):
                 found.append(f"{where} is a release job (gated or exempt) but uses the compile cache")
@@ -171,12 +200,28 @@ def self_test(root: Path) -> int:
             "name: p\non: workflow_dispatch\njobs:\n  rehearse:\n    if: ${{ inputs.dry_run }}\n    environment: release\n"
             "    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", "runs on a dry run"),
     }
+    leak = "name: p\non: workflow_dispatch\n{top}jobs:\n  sign:\n{job}"
+    steps = "    runs-on: ubuntu-latest\n    steps:\n      - {step}\n"
+    key = "${{ secrets.RYEOS_PUBLISHER_KEY }}"
+    reads = "reads secrets.RYEOS_PUBLISHER_KEY without environment: release"
+    plants.update({
+        "a release secret in a step env": (leak.format(top="", job=steps.format(step=f"env:\n          K: {key}\n        run: echo")), reads),
+        "a release secret in a with: input": (leak.format(top="", job=steps.format(step=f"uses: ./.github/actions/x\n        with:\n          k: {key}")), reads),
+        "a release secret in a run: line": (leak.format(top="", job=steps.format(step=f"run: echo {key}")), reads),
+        "a release secret in a job-level env": (leak.format(top="", job=f"    env:\n      K: {key}\n" + steps.format(step="run: echo")), reads),
+        "a release secret in a workflow-level env (inherited)": (leak.format(top=f"env:\n  K: {key}\n", job=steps.format(step="run: echo")), "in a workflow-level env:"),
+        "secrets: inherit to a reusable workflow": (leak.format(top="", job="    uses: ./.github/workflows/x.yml\n    secrets: inherit\n"), "secrets: inherit"),
+        "a release secret mapped into a reusable workflow": (leak.format(top="", job=f"    uses: ./.github/workflows/x.yml\n    secrets:\n      k: {key}\n"), "maps a release secret in secrets:"),
+        "an exempt-listed job reading a release secret": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(step=f"env:\n          K: {key}\n        run: echo")), reads),
+    })
     for label, (text, expect) in plants.items():
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             for p in source.glob("*.y*ml"):
                 shutil.copyfile(p, work / p.name)
             target = "qualify-planted.yml" if label == "a publishing job outside publish-* names" else "publish-planted.yml"
+            if label.startswith("an exempt-listed"):
+                target = "build-controller-from-release.yml"
             (work / target).write_text(text)
             got = faults(work)[0]
             assert any(expect in f for f in got), f"self-test: {label}: not refused ({got})"
