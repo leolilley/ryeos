@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T18:22:50Z:f67b43232727539cd6cfcf4b2d2feab6be3bb77311974e7e6c13a5bf20b0de38:Y6mgH1U1xsp5lMK25WQnw0gapxBCgERzXzMT/TO7aj53uDJyalU9EtNSg0PU7rSCD0MWoQX9fl5D40Z12saeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:36:52Z:040bc1d7cdeb799c729df97f8d7336e8b459146884c1843bdb4aad5e53693be8:eGrra5/PpTEJs7udg7ylhuzNb6fFv1hbCbSQwa5Dwq3qojiUB1eyVmFXDuNoDHEzkDKzGyST4rnrK8+x0JGmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -81,6 +81,29 @@ Threads can have parent-child relationships:
 | `ryeos thread chain <id>` | Get full parent chain                |
 | `ryeos events replay <id>` | Replay persisted events             |
 | `ryeos events chain-replay <id>` | Replay chain events        |
+
+### Turn metrics
+
+A settled thread's `threads/get` answer carries `thread.turn_metrics`, the
+daemon's own measure of the run, written once when the thread settles through
+finalize. It is present for every kind of thread, whether or not it reported a
+cost, and absent while the thread is still running. The same owner-scoped read
+that returns the rest of the thread record returns it.
+
+| Field | Meaning |
+|---|---|
+| `elapsed_ms` | `finished_at` minus `started_at` (`created_at` when the thread never recorded a start). The daemon's timestamps have one-second resolution, so this is whole seconds times 1000, exact to the second and never finer. |
+| `paused_ms` | Time spent waiting on a person's approval, inside `elapsed_ms`, also whole seconds times 1000. A hosted approval opens a pause at `hosted_session.approval_requested` and closes it at the person's recorded decision (`hosted_approval.decision_reserved`) or the approval's expiry (`hosted_session.approval_expired`), whichever came first. Delivering the decision to the worker comes after the pause and never extends it, so `hosted_approval.delivery_unknown` does not end one. Overlapping approvals count once. Threads with no approval mechanism (directive, graph, tool) record 0. |
+| `pause_open_at_settle` | True when an approval was still open at settle; `paused_ms` then counts its wait up to `finished_at`. |
+| `steps` | The count of stored `tool_call_start` and `graph_step_started` events. Model turns are not steps; they stay in `completed_turns`. |
+| `compactions` | The count of stored `cognition_compaction` events, counted by the daemon. |
+| `checks` | Null, with `checks_reason: "check_not_recorded"`: no producer records checks yet. |
+| `context_left_out` | Null, with `context_left_out_reason: "context_budget_not_reported"`: no runtime reports a context budget yet. |
+
+These counts read the thread's stored events when it settles; the terminal
+event itself and anything appended after settle are not in them. They are not
+the `elapsed_ms` of a cost report: the usage record's `elapsed_ms` is left as
+it was and does not measure the thread's duration.
 
 ### Retained project results
 

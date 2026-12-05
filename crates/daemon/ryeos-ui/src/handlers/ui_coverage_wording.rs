@@ -22,7 +22,7 @@ use ryeos_api::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
-use ryeos_client_base::ui::dto::{COVERAGE_WORDING_CONTRACT, RyeOsCoverageWordingDto};
+use ryeos_client_base::ui::dto::{COVERAGE_WORDING_CONTRACT, RyeosCoverageWordingDto};
 use ryeos_executor::executor::ServiceAvailability;
 
 pub const CONFIG_REF: &str = "config:ryeos/ui/coverage-wording";
@@ -49,7 +49,7 @@ pub fn response_from_config(mut value: Value) -> Result<Value, String> {
     response.insert("schema_version".into(), json!(COVERAGE_WORDING_CONTRACT));
     response.extend(body.clone());
     let response = Value::Object(response);
-    RyeOsCoverageWordingDto::from_response(&response)?;
+    RyeosCoverageWordingDto::from_response(&response)?;
     Ok(response)
 }
 
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn the_shipped_config_is_a_readable_response() {
         let response = response_from_config(shipped()).unwrap();
-        let wording = RyeOsCoverageWordingDto::from_response(&response).unwrap();
+        let wording = RyeosCoverageWordingDto::from_response(&response).unwrap();
         for state in ["complete", "observed", "partial", "failed", "unavailable"] {
             assert!(wording.states.contains_key(state), "{state}");
         }
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn the_shipped_config_has_a_sentence_for_each_seat_project_absence() {
         let response = response_from_config(shipped()).unwrap();
-        let wording = RyeOsCoverageWordingDto::from_response(&response).unwrap();
+        let wording = RyeosCoverageWordingDto::from_response(&response).unwrap();
         for code in [
             "unregistered",
             "owner_key_not_active",

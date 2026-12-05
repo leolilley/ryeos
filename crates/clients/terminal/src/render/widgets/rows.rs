@@ -4,7 +4,7 @@
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::text_surface::TextSurface;
-use ryeos_client_base::ui::view_model::{RyeOsRowDetailVm, RyeOsRowVm};
+use ryeos_client_base::ui::view_model::{RyeosRowDetailVm, RyeosRowVm};
 
 use super::super::primitives::fill_line;
 use super::super::text::{display_width, truncate};
@@ -17,7 +17,7 @@ pub fn draw_rows(
     surface: &mut TextSurface,
     rect: Rect,
     columns: &[String],
-    rows: &[RyeOsRowVm],
+    rows: &[RyeosRowVm],
     now_ms: u64,
 ) {
     let width = rect.w as usize;
@@ -125,7 +125,7 @@ pub(super) fn draw_detail(
     left: usize,
     y: usize,
     width: usize,
-    detail: &RyeOsRowDetailVm,
+    detail: &RyeosRowDetailVm,
 ) {
     fill_line(surface, left, y, width, style_fg());
     let label = format!("  {}: ", detail.field);
@@ -140,7 +140,7 @@ pub(super) fn draw_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_client_base::ui::view_model::RyeOsTone;
+    use ryeos_client_base::ui::view_model::RyeosTone;
 
     #[test]
     fn projected_glyph_precedes_the_tone_fallback() {
@@ -151,7 +151,7 @@ mod tests {
             w: 48,
             h: 2,
         };
-        let row = RyeOsRowVm {
+        let row = RyeosRowVm {
             id: "unavailable".into(),
             cursor: 0,
             glyph: Some("×".into()),
@@ -160,7 +160,7 @@ mod tests {
             meta: None,
             kind: Some("unavailable".into()),
             intent: None,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             selected: true,
             expandable: false,
             expanded: false,

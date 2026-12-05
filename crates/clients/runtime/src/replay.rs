@@ -17,7 +17,7 @@ use ryeos_client_base::ui::seat::{RetainedSeatEvent, retained_seat_event_with_ev
 use ryeos_client_base::ui::transfer_cancellation_proof_frame::UiMoveFreezeCancellationProofFrame;
 use ryeos_client_base::ui::transfer_proof_frame::UiTransferProofFrame;
 use ryeos_client_base::ui::{
-    AuthenticatedReproofGuard, BrowserSession, BrowserViewport, RyeOsCore, RyeOsEffect, SeatEvent,
+    AuthenticatedReproofGuard, BrowserSession, BrowserViewport, RyeosCore, RyeosEffect, SeatEvent,
     SeatEventKind, UiBindingAttachmentCoordinate,
 };
 use serde_json::Value;
@@ -39,11 +39,11 @@ pub fn new_core(
     viewport: BrowserViewport,
     now_ms: u64,
     config: CoreConfig,
-) -> Result<RyeOsCore, String> {
+) -> Result<RyeosCore, String> {
     if session.ui_binding_contract_revision != ryeos_client_base::UI_BINDING_CONTRACT_REVISION {
         return Err("UI binding contract mismatch during replay".to_owned());
     }
-    let mut core = RyeOsCore::new(session, presentation_id, viewport, now_ms);
+    let mut core = RyeosCore::new(session, presentation_id, viewport, now_ms);
     core.supports_independent_documents = config.supports_independent_documents;
     Ok(core)
 }
@@ -54,17 +54,17 @@ pub enum ReplayCommit {
     /// effects registered while finishing the replay; they are published only
     /// after the producer-ready fence, merged with the core's initial effects.
     Cold {
-        core: Box<RyeOsCore>,
-        replay_effects: Vec<RyeOsEffect>,
+        core: Box<RyeosCore>,
+        replay_effects: Vec<RyeosEffect>,
     },
     /// The candidate replaced the live core's replayed state; the live
     /// effect owner is preserved and `effects` are its follow-up effects.
-    Promoted { effects: Vec<RyeOsEffect> },
+    Promoted { effects: Vec<RyeosEffect> },
 }
 
 /// A private core being rebuilt from authenticated history.
 pub struct ColdReplayCandidate {
-    core: RyeOsCore,
+    core: RyeosCore,
     staged: ColdSeatReplay,
     refresh: Option<AuthenticatedReproofGuard>,
 }
@@ -102,7 +102,7 @@ impl ColdReplayCandidate {
     pub fn commit(
         self,
         completion: &HistoryCompletion,
-        live: Option<&mut RyeOsCore>,
+        live: Option<&mut RyeosCore>,
     ) -> Result<ReplayCommit, String> {
         let Self {
             mut core,
@@ -248,14 +248,14 @@ impl HistorySink for FreshSeatSink {
 }
 
 /// Number of local seat events the core has seen acknowledged.
-pub fn acknowledged_prefix_len(core: &RyeOsCore) -> usize {
+pub fn acknowledged_prefix_len(core: &RyeosCore) -> usize {
     core.acknowledged_seat_prefix_len()
 }
 
 /// Positive readiness fact: the reducer holds exactly this producer at this
 /// frontier. The absence of an error from the readiness event is not enough.
 pub fn require_producer_ready(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     producer: &UiPresentationProducer,
     next_engine_seq: u64,
 ) -> Result<(), String> {
@@ -290,11 +290,11 @@ pub fn canonical_events_from_ack(rows: &[Value]) -> Result<Vec<RetainedSeatEvent
 /// Replay an acknowledged interval into the running core, adopting the
 /// canonical positions for the captured local prefix.
 pub fn replay_acknowledged_events(
-    core: &mut RyeOsCore,
+    core: &mut RyeosCore,
     producer: &UiPresentationProducer,
     captured: Vec<SeatEvent>,
     rows: &[Value],
-) -> Result<Vec<RyeOsEffect>, String> {
+) -> Result<Vec<RyeosEffect>, String> {
     let canonical = canonical_events_from_ack(rows)?;
     core.acknowledge_canonical_seat_prefix(producer, captured, canonical)
 }

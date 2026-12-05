@@ -156,7 +156,7 @@ pub struct ActivatedTransferReservationMembership {
         BindingAttachmentCoordinate,
     )>,
     mount_ownership: Vec<(
-        ryeos_client_base::ids::RyeOsViewInstanceKey,
+        ryeos_client_base::ids::RyeosViewInstanceKey,
         BindingAttachmentCoordinate,
     )>,
 }
@@ -167,7 +167,7 @@ pub struct ActivatedTransferReservationMembership {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(test)]
 struct ActivatedTransferMountPredecessor {
-    pub view_instance_key: ryeos_client_base::ids::RyeOsViewInstanceKey,
+    pub view_instance_key: ryeos_client_base::ids::RyeosViewInstanceKey,
     pub binding: BindingAttachmentCoordinate,
 }
 
@@ -238,7 +238,7 @@ impl ActivatedTransferReservationMembership {
     fn retain_current_edges(
         &mut self,
         mut mount_live: impl FnMut(
-            &ryeos_client_base::ids::RyeOsViewInstanceKey,
+            &ryeos_client_base::ids::RyeosViewInstanceKey,
             &BindingAttachmentCoordinate,
         ) -> bool,
         mut insertion_live: impl FnMut(
@@ -1369,7 +1369,7 @@ fn reconcile_activated_transfer_ownership_in_session(
 fn reservation_mount_ownership(
     mounts: &[ryeos_client_base::ui::transfer_reservation::UiTransferMountAllocation],
 ) -> Vec<(
-    ryeos_client_base::ids::RyeOsViewInstanceKey,
+    ryeos_client_base::ids::RyeosViewInstanceKey,
     BindingAttachmentCoordinate,
 )> {
     let mut ownership = Vec::new();
@@ -1827,14 +1827,14 @@ mod tests {
 
     #[test]
     fn mount_ownership_includes_distinct_lens_bindings_without_duplicate_edges() {
-        use ryeos_client_base::ids::{RyeOsViewInstanceKey, TileId};
+        use ryeos_client_base::ids::{RyeosViewInstanceKey, TileId};
         use ryeos_client_base::ui::attachment::SelectionAttachment;
         use ryeos_client_base::ui::transfer_reservation::{
             UiTransferLensFrameAllocation, UiTransferMountAllocation,
         };
         let presentation = PresentationId::try_new("destination").unwrap();
         let surface = SurfaceInstanceId::try_new("surface").unwrap();
-        let instance = RyeOsViewInstanceKey::surface_tile(&presentation, &surface, TileId::new(1));
+        let instance = RyeosViewInstanceKey::surface_tile(&presentation, &surface, TileId::new(1));
         let subject = SelectionAttachment::RequiredSubject {
             input: "subject".into(),
             facets: vec!["selection.work".into()],
@@ -1940,12 +1940,12 @@ mod tests {
             binding_generation: 9,
             binding_digest: "f".repeat(64),
         };
-        let mount_instance = ryeos_client_base::ids::RyeOsViewInstanceKey::shared_dialog(
+        let mount_instance = ryeos_client_base::ids::RyeosViewInstanceKey::shared_dialog(
             &PresentationId::try_new("22222222-2222-4222-8222-222222222222").unwrap(),
             "left",
         )
         .unwrap();
-        let sibling_mount_instance = ryeos_client_base::ids::RyeOsViewInstanceKey::shared_dialog(
+        let sibling_mount_instance = ryeos_client_base::ids::RyeosViewInstanceKey::shared_dialog(
             &PresentationId::try_new("22222222-2222-4222-8222-222222222222").unwrap(),
             "right",
         )

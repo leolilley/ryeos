@@ -61,6 +61,11 @@ fn u2_key() -> SigningKey {
     SigningKey::from_bytes(&[173_u8; 32])
 }
 
+/// A key linked to the origin operator's owner that holds no signer entry.
+fn linked_key() -> SigningKey {
+    SigningKey::from_bytes(&[174_u8; 32])
+}
+
 fn fingerprint(key: &SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
@@ -192,7 +197,30 @@ async fn start_pair() -> Result<Pair> {
                     THREADS_CAP,
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
+            )?;
+            // A key joined to the operator's owner by a link the operator
+            // signs; it is not a signer, so it is not the operator.
+            authorize_local_client(
+                state_path,
+                fixture,
+                &linked_key(),
+                &["ryeos.execute.service.remote/pull"],
+            )?;
+            let owner = ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(&fingerprint(&fixture.user))
+                .expect("the operator owns a principal")
+                .principal
+                .to_string();
+            ryeos_engine::trust::pin_link_for_tests(
+                state_path,
+                &fixture.node,
+                &fixture.user,
+                &linked_key(),
+                &owner,
+                3600,
             )
+            .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
+            Ok(())
         },
         |_| {},
     )
@@ -667,8 +695,35 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
         "remote/pull: {body}"
     );
     assert!(
-        body.to_string().contains("local_operator_required"),
+        body.to_string().contains("operator_key_required"),
         "remote/pull: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_linked_to_the_operators_owner_may_not_pull() -> Result<()> {
+    let pair = start_pair().await?;
+    let (status, body) = pair
+        .origin_service(
+            &linked_key(),
+            "service:remote/pull",
+            json!({
+                "remote": HOSTED_REMOTE,
+                "root": {"kind": "thread_result", "thread_id": "T-x"},
+                "object_hashes": ["object:00"],
+                "output_dir": "/nonexistent/out",
+            }),
+        )
+        .await?;
+    assert_eq!(
+        status,
+        reqwest::StatusCode::FORBIDDEN,
+        "remote/pull: {body}"
+    );
+    assert!(
+        body.to_string().contains("operator_key_required"),
+        "a linked key is not the operator: {body}"
     );
     Ok(())
 }
