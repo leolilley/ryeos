@@ -5052,7 +5052,20 @@ fn launch_trust_admit_check(
             serde_json::json!({ "note": "the launch_trust policy admits nothing" }),
         );
     }
-    match ryeos_node_runtime::launch_trust_admit::admit_end(app_root) {
+    let grants = match ryeos_node_runtime::config::Config::stored_authorized_keys_dir(app_root) {
+        Ok(grants) => grants,
+        Err(error) => {
+            return check(
+                "launch_trust_admit",
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "repair the node's config.yaml; the admission cannot be judged without the directory the node authenticates grants against",
+                }),
+            );
+        }
+    };
+    match ryeos_node_runtime::launch_trust_admit::admit_end(app_root, &grants) {
         None => check(
             "launch_trust_admit",
             OK,

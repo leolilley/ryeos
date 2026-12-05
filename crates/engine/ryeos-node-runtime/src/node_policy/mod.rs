@@ -157,6 +157,10 @@ pub struct NodePolicySnapshot {
     /// from here; a snapshot built for a test carries none and has no end
     /// check.
     app_root: Option<PathBuf>,
+    /// The directory the node authenticates grants against, bound by the
+    /// daemon that serves launches. Unbound, the `launch_trust` admission
+    /// cannot judge whether it has ended and so has no effect.
+    authorized_keys_dir: Option<PathBuf>,
 }
 
 /// What the operator admits for one kind at this moment: the policy's classes,
@@ -222,10 +226,15 @@ impl NodePolicySnapshot {
                 ended: None,
             });
         }
-        let ended = self
-            .app_root
-            .as_deref()
-            .and_then(crate::launch_trust_admit::admit_end);
+        let ended = self.app_root.as_deref().and_then(|app_root| {
+            match self.authorized_keys_dir.as_deref() {
+                Some(grants) => crate::launch_trust_admit::admit_end(app_root, grants),
+                None => Some(crate::launch_trust_admit::AdmitEnd::Unreadable {
+                    what: "the directory this node authenticates grants against is not bound"
+                        .to_owned(),
+                }),
+            }
+        });
         Ok(OperatorLaunchTrust {
             admitted: if ended.is_some() {
                 Vec::new()
@@ -234,6 +243,13 @@ impl NodePolicySnapshot {
             },
             ended,
         })
+    }
+
+    /// Bind the directory the serving daemon authenticates grants against,
+    /// which the `launch_trust` admission reads to judge whether it has ended.
+    pub fn with_authorized_keys_dir(mut self, authorized_keys_dir: PathBuf) -> Self {
+        self.authorized_keys_dir = Some(authorized_keys_dir);
+        self
     }
 
     pub fn source_file<T: TypedNodePolicy>(&self) -> anyhow::Result<&std::path::Path> {
@@ -257,6 +273,7 @@ impl NodePolicySnapshot {
             generation_digest: "test-only-node-policy-snapshot".to_owned(),
             section_digests: BTreeMap::new(),
             app_root: None,
+            authorized_keys_dir: None,
         }
     }
 }
@@ -390,6 +407,7 @@ pub fn compile_generation(
         generation_digest: generation.digest().to_owned(),
         section_digests,
         app_root: Some(app_root.to_path_buf()),
+        authorized_keys_dir: None,
     })
 }
 

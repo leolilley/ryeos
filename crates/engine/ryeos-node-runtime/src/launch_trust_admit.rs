@@ -89,7 +89,7 @@ impl fmt::Display for AdmitEnd {
 
 /// The first reason the admission is no longer in force, or `None` while the
 /// node holds only the operator's history.
-pub fn admit_end(app_root: &Path) -> Option<AdmitEnd> {
+pub fn admit_end(app_root: &Path, authorized_keys_dir: &Path) -> Option<AdmitEnd> {
     let operator = match OperatorPublicIdentity::load(app_root) {
         Ok(operator) => operator,
         Err(error) => return Some(unreadable("operator identity", error)),
@@ -98,17 +98,23 @@ pub fn admit_end(app_root: &Path) -> Option<AdmitEnd> {
         Ok(key) => key,
         Err(error) => return Some(unreadable("node verifying key", error)),
     };
-    admit_end_for(app_root, operator.fingerprint(), &node_key)
+    admit_end_for(
+        app_root,
+        authorized_keys_dir,
+        operator.fingerprint(),
+        &node_key,
+    )
 }
 
 fn admit_end_for(
     app_root: &Path,
+    authorized_keys_dir: &Path,
     operator_fingerprint: &str,
     node_key: &lillux::crypto::VerifyingKey,
 ) -> Option<AdmitEnd> {
     settle(tokens_end(app_root))
         .or_else(|| settle(principals_end(app_root, operator_fingerprint, node_key)))
-        .or_else(|| settle(grants_end(app_root, operator_fingerprint)))
+        .or_else(|| settle(grants_end(authorized_keys_dir, operator_fingerprint)))
 }
 
 fn unreadable(what: &str, error: impl fmt::Display) -> AdmitEnd {
@@ -187,11 +193,10 @@ fn principals_end(
     Ok(any_foreign_pin(&pins, operator_fingerprint).then_some(AdmitEnd::ForeignPrincipalRecord))
 }
 
-fn grants_end(app_root: &Path, operator_fingerprint: &str) -> Result<Option<AdmitEnd>, String> {
-    let grants = RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
+fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitEnd>, String> {
     let operator_key = format!("fp:{operator_fingerprint}");
     let mut foreign = false;
-    for (name, entry_type) in entries(&grants)? {
+    for (name, entry_type) in entries(grants)? {
         let stem = name.strip_suffix(".toml");
         if entry_type != PinnedEntryType::Regular || stem.is_none() {
             return Err(format!(
@@ -201,7 +206,7 @@ fn grants_end(app_root: &Path, operator_fingerprint: &str) -> Result<Option<Admi
         }
         foreign |= stem != Some(operator_fingerprint);
     }
-    let tombstones = revocations_dir(&grants);
+    let tombstones = revocations_dir(grants);
     for (name, entry_type) in entries(&tombstones)? {
         if entry_type != PinnedEntryType::Regular || !name.ends_with(".toml") {
             return Err(format!(
@@ -250,7 +255,13 @@ mod tests {
     }
 
     fn check(app_root: &Path, operator: &SigningKey) -> Option<AdmitEnd> {
-        admit_end_for(app_root, &fingerprint_of(operator), &key(9).verifying_key())
+        let grants = RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
+        admit_end_for(
+            app_root,
+            &grants,
+            &fingerprint_of(operator),
+            &key(9).verifying_key(),
+        )
     }
 
     #[test]
@@ -287,6 +298,35 @@ mod tests {
         assert_eq!(check(root.path(), &operator), None);
         plant(&grants, &format!("{}.toml", hash(2)), "");
         assert_eq!(check(root.path(), &operator), Some(AdmitEnd::ForeignGrant));
+    }
+
+    #[test]
+    fn a_foreign_grant_in_a_configured_directory_ends_it_and_one_in_the_default_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let operator = key(1);
+        let configured = root.path().join("configured-grants");
+        let default = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
+        let node_key = key(9).verifying_key();
+        let ended = |directory: &Path| {
+            admit_end_for(
+                root.path(),
+                directory,
+                &fingerprint_of(&operator),
+                &node_key,
+            )
+        };
+        plant(
+            &configured,
+            &format!("{}.toml", fingerprint_of(&operator)),
+            "",
+        );
+        assert_eq!(ended(&configured), None);
+        // A grant in the default directory is not what a node configured with
+        // another directory authenticates against.
+        plant(&default, &format!("{}.toml", hash(2)), "");
+        assert_eq!(ended(&configured), None);
+        plant(&configured, &format!("{}.toml", hash(3)), "");
+        assert_eq!(ended(&configured), Some(AdmitEnd::ForeignGrant));
     }
 
     #[test]
