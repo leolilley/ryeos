@@ -12,7 +12,10 @@
 //!    checkout registered to the principal, exactly as the principal's own
 //!    key does;
 //! 2. it never lists a thread P1 launched outside any project, and Q lists
-//!    nothing of the principal's.
+//!    nothing of the principal's;
+//! 3. a head push by the joined key moves the principal's own project head
+//!    (the push builds on the head P1 published), while Q's push of the same
+//!    project name lands in Q's own, previously empty head.
 
 use ryeosd::test_support as common;
 
@@ -250,4 +253,84 @@ async fn a_key_the_pinned_record_adds_reads_as_the_owner_of_the_principals_threa
     let q_ids = listed_as(&w, &w.q).await;
     assert!(!q_ids.contains(&project_thread), "{q_ids:?}");
     assert!(!q_ids.contains(&projectless_thread), "{q_ids:?}");
+}
+
+/// A source project holding one AI file whose content is `content`, and a
+/// live checkout naming the same project: the checkout is what a push names.
+fn push_fixture(content: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
+    let source = tempfile::tempdir().expect("source tempdir");
+    let notes = source.path().join(".ryeos/knowledge/join");
+    std::fs::create_dir_all(&notes).expect("source knowledge directory");
+    std::fs::write(notes.join("notes.md"), content).expect("source notes");
+    std::fs::write(
+        source.path().join(".ryeos/manifest.yaml"),
+        format!("name: {HEAD_PROJECT}\n"),
+    )
+    .expect("source manifest");
+    let live = tempfile::tempdir().expect("live tempdir");
+    std::fs::create_dir_all(live.path().join(".ryeos")).expect("live .ryeos directory");
+    std::fs::write(
+        live.path().join(".ryeos/manifest.yaml"),
+        format!("name: {HEAD_PROJECT}\n"),
+    )
+    .expect("live manifest");
+    let path = live
+        .path()
+        .canonicalize()
+        .expect("canonical live path")
+        .to_str()
+        .expect("utf-8 live path")
+        .to_owned();
+    (source, live, path)
+}
+
+const HEAD_PROJECT: &str = "principal-join-heads";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_by_the_joined_key_moves_the_principals_head_and_a_strangers_does_not() {
+    let w = start().await;
+    let (first_source, _first_live, live_path) = push_fixture("first");
+
+    // P1 publishes the principal's head.
+    let first = project_push::capture_ai_only_snapshot(first_source.path(), None)
+        .expect("capture the first snapshot");
+    let (pushed, p1_answer) = project_push::push_snapshot_as(&w.h, Some(&w.p1), &live_path, &first)
+        .await
+        .expect("P1 publishes the first head");
+
+    // P2's push must build on that head: the node hands P2 the principal's
+    // head as its previous head (the helper refuses a snapshot whose parent
+    // is not the node's previous head), and the answer names the same head
+    // slot P1's did.
+    let (second_source, _second_live, _) = push_fixture("second");
+    let second =
+        project_push::capture_ai_only_snapshot(second_source.path(), Some(&pushed.snapshot_hash))
+            .expect("capture the second snapshot");
+    let (_, p2_answer) = project_push::push_snapshot_as(&w.h, Some(&w.p2), &live_path, &second)
+        .await
+        .expect("P2 moves the principal's head");
+    assert_eq!(p2_answer["principal_key"], p1_answer["principal_key"]);
+    assert_eq!(p2_answer["project_hash"], p1_answer["project_hash"]);
+    assert_eq!(p2_answer["snapshot_hash"], json!(second.snapshot_hash));
+
+    // The principal's own key now sees P2's snapshot as its head: a third
+    // push by P1 must name it as the parent.
+    let (third_source, _third_live, _) = push_fixture("third");
+    let third =
+        project_push::capture_ai_only_snapshot(third_source.path(), Some(&second.snapshot_hash))
+            .expect("capture the third snapshot");
+    let (_, again) = project_push::push_snapshot_as(&w.h, Some(&w.p1), &live_path, &third)
+        .await
+        .expect("P1 builds on the head P2 moved");
+    assert_eq!(again["principal_key"], p1_answer["principal_key"]);
+
+    // Q names the same project and starts from an empty head of its own.
+    let (q_source, _q_live, _) = push_fixture("stranger");
+    let stranger = project_push::capture_ai_only_snapshot(q_source.path(), None)
+        .expect("capture the stranger's snapshot");
+    let (_, q_answer) = project_push::push_snapshot_as(&w.h, Some(&w.q), &live_path, &stranger)
+        .await
+        .expect("Q publishes its own first head");
+    assert_ne!(q_answer["principal_key"], p1_answer["principal_key"]);
+    assert_eq!(q_answer["project_hash"], p1_answer["project_hash"]);
 }

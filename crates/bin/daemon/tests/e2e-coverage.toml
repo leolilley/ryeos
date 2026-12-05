@@ -502,7 +502,7 @@ covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "
 
 [tests.principal_record_join_e2e]
 covers = []
-paths = ["crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/engine/ryeos-engine/src/authority/trust/**"]
+paths = ["crates/bin/daemon/tests/common/project_push.rs", "crates/daemon/ryeos-api/src/handlers/objects_put.rs", "crates/daemon/ryeos-api/src/handlers/push_head.rs", "crates/daemon/ryeos-app/src/project_owner.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/engine/ryeos-engine/src/authority/trust/**"]
 authority = true
 
 [tests.product_transport_large_content_e2e]

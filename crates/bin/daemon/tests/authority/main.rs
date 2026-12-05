@@ -4,6 +4,12 @@
 //! tests are named `<module>::<test>`. A new test file here must be declared
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
+// The shared push helpers reach the daemon harness as crate::common.
+use ryeosd::test_support as common;
+#[allow(dead_code)]
+#[path = "../common/project_push.rs"]
+mod project_push;
+
 mod acting_principal_e2e;
 mod controller_grant_inventory_e2e;
 mod credential_backup_cli_e2e;

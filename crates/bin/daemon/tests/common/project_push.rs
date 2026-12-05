@@ -118,8 +118,48 @@ pub fn capture_ai_only_snapshot(
     })
 }
 
+/// POST `body` to `route` as `key`, or as the harness's own caller when `key`
+/// is `None`.
+async fn post_signed(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::SigningKey>,
+    route: &str,
+    body: Value,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let Some(key) = key else {
+        return h.post_json(route, body).await;
+    };
+    let bytes = serde_json::to_vec(&body)?;
+    let node_key = h
+        .node_key
+        .as_ref()
+        .context("the harness carries no node key")?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{route}", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        crate::common::build_signed_headers_for_bytes(key, node_key, "POST", route, &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    let value = response.json().await.unwrap_or_else(|_| json!({}));
+    Ok((status, value))
+}
+
 pub(crate) async fn post_ok(h: &DaemonHarness, route: &str, body: Value) -> Result<Value> {
-    let (status, response) = h.post_json(route, body).await?;
+    post_ok_as(h, None, route, body).await
+}
+
+async fn post_ok_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::SigningKey>,
+    route: &str,
+    body: Value,
+) -> Result<Value> {
+    let (status, response) = post_signed(h, key, route, body).await?;
     anyhow::ensure!(
         status.is_success(),
         "{route} refused with {status}: {response}"
@@ -135,9 +175,25 @@ pub async fn push_snapshot(
     live_project: &str,
     captured: &CapturedSnapshot,
 ) -> Result<PushedHead> {
+    push_snapshot_as(h, None, live_project, captured)
+        .await
+        .map(|(pushed, _)| pushed)
+}
+
+/// [`push_snapshot`] as `key` (the harness's own caller when `None`). Also
+/// returns the `/push-head` answer, which names the head it moved
+/// (`principal_key`, `project_hash`).
+#[allow(dead_code)]
+pub async fn push_snapshot_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::SigningKey>,
+    live_project: &str,
+    captured: &CapturedSnapshot,
+) -> Result<(PushedHead, Value)> {
     let project = pushed_project(live_project)?;
-    let session = post_ok(
+    let session = post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": null,
@@ -173,8 +229,9 @@ pub async fn push_snapshot(
         .iter()
         .map(|value| json!({"value": value}))
         .collect();
-    post_ok(
+    post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": staging_id,
@@ -185,8 +242,9 @@ pub async fn push_snapshot(
         }),
     )
     .await?;
-    post_ok(
+    let pushed_head = post_ok_as(
         h,
+        key,
         "/push-head",
         json!({
             "staging_id": staging_id,
@@ -196,9 +254,12 @@ pub async fn push_snapshot(
         }),
     )
     .await?;
-    Ok(PushedHead {
-        snapshot_hash: captured.snapshot_hash.clone(),
-    })
+    Ok((
+        PushedHead {
+            snapshot_hash: captured.snapshot_hash.clone(),
+        },
+        pushed_head,
+    ))
 }
 
 /// The push target for the checkout at `live_project`: the project its
