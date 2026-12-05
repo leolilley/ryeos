@@ -59,6 +59,10 @@ DEFAULT_TIMEOUT_S = 60.0
 # Names the key file the CLI signs with. The server holds a key of its own and
 # passes it to every `ryeos` it starts.
 CLIENT_KEY_ENV = "RYEOS_CLIENT_KEY"
+# Tells every `ryeos` this server starts to sign only through an agent that
+# already holds the key: it never prompts and never keeps a password, and with
+# no agent it refuses `wallet_agent_required`.
+WALLET_AGENT_ONLY_ENV = "RYEOS_WALLET_AGENT_ONLY"
 TOOL_NAME = "cli"
 TOOL_DESCRIPTION = (
     "Run any Rye CLI verb. Verbs are loaded data-driven from signed "
@@ -173,7 +177,7 @@ async def _run_rye(
         bin_path,
         *args,
         cwd=project_path if project_path is not None else None,
-        env={**os.environ, CLIENT_KEY_ENV: client_key},
+        env={**os.environ, CLIENT_KEY_ENV: client_key, WALLET_AGENT_ONLY_ENV: "1"},
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

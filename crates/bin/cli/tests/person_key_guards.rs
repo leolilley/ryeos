@@ -98,24 +98,24 @@ fn the_cli_files_that_use_the_person_key_resolver_are_pinned() {
 }
 
 #[test]
-fn the_cli_reads_a_person_key_itself_only_where_it_unlocks_first() {
+fn the_cli_never_loads_a_person_key_directly_and_item_signing_has_a_closed_caller_list() {
+    // No CLI production code reads a key file with the ordinary loader.
     let needle = ["load_signing", "_key("].concat();
-    let readers = files_containing("crates/bin/cli/src", &needle);
     assert_eq!(
-        readers,
+        files_containing("crates/bin/cli/src", &needle),
+        Vec::<String>::new()
+    );
+    // Items are signed in this process with a freshly prompted key: the
+    // callers of that one path are pinned, beside `sign_undomained_in_process`.
+    let fresh = ["fresh_item_signing", "_key("].concat();
+    assert_eq!(
+        files_containing("crates/bin/cli/src", &fresh),
         [
             "crates/bin/cli/src/client_key.rs",
             "crates/bin/cli/src/lifecycle_trust.rs",
+            "crates/bin/cli/src/person_key.rs",
         ]
     );
-    let root = repo_root();
-    for reader in readers {
-        let text = production_text(&root.join(&reader));
-        assert!(
-            text.contains("person_key::unlock_for_process("),
-            "{reader} reads a key and must unlock through the wallet first"
-        );
-    }
 }
 
 #[test]

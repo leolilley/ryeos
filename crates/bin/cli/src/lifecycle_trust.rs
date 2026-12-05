@@ -224,9 +224,7 @@ fn run_succession_statement(argv: &[String], console: &crate::tty::Console) -> R
     let Some(args) = parse_or_render_help::<SuccessionStatementArgs>(argv, console)? else {
         return Ok(());
     };
-    crate::person_key::unlock_for_process(&args.old_key)
-        .with_context(|| format!("unlock the old key file {}", args.old_key.display()))?;
-    let old_key = lillux::crypto::load_signing_key(&args.old_key)
+    let old_key = crate::person_key::fresh_item_signing_key(&args.old_key)
         .with_context(|| format!("read the old key file {}", args.old_key.display()))?;
     let new_key = read_new_key(&args.new_key)?;
     let statement = render_succession_statement(

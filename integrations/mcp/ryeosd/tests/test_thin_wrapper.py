@@ -339,6 +339,21 @@ async def test_every_call_carries_the_servers_own_key(
 
 
 @pytest.mark.asyncio
+async def test_every_call_is_pinned_to_agent_only_signing(
+    tmp_path, monkeypatch, _env_client_key
+):
+    """The server never prompts for a password: each `ryeos` it starts signs
+    only through an agent that holds the key."""
+    fake = _make_fake_rye(tmp_path, 'echo "only=$RYEOS_WALLET_AGENT_ONLY"\n')
+    monkeypatch.setenv("RYE_BIN", fake)
+    monkeypatch.delenv("RYEOS_WALLET_AGENT_ONLY", raising=False)
+    server = RYEServer()
+    result = await _call(server, TOOL_NAME, {"args": ["endorse"]})
+    payload = json.loads(result.content[0].text)
+    assert payload["stdout"].strip() == "only=1"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
 async def test_both_protocol_eras_are_served(mode):
     """The SDK serves the stateless era (`server/discover`, per-request

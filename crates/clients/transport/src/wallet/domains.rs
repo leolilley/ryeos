@@ -11,7 +11,7 @@
 //! small on purpose: a domain added to [`SIGNING_DOMAINS`] and left off it is
 //! step-up.
 
-use super::{AGENT_ITEM_PAYLOAD_MALFORMED, WALLET_DOMAIN_UNKNOWN, WalletRefusal};
+use super::{WALLET_DOMAIN_UNKNOWN, WalletRefusal};
 
 /// How a domain turns a payload into the bytes that are signed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,15 +20,8 @@ pub enum Framing {
     Prefixed,
     /// The lowercase hex SHA-256 of `"<domain>\n" ++ payload`, as text.
     DigestOfPrefixed,
-    /// The payload must be exactly 64 lowercase hex characters and is signed
-    /// as that text, byte for byte: this is what an item's signature envelope
-    /// signs today (the content hash), with no prefix. Anything else is
-    /// refused `agent_item_payload_malformed`, never signed.
-    ContentDigest,
 }
 
-/// An item's content hash, signed exactly as the item envelope signs it.
-pub const ITEM_DOMAIN: &str = "ryeos-item-content-v1";
 /// Authenticated HTTP requests.
 pub const HTTP_REQUEST_DOMAIN: &str = "ryeos-request-v1";
 /// Offline-operation requests that change no authority.
@@ -56,20 +49,6 @@ pub const SIGNING_DOMAINS: &[(&str, Framing)] = &[
     (ENDORSEMENT_DOMAIN, Framing::DigestOfPrefixed),
     (PUBLICATION_OPERATOR_DOMAIN, Framing::Prefixed),
     (ADMISSION_CLAIM_DOMAIN, Framing::DigestOfPrefixed),
-    (ITEM_DOMAIN, Framing::ContentDigest),
-];
-
-/// The domains whose framed message is itself a lowercase hex digest (the
-/// digest of the prefixed body), as their formats were before the wallet. A
-/// message of that shape is also what [`ITEM_DOMAIN`] signs, so these are the
-/// known exceptions to "no framed message is ever 64 lowercase hex"; a new
-/// domain with that shape fails the test that pins the list.
-pub const DIGEST_FRAMED_DOMAINS: &[&str] = &[
-    HTTP_REQUEST_DOMAIN,
-    KEY_LINK_DOMAIN,
-    REMOTE_DELEGATION_DOMAIN,
-    ENDORSEMENT_DOMAIN,
-    ADMISSION_CLAIM_DOMAIN,
 ];
 
 /// The domains that do not need the password again while the wallet is
@@ -98,18 +77,6 @@ fn prefixed(domain: &str, payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn is_hex_digest(payload: &[u8]) -> bool {
-    payload.len() == 64
-        && payload
-            .iter()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
-}
-
-/// Whether `payload` is exactly 64 lowercase hex characters.
-pub fn is_content_hash(payload: &[u8]) -> bool {
-    is_hex_digest(payload)
-}
-
 /// The bytes signed for `payload` under `domain`.
 pub fn frame(domain: &str, payload: &[u8]) -> Result<Vec<u8>, WalletRefusal> {
     let Some(framing) = framing_of(domain) else {
@@ -122,18 +89,6 @@ pub fn frame(domain: &str, payload: &[u8]) -> Result<Vec<u8>, WalletRefusal> {
         Framing::Prefixed => Ok(prefixed(domain, payload)),
         Framing::DigestOfPrefixed => {
             Ok(lillux::sha256_hex(&prefixed(domain, payload)).into_bytes())
-        }
-        Framing::ContentDigest => {
-            if is_hex_digest(payload) {
-                Ok(payload.to_vec())
-            } else {
-                Err(WalletRefusal::new(
-                    AGENT_ITEM_PAYLOAD_MALFORMED,
-                    format!(
-                        "`{domain}` signs exactly 64 lowercase hex characters and nothing else"
-                    ),
-                ))
-            }
         }
     }
 }
@@ -214,56 +169,34 @@ mod tests {
     }
 
     #[test]
-    fn the_item_domain_signs_exactly_the_content_hash_text_and_refuses_anything_else() {
-        let digest = lillux::sha256_hex(b"item body");
-        assert_eq!(
-            frame(ITEM_DOMAIN, digest.as_bytes()).unwrap(),
-            digest.as_bytes()
-        );
-        assert!(requires_step_up(ITEM_DOMAIN));
-        for bad in [
-            digest.to_uppercase(),
-            format!("{digest}0"),
-            digest[1..].to_owned(),
-            format!("ryeos-item-content-v1\n{digest}"),
-            String::new(),
-        ] {
-            assert_eq!(
-                frame(ITEM_DOMAIN, bad.as_bytes()).unwrap_err().code(),
-                AGENT_ITEM_PAYLOAD_MALFORMED,
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn no_framed_message_can_be_a_content_hash_except_the_pinned_digest_formats() {
-        let payloads: [&[u8]; 3] = [b"", b"payload", &[b'a'; 64]];
-        let mut digest_framed = Vec::new();
+    fn every_domain_has_its_own_prefix_and_none_signs_a_bare_caller_supplied_digest() {
+        let hex = lillux::sha256_hex(b"caller supplied");
+        let mut prefixes = Vec::new();
         for (domain, framing) in SIGNING_DOMAINS {
-            if *framing == Framing::ContentDigest {
-                continue;
+            let prefix = format!("{domain}\n");
+            let prefixed = prefixed(domain, hex.as_bytes());
+            assert!(prefixed.starts_with(prefix.as_bytes()), "{domain}");
+            let signed = frame(domain, hex.as_bytes()).unwrap();
+            // A caller-supplied 64-hex payload is never signed as it is.
+            assert_ne!(signed, hex.as_bytes(), "{domain}");
+            match framing {
+                Framing::Prefixed => assert_eq!(signed, prefixed, "{domain}"),
+                Framing::DigestOfPrefixed => {
+                    assert_eq!(
+                        signed,
+                        lillux::sha256_hex(&prefixed).into_bytes(),
+                        "{domain}"
+                    );
+                }
             }
-            for payload in payloads {
-                let framed = frame(domain, payload).unwrap();
-                if is_hex_digest(&framed) {
-                    assert_eq!(*framing, Framing::DigestOfPrefixed, "{domain}");
-                    digest_framed.push(*domain);
-                } else {
-                    assert!(framed.starts_with(b"ryeos"), "{domain}");
+            prefixes.push(prefix);
+        }
+        for (index, prefix) in prefixes.iter().enumerate() {
+            for (other_index, other) in prefixes.iter().enumerate() {
+                if index != other_index {
+                    assert!(!other.starts_with(prefix.as_str()), "{prefix} / {other}");
                 }
             }
         }
-        digest_framed.sort_unstable();
-        digest_framed.dedup();
-        let mut known = DIGEST_FRAMED_DOMAINS.to_vec();
-        known.sort_unstable();
-        assert_eq!(digest_framed, known);
-    }
-
-    #[test]
-    fn a_content_digest_domain_signs_only_a_digest() {
-        assert!(is_hex_digest(lillux::sha256_hex(b"x").as_bytes()));
-        assert!(!is_hex_digest(b"not a digest"));
     }
 }

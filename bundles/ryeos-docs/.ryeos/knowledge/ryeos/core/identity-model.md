@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:36:19Z:05fbf5e0f26b01b3f9a65ad12be194922ffc834b56eeeb5609bb4cdaba189274:KTnBBVAvdfBIl4pvYQ9NHfWjrIfnVIhg81Z6OLS1IsXNyLE3DDPEUcvr4Yf8dkf5aOvfa/PvEcjVv9wbm0TdAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:40:06Z:b2f6b01382b9c48ec262338df0c610b446feb7874da0331e278fa0e84591d75e:gIdp0QQlOVaReciBpIEZftC40MUAU4LCA4yWsxKagQ1FHO/Tgen/waHIr1rRVhwY8wVAIFGyYWKEE2vTx47VDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -69,16 +69,15 @@ node's table marks authority-bearing) asks for the password again even while the
 wallet is unlocked (step-up). A signing domain is step-up unless it is
 classified as routine, and a domain nobody classified is step-up. Routine
 requests (authenticated HTTP requests, offline operations that change no
-authority) sign without it. The agent has an item domain: it signs exactly the content-hash text the item envelope signs (the payload must
-be 64 lowercase hex characters, else `agent_item_payload_malformed`), and the
-item domain is step-up. A batch of items takes one step-up per invocation; the
-prompt shows the count and the first and last digests, and the journal records
-every digest. The two document formats that carry no signing domain
-(attestations and admission claims) are the stated exception: they are signed in
-the command's own process after a password prompt, and the agent never signs
-them. Long-running modes (the MCP server, the local web client) never ask for or
-keep a password; they sign only through an agent that holds the key
-(`wallet_agent_required` otherwise).
+authority) sign without it. Items are never signed by the agent, which signs only framed domains: item
+signing (`ryeos sign` and its siblings) happens in the command's own process,
+with a key opened from a password asked fresh every time and never cached, even
+within the process. The two document formats that carry no signing domain
+(attestations and admission claims) are signed in the command's own process
+after a password prompt too, and the agent never signs them. Long-running modes
+(the MCP server, the local web client) never ask for or keep a password; they
+sign only through an agent that holds the key (`wallet_agent_required`
+otherwise).
 
 The agent locks after 30 minutes with no signature and after 12 hours in all
 (both can be set in `ryeos/agent.json` under your config directory, as

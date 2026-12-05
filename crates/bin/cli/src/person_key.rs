@@ -8,9 +8,9 @@
 //! - [`resolve`]: sign by domain, through the agent when it holds the key,
 //!   otherwise after a terminal password prompt, in this process.
 //! - [`public_of`]: fingerprint and public key from the header.
-//! - [`unlock_for_process`]: for the few sites that hand a whole signing key to
-//!   code that signs in this process, ask for the password and let the
-//!   ordinary loaders open the key. The agent never lends a key to these.
+//! - [`fresh_item_signing_key`]: item signing happens in this process with a
+//!   key opened from a password asked fresh every time and never cached. The
+//!   agent never signs items.
 //!
 //! A guard test pins the files that may name these functions.
 
@@ -30,10 +30,15 @@ pub fn public_of(path: &Path) -> Result<KeyFilePublic> {
     read_public(path).map_err(anyhow::Error::from)
 }
 
-/// Make this process able to open the key file at `path` with the ordinary
-/// key loaders, asking for the password once if it needs one.
-pub fn unlock_for_process(path: &Path) -> Result<()> {
-    prompt::unlock_process_for(path, &TerminalPrompt).map_err(anyhow::Error::from)
+/// The signing key for item signing, from a fresh password prompt every time
+/// (never cached, even within this process). Drop it to zero it.
+pub fn fresh_item_signing_key(path: &Path) -> Result<lillux::crypto::SigningKey> {
+    prompt::fresh_signing_key(
+        path,
+        &TerminalPrompt,
+        ryeos_client_transport::signing::agent_only_requested(),
+    )
+    .map_err(anyhow::Error::from)
 }
 
 /// A person key as an offline-operation request signer.

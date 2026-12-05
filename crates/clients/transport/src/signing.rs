@@ -80,6 +80,16 @@ pub struct Signer {
     pub fingerprint: String,
 }
 
+/// The environment variable a long-running parent (the MCP server) sets on
+/// the commands it starts: they sign only through an agent that holds the key.
+/// It selects a mode and carries no secret.
+pub const AGENT_ONLY_ENV: &str = "RYEOS_WALLET_AGENT_ONLY";
+
+/// Whether this process was told to sign only through an agent.
+pub fn agent_only_requested() -> bool {
+    std::env::var_os(AGENT_ONLY_ENV).is_some_and(|value| !value.is_empty())
+}
+
 fn wallet_error(refusal: crate::wallet::WalletRefusal) -> TransportError {
     TransportError::Wallet {
         code: refusal.code().to_owned(),
@@ -111,6 +121,9 @@ impl Signer {
             return Err(TransportError::SigningKeyMissing {
                 path: path.to_path_buf(),
             });
+        }
+        if agent_only_requested() {
+            return Self::load_agent_only(path);
         }
         let person = PersonSigner::resolve(path, Box::new(TerminalPrompt)).map_err(wallet_error)?;
         Ok(Self {

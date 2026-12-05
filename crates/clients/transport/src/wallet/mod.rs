@@ -25,8 +25,6 @@ pub const WALLET_STEP_UP_REQUIRED: &str = "wallet_step_up_required";
 pub const WALLET_AGENT_UNAVAILABLE: &str = "wallet_agent_unavailable";
 /// The domain is not one the wallet signs under.
 pub const WALLET_DOMAIN_UNKNOWN: &str = "wallet_domain_unknown";
-/// An item payload is not exactly 64 lowercase hex characters.
-pub const AGENT_ITEM_PAYLOAD_MALFORMED: &str = "agent_item_payload_malformed";
 /// The command is a long-running mode and no agent holds the key.
 pub const WALLET_AGENT_REQUIRED: &str = "wallet_agent_required";
 /// The payload does not have the shape its domain requires.

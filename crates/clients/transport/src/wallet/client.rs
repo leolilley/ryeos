@@ -65,40 +65,6 @@ pub fn sign(
     Signature::from_slice(&bytes).map_err(|_| malformed())
 }
 
-/// Ask the agent to sign many item content hashes with one step-up.
-pub fn sign_items(
-    socket: &Path,
-    digests: &[String],
-    fingerprint: &str,
-    step_up_password: Option<&[u8]>,
-) -> Result<Vec<Signature>, WalletRefusal> {
-    let result = call(
-        socket,
-        &Request::SignItems {
-            digests: digests.to_vec(),
-            fingerprint: fingerprint.to_owned(),
-            step_up_password: step_up_password.map(|password| Zeroizing::new(password.to_vec())),
-        },
-    )?;
-    let malformed = || WalletRefusal::new(WALLET_PROTOCOL_MALFORMED, "a signature is malformed");
-    let encoded = result
-        .get("signatures")
-        .and_then(Value::as_array)
-        .ok_or_else(malformed)?;
-    if encoded.len() != digests.len() {
-        return Err(malformed());
-    }
-    encoded
-        .iter()
-        .map(|entry| {
-            let bytes = B64
-                .decode(entry.as_str().ok_or_else(malformed)?)
-                .map_err(|_| malformed())?;
-            Signature::from_slice(&bytes).map_err(|_| malformed())
-        })
-        .collect()
-}
-
 /// Hand the agent a key file and its password to hold unlocked.
 pub fn unlock(socket: &Path, key_path: &Path, password: &[u8]) -> Result<Value, WalletRefusal> {
     call(

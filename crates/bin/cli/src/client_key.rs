@@ -92,8 +92,7 @@ pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::Sign
             path.display()
         ))
     };
-    crate::person_key::unlock_for_process(&path).map_err(unreadable)?;
-    let key = lillux::crypto::load_signing_key(&path).map_err(unreadable)?;
+    let key = crate::person_key::fresh_item_signing_key(&path).map_err(unreadable)?;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(format!(
             "operator_key_required: the node's signer registry cannot be read to check the \

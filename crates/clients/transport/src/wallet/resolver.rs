@@ -200,63 +200,6 @@ impl PersonSigner {
         }
     }
 
-    /// Sign many item content hashes (each exactly 64 lowercase hex characters)
-    /// under the item domain. Through the agent the whole batch takes one
-    /// step-up per invocation; the prompt names the count and the first and
-    /// last digests. Each signature is over the digest text, as an item
-    /// envelope signs it.
-    pub fn sign_items(&self, digests: &[String]) -> Result<Vec<Signature>, WalletRefusal> {
-        use super::domains::{ITEM_DOMAIN, frame};
-        let framed = digests
-            .iter()
-            .map(|digest| frame(ITEM_DOMAIN, digest.as_bytes()))
-            .collect::<Result<Vec<_>, _>>()?;
-        match &self.backend {
-            Backend::Process { key } => Ok(framed.iter().map(|bytes| key.sign(bytes)).collect()),
-            Backend::Agent { socket } => {
-                let signatures = match client::sign_items(socket, digests, &self.fingerprint, None)
-                {
-                    Err(refusal) if refusal.code() == WALLET_STEP_UP_REQUIRED => {
-                        let (Some(first), Some(last)) = (digests.first(), digests.last()) else {
-                            return Ok(Vec::new());
-                        };
-                        let purpose = format!(
-                            "{} items ({}..{}) with key {}",
-                            digests.len(),
-                            first,
-                            last,
-                            self.fingerprint
-                        );
-                        let password = self.prompt.password(&purpose).map_err(|error| {
-                            WalletRefusal::new(
-                                WALLET_STEP_UP_REQUIRED,
-                                format!("this signing needs the password again: {error}"),
-                            )
-                        })?;
-                        client::sign_items(
-                            socket,
-                            digests,
-                            &self.fingerprint,
-                            Some(password.as_slice()),
-                        )?
-                    }
-                    other => other?,
-                };
-                for (signature, bytes) in signatures.iter().zip(&framed) {
-                    lillux::crypto::verify_ed25519(&self.verifying_key, bytes, signature).map_err(
-                        |_| {
-                            WalletRefusal::new(
-                                WALLET_KEY_UNUSABLE,
-                                "the agent returned a signature that does not verify",
-                            )
-                        },
-                    )?;
-                }
-                Ok(signatures)
-            }
-        }
-    }
-
     /// Sign `payload` under `domain`. A step-up domain asks the password again
     /// when signing through the agent.
     pub fn sign_in_domain(&self, domain: &str, payload: &[u8]) -> Result<Signature, WalletRefusal> {

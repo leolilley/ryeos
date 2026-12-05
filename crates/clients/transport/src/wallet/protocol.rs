@@ -12,15 +12,7 @@ use serde_json::Value;
 use super::{WALLET_OPERATION_UNKNOWN, WALLET_PROTOCOL_MALFORMED, WalletRefusal};
 
 /// Every operation the protocol has, in wire spelling.
-pub const OPERATIONS: [&str; 7] = [
-    "sign",
-    "sign_items",
-    "unlock",
-    "list",
-    "lock",
-    "logout",
-    "status",
-];
+pub const OPERATIONS: [&str; 6] = ["sign", "unlock", "list", "lock", "logout", "status"];
 
 /// One request to the agent.
 pub enum Request {
@@ -29,14 +21,6 @@ pub enum Request {
     Sign {
         domain: String,
         payload: Vec<u8>,
-        fingerprint: String,
-        step_up_password: Option<Zeroizing<Vec<u8>>>,
-    },
-    /// Sign many item content hashes under the item domain with one step-up:
-    /// the agent checks every digest is exactly 64 lowercase hex characters,
-    /// asks for the password once, and journals each digest.
-    SignItems {
-        digests: Vec<String>,
         fingerprint: String,
         step_up_password: Option<Zeroizing<Vec<u8>>>,
     },
@@ -61,7 +45,6 @@ impl Request {
     pub fn operation(&self) -> &'static str {
         match self {
             Request::Sign { .. } => "sign",
-            Request::SignItems { .. } => "sign_items",
             Request::Unlock { .. } => "unlock",
             Request::List => "list",
             Request::Lock => "lock",
@@ -85,27 +68,6 @@ impl Request {
                         "{{\"op\":\"sign\",\"domain\":{},\"payload\":\"{}\",\"fingerprint\":{}",
                         json_text(domain),
                         B64.encode(payload),
-                        json_text(fingerprint)
-                    )
-                    .as_bytes(),
-                );
-                if let Some(password) = step_up_password {
-                    let encoded = Zeroizing::new(B64.encode(password.as_slice()));
-                    out.extend_from_slice(b",\"step_up_password\":\"");
-                    out.extend_from_slice(encoded.as_bytes());
-                    out.push(b'"');
-                }
-                out.push(b'}');
-            }
-            Request::SignItems {
-                digests,
-                fingerprint,
-                step_up_password,
-            } => {
-                out.extend_from_slice(
-                    format!(
-                        "{{\"op\":\"sign_items\",\"digests\":{},\"fingerprint\":{}",
-                        Value::from(digests.clone()),
                         json_text(fingerprint)
                     )
                     .as_bytes(),
@@ -157,27 +119,6 @@ impl Request {
                 Ok(Request::Sign {
                     domain,
                     payload,
-                    fingerprint,
-                    step_up_password,
-                })
-            }
-            "sign_items" => {
-                let fingerprint = text(&value, "fingerprint")?;
-                let digests = value
-                    .get("digests")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| malformed("the request has no `digests`"))?
-                    .iter()
-                    .map(|digest| {
-                        digest
-                            .as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| malformed("a digest is not text"))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let step_up_password = take_secret(&mut value, "step_up_password")?;
-                Ok(Request::SignItems {
-                    digests,
                     fingerprint,
                     step_up_password,
                 })
@@ -295,11 +236,6 @@ mod tests {
                 fingerprint: "ab".to_owned(),
                 step_up_password: Some(Zeroizing::new(b"pw".to_vec())),
             },
-            Request::SignItems {
-                digests: vec!["a".repeat(64)],
-                fingerprint: "ab".to_owned(),
-                step_up_password: None,
-            },
             Request::Unlock {
                 key_path: "/k".to_owned(),
                 password: Zeroizing::new(b"pw".to_vec()),
@@ -312,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn the_operations_are_exactly_the_seven_and_none_exports_or_signs_raw_bytes() {
+    fn the_operations_are_exactly_the_six_and_none_exports_or_signs_raw_bytes() {
         let names: Vec<&str> = every_request().iter().map(Request::operation).collect();
         assert_eq!(names, OPERATIONS);
         for name in OPERATIONS {
@@ -322,7 +258,6 @@ mod tests {
         }
         for refused in [
             "export",
-            "sign_items_raw",
             "sign_raw",
             "raw_sign",
             "get_key",
