@@ -46,6 +46,10 @@ const SWEPT_FILES: &[&str] = &[
 /// Files that serve no record or answer a node secret could ride in, with why.
 const SERVES_NOTHING_THE_FLOOR_COULD_MATCH: &[(&str, &str)] = &[
     (
+        "crates/daemon/ryeos-api/src/routes/invokers/self_certified_invocation.rs",
+        "invokes only the self-enrol and renew services for a key that holds no grant; their answer is the scopes and expiry of the grant the node has just written for that key, never stored run output",
+    ),
+    (
         "crates/daemon/ryeos-api/src/routes/response_modes/mod.rs",
         "declares the response-mode modules and their registry; serves nothing",
     ),
