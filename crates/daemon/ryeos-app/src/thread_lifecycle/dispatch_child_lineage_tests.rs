@@ -229,6 +229,130 @@ fn a_tree_edge_with_no_signed_parent_event_is_refused_whatever_it_claims() {
     }
 }
 
+fn tree_edge(
+    parent: &str,
+    parent_chain_root: &str,
+    child: &str,
+    child_chain_root: &str,
+    relation: &str,
+) -> crate::state_store::ExecutionTreeEdgeCandidate {
+    crate::state_store::ExecutionTreeEdgeCandidate {
+        parent_thread_id: parent.to_string(),
+        parent_chain_root_id: parent_chain_root.to_string(),
+        child_thread_id: child.to_string(),
+        child_chain_root_id: child_chain_root.to_string(),
+        relation: relation.to_string(),
+    }
+}
+
+/// The parent's signed `child_thread_spawned` for `child`, the decision the
+/// verifier proves a spawned or follow edge from.
+fn sign_spawn(state: &crate::state::AppState, parent: &str, child: &str, reason: &str) {
+    assert_eq!(
+        state
+            .threads
+            .append_child_thread_spawned_once(
+                parent,
+                parent,
+                child,
+                json!({
+                    "child_thread_id": child,
+                    "item_id": format!("directive:test/{child}"),
+                    "spawn_reason": reason,
+                }),
+            )
+            .expect("append spawn event"),
+        ChildLineageAppendOutcome::Appended
+    );
+}
+
+#[test]
+fn a_cross_chain_spawned_edge_whose_child_claims_an_upstream_is_refused() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    // A fresh root of its own chain that nevertheless names an upstream.
+    let mut child = thread_record("T-child");
+    child.upstream_thread_id = Some("T-parent".to_string());
+    store.create_thread_for_test(&child).unwrap();
+    // The parent's signed spawn event exists, so only the child's own signed
+    // lineage can be what refuses the edge.
+    sign_spawn(&state, "T-parent", "T-child", "dispatch");
+
+    let error = store
+        .verify_execution_tree_edges(&[tree_edge(
+            "T-parent", "T-parent", "T-child", "T-child", "spawned",
+        )])
+        .expect_err("a cross-chain child with an upstream contradicts its edge");
+    assert!(
+        error
+            .to_string()
+            .contains("relation contradicts signed child lineage"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_signed_follow_edge_verifies() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    store
+        .create_thread_for_test(&thread_record("T-child"))
+        .unwrap();
+    sign_spawn(&state, "T-parent", "T-child", "follow");
+
+    store
+        .verify_execution_tree_edges(&[tree_edge(
+            "T-parent", "T-parent", "T-child", "T-child", "follow",
+        )])
+        .expect("a follow edge the parent signed verifies");
+    assert!(
+        store
+            .verify_execution_tree_edges(&[tree_edge(
+                "T-parent", "T-parent", "T-child", "T-child", "spawned",
+            )])
+            .is_err(),
+        "the signed relation is follow, so a spawned claim is refused"
+    );
+}
+
+#[test]
+fn a_signed_continued_edge_verifies() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-first"))
+        .unwrap();
+    store.mark_thread_running("T-first", None).unwrap();
+    let mut successor = thread_record("T-second");
+    successor.chain_root_id = "T-first".to_string();
+    successor.upstream_thread_id = Some("T-first".to_string());
+    successor.captured_history_policy = None;
+    store
+        .create_continuation_for_test(&successor, "T-first", "T-first", Some("continue"))
+        .expect("continue the first thread");
+
+    store
+        .verify_execution_tree_edges(&[tree_edge(
+            "T-first",
+            "T-first",
+            "T-second",
+            "T-first",
+            "continued",
+        )])
+        .expect("a continuation edge the parent signed verifies");
+}
+
 #[test]
 fn parent_settling_before_the_append_writes_nothing_and_requires_fails_closed() {
     let root = tempfile::tempdir().expect("tempdir");
