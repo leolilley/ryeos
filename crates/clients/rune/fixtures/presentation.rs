@@ -82,6 +82,7 @@ pub const SCENES: &[&str] = &[
     "project-review",
     "project-launcher",
     "tabs",
+    "page",
     "chips",
     "switcher-right",
     "switcher-top",
@@ -106,6 +107,9 @@ fn scene_text(name: &str) -> Option<&'static str> {
         "project-review" => include_str!("scenes/project-review.json"),
         "project-launcher" => include_str!("scenes/project-launcher.json"),
         "tabs" => include_str!("scenes/tabs.json"),
+        // The tabs scene with every view set drawn as a page: the same
+        // tiles in the same places, with no sheet or edge.
+        "page" => include_str!("scenes/page.json"),
         "chips" => include_str!("scenes/chips.json"),
         "switcher-right" => include_str!("scenes/switcher-right.json"),
         "switcher-top" => include_str!("scenes/switcher-top.json"),
@@ -646,7 +650,7 @@ fn dress_named(name: &str) -> ryeos_client_rune::Dress {
             dress_chips(vm);
             dress_status(vm);
         },
-        "tabs" => dress_tabs,
+        "tabs" | "page" => dress_tabs,
         "switcher-right" => |vm| {
             vm.presentation.chrome.switcher.edge = Edge::Right;
             vm.presentation.chrome.status_bar.edge = Edge::Top;

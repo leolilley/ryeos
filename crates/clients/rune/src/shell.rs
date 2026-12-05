@@ -930,6 +930,7 @@ fn center(view_set: Option<&RyeOsViewSetVm>, local: &Local) -> El {
                 min: set.split_min_ratio,
                 max: set.split_max_ratio,
                 sole: local.narrow() || tile_count(root) == 1,
+                page: set.presentation == ViewSetPresentation::Page,
             };
             layout(
                 root,
@@ -958,6 +959,9 @@ struct Splits<'a> {
     /// Whether the set shows one tile only: it has no other tile to be
     /// focused against.
     sole: bool,
+    /// The set is drawn as a page: its tiles carry no sheet or edge, so the
+    /// ground shows through, in the same places a tiled set puts them.
+    page: bool,
 }
 
 /// The room a window gives the tiles' row before the tiles: both sides'
@@ -1236,6 +1240,7 @@ fn layout(
                     attachment: attachment_label.as_deref(),
                     focused: *focused,
                     sole: splits.sole,
+                    page: splits.page,
                     width,
                     transparent: *background_transparent,
                     chrome_hidden: *chrome_hidden,

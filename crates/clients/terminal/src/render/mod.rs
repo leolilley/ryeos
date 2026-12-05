@@ -23,6 +23,7 @@ mod theme;
 mod widgets;
 
 use ryeos_client_base::layout::Rect;
+use ryeos_client_base::surface::view_sets::ViewSetPresentation;
 use ryeos_client_base::text_surface::{Border, Style, TextSurface};
 use ryeos_client_base::ui::view_model::{
     RyeOsEdgeVm, RyeOsLayoutNodeVm, RyeOsSplitAxisVm, RyeOsTextLineVm, RyeOsViewModel, RyeOsViewVm,
@@ -94,9 +95,18 @@ fn build_surface(vm: &RyeOsViewModel, width: usize, height: usize) -> TextSurfac
     };
     let body_h = height.saturating_sub(top_h + bottom_h).max(1);
     let body = Rect::new(0, top_h as u16, width as u16, body_h as u16);
-    if let Some(root) = vm.view_set.as_ref().and_then(|set| set.root.as_ref()) {
-        let border = theme::border_for(&vm.presentation.chrome.border);
-        draw_layout_node(&mut surface, body, root, border, vm.now_ms);
+    if let Some(set) = vm.view_set.as_ref()
+        && let Some(root) = set.root.as_ref()
+    {
+        // A page has no frames: its tiles stack, one blank row apart, with no
+        // border; the focused tile's title carries a mark instead.
+        let page = set.presentation == ViewSetPresentation::Page;
+        let border = if page {
+            None
+        } else {
+            theme::border_for(&vm.presentation.chrome.border)
+        };
+        draw_layout_node(&mut surface, body, root, border, page, vm.now_ms);
     }
 
     // With neither bar drawn, the node's health keeps a dot in the bottom-right
@@ -148,6 +158,7 @@ fn draw_layout_node(
     rect: Rect,
     node: &RyeOsLayoutNodeVm,
     border: Option<Border>,
+    page: bool,
     now_ms: u64,
 ) {
     if rect.w == 0 || rect.h == 0 {
@@ -213,6 +224,7 @@ fn draw_layout_node(
                     Some(authorship) => format!("{title} [project: {}]", authorship.mark_tail()),
                     None => title,
                 };
+                let title = page_title(&title, page, *focused);
                 chrome::draw_tile(
                     surface,
                     rect,
@@ -234,12 +246,27 @@ fn draw_layout_node(
             first,
             second,
         } => {
-            let (first_rect, second_rect) = split_rect(rect, *axis, *ratio);
-            draw_layout_node(surface, first_rect, first, border, now_ms);
+            let axis = if page {
+                RyeOsSplitAxisVm::Vertical
+            } else {
+                *axis
+            };
+            let (first_rect, second_rect) = split_rect(rect, axis, *ratio);
+            draw_layout_node(surface, first_rect, first, border, page, now_ms);
             if let Some(second_rect) = second_rect {
-                draw_layout_node(surface, second_rect, second, border, now_ms);
+                draw_layout_node(surface, second_rect, second, border, page, now_ms);
             }
         }
+    }
+}
+
+/// A tile's title as drawn: on a page, with no border to carry focus, the
+/// focused tile's title starts with a mark.
+fn page_title(title: &str, page: bool, focused: bool) -> String {
+    if page && focused {
+        format!("> {title}")
+    } else {
+        title.to_owned()
     }
 }
 
@@ -467,6 +494,13 @@ mod tests {
 
     // Characterization tests: these pin the CURRENT terminal split policy
     // so Phase B (the shared resolver) cannot silently change the TUI.
+    #[test]
+    fn a_focused_page_tile_marks_its_title_and_a_tiled_one_does_not() {
+        assert_eq!(page_title("Activity", true, true), "> Activity");
+        assert_eq!(page_title("Activity", true, false), "Activity");
+        assert_eq!(page_title("Activity", false, true), "Activity");
+    }
+
     #[test]
     fn split_rect_horizontal_rounds_with_one_cell_gap() {
         let (first, second) =

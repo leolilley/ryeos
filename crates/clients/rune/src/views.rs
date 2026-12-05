@@ -97,6 +97,11 @@ pub struct FrameSpec<'a> {
     /// The set shows this tile alone: there is no other tile for focus to
     /// tell it from, so it draws no focus edge and keeps its tools at rest.
     pub sole: bool,
+    /// The tile is part of a page: no sheet and no edge at rest, so the
+    /// ground shows through; the focused tile keeps an ink edge so focus is
+    /// still seen. The edge keeps its width either way, so a page tile's
+    /// rects are the tiled tile's rects.
+    pub page: bool,
     /// An estimate of the tile's width, which tables fit their columns to.
     pub width: f32,
     pub transparent: bool,
@@ -125,6 +130,10 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
     if spec.transparent {
         fill = fill.alpha(fill.a * L.px.tile.transparent_fill);
     }
+    if spec.page {
+        fill = fill.alpha(0.0);
+    }
+    let edge = frame_edge(&t, spec.page, spec.focused && !spec.sole);
     let mut frame = col()
         .key(spec.key.clone())
         .w_full()
@@ -133,14 +142,7 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
         .min_h(0.0)
         .fill(fill)
         .radius(theme::RADIUS_TILE)
-        .border(
-            1.0,
-            if spec.focused && !spec.sole {
-                t.sheet_focus()
-            } else {
-                t.sheet_border()
-            },
-        )
+        .border(1.0, edge)
         // Content taller than its slot stays inside the frame.
         .clip_rounded(theme::RADIUS_TILE);
     if !spec.chrome_hidden {
@@ -174,6 +176,18 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
         frame = frame.child(crate::shell::composer(input, local));
     }
     frame
+}
+
+/// A tile's 1 px edge: `sheet.border`, or `sheet.focus` when it holds focus.
+/// On a page there is no edge at rest, and the focused tile shows an ink edge
+/// at the strong control step, so focus is seen without a sheet.
+fn frame_edge(t: &Tokens, page: bool, focus_shown: bool) -> rune::Color {
+    match (page, focus_shown) {
+        (false, true) => t.sheet_focus(),
+        (false, false) => t.sheet_border(),
+        (true, true) => t.ink_at(theme::CONTROL_BORDER_STRONG),
+        (true, false) => t.sheet_border().alpha(0.0),
+    }
 }
 
 fn frame_header(spec: &FrameSpec<'_>, local: &crate::Local) -> El {
@@ -3345,5 +3359,16 @@ mod tests {
         ));
         assert!(says(&rt, "T-ab"));
         assert!(says(&rt, "running"));
+    }
+
+    #[test]
+    fn a_page_tile_has_no_edge_at_rest_and_an_ink_edge_when_focused() {
+        let t = crate::theme::embedded("night").expect("embedded theme");
+        assert_eq!(super::frame_edge(&t, false, false), t.sheet_border());
+        assert_eq!(super::frame_edge(&t, false, true), t.sheet_focus());
+        assert_eq!(super::frame_edge(&t, true, false).a, 0.0);
+        let focused = super::frame_edge(&t, true, true);
+        assert_eq!(focused, t.ink_at(crate::theme::CONTROL_BORDER_STRONG));
+        assert!(focused.a >= 0.18 - 1e-3, "focus stays visible on a page");
     }
 }
