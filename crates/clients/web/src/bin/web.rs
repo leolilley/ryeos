@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use base64::Engine;
 use clap::Parser;
 use ryeos_client_transport::discovery::discover_audience;
 use ryeos_client_transport::signing::operator_signing_key_path;
@@ -116,7 +115,7 @@ async fn main() -> Result<()> {
 
     // Resolve signing key.
     let app_root = discover_app_root()?;
-    let signer = WebSigner::resolve(&app_root)?;
+    let signer = resolve_signer(&app_root)?;
 
     // Discovery and the signed mint use one normalized base and both refuse
     // redirects, so the configured origin cannot move between them.
@@ -247,88 +246,17 @@ fn discover_app_root() -> Result<PathBuf> {
 
 // ── Request signing ────────────────────────────────────────────────────
 
-struct WebSigner {
-    signing_key: lillux::crypto::SigningKey,
-    fingerprint: String,
-}
-
-struct SignedHeaders {
-    key_id: String,
-    timestamp: String,
-    nonce: String,
-    signature: String,
-}
-
-impl WebSigner {
-    fn resolve(app_root: &std::path::Path) -> Result<Self> {
-        let operator_key = operator_signing_key_path(app_root);
-
-        if operator_key.exists() {
-            return Self::load_from(operator_key);
-        }
-
-        bail!("no signing key found at {}", operator_key.display())
+/// The operator's signer: the same wallet resolver every client uses, so the
+/// request is signed through the agent when it holds the key, and otherwise
+/// after a password prompt.
+fn resolve_signer(app_root: &std::path::Path) -> Result<ryeos_client_transport::signing::Signer> {
+    let operator_key = operator_signing_key_path(app_root);
+    if !operator_key.exists() {
+        bail!("no signing key found at {}", operator_key.display());
     }
-
-    fn load_from(path: PathBuf) -> Result<Self> {
-        let sk = lillux::crypto::load_signing_key(&path)
-            .with_context(|| format!("load signing key from {}", path.display()))?;
-        let fp = lillux::crypto::fingerprint(&sk.verifying_key());
-        Ok(Self {
-            signing_key: sk,
-            fingerprint: fp,
-        })
-    }
-
-    /// Build canonical request and produce the four `x-ryeos-*` headers.
-    fn sign(
-        &self,
-        method: &str,
-        path_and_query: &str,
-        body: &[u8],
-        audience: &str,
-    ) -> Result<SignedHeaders> {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        let nonce_bytes = rand::Rng::r#gen::<[u8; 16]>(&mut rand::thread_rng());
-        let nonce = hex::encode(nonce_bytes);
-
-        self.sign_with(method, path_and_query, body, audience, timestamp, &nonce)
-    }
-
-    /// [`WebSigner::sign`] with the timestamp and nonce supplied, so the exact
-    /// bytes signed can be pinned by fixed vectors.
-    fn sign_with(
-        &self,
-        method: &str,
-        path_and_query: &str,
-        body: &[u8],
-        audience: &str,
-        timestamp: u64,
-        nonce: &str,
-    ) -> Result<SignedHeaders> {
-        use ryeos_request_signing as rs;
-        let content_hash = rs::content_hash(
-            method,
-            &rs::canonical_path_and_query(path_and_query),
-            &rs::body_digest(body),
-            &timestamp.to_string(),
-            nonce,
-            audience,
-        );
-        let sig = lillux::crypto::Signer::sign(&self.signing_key, content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
-
-        Ok(SignedHeaders {
-            key_id: format!("fp:{}", self.fingerprint),
-            timestamp: timestamp.to_string(),
-            nonce: nonce.to_string(),
-            signature: sig_b64,
-        })
-    }
+    Ok(ryeos_client_transport::signing::Signer::load(
+        &operator_key,
+    )?)
 }
 
 fn project_from_cli_env() -> Option<PathBuf> {
@@ -358,36 +286,6 @@ fn open_browser(url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn signed_headers_match_shared_vectors() {
-        let vectors: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../support/ryeos-request-signing/tests/vectors/request_signing.json"
-        ))
-        .unwrap();
-        let seed = vectors["signing_key_seed_byte"].as_u64().unwrap() as u8;
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-        let signer = WebSigner {
-            fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
-            signing_key: key,
-        };
-        for v in vectors["vectors"].as_array().unwrap() {
-            let s = |k: &str| v[k].as_str().unwrap();
-            let headers = signer
-                .sign_with(
-                    s("method"),
-                    s("path_and_query"),
-                    s("body").as_bytes(),
-                    s("audience"),
-                    v["timestamp"].as_u64().unwrap(),
-                    s("nonce"),
-                )
-                .unwrap();
-            assert_eq!(headers.signature, s("signature"), "{}", s("name"));
-            assert_eq!(headers.nonce, s("nonce"));
-            assert_eq!(headers.timestamp, v["timestamp"].to_string());
-        }
-    }
 
     #[test]
     fn launcher_selects_surface_root_without_inventing_a_config() {

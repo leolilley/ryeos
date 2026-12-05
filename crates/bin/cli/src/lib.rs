@@ -2,6 +2,7 @@
 //
 // Public surface for integration tests.
 
+pub mod agent;
 pub mod arg_bind;
 mod bundle_set_update;
 mod client_handlers;
@@ -41,6 +42,7 @@ mod lifecycle_trust;
 pub mod node_descriptors;
 pub mod offline_apply;
 pub mod offline_dispatch;
+mod person_key;
 pub mod presenter;
 mod product_publish;
 pub mod project_resolve;

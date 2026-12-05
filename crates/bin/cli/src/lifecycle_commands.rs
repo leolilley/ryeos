@@ -361,6 +361,21 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["agent"],
+        summary: "Run the per-user signing agent, or show its status (`agent status`) or stop it (`agent stop`)",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
+        tokens: &["unlock"],
+        summary: "Unlock a person key in the running agent",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
+        tokens: &["lock"],
+        summary: "Lock the agent: forget every unlocked key",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "import"],
         summary: "Turn a plain private-key file into a key file, keeping the key",
         category: "maintenance",
@@ -668,6 +683,18 @@ pub async fn try_dispatch(
             ),
         ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("agent", _) => {
+            crate::agent::run_agent(&argv[1..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("unlock", _) => {
+            crate::agent::run_unlock(&argv[1..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("lock", _) => {
+            crate::agent::run_lock(&argv[1..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("key", Some("import")) => {
@@ -2747,10 +2774,10 @@ async fn run_node_offline_operation_facts_command(
         Some(path) => path,
         None => crate::transport::signing::client_signing_key_path(&app_root)?,
     };
-    let signer = match lillux::crypto::load_signing_key(&key_path) {
-        Ok(key) => Some(ryeos_node::offline_operation::deliver::local_signer_report(
+    let signer = match crate::person_key::public_of(&key_path) {
+        Ok(public) => Some(ryeos_node::offline_operation::deliver::local_signer_report(
             &app_root,
-            &lillux::signature::compute_fingerprint(&key.verifying_key()),
+            &public.fingerprint,
         )?),
         Err(error) if args.signing_key.is_some() => {
             return Err(error)

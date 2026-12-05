@@ -89,8 +89,10 @@ impl CliHost {
         // signed with must be the node's operator key, not another client key.
         crate::client_key::require_operator_key(app_root)?;
         let key_path = crate::transport::signing::client_signing_key_path(app_root)?;
-        let operator = lillux::crypto::load_signing_key(&key_path)
-            .with_context(|| format!("load the operator key {}", key_path.display()))?;
+        let operator = crate::person_key::PersonRequestSigner(
+            crate::person_key::resolve(&key_path)
+                .with_context(|| format!("load the operator key {}", key_path.display()))?,
+        );
         apply_local(
             app_root,
             self,

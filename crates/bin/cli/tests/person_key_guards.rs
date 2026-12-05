@@ -1,0 +1,243 @@
+//! Source guards for the person wallet.
+//!
+//! - Every CLI site that touches a person key goes through the resolver; the
+//!   sites that still read a key themselves are named and each unlocks first.
+//! - The daemon holds no person key.
+//! - Every offline operation marked authority-bearing signs under a step-up
+//!   domain, and the domain ids the node and the wallet each name agree.
+//!
+//! The tests read files only.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ryeos_client_transport::wallet::domains::{
+    NOT_STEP_UP, OFFLINE_OPERATION_AUTHORITY_DOMAIN, OFFLINE_OPERATION_DOMAIN, framing_of,
+    requires_step_up,
+};
+use ryeos_node::offline_operation::contract::{
+    AUTHORITY_REQUEST_DOMAIN, REQUEST_DOMAIN, REQUEST_SCHEMA, RequestBody,
+};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("repository root above crates/bin/cli")
+        .to_path_buf()
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("directory entry").path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if name != "target" && !name.starts_with('.') {
+                rust_files(&path, out);
+            }
+        } else if name.ends_with(".rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The production part of a source file: everything before its first test
+/// module.
+fn production_text(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).expect("read source");
+    match text.find("#[cfg(test)]") {
+        Some(index) => text[..index].to_owned(),
+        None => text,
+    }
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Files under `dir` (relative to the repo) whose production text contains
+/// `needle`, sorted.
+fn files_containing(dir: &str, needle: &str) -> Vec<String> {
+    let root = repo_root();
+    let mut files = Vec::new();
+    rust_files(&root.join(dir), &mut files);
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| production_text(path).contains(needle))
+        .map(|path| relative(&root, path))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn the_cli_files_that_use_the_person_key_resolver_are_pinned() {
+    let needle = ["person_key", "::"].concat();
+    assert_eq!(
+        files_containing("crates/bin/cli/src", &needle),
+        [
+            "crates/bin/cli/src/agent.rs",
+            "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_bundle_staging.rs",
+            "crates/bin/cli/src/lifecycle_commands.rs",
+            "crates/bin/cli/src/lifecycle_key_link.rs",
+            "crates/bin/cli/src/lifecycle_offline_operation.rs",
+            "crates/bin/cli/src/lifecycle_registry.rs",
+            "crates/bin/cli/src/lifecycle_trust.rs",
+            "crates/bin/cli/src/offline_apply.rs",
+            "crates/bin/cli/src/tty/mod.rs",
+            "crates/bin/cli/src/tty/onboarding_journal.rs",
+        ]
+    );
+}
+
+#[test]
+fn the_cli_reads_a_person_key_itself_only_where_it_unlocks_first() {
+    let needle = ["load_signing", "_key("].concat();
+    let readers = files_containing("crates/bin/cli/src", &needle);
+    assert_eq!(
+        readers,
+        [
+            "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_trust.rs",
+        ]
+    );
+    let root = repo_root();
+    for reader in readers {
+        let text = production_text(&root.join(&reader));
+        assert!(
+            text.contains("person_key::unlock_for_process("),
+            "{reader} reads a key and must unlock through the wallet first"
+        );
+    }
+}
+
+#[test]
+fn the_transport_and_the_web_client_read_no_key_file_outside_the_wallet() {
+    let needle = ["load_signing", "_key"].concat();
+    assert_eq!(
+        files_containing("crates/clients/transport/src", &needle),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        files_containing("crates/clients/web/src", &needle),
+        Vec::<String>::new()
+    );
+    // The local web client signs through the transport's signer, which is the
+    // wallet resolver.
+    let web = std::fs::read_to_string(repo_root().join("crates/clients/web/src/bin/web.rs"))
+        .expect("read web.rs");
+    assert!(web.contains("signing::Signer::load("));
+}
+
+#[test]
+fn the_daemon_holds_no_person_key() {
+    let needles: Vec<String> = [
+        "operator_signing_key_path",
+        "CLIENT_KEY_ENV",
+        "RYEOS_CLIENT_KEY",
+        "ryeos_client_transport",
+        "wallet_host",
+        "PersonSigner",
+    ]
+    .iter()
+    .map(|needle| (*needle).to_owned())
+    .collect();
+    let root = repo_root();
+    for dir in [
+        "crates/bin/daemon/src",
+        "crates/daemon/ryeos-api/src",
+        "crates/daemon/ryeos-app/src",
+    ] {
+        let mut files = Vec::new();
+        rust_files(&root.join(dir), &mut files);
+        for file in files {
+            let name = relative(&root, &file);
+            if name.contains("test_support") || name.ends_with("_tests.rs") {
+                continue;
+            }
+            let text = production_text(&file);
+            for needle in &needles {
+                assert!(!text.contains(needle.as_str()), "{name} names `{needle}`");
+            }
+        }
+    }
+    for manifest in [
+        "crates/bin/daemon/Cargo.toml",
+        "crates/daemon/ryeos-api/Cargo.toml",
+        "crates/daemon/ryeos-app/Cargo.toml",
+        "crates/daemon/ryeos-node/Cargo.toml",
+        "crates/engine/ryeos-node-runtime/Cargo.toml",
+    ] {
+        let text = std::fs::read_to_string(root.join(manifest)).expect("read manifest");
+        assert!(
+            !text.contains("ryeos-client-transport"),
+            "{manifest} depends on the client transport, which holds the wallet"
+        );
+    }
+}
+
+fn request_for(operation: &str) -> RequestBody {
+    RequestBody {
+        schema: REQUEST_SCHEMA.to_owned(),
+        node_fingerprint: "a".repeat(64),
+        signer_fingerprint: "b".repeat(64),
+        signer_grant_digest: None,
+        signer_origin_site_id: None,
+        operation: operation.to_owned(),
+        arguments: serde_json::json!({}),
+        inputs: BTreeMap::new(),
+        expected_result: BTreeMap::new(),
+        precondition: BTreeMap::new(),
+        issued_at: "2026-10-28T00:00:00Z".to_owned(),
+        not_after: "2026-10-28T01:00:00Z".to_owned(),
+    }
+}
+
+#[test]
+fn the_node_and_the_wallet_name_the_same_offline_operation_domains() {
+    assert_eq!(REQUEST_DOMAIN, OFFLINE_OPERATION_DOMAIN);
+    assert_eq!(AUTHORITY_REQUEST_DOMAIN, OFFLINE_OPERATION_AUTHORITY_DOMAIN);
+    assert!(framing_of(REQUEST_DOMAIN).is_some());
+    assert!(framing_of(AUTHORITY_REQUEST_DOMAIN).is_some());
+}
+
+#[test]
+fn every_authority_bearing_offline_operation_signs_under_a_step_up_domain() {
+    let operations = ryeos_node::offline_operation::table::operations();
+    assert!(
+        operations.iter().any(|spec| spec.authority_bearing),
+        "the table marks no operation authority-bearing"
+    );
+    for spec in operations {
+        let domain = request_for(spec.id).signing_domain();
+        assert!(
+            framing_of(domain).is_some(),
+            "{}: {domain} is not a wallet domain",
+            spec.id
+        );
+        if spec.authority_bearing {
+            assert!(
+                requires_step_up(domain),
+                "{} is authority-bearing but signs under the routine domain {domain}",
+                spec.id
+            );
+        } else {
+            assert!(
+                NOT_STEP_UP.contains(&domain),
+                "{} changes no authority but signs under a step-up domain",
+                spec.id
+            );
+        }
+    }
+    // An operation this build does not know signs under the step-up domain.
+    assert!(requires_step_up(
+        request_for("not.an.operation").signing_domain()
+    ));
+}

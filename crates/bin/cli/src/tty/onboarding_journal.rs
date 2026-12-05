@@ -187,9 +187,9 @@ fn read_signing_fingerprint(path: &Path) -> Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let key = lillux::crypto::load_signing_key(path)
-        .with_context(|| format!("load signing identity {}", path.display()))?;
-    Ok(Some(lillux::crypto::fingerprint(&key.verifying_key())))
+    let public = crate::person_key::public_of(path)
+        .with_context(|| format!("read signing identity {}", path.display()))?;
+    Ok(Some(public.fingerprint))
 }
 
 fn journal_path(app_root: &Path) -> PathBuf {

@@ -49,14 +49,15 @@ pub fn require_operator_key(app_root: &Path) -> Result<(), CliError> {
         return Ok(());
     }
     let path = client_signing_key_path(app_root)?;
-    let key = lillux::crypto::load_signing_key(&path).map_err(|error| {
-        refusal(format!(
-            "client_key_unreadable: the key {} selected by {CLIENT_KEY_ENV} cannot be loaded: \
-             {error:#}",
-            path.display()
-        ))
-    })?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = crate::person_key::public_of(&path)
+        .map_err(|error| {
+            refusal(format!(
+                "client_key_unreadable: the key {} selected by {CLIENT_KEY_ENV} cannot be \
+                 read: {error:#}",
+                path.display()
+            ))
+        })?
+        .fingerprint;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(format!(
             "operator_key_required: the node's signer registry cannot be read to check the \
@@ -85,12 +86,14 @@ fn require_active_operator(
 /// process of the same OS user on a host that does not enclose its jobs.
 pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::SigningKey, CliError> {
     let path = client_signing_key_path(app_root)?;
-    let key = lillux::crypto::load_signing_key(&path).map_err(|error| {
+    let unreadable = |error: anyhow::Error| {
         refusal(format!(
             "client_key_unreadable: the signing key {} cannot be loaded: {error:#}",
             path.display()
         ))
-    })?;
+    };
+    crate::person_key::unlock_for_process(&path).map_err(unreadable)?;
+    let key = lillux::crypto::load_signing_key(&path).map_err(unreadable)?;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(format!(
             "operator_key_required: the node's signer registry cannot be read to check the \

@@ -135,12 +135,11 @@ fn public_half(spec: &str) -> Result<(String, String)> {
         );
         return Ok((format!("fp:{hex}"), public.to_owned()));
     }
-    let key = lillux::crypto::load_signing_key(std::path::Path::new(spec))
+    let public = crate::person_key::public_of(std::path::Path::new(spec))
         .with_context(|| format!("read the key file {spec}"))?;
-    let verifying = key.verifying_key();
     Ok((
-        format!("fp:{}", lillux::signature::compute_fingerprint(&verifying)),
-        base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes()),
+        format!("fp:{}", public.fingerprint),
+        base64::engine::general_purpose::STANDARD.encode(public.verifying_key.to_bytes()),
     ))
 }
 
@@ -210,18 +209,17 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
                 return Ok(());
             };
             let body = read_body(&args.body)?;
-            let key = lillux::crypto::load_signing_key(&args.key_file)
+            let person = crate::person_key::resolve(&args.key_file)
                 .with_context(|| format!("read the key file {}", args.key_file.display()))?;
-            let fingerprint = format!(
-                "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
-            );
+            let fingerprint = format!("fp:{}", person.fingerprint());
             ensure!(
                 fingerprint == body.key || fingerprint == body.linked_by,
                 "{fingerprint} is neither the linking key nor the added key this body names"
             );
-            let signed =
-                ryeos_engine::trust::sign_link_side(&body, &key).map_err(anyhow::Error::new)?;
+            let signed = ryeos_engine::trust::sign_link_side_with(&body, |domain, payload| {
+                person.sign_in_domain(domain, payload)
+            })
+            .map_err(anyhow::Error::new)?;
             console.text(&format!(
                 "{}\n",
                 json!({ "link_id": body.id().map_err(anyhow::Error::new)?, "signer": fingerprint, "signature": signed })

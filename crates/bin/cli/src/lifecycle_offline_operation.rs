@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
-use ryeos_node::offline_operation::sign::{Delivery, RemoteSigner, SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{
+    Delivery, RemoteSigner, SignDraft, sign_request_now_via,
+};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -142,9 +144,9 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let spec = lookup(&args.operation)
         .with_context(|| format!("this build has no offline operation `{}`", args.operation))?;
     let key_path = operator_key_path(args.app_root, args.signing_key)?;
-    let key = lillux::crypto::load_signing_key(&key_path)
+    let person = crate::person_key::resolve(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer_fingerprint = person.fingerprint().to_owned();
     let report = match (&args.facts, &args.from_node) {
         (Some(path), None) => read_json(path, "facts")?,
         (None, Some(app_root)) => {
@@ -193,7 +195,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         Some(path) => read_json(path, "arguments")?,
         None => json!({}),
     };
-    let delivery = sign_request_now(
+    let delivery = sign_request_now_via(
         SignDraft {
             node_fingerprint,
             operation: args.operation,
@@ -204,7 +206,12 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
             lifetime_minutes: args.lifetime_minutes,
             remote,
         },
-        &key,
+        &signer_fingerprint,
+        |domain, payload| {
+            person
+                .sign_in_domain(domain, payload)
+                .map_err(anyhow::Error::from)
+        },
     )?;
     let request_digest = delivery.request.digest()?;
     let text = serde_json::to_vec_pretty(&delivery)?;

@@ -247,7 +247,8 @@ pub(crate) async fn remote_delegate(
         &scopes,
         not_after,
     );
-    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(local_error)?);
+    let (domain, payload) = body.signing_domain_and_payload().map_err(local_error)?;
+    let signature = signer.sign_in_domain_base64(domain, &payload)?;
     let signed =
         ryeos_node_runtime::remote_delegation::SignedDelegation::with_signature(body, signature);
     execute_service(
@@ -480,7 +481,8 @@ pub(crate) async fn endorse_items(
         )
     };
     body.validate_shape().map_err(local_error)?;
-    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(local_error)?);
+    let (domain, payload) = body.signing_domain_and_payload().map_err(local_error)?;
+    let signature = signer.sign_in_domain_base64(domain, &payload)?;
     let signed = SignedEndorsement::with_signature(body, signature);
     let mut recorded = execute_service(
         app_root,
@@ -603,8 +605,10 @@ pub(crate) async fn publish_bundle(
         read_bound,
     );
     record.validate_shape().map_err(local_error)?;
-    let signing_text = record.operator_signing_text().map_err(local_error)?;
-    let signature = signer.sign_bytes_base64(signing_text.as_bytes());
+    let (domain, payload) = record
+        .operator_signing_domain_and_payload()
+        .map_err(local_error)?;
+    let signature = signer.sign_in_domain_base64(domain, &payload)?;
     let mut published = execute_service(
         app_root,
         &signer,
@@ -932,7 +936,8 @@ pub(crate) async fn export_qualification_testimony(
         content.as_ref(),
     )?;
     let mut signed = unsigned.clone();
-    signed.signature = signer.sign_bytes_base64(&unsigned.signing_bytes().map_err(local_error)?);
+    signed.signature = signer
+        .sign_undomained_in_process_base64(&unsigned.signing_bytes().map_err(local_error)?)?;
     request["signed_testimony"] = serde_json::to_value(&signed).map_err(local_error)?;
     execute_service(app_root, &signer, service_call(request)).await
 }
@@ -1042,15 +1047,25 @@ pub(crate) async fn admission_claim(
     let mut nonce_bytes = [0u8; 16];
     rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut nonce_bytes);
     let nonce = base64::engine::general_purpose::STANDARD.encode(nonce_bytes);
+    let mut sign_failure = None;
     let request = ryeos_api::handlers::admission_claim::signed_local_claim(
         &discovered.principal_id,
         &minted,
         &signer.public_key(),
-        |bytes| signer.sign_bytes_base64(bytes),
+        |bytes| match signer.sign_undomained_in_process_base64(bytes) {
+            Ok(signature) => signature,
+            Err(error) => {
+                sign_failure = Some(error);
+                String::new()
+            }
+        },
         lillux::time::unix_secs_now(),
         &nonce,
     )
     .map_err(|refusal| local(refusal.to_string()))?;
+    if let Some(error) = sign_failure {
+        return Err(error.into());
+    }
     let body = serde_json::to_vec(&request).map_err(local_error)?;
     let url = format!(
         "{}/admission/claim",
@@ -1145,7 +1160,7 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         &nonce,
     );
     let digest = lillux::cas::sha256_hex(claim.as_bytes());
-    let signature = signer.sign_bytes_base64(digest.as_bytes());
+    let signature = signer.sign_undomained_in_process_base64(digest.as_bytes())?;
     let mut params = json!({
         "remote": remote,
         "token": token,

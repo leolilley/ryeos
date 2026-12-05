@@ -22,7 +22,7 @@ use ryeos_node::offline_operation::deliver::{
     Accepted, DeliveryError, accept_local, local_facts_report,
 };
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
-use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now_via};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -140,9 +140,9 @@ fn sign_and_queue(
         Some(app_root.to_path_buf()),
         signing_key,
     )?;
-    let key = lillux::crypto::load_signing_key(&key_path)
+    let person = crate::person_key::resolve(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer = person.fingerprint().to_owned();
 
     let report = local_facts_report(app_root, Some(&signer))?;
     if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
@@ -169,7 +169,7 @@ fn sign_and_queue(
             .with_context(|| format!("the node's facts do not report `{fact}`"))?;
         pins.insert((*fact).to_owned(), value.to_owned());
     }
-    let delivery = sign_request_now(
+    let delivery = sign_request_now_via(
         SignDraft {
             node_fingerprint,
             operation: operation.to_owned(),
@@ -180,7 +180,12 @@ fn sign_and_queue(
             lifetime_minutes,
             remote: None,
         },
-        &key,
+        &signer,
+        |domain, payload| {
+            person
+                .sign_in_domain(domain, payload)
+                .map_err(anyhow::Error::from)
+        },
     )?;
     accept_local(app_root, &delivery.request, &BTreeMap::new()).map_err(|error| match error {
         DeliveryError::Refused(refusal) => {

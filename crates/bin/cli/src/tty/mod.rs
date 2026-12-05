@@ -13,10 +13,9 @@ use ryeos_state::event_types::{
 use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
-use crate::error::{CliError, CliTransportError};
+use crate::error::CliError;
 use crate::exec_stream::StreamOutcome;
 use crate::transport::http::SseEvent;
-use crate::transport::signing::Signer;
 
 mod brand;
 mod capabilities;
@@ -420,12 +419,18 @@ pub async fn run(
 /// `Some(problem)` when the operator signing key is missing or errors,
 /// surfaced in the node detail line; `None` when it resolves fine.
 fn resolve_operator(app_root: &Path) -> Option<String> {
-    match Signer::resolve(app_root) {
+    let path = match crate::transport::signing::client_signing_key_path(app_root) {
+        Ok(path) => path,
+        Err(err) => return Some(format!("operator signing key error: {err}")),
+    };
+    if !path.exists() {
+        return Some("operator signing key missing".to_string());
+    }
+    // Only the key file's public header is read: showing the home view never
+    // asks for a password.
+    match crate::person_key::public_of(&path) {
         Ok(_) => None,
-        Err(CliTransportError::SigningKeyMissing { .. }) => {
-            Some("operator signing key missing".to_string())
-        }
-        Err(err) => Some(format!("operator signing key error: {err}")),
+        Err(err) => Some(format!("operator signing key error: {err:#}")),
     }
 }
 
