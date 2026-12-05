@@ -1,7 +1,7 @@
 # Browser and terminal adapter parity ledger
 
 The browser and terminal are transport and rendering adapters over the same
-`RyeOsCore`. Rust owns state, reduction, effects, layout, semantic view models
+`RyeosCore`. Rust owns state, reduction, effects, layout, semantic view models
 and key commands. A checked row means both adapters were
 audited; it does not claim byte-identical presentation.
 
@@ -21,7 +21,7 @@ shared-core behavior the adapter cannot currently originate.
 
 ## Effects
 
-<!-- parity:RyeOsEffectKind:start -->
+<!-- parity:RyeosEffectKind:start -->
 | Checked Rust variant | Web | TUI | Contract |
 | --- | --- | --- | --- |
 | [x] `FetchSource` | native | native | Same closed binding request. |
@@ -38,11 +38,11 @@ shared-core behavior the adapter cannot currently originate.
 | [x] `ReplaceSession` | native | native | Both redeem the one-shot successor session. |
 | [x] `ReleaseBindingAttachment` | native | native | Same exact session-bound attachment triple; explicit release only. |
 | [x] `ReviseBindingAttachment` | native | native | Same exact session-bound attachment triple; the daemon recompiles and publishes the successor. |
-<!-- parity:RyeOsEffectKind:end -->
+<!-- parity:RyeosEffectKind:end -->
 
 ## Root events
 
-<!-- parity:RyeOsEvent:start -->
+<!-- parity:RyeosEvent:start -->
 | Checked Rust variant | Web | TUI | Contract |
 | --- | --- | --- | --- |
 | [x] `Start` | native | native | Initialize the same core. |
@@ -57,7 +57,7 @@ shared-core behavior the adapter cannot currently originate.
 | [x] `Tick` | native | native | Advance presentation time. |
 | [x] `Resize` | native | native | Project native viewport dimensions. |
 | [x] `RouteChanged` | native | gap | Browser hash is wired; TUI has no route adapter. |
-<!-- parity:RyeOsEvent:end -->
+<!-- parity:RyeosEvent:end -->
 
 Those two `gap` rows are the only recorded root-event gaps. A renderer change
 must not hide or widen them.
@@ -75,7 +75,7 @@ attachment; disposal is not proof that remote execution has settled.
 All intents are reducer-owned. Browser buttons and pointer gestures are native
 producers of the same intents, not a second command vocabulary.
 
-<!-- parity:RyeOsUiIntent:start -->
+<!-- parity:RyeosUiIntent:start -->
 | Checked Rust variant | Web | TUI | Reachability |
 | --- | --- | --- | --- |
 | [x] `Refresh` | shared | shared | shared command |
@@ -132,7 +132,7 @@ producers of the same intents, not a second command vocabulary.
 | [x] `SubmitThreadCommand` | shared | shared | bound command service |
 | [x] `DrillThread` | shared | shared | push drill stack |
 | [x] `PrefillRetryTurn` | shared | shared | stage text for review |
-<!-- parity:RyeOsUiIntent:end -->
+<!-- parity:RyeosUiIntent:end -->
 
 ## UI events and exact input actions
 
@@ -140,7 +140,7 @@ producers of the same intents, not a second command vocabulary.
 without duplicating its reducer transition. Browser native text and IME use
 exact `InputAt` addresses; character-level events remain shared keymap paths.
 
-<!-- parity:RyeOsUiEvent:start -->
+<!-- parity:RyeosUiEvent:start -->
 | Checked Rust variant | Web | TUI | Reachability |
 | --- | --- | --- | --- |
 | [x] `InputAt` | native | gap | TUI uses the focused-input key path, not addressed native input |
@@ -201,9 +201,9 @@ exact `InputAt` addresses; character-level events remain shared keymap paths.
 | [x] `ToggleTimelineFold` | shared | shared | shared keymap |
 | [x] `AnswerDockAsk` | shared | shared | shared keymap |
 | [x] `PopLens` | shared | shared | drill return |
-<!-- parity:RyeOsUiEvent:end -->
+<!-- parity:RyeosUiEvent:end -->
 
-<!-- parity:RyeOsInputAction:start -->
+<!-- parity:RyeosInputAction:start -->
 | Checked Rust variant | Web | TUI | Reachability |
 | --- | --- | --- | --- |
 | [x] `Focus` | native | gap | TUI uses focused-input events |
@@ -212,18 +212,18 @@ exact `InputAt` addresses; character-level events remain shared keymap paths.
 | [x] `Submit` | native | gap | TUI uses shared submit events |
 | [x] `NavigateSelection` | native | gap | addressed browser live-filter selection; TUI uses focused keys |
 | [x] `ActivateSelection` | native | gap | addressed browser live-filter activation; TUI uses focused keys |
-<!-- parity:RyeOsInputAction:end -->
+<!-- parity:RyeosInputAction:end -->
 
 ## Layout and views
 
-<!-- parity:RyeOsLayoutNodeVm:start -->
+<!-- parity:RyeosLayoutNodeVm:start -->
 | Checked Rust variant | Web | TUI | Contract |
 | --- | --- | --- | --- |
 | [x] `Split` | presentation | presentation | Rust-owned axis, ratio and children. |
 | [x] `Tile` | presentation | presentation | Same group, tabs, view, input and chrome facts. |
-<!-- parity:RyeOsLayoutNodeVm:end -->
+<!-- parity:RyeosLayoutNodeVm:end -->
 
-<!-- parity:RyeOsViewVm:start -->
+<!-- parity:RyeosViewVm:start -->
 | Checked Rust variant | Web | TUI | Contract |
 | --- | --- | --- | --- |
 | [x] `Field` | presentation | presentation | Same field model. |
@@ -235,7 +235,7 @@ exact `InputAt` addresses; character-level events remain shared keymap paths.
 | [x] `Table` | presentation | presentation | Same columns, rows and affordances. |
 | [x] `Placeholder` | presentation | presentation | Same title and message. |
 | [x] `RequiredSubject` | presentation | presentation | Both display unresolved input and required facets; web acts inline, terminal through the shared launcher. |
-<!-- parity:RyeOsViewVm:end -->
+<!-- parity:RyeosViewVm:end -->
 
 ## Explicit platform exceptions
 
