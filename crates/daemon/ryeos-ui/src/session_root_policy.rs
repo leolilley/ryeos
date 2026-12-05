@@ -113,9 +113,7 @@ fn class_ceiling(
     principal_id: &str,
     root_ref: &str,
 ) -> Result<Option<(String, SurfaceCapabilitySpec)>> {
-    let Some((class_id, surfaces)) =
-        admitted_class_surfaces(state, principal_id, root_ref, lillux::time::unix_secs_now())?
-    else {
+    let Some((class_id, surfaces)) = admitted_class_surfaces(state, principal_id, root_ref)? else {
         return Ok(None);
     };
     let union = surfaces_ceiling(state, ctx, &surfaces)?;

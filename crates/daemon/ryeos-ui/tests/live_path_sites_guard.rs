@@ -693,8 +693,8 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
     let items = non_test_text("ui_items.rs", &items);
     assert_eq!(
         items.matches("seat_project_path(&caller").count(),
-        2,
-        "items.list and item.inspect both choose their project with seat_project_path"
+        1,
+        "item.inspect chooses its project with seat_project_path"
     );
     assert_eq!(
         items.matches("get(\"project_path\")").count(),

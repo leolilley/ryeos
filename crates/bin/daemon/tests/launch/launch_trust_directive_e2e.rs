@@ -241,6 +241,9 @@ struct Outcome {
     model_requests: Vec<serde_json::Value>,
     /// Whether the planted probe tool ran: it writes a marker file when it does.
     tool_ran: bool,
+    /// The node's `items.effective` answer for the draft, read after the
+    /// launch when the caller asked for it.
+    effective: Option<(u16, serde_json::Value)>,
 }
 
 impl Outcome {
@@ -258,6 +261,17 @@ async fn launch_draft(
     reference: Reference,
     key_to_revoke: Option<&SigningKey>,
     end: EndCondition,
+) -> Outcome {
+    launch_draft_reading(admit, draft, reference, key_to_revoke, end, false).await
+}
+
+async fn launch_draft_reading(
+    admit: bool,
+    draft: Draft,
+    reference: Reference,
+    key_to_revoke: Option<&SigningKey>,
+    end: EndCondition,
+    read_effective: bool,
 ) -> Outcome {
     let calls_a_tool = matches!(reference, Reference::ForgedTool | Reference::SignedTool);
     let mut responses = Vec::new();
@@ -341,22 +355,69 @@ async fn launch_draft(
     .await
     .expect("execute timed out")
     .expect("post_execute");
+    let effective = if read_effective {
+        Some(
+            h.post_execute(
+                "service:items/effective",
+                ".",
+                serde_json::json!({
+                    "canonical_ref": DIRECTIVE_REF,
+                    "project_path": project.path().to_str().unwrap(),
+                }),
+            )
+            .await
+            .map(|(status, body)| (status.as_u16(), body))
+            .expect("post items/effective"),
+        )
+    } else {
+        None
+    };
     Outcome {
         status,
         body,
         model_requests: mock.captured_bodies().await,
         tool_ran: marker_path.exists(),
+        effective,
+    }
+}
+
+/// Every `(key, value)` pair in `value`, depth first, with the key as written.
+fn walk_pairs<'a>(value: &'a serde_json::Value, out: &mut Vec<(&'a str, &'a serde_json::Value)>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                out.push((key.as_str(), child));
+                walk_pairs(child, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                walk_pairs(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `value` is, or contains anywhere inside it, the string `needle`.
+fn mentions(value: &serde_json::Value, needle: &str) -> bool {
+    match value {
+        serde_json::Value::String(text) => text == needle,
+        serde_json::Value::Object(map) => map.values().any(|child| mentions(child, needle)),
+        serde_json::Value::Array(items) => items.iter().any(|child| mentions(child, needle)),
+        _ => false,
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
-    let admitted = launch_draft(
+    let admitted = launch_draft_reading(
         true,
         Draft::Forged,
         Reference::None,
         None,
         EndCondition::None,
+        true,
     )
     .await;
     assert_eq!(
@@ -372,6 +433,42 @@ async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
         admitted.text()
     );
     assert!(admitted.reached_the_model());
+
+    // The header's fingerprint is only a claim: the node's own answer about
+    // the draft reports it as such, and the run's response never presents it
+    // as a signer.
+    let claimed = "ab".repeat(32);
+    let (effective_status, effective) = admitted.effective.as_ref().expect("effective answer");
+    assert_eq!(*effective_status, 200, "{effective:#}");
+    let root_row = effective
+        .pointer("/result/authorship")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row["position"] == "root"))
+        .unwrap_or_else(|| panic!("no root authorship row: {effective:#}"));
+    assert!(
+        root_row["signer_fingerprint"].is_null(),
+        "an unpinned header is not the signer: {root_row:#}"
+    );
+    assert_eq!(root_row["claimed_signer_fingerprint"], claimed.as_str());
+    let mut pairs = Vec::new();
+    walk_pairs(effective, &mut pairs);
+    for (key, value) in &pairs {
+        assert!(
+            !(*key == "signer_fingerprint" && mentions(value, &claimed)),
+            "the claimed fingerprint appears as a signer_fingerprint: {effective:#}"
+        );
+    }
+    let mut run_pairs = Vec::new();
+    walk_pairs(&admitted.body, &mut run_pairs);
+    for (key, value) in &run_pairs {
+        assert!(
+            !(key.contains("signer")
+                && *key != "claimed_signer_fingerprint"
+                && mentions(value, &claimed)),
+            "the run response presents the claimed fingerprint under `{key}`: {}",
+            admitted.text()
+        );
+    }
 
     let refused = launch_draft(
         false,

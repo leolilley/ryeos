@@ -7,19 +7,19 @@ use crate::surface::view_sets::{
     SavedViewSetTemplate, VIEW_SET_COMPOSITION_SCHEMA, ViewSetSeedSpec,
 };
 use crate::ui::{
-    binding::UiBindingAttachmentCoordinate, effect::RyeOsEffect,
-    layout_preferences::RequiredSubjectMountPolicy, model::RyeOsCore,
-    presentation_state::PresentationInsertionDestination, view_model::RyeOsTone,
+    binding::UiBindingAttachmentCoordinate, effect::RyeosEffect,
+    layout_preferences::RequiredSubjectMountPolicy, model::RyeosCore,
+    presentation_state::PresentationInsertionDestination, view_model::RyeosTone,
 };
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(crate) fn open_surface_in_new_presentation(
         &mut self,
         surface_instance_id: SurfaceInstanceId,
         binding: UiBindingAttachmentCoordinate,
         dialog_id: String,
         dialog_binding: UiBindingAttachmentCoordinate,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let capture = (|| -> Result<_, String> {
             if !self.supports_independent_documents || !self.composition_write_available() {
                 return Err("independent presentation opening unavailable".into());
@@ -140,7 +140,7 @@ impl RyeOsCore {
         view_ref: Option<String>,
         dialog_id: String,
         dialog_binding: UiBindingAttachmentCoordinate,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let captured = (|| -> Result<_, String> {
             if !self.composition_write_available() {
                 return Err("composition is awaiting acknowledgement".into());
@@ -304,7 +304,7 @@ impl RyeOsCore {
         view_set_id: ViewSetId,
         binding: UiBindingAttachmentCoordinate,
         view_ref: String,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let result = (|| -> Result<_, String> {
             let surface = self
                 .active_surface()
@@ -381,7 +381,7 @@ impl RyeOsCore {
             Err(reason) => {
                 self.notice(
                     format!("Cannot open View in a new tab: {reason}"),
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
                 Vec::new()
             }
@@ -395,7 +395,7 @@ mod tests {
     use crate::ui::reducer::test_support::*;
     use serde_json::json;
 
-    fn fixture() -> RyeOsCore {
+    fn fixture() -> RyeosCore {
         core(session_with_surface(
             json!({"name":"one","tiles":["view:test/plain"],"views":{
                 "view:test/plain":{"widget":"rows"},
@@ -404,13 +404,13 @@ mod tests {
         ))
     }
 
-    fn composed_fixture() -> RyeOsCore {
+    fn composed_fixture() -> RyeosCore {
         composed_fixture_with_surface(json!({"name":"Source","tiles":["view:test/plain"],"views":{
                 "view:test/plain":{"title":"Plain","widget":"rows","sources":{"default":{"ref":"service:test/read","params":{}}}}
         }}))
     }
 
-    fn composed_fixture_with_surface(surface: serde_json::Value) -> RyeOsCore {
+    fn composed_fixture_with_surface(surface: serde_json::Value) -> RyeosCore {
         let mut session = session_with_surface(surface);
         for attachment in &mut session.binding_attachments {
             attachment.subject = crate::ui::binding::UiBindingSubject::Projectless;
@@ -434,8 +434,8 @@ mod tests {
     fn particular_surface_explicit_duplicates_have_independent_mounts_and_drafts_after_two_acks() {
         use crate::ui::{
             binding::*,
-            effect::{RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind},
-            model::{InputBufferKey, RyeOsInputState},
+            effect::{RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind},
+            model::{InputBufferKey, RyeosInputState},
         };
         let mut core = composed_fixture_with_surface(
             json!({"name":"Saved origin","tiles":["view:test/plain"],"views":{"view:test/plain":{"widget":"text","input":{"id":"draft","local_filter":true}}}}),
@@ -472,8 +472,8 @@ mod tests {
             );
             assert!(!effects.iter().any(|effect| matches!(
                 effect.kind,
-                RyeOsEffectKind::InvokeBinding { .. }
-                    | RyeOsEffectKind::InvokePresentationOperation { .. }
+                RyeosEffectKind::InvokeBinding { .. }
+                    | RyeosEffectKind::InvokePresentationOperation { .. }
             )));
             let prepared = pending_prefix(&core)
                 .into_iter()
@@ -492,11 +492,11 @@ mod tests {
                 .find(|effect| {
                     matches!(
                         effect.kind,
-                        RyeOsEffectKind::InvokePresentationOperation { .. }
+                        RyeosEffectKind::InvokePresentationOperation { .. }
                     )
                 })
                 .unwrap();
-            let RyeOsEffectKind::InvokePresentationOperation { operation } = &invocation.kind
+            let RyeosEffectKind::InvokePresentationOperation { operation } = &invocation.kind
             else {
                 unreachable!();
             };
@@ -563,10 +563,10 @@ mod tests {
                 saved_surface: Some(saved.clone()),
             };
             let data = json!({"particular_surface":saved,"particular_selection":{"kind":"surface","id":"saved","expected_revision":4},"ui_transition":{"kind":"resume_particular_surface","presentation_id":producer.presentation_id,"creation_request_id":prepared.operation_id,"surface":member,"attachment":origin,"tab_attachments":[tab]}});
-            let effects = core.apply_effect_result(RyeOsEffectResult {
+            let effects = core.apply_effect_result(RyeosEffectResult {
                 id: invocation.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(data),
                 error: None,
             });
@@ -625,7 +625,7 @@ mod tests {
             } else {
                 core.input_buffers.insert(
                     key.clone(),
-                    RyeOsInputState {
+                    RyeosInputState {
                         text: "first copy draft".into(),
                         ..Default::default()
                     },
@@ -645,7 +645,7 @@ mod tests {
     fn selected_document_waits_for_two_acks_and_never_mounts_in_parent() {
         use crate::ui::{
             binding::*,
-            effect::{RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind},
+            effect::{RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind},
             presentation_initialization::*,
         };
         let mut core = composed_fixture_with_surface(json!({"name":"Selected","view_sets":[
@@ -676,9 +676,9 @@ mod tests {
             core.open_surface_in_new_presentation(id, binding, "launcher".into(), dialog_binding);
         assert!(!effects.iter().any(|effect| matches!(
             effect.kind,
-            RyeOsEffectKind::InvokeBinding { .. }
-                | RyeOsEffectKind::InvokePresentationOperation { .. }
-                | RyeOsEffectKind::ShowPreparedPresentationDocument { .. }
+            RyeosEffectKind::InvokeBinding { .. }
+                | RyeosEffectKind::InvokePresentationOperation { .. }
+                | RyeosEffectKind::ShowPreparedPresentationDocument { .. }
         )));
         let prepared = pending_prefix(&core)
             .into_iter()
@@ -716,17 +716,17 @@ mod tests {
             .find(|effect| {
                 matches!(
                     effect.kind,
-                    RyeOsEffectKind::InvokePresentationOperation { .. }
+                    RyeosEffectKind::InvokePresentationOperation { .. }
                 )
             })
             .unwrap();
-        let RyeOsEffectKind::InvokePresentationOperation { operation } = &invocation.kind else {
+        let RyeosEffectKind::InvokePresentationOperation { operation } = &invocation.kind else {
             unreachable!();
         };
         assert_eq!(operation, &prepared);
         assert!(!effects.iter().any(|effect| matches!(
             effect.kind,
-            RyeOsEffectKind::ShowPreparedPresentationDocument { .. }
+            RyeosEffectKind::ShowPreparedPresentationDocument { .. }
         )));
         origin.binding_attachment_id = "document-origin".into();
         origin.binding_generation += 10;
@@ -818,10 +818,10 @@ mod tests {
         };
         receipt.validate().unwrap();
         let result = json!({"ui_transition":receipt});
-        let effects = core.apply_effect_result(RyeOsEffectResult {
+        let effects = core.apply_effect_result(RyeosEffectResult {
             id: invocation.id,
             ok: true,
-            kind: RyeOsEffectResultKind::BindingInvoked,
+            kind: RyeosEffectResultKind::BindingInvoked,
             data: Some(result),
             error: None,
         });
@@ -830,12 +830,12 @@ mod tests {
             "returned preparation is not a retained completion ACK"
         );
         let effects = core.acknowledge_seat_prefix(&producer, pending_prefix(&core));
-        assert_eq!(effects.iter().filter(|effect|matches!(&effect.kind,RyeOsEffectKind::ShowPreparedPresentationDocument{presentation_id} if presentation_id==child_id)).count(),1);
+        assert_eq!(effects.iter().filter(|effect|matches!(&effect.kind,RyeosEffectKind::ShowPreparedPresentationDocument{presentation_id} if presentation_id==child_id)).count(),1);
         assert!(
             !effects.iter().any(|effect| matches!(
                 effect.kind,
-                RyeOsEffectKind::FetchSource { .. }
-                    | RyeOsEffectKind::OpenNewPresentationDocument { .. }
+                RyeosEffectKind::FetchSource { .. }
+                    | RyeosEffectKind::OpenNewPresentationDocument { .. }
             )),
             "parent neither mounts child sources nor prepares again"
         );
@@ -1046,7 +1046,7 @@ mod tests {
     }
 
     fn assert_composed_opening_ack_and_cold_fold(
-        mut core: RyeOsCore,
+        mut core: RyeosCore,
         view_ref: Option<String>,
         expected_tiles: usize,
     ) {
@@ -1071,8 +1071,8 @@ mod tests {
         );
         assert!(effects.iter().all(|effect| !matches!(
             effect.kind,
-            RyeOsEffectKind::InvokeBinding { .. }
-                | RyeOsEffectKind::InvokePresentationOperation { .. }
+            RyeosEffectKind::InvokeBinding { .. }
+                | RyeosEffectKind::InvokePresentationOperation { .. }
         )));
         assert_eq!(core.presentation.as_ref().unwrap().surfaces().len(), before);
         let prepared = pending_prefix(&core)
@@ -1103,11 +1103,11 @@ mod tests {
             .find(|effect| {
                 matches!(
                     effect.kind,
-                    RyeOsEffectKind::InvokePresentationOperation { .. }
+                    RyeosEffectKind::InvokePresentationOperation { .. }
                 )
             })
             .unwrap();
-        let RyeOsEffectKind::InvokePresentationOperation { operation } = &invocation.kind else {
+        let RyeosEffectKind::InvokePresentationOperation { operation } = &invocation.kind else {
             unreachable!();
         };
         assert_eq!(operation, &prepared);
@@ -1172,10 +1172,10 @@ mod tests {
         let result = json!({"ui_transition":{"kind":"open_surface","presentation_id":producer.presentation_id,
             "creation_request_id":prepared.operation_id,"opening":{"creation_request_id":prepared.operation_id,"selection":target.selection,"placement":target.placement},
             "surface":member,"attachment":origin,"tab_attachments":[tab_attachment]}});
-        let effects = core.apply_effect_result(RyeOsEffectResult {
+        let effects = core.apply_effect_result(RyeosEffectResult {
             id: invocation.id,
             ok: true,
-            kind: RyeOsEffectResultKind::BindingInvoked,
+            kind: RyeosEffectResultKind::BindingInvoked,
             data: Some(result),
             error: None,
         });
@@ -1214,8 +1214,8 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(
             published_effects.iter().any(|effect| matches!(&effect.kind,
-            RyeOsEffectKind::FetchSource {tile_id,request,..}
-            if crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id).is_some_and(|key| instances.contains(&key.view_instance))
+            RyeosEffectKind::FetchSource {tile_id,request,..}
+            if crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id).is_some_and(|key| instances.contains(&key.view_instance))
                 && request.binding_attachment_id == "composed-tab")),
             "source starts only under the newly acknowledged mount and exact admitted tab binding"
         );

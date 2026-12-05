@@ -77,6 +77,27 @@ fn effective_launch_trust_with_end(
     ))
 }
 
+/// The classes a ref binding of `kind` may carry: what the runtime declares for
+/// it, widened by the node's launch_trust admission when the binding's own kind
+/// declares launch_trust. A kind that declares none has nothing for an
+/// operator to admit, so its binding keeps the declared classes.
+pub(crate) fn binding_allowed_trust(
+    kinds: &KindRegistry,
+    node_policy: Option<&NodePolicySnapshot>,
+    kind: &str,
+    declared: &[TrustClass],
+) -> Result<Vec<TrustClass>, DispatchError> {
+    let declares_launch_trust = kinds
+        .get(kind)
+        .is_some_and(|schema| schema.launch_trust.is_some());
+    match node_policy {
+        Some(node_policy) if declares_launch_trust => {
+            Ok(effective_launch_trust(kinds, node_policy, kind, Some(declared))?.admitted)
+        }
+        _ => Ok(declared.to_vec()),
+    }
+}
+
 /// Refuse `subject` unless its space and trust class are admitted for its
 /// kind. `declared` as for [`effective_launch_trust`].
 pub(crate) fn enforce_launch_trust(
@@ -745,6 +766,60 @@ composed_value_contract:
             "knowledge:notes/root",
             "knowledge",
         )
+    }
+
+    /// A kind that declares no launch_trust, as `config` does.
+    const CONFIG_KIND_SCHEMA: &str = "location:
+  directory: config
+effective_trust:
+  include_references: false
+resolution: []
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required: {}
+";
+
+    #[test]
+    fn a_binding_of_a_kind_with_no_launch_trust_keeps_its_declared_classes() {
+        let declared = [TrustClass::TrustedBundle];
+        let admit = || {
+            NodePolicySnapshot::from_test_records(vec![Arc::new(NodeLaunchTrustPolicy::admitting(
+                &[
+                    ("knowledge", &[TrustClass::UntrustedProject]),
+                    ("config", &[TrustClass::UntrustedProject]),
+                ],
+            ))])
+        };
+
+        let (_config_root, config_kinds) = kinds_with("config", CONFIG_KIND_SCHEMA);
+        let config =
+            binding_allowed_trust(&config_kinds, Some(&admit()), "config", &declared).unwrap();
+        assert_eq!(config, declared, "config declares no launch_trust");
+
+        let (_knowledge_root, knowledge_kinds) = kinds_with("knowledge", KNOWLEDGE_KIND_SCHEMA);
+        let knowledge =
+            binding_allowed_trust(&knowledge_kinds, Some(&admit()), "knowledge", &declared)
+                .unwrap();
+        assert!(
+            knowledge.contains(&TrustClass::UntrustedProject),
+            "the operator's admission widens a kind that declares launch_trust: {knowledge:?}"
+        );
+        let unadmitted = binding_allowed_trust(
+            &knowledge_kinds,
+            Some(&NodePolicySnapshot::from_test_records(vec![Arc::new(
+                no_admissions(),
+            )])),
+            "knowledge",
+            &declared,
+        )
+        .unwrap();
+        assert!(!unadmitted.contains(&TrustClass::UntrustedProject));
     }
 
     fn no_admissions() -> NodeLaunchTrustPolicy {

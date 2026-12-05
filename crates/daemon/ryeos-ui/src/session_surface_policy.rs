@@ -1,8 +1,9 @@
 //! Which Surfaces a seat may open is data: the membership class the seat's
 //! key belongs to names them. The seat key is judged by the same membership
 //! judgement request authentication uses. A key the node admits as its
-//! operator (the operator, or a device linked into the operator's owner)
-//! opens any Surface; a key with a class opens the Surfaces its class names;
+//! operator (the configured operator key, or an active operator signer)
+//! opens any Surface; a device key linked into the operator's owner is not the
+//! operator and opens only what its own class names; a key with a class opens the Surfaces its class names;
 //! any other key opens none. The same check runs at mint, at open and on
 //! every dispatch.
 
@@ -21,24 +22,7 @@ pub fn require_surface_admitted(
     principal_id: &str,
     surface_ref: &str,
 ) -> Result<()> {
-    require_surface_admitted_at(
-        state,
-        principal_id,
-        surface_ref,
-        lillux::time::unix_secs_now(),
-    )
-}
-
-/// [`require_surface_admitted`] judged at `now_secs`: a device key speaks for
-/// the operator only while its link is unexpired at that time.
-pub fn require_surface_admitted_at(
-    state: &AppState,
-    principal_id: &str,
-    surface_ref: &str,
-    now_secs: u64,
-) -> Result<()> {
-    let Some((class_id, surfaces)) =
-        admitted_class_surfaces(state, principal_id, surface_ref, now_secs)?
+    let Some((class_id, surfaces)) = admitted_class_surfaces(state, principal_id, surface_ref)?
     else {
         return Ok(());
     };
@@ -51,20 +35,19 @@ pub fn require_surface_admitted_at(
 }
 
 /// The membership class of the seat key `principal_id` and the Surfaces that
-/// class names, or `None` for a key the node admits as its operator. `what`
-/// names the thing being judged, for the refusal. A key with no class, or
-/// with a class the membership section no longer declares, is refused.
+/// class names, or `None` for a key the node admits as its operator (the
+/// configured operator key or an active operator signer). `what` names the
+/// thing being judged, for the refusal. A key with no class, or with a class
+/// the membership section no longer declares, is refused.
 pub(crate) fn admitted_class_surfaces(
     state: &AppState,
     principal_id: &str,
     what: &str,
-    now_secs: u64,
 ) -> Result<Option<(String, Vec<String>)>> {
-    if ryeos_app::operator_authority::is_admitted_operator_key(
+    if ryeos_app::operator_authority::is_operator_key(
         &state.config.app_root,
         &state.engine.trust_store,
         principal_id,
-        now_secs,
     ) {
         return Ok(None);
     }

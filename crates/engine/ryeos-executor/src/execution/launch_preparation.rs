@@ -1650,18 +1650,12 @@ fn prepare_runtime_launch_inputs(
         // A binding is judged like the primary: the classes the runtime
         // declares for it, widened only by what node launch_trust policy
         // admits for the binding's own kind.
-        let binding_allowed_trust = match request.node_policy {
-            Some(node_policy) => {
-                super::launch_trust_gate::effective_launch_trust(
-                    &request.engine.kinds,
-                    node_policy,
-                    &canonical.kind,
-                    Some(&declaration.allowed_trust),
-                )?
-                .admitted
-            }
-            None => declaration.allowed_trust.clone(),
-        };
+        let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
+            &request.engine.kinds,
+            request.node_policy.map(|policy| &**policy),
+            &canonical.kind,
+            &declaration.allowed_trust,
+        )?;
         validate_prepared_item(
             PreparedItemRole::Binding(name),
             &resolution.root.resolved_ref,

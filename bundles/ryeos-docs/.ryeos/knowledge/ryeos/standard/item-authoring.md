@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T21:38:59Z:3efcabe4810a3e9402c29c993af3bb28857f30b8a108af6026b5dfb47a8c1c2c:nbne8RHxWq7MJR3eKXyK6rdwBpAOjMEFne3289uq0troieprtBbvAS0MsMYCkIYlEVigT2V1IiJrK1dGf9htCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T12:30:14Z:191c112cff3624121c4d79949e05e8e36d25f14617d8159d30b850fe5bfe1a3f:kcokix/IR4SKUPPWEW+Xay/Xc+1VxbUPrSikY1YfAzLprrtaDSAo1grjmiQtNAI0fAaMXHQoFck2RKclnFlgDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [item-authoring, runtime-authority, manifest, capabilities, author_item]
@@ -309,7 +309,7 @@ admits its kind. Inspection does: `items.effective` returns an `authorship` row
 for the root, each extends ancestor and each referenced item, with
 `signer_fingerprint`, `signer_role` (`authoring` for a key pinned with the
 authoring role, `node` for this node's key, `other` for any other key, `none`
-when unsigned) and `runtime_authored`. For an item no pinned key vouches for, the fingerprint its header claims is reported as `claimed_signer_fingerprint` and `signer_fingerprint` is null: the signature of a signer the node does not pin is never checked, which is true only when an authoring key
+when unsigned) and `runtime_authored`. For an item no pinned key vouches for, the fingerprint its header claims is reported as `claimed_signer_fingerprint` and `signer_fingerprint` is null. The signature of a signer the node does not pin is never checked, so that fingerprint is a claim, not a signer, and the item's `provenance` node carries no `signer_fingerprint`. `runtime_authored` is true only when an authoring key
 signed the item and its signed bytes carry the `ryeos:authored:` provenance
 line. A node-signed item with the line is not runtime-authored.
 

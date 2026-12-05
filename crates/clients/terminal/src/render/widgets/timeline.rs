@@ -8,7 +8,7 @@ use ryeos_client_base::layout::Rect;
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::text_surface::{Style, TextSurface};
 use ryeos_client_base::ui::view_model::{
-    RyeOsRowDetailVm, RyeOsTimelineDockVm, RyeOsTimelineEntryVm, RyeOsTimelineLaneVm, RyeOsTone,
+    RyeosRowDetailVm, RyeosTimelineDockVm, RyeosTimelineEntryVm, RyeosTimelineLaneVm, RyeosTone,
 };
 
 use super::super::primitives::fill_line;
@@ -61,7 +61,7 @@ pub struct TimelineEntryMeta<'a> {
     pub arrived_at_ms: &'a [Option<u64>],
     pub expandable: &'a [bool],
     pub expanded: &'a [bool],
-    pub details: &'a [Vec<RyeOsRowDetailVm>],
+    pub details: &'a [Vec<RyeosRowDetailVm>],
 }
 
 /// Docked asks drawn at most; the rest stay in the flow.
@@ -79,8 +79,8 @@ pub fn foot_rows(height: u16, docked: usize) -> u16 {
 pub fn draw_foot(
     surface: &mut TextSurface,
     rect: Rect,
-    lane: Option<&RyeOsTimelineLaneVm>,
-    dock: &[RyeOsTimelineDockVm],
+    lane: Option<&RyeosTimelineLaneVm>,
+    dock: &[RyeosTimelineDockVm],
 ) {
     let width = rect.w as usize;
     if width == 0 || rect.h == 0 {
@@ -101,10 +101,10 @@ pub fn draw_foot(
     for (index, ask) in dock.iter().take(usize::from(rect.h) - 1).enumerate() {
         // A docked ask needs the operator: its title is yellow.
         let (primary, meta) = match &ask.entry {
-            RyeOsTimelineEntryVm::Line { primary, meta, .. } => (primary.clone(), meta.clone()),
+            RyeosTimelineEntryVm::Line { primary, meta, .. } => (primary.clone(), meta.clone()),
             other => (other.label(), None),
         };
-        let tone = RyeOsTone::Warn;
+        let tone = RyeosTone::Warn;
         // The answering actions are listed beside the ask; the command
         // overlay runs them.
         let labels: Vec<&str> = ask
@@ -130,7 +130,7 @@ pub fn draw_foot(
 pub fn draw_timeline(
     surface: &mut TextSurface,
     rect: Rect,
-    entries: &[RyeOsTimelineEntryVm],
+    entries: &[RyeosTimelineEntryVm],
     meta: TimelineEntryMeta<'_>,
     selected: Option<usize>,
     now_ms: u64,
@@ -214,7 +214,7 @@ pub fn draw_timeline(
 
 fn push_timeline_lines(
     lines: &mut Vec<FeedLine>,
-    entries: &[RyeOsTimelineEntryVm],
+    entries: &[RyeosTimelineEntryVm],
     meta: TimelineEntryMeta<'_>,
     width: usize,
     entry_offset: usize,
@@ -246,14 +246,14 @@ fn push_timeline_lines(
         let entry_width = width.saturating_sub(indent_cols).max(1);
         let first_line = lines.len();
         match entry {
-            RyeOsTimelineEntryVm::Block { text, tone } => {
+            RyeosTimelineEntryVm::Block { text, tone } => {
                 // The braid stores the raw cognition prose; the lens typesets
                 // it (block-level markdown). Inline spans are a later pass.
                 push_markdown_block(lines, text, *tone, entry_width, entry_index);
                 // Padding between blocks — not part of the entry's point.
                 lines.push(FeedLine::plain(String::new(), style_fg(), None));
             }
-            RyeOsTimelineEntryVm::Line {
+            RyeosTimelineEntryVm::Line {
                 primary,
                 meta,
                 tone,
@@ -265,7 +265,7 @@ fn push_timeline_lines(
                     Some(entry_index),
                 ));
             }
-            RyeOsTimelineEntryVm::Pair {
+            RyeosTimelineEntryVm::Pair {
                 summary,
                 meta,
                 tone,
@@ -274,13 +274,13 @@ fn push_timeline_lines(
             } => {
                 let glyph = if *pending {
                     "▸"
-                } else if *tone == RyeOsTone::Danger {
+                } else if *tone == RyeosTone::Danger {
                     "✗"
                 } else {
                     "✓"
                 };
                 let style = if *pending {
-                    tone_style(RyeOsTone::Accent)
+                    tone_style(RyeosTone::Accent)
                 } else {
                     tone_style(*tone)
                 };
@@ -290,7 +290,7 @@ fn push_timeline_lines(
                     Some(entry_index),
                 ));
             }
-            RyeOsTimelineEntryVm::Separator { label } => {
+            RyeosTimelineEntryVm::Separator { label } => {
                 // The label carries the whole message; a rule holds one line.
                 let flat = label.split_whitespace().collect::<Vec<_>>().join(" ");
                 let label = format!(" {} ", truncate(&flat, entry_width.saturating_sub(4)));
@@ -305,10 +305,10 @@ fn push_timeline_lines(
             }
         }
         let tone = match entry {
-            RyeOsTimelineEntryVm::Block { tone, .. }
-            | RyeOsTimelineEntryVm::Line { tone, .. }
-            | RyeOsTimelineEntryVm::Pair { tone, .. } => Some(*tone),
-            RyeOsTimelineEntryVm::Separator { .. } => None,
+            RyeosTimelineEntryVm::Block { tone, .. }
+            | RyeosTimelineEntryVm::Line { tone, .. }
+            | RyeosTimelineEntryVm::Pair { tone, .. } => Some(*tone),
+            RyeosTimelineEntryVm::Separator { .. } => None,
         };
         if let (Some(tone), Some(arrived_at_ms)) =
             (tone, arrived_at_ms.get(entry_index).copied().flatten())
@@ -378,7 +378,7 @@ fn push_timeline_lines(
 fn push_markdown_block(
     lines: &mut Vec<FeedLine>,
     text: &str,
-    tone: RyeOsTone,
+    tone: RyeosTone,
     width: usize,
     index: usize,
 ) {
@@ -440,7 +440,7 @@ fn push_markdown_block(
 fn flush_paragraph(
     lines: &mut Vec<FeedLine>,
     para: &mut String,
-    tone: RyeOsTone,
+    tone: RyeosTone,
     width: usize,
     index: usize,
 ) {
@@ -564,11 +564,11 @@ mod tests {
         details: &[],
     };
 
-    fn line(primary: &str) -> RyeOsTimelineEntryVm {
-        RyeOsTimelineEntryVm::Line {
+    fn line(primary: &str) -> RyeosTimelineEntryVm {
+        RyeosTimelineEntryVm::Line {
             primary: primary.to_string(),
             meta: None,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             intent: None,
             secondary_intent: None,
             state: None,
@@ -580,7 +580,7 @@ mod tests {
         let mut lines = Vec::new();
         let text =
             "# Title\n\npara one\nwith soft wrap\n\n- first\n- second\n\n```\ncode  spaced\n```";
-        push_markdown_block(&mut lines, text, RyeOsTone::Neutral, 60, 0);
+        push_markdown_block(&mut lines, text, RyeosTone::Neutral, 60, 0);
         let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
 
         // ATX heading: marker stripped, rendered bold.
@@ -719,11 +719,11 @@ mod tests {
 
     #[test]
     fn the_foot_draws_the_lane_above_the_docked_asks() {
-        let lane = RyeOsTimelineLaneVm {
+        let lane = RyeosTimelineLaneVm {
             label: "Waiting for approval".to_string(),
-            tone: RyeOsTone::Warn,
+            tone: RyeosTone::Warn,
         };
-        let dock = [RyeOsTimelineDockVm {
+        let dock = [RyeosTimelineDockVm {
             id: "ask:1".to_string(),
             entry: line("approval requested: write"),
             actions: Vec::new(),

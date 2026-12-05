@@ -5,50 +5,25 @@ use serde_json::Value;
 /// Typed-fail-loud tool-argument parser. Any parse failure (after the
 /// `\"` / `\n` unescape repair pass) is propagated as a typed
 /// error so the dispatcher can refuse the call rather than dispatch
-/// with empty args.
+/// with empty args. A string value that holds JSON stays a string: the
+/// tool's schema check judges it as the model wrote it.
 pub fn parse_tool_arguments(args_str: &str) -> Result<Value, String> {
     if let Ok(v) = serde_json::from_str::<Value>(args_str) {
-        return Ok(repair_json_string_values(v));
+        return Ok(v);
     }
     let fixed = fix_json_string(args_str);
-    serde_json::from_str::<Value>(&fixed)
-        .map(repair_json_string_values)
-        .map_err(|e| {
-            format!(
-                "malformed tool-call arguments JSON ({e}); raw={}",
-                args_str.chars().take(200).collect::<String>()
-            )
-        })
+    serde_json::from_str::<Value>(&fixed).map_err(|e| {
+        format!(
+            "malformed tool-call arguments JSON ({e}); raw={}",
+            args_str.chars().take(200).collect::<String>()
+        )
+    })
 }
 
 fn fix_json_string(s: &str) -> String {
     let s = s.replace("\\\"", "\"");
 
     s.replace("\\n", "\n")
-}
-
-fn repair_json_string_values(value: Value) -> Value {
-    match value {
-        Value::String(s) => {
-            let trimmed = s.trim();
-            if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
-                || (trimmed.starts_with('[') && trimmed.ends_with(']')))
-                && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
-            {
-                return repair_json_string_values(parsed);
-            }
-            Value::String(s)
-        }
-        Value::Array(items) => {
-            Value::Array(items.into_iter().map(repair_json_string_values).collect())
-        }
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(k, v)| (k, repair_json_string_values(v)))
-                .collect(),
-        ),
-        other => other,
-    }
 }
 
 #[cfg(test)]
@@ -77,13 +52,15 @@ mod tests {
     }
 
     #[test]
-    fn parse_tool_arguments_repairs_nested_json_string_objects() {
+    fn parse_tool_arguments_leaves_a_stringified_object_a_string() {
         let args = parse_tool_arguments(
             r#"{"grammar":"{\"schema_version\":1,\"chart_kind\":\"callout\"}"}"#,
         )
         .unwrap();
-        assert_eq!(args["grammar"]["schema_version"], 1);
-        assert_eq!(args["grammar"]["chart_kind"], "callout");
+        assert_eq!(
+            args["grammar"],
+            r#"{"schema_version":1,"chart_kind":"callout"}"#
+        );
     }
 
     #[test]

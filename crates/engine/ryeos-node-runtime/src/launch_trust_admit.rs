@@ -1,7 +1,8 @@
 //! When the `launch_trust` admission stops being in force.
 //!
-//! The node policy section `launch_trust` lets an operator admit work signed
-//! by unpinned signers for launch. That is only sound while the operator is
+//! The node policy section `launch_trust` lets an operator admit project work
+//! no pinned key vouches for (a well-formed header whose hash matches its
+//! body) for launch. That is only sound while the operator is
 //! the one party who has ever acted on the node: the project tree the work
 //! comes from is then the operator's own. The admission therefore ends by
 //! itself, whatever the signed policy still says, once the node's own
@@ -23,7 +24,6 @@ use std::fmt;
 use std::path::Path;
 
 use lillux::PinnedEntryType;
-use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{
     PRINCIPAL_PIN_REVOKED_DIR, PrincipalPinEntry, load_node_verifying_key, load_principal_pins,
     principal_pins_dir,
@@ -233,6 +233,7 @@ fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitE
 mod tests {
     use super::*;
     use lillux::crypto::SigningKey;
+    use ryeos_engine::roots::RuntimeRoot;
     use ryeos_engine::trust::{
         PrincipalEventKind, principal_record_for_tests, write_principal_pin,
     };

@@ -59,7 +59,8 @@ use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::engine::{EffectiveItem, EffectiveItemDiagnostic, EffectiveItemRequest};
 use ryeos_engine::error::EngineError;
 use ryeos_engine::resolution::{
-    AsLaunchedResolutionDigest, ResolutionDigestNode, ResolutionOutput, ResolvedAncestor,
+    AsLaunchedResolutionDigest, ResolutionDigestNode, ResolutionOutput, ResolutionProvenance,
+    ResolvedAncestor, TrustClass,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::events::RuntimeEventType;
@@ -124,7 +125,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             &ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
         ),
     };
-    let (effective, resolution) = state
+    let (mut effective, resolution) = state
         .engine
         .with_checked_bundle_generation(|generation| {
             let (mut effective, resolution) =
@@ -160,13 +161,11 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         })
         .map_err(map_engine_error)?;
     let authoring_fingerprints = authoring_key_fingerprints(&state.config.app_root);
-    let authorship = authorship_rows(
-        &SignerRoles {
-            node: state.identity.fingerprint(),
-            authoring: &authoring_fingerprints,
-        },
-        &resolution,
-    );
+    let roles = SignerRoles {
+        node: state.identity.fingerprint(),
+        authoring: &authoring_fingerprints,
+    };
+    let authorship = authorship_rows(&roles, &resolution);
 
     // Thread-scoped mode: attach the launch-time digest (truth) alongside the
     // fresh resolution (now), with per-ancestor drift flags.
@@ -174,6 +173,9 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         .thread_id
         .as_deref()
         .map(|thread_id| as_launched_block(&state, thread_id, &effective));
+
+    // `authorship` alone reports a claimed fingerprint, under its own name.
+    withhold_claimed_signers(&roles, &mut effective.provenance);
 
     let mut body = serde_json::to_value(effective)?;
     if let Value::Object(map) = &mut body {
@@ -246,12 +248,7 @@ fn authorship_row(roles: &SignerRoles<'_>, position: &str, item: &ResolvedAncest
         );
     // A fingerprint no pinned key vouches for is only what the item's header
     // claims; it is reported under its own name, never as the signer.
-    let unverified = signer_role == "other"
-        && matches!(
-            item.trust_class,
-            ryeos_engine::resolution::TrustClass::UntrustedProject
-                | ryeos_engine::resolution::TrustClass::Unsigned
-        );
+    let unverified = signer_is_claimed(roles, item.signer_fingerprint.as_deref(), item.trust_class);
     let (verified_signer, claimed_signer) = if unverified {
         (None, item.signer_fingerprint.as_deref())
     } else {
@@ -265,6 +262,27 @@ fn authorship_row(roles: &SignerRoles<'_>, position: &str, item: &ResolvedAncest
         "signer_role": signer_role,
         "runtime_authored": runtime_authored,
     })
+}
+
+/// Whether `signer` is only what an item's header claims: no pinned key, the
+/// node's or an authoring one included, vouches for it.
+fn signer_is_claimed(roles: &SignerRoles<'_>, signer: Option<&str>, class: TrustClass) -> bool {
+    signer
+        .is_some_and(|signer| signer != roles.node && !roles.authoring.iter().any(|f| f == signer))
+        && matches!(class, TrustClass::UntrustedProject | TrustClass::Unsigned)
+}
+
+/// Remove every claimed fingerprint from the provenance nodes, so none is
+/// shown as an item's signer.
+fn withhold_claimed_signers(roles: &SignerRoles<'_>, provenance: &mut ResolutionProvenance) {
+    let nodes = std::iter::once(&mut provenance.root)
+        .chain(provenance.ancestors.iter_mut())
+        .chain(provenance.referenced_items.iter_mut());
+    for node in nodes {
+        if signer_is_claimed(roles, node.signer_fingerprint.as_deref(), node.trust_class) {
+            node.signer_fingerprint = None;
+        }
+    }
 }
 
 /// Build the `as_launched` block for a thread: the persisted launch digest
@@ -452,10 +470,13 @@ mod tests {
     use ryeos_engine::error::EngineError;
 
     use ryeos_engine::resolution::{
-        ResolutionDigestNode, ResolutionStepName, ResolvedAncestor, TrustClass,
+        ResolutionDigestNode, ResolutionProvenance, ResolutionProvenanceNode, ResolutionStepName,
+        ResolvedAncestor, TrustClass,
     };
 
-    use super::{SignerRoles, authorship_row, digest_node_json, map_engine_error};
+    use super::{
+        SignerRoles, authorship_row, digest_node_json, map_engine_error, withhold_claimed_signers,
+    };
     use std::collections::HashMap;
 
     fn node(resolved_ref: &str, digest: &str) -> ResolutionDigestNode {
@@ -552,6 +573,70 @@ mod tests {
         );
         assert_eq!(unsigned["signer_role"], "none");
         assert_eq!(unsigned["runtime_authored"], false);
+    }
+
+    #[test]
+    fn untrusted_project_header_fingerprint_is_a_claim_not_the_signer() {
+        let authoring = ["authoring-fp".to_string()];
+        let mut item = project_item(Some("other"), "Body.\n");
+        item.trust_class = TrustClass::UntrustedProject;
+        let row = authorship_row(&roles(&authoring), "root", &item);
+        assert!(row["signer_fingerprint"].is_null());
+        assert_eq!(row["claimed_signer_fingerprint"], "other");
+        assert_eq!(row["signer_role"], "other");
+    }
+
+    #[test]
+    fn unsigned_project_item_has_neither_signer_nor_claim() {
+        let authoring = ["authoring-fp".to_string()];
+        let mut item = project_item(None, "Body.\n");
+        item.trust_class = TrustClass::Unsigned;
+        let row = authorship_row(&roles(&authoring), "root", &item);
+        assert!(row["signer_fingerprint"].is_null());
+        assert!(row["claimed_signer_fingerprint"].is_null());
+        assert_eq!(row["signer_role"], "none");
+    }
+
+    #[test]
+    fn trusted_project_item_reports_its_signer_and_no_claim() {
+        let authoring = ["authoring-fp".to_string()];
+        let row = authorship_row(
+            &roles(&authoring),
+            "root",
+            &project_item(Some("op-fp"), "Body.\n"),
+        );
+        assert_eq!(row["signer_fingerprint"], "op-fp");
+        assert!(row["claimed_signer_fingerprint"].is_null());
+    }
+
+    #[test]
+    fn provenance_shows_no_claimed_fingerprint_as_a_signer() {
+        let authoring = ["authoring-fp".to_string()];
+        let node = |signer: &str, class| {
+            let mut item = project_item(Some(signer), "Body.\n");
+            item.trust_class = class;
+            ResolutionProvenanceNode::from(&item)
+        };
+        let mut provenance = ResolutionProvenance {
+            root: node("claimed", TrustClass::UntrustedProject),
+            ancestors: vec![node("op-fp", TrustClass::TrustedProject)],
+            references: Vec::new(),
+            referenced_items: vec![
+                node("claimed", TrustClass::UntrustedProject),
+                node("authoring-fp", TrustClass::UntrustedProject),
+            ],
+        };
+        withhold_claimed_signers(&roles(&authoring), &mut provenance);
+        assert_eq!(provenance.root.signer_fingerprint, None);
+        assert_eq!(
+            provenance.ancestors[0].signer_fingerprint.as_deref(),
+            Some("op-fp")
+        );
+        assert_eq!(provenance.referenced_items[0].signer_fingerprint, None);
+        assert_eq!(
+            provenance.referenced_items[1].signer_fingerprint.as_deref(),
+            Some("authoring-fp")
+        );
     }
 
     #[test]

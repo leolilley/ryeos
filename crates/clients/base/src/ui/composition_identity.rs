@@ -1,7 +1,7 @@
 //! Retained mount identity. Pure allocation; admission and authority remain daemon-owned.
 use super::binding::UiBindingAttachmentCoordinate;
 use crate::ids::{
-    PresentationId, RyeOsViewInstanceKey, SurfaceInstanceId, TileId, ViewGroupId, ViewSetId,
+    PresentationId, RyeosViewInstanceKey, SurfaceInstanceId, TileId, ViewGroupId, ViewSetId,
 };
 use crate::layout::LayoutTree;
 use crate::surface::view_sets::{LayoutSeedSpec, ViewSetSeedSpec, validate_seeds};
@@ -254,7 +254,7 @@ impl UiSurfaceMountManifest {
                                 tiles.insert(
                                     id,
                                     TileState {
-                                        instance_key: RyeOsViewInstanceKey::surface_tile(
+                                        instance_key: RyeosViewInstanceKey::surface_tile(
                                             presentation,
                                             surface,
                                             id,

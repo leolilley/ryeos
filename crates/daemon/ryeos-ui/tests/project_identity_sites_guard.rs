@@ -268,6 +268,6 @@ fn the_operator_key_comparison_has_one_home_in_the_workspace() {
     let authority = workspace_file("crates/daemon/ryeos-app/src/operator_authority.rs");
     assert!(
         authority.matches("operator.is_key(").count() >= 2,
-        "require_local_configured_operator and disclosure_class_for_key both use is_key"
+        "require_local_configured_operator and is_operator_key both use is_key"
     );
 }
