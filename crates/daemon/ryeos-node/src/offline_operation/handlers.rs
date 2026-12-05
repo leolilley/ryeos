@@ -827,7 +827,7 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     .map_err(|error| anyhow::anyhow!("{error}"))?;
     // The key enters a signer role: judge its algorithm from the key-role
     // table, keeping the typed refusal.
-    lillux::crypto::admit_tagged(&doc.public_key, lillux::crypto::role::TRUSTED_SIGNER)
+    lillux::crypto::admit_tagged(&doc.public_key, role.as_str())
         .map_err(|refusal| crate::trust_registry::TrustChangeError::KeyNotAdmitted { refusal })?;
     let key = doc
         .decode_verifying_key()
@@ -2013,11 +2013,14 @@ pub struct PrincipalPinArguments {
 
 impl PrincipalPinArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            is_digest(&self.expected_head_digest),
-            "expected_head_digest is not a lowercase SHA-256 digest"
-        );
-        Ok(())
+        match lillux::Sha256Digest::parse(&self.expected_head_digest) {
+            Ok(_) => Ok(()),
+            Err(lillux::DigestParseError::Untagged) => bail!(
+                "principal_head_untagged: pass the head as sha256:<hex>, the form the pin \
+                 preview and `ryeos trust principal list` print"
+            ),
+            Err(error) => bail!("expected_head_digest: {error}"),
+        }
     }
 }
 

@@ -724,8 +724,41 @@ pub fn materialize_release_manifest(
         metadata.is_file() && metadata.len() <= 1024 * 1024,
         "unsafe or oversized manifest source"
     );
-    let source = serde_yaml::from_slice(&std::fs::read(path)?)?;
+    let source: ryeos_bundle::manifest::BundleManifestSource =
+        serde_yaml::from_slice(&std::fs::read(&path)?).map_err(|error| {
+            anyhow::Error::new(release_source_schema_mismatch(
+                &format!("bundles/{name}/.ryeos/manifest.source.yaml"),
+                &error.to_string(),
+            ))
+        })?;
     ryeos_bundle::manifest::materialize_manifest(source, &ai_dir, name)
+}
+
+/// Stable code for a release source whose bundle manifest is written for a
+/// different manifest schema than the one this node reads.
+pub const RELEASE_SOURCE_SCHEMA_MISMATCH_CODE: &str = "release_source_schema_mismatch";
+
+/// The structured 409 for a release source manifest this node cannot decode:
+/// it names the manifest, what was found there (the decode failure) and the
+/// schema the node expects.
+fn release_source_schema_mismatch(
+    manifest: &str,
+    found: &str,
+) -> crate::handler_error::HandlerError {
+    let expected = ryeos_bundle::manifest::CURRENT_BUNDLE_MANIFEST_FORMAT;
+    let mut refusal = crate::handler_error::typed_refusal(
+        RELEASE_SOURCE_SCHEMA_MISMATCH_CODE,
+        409,
+        format!(
+            "release source manifest `{manifest}` is not {expected}: {found}; the release source and this node must use the same bundle manifest schema"
+        ),
+    );
+    if let crate::handler_error::HandlerError::Structured { body, .. } = &mut refusal {
+        body["manifest"] = serde_json::json!(manifest);
+        body["found"] = serde_json::json!(found);
+        body["expected"] = serde_json::json!(expected);
+    }
+    refusal
 }
 
 pub(crate) fn validate_bundle_name(name: &str) -> anyhow::Result<()> {
@@ -952,6 +985,41 @@ mod input_contract_tests {
         assert_eq!(manifest.name, "example");
         assert_eq!(manifest.version, "0.1.0");
         assert!(!ai.join("manifest.yaml").exists());
+    }
+
+    /// A release source whose manifest this node cannot decode is a typed 409
+    /// naming the manifest, what was found and the expected schema.
+    #[test]
+    fn source_manifest_of_another_schema_is_a_typed_refusal() {
+        let source = tempfile::tempdir().unwrap();
+        let ai = source.path().join("bundles/example/.ryeos");
+        std::fs::create_dir_all(&ai).unwrap();
+        std::fs::write(
+            ai.join("manifest.source.yaml"),
+            "name: example\nversion: 0.1.0\nrequires_kinds: []\nfuture_field_of_a_newer_schema: true\n",
+        )
+        .unwrap();
+        let error = materialize_release_manifest(source.path(), "example").unwrap_err();
+        match crate::handler_error::extract_handler_error(&error) {
+            Some(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, RELEASE_SOURCE_SCHEMA_MISMATCH_CODE);
+                assert_eq!(code, "release_source_schema_mismatch");
+                assert_eq!(status, 409);
+                assert_eq!(
+                    body["manifest"],
+                    "bundles/example/.ryeos/manifest.source.yaml"
+                );
+                assert_eq!(body["expected"], "ryeos.bundle-manifest/v1");
+                assert!(
+                    body["found"]
+                        .as_str()
+                        .unwrap()
+                        .contains("future_field_of_a_newer_schema"),
+                    "{body}"
+                );
+            }
+            other => panic!("expected the typed schema refusal, got {other:?}"),
+        }
     }
 
     #[test]

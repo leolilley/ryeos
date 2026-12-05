@@ -1,5 +1,5 @@
-# ryeos:signed:2026-09-23T04:21:51Z:b5f740bb5ffcc0ce07f5c5b3385c1ec840494fa217d6a2656913a0cf0df63156:0bGKuyteMXb+CSjy4+nj1Cw5oHUwOdjWc+3yeohAzUnzXJDV3jkul1E4ksdMKsjFj6GNyWm64BF+43dOVjCsBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
-category: bundle-release
+# ryeos:signed:2026-12-04T22:16:49Z:ef84dc426b8e8b823d1a49894b7c71807161f299d64dfc32d4c3ac0cd57fc705:9JfblzTuWCNxshnvXRG4ZlHudzZmHQCQA00AAF9ZoGapegCZOZtrBluhQJo/TovDUwiYEDlkNSNLBi/lzi4KDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: release-execution
 version: "1.0.0"
 description: Captured output contract for an admitted portable data-only bundle producer.
 recipe_purpose: bundle_release_v1

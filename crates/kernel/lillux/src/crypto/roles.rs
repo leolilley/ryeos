@@ -2,6 +2,10 @@
 //! takes a key for a role reads the role's admitted set here and refuses any
 //! other algorithm with `key_algorithm_not_admitted_for_role`.
 //!
+//! A trust-registry signer is judged under the row named by its own persisted
+//! role string (`publisher`, `operator`, `project_author`, `authoring`), so a
+//! key's row follows what the registry records it as.
+//!
 //! Roles held by the node, the operator, the trust registry and the vault and
 //! recovery paths, and every item signature, admit Ed25519 only, always.
 //! Person-held keys (a member principal's keys, member client keys, device
@@ -18,8 +22,9 @@ pub mod role {
     pub const OPERATOR: &str = "operator";
     pub const NODE: &str = "node";
     pub const REMOTE_NODE: &str = "remote node";
-    pub const TRUSTED_SIGNER: &str = "trusted signer";
-    pub const SUCCESSOR_SIGNER: &str = "successor signer";
+    pub const PUBLISHER: &str = "publisher";
+    pub const PROJECT_AUTHOR: &str = "project_author";
+    pub const AUTHORING: &str = "authoring";
     pub const ITEM_SIGNER: &str = "item signer";
     pub const VAULT: &str = "vault";
     pub const RECOVERY: &str = "recovery";
@@ -58,12 +63,17 @@ pub const KEY_ROLES: &[KeyRoleEntry] = &[
         person_held: false,
     },
     KeyRoleEntry {
-        role: role::TRUSTED_SIGNER,
+        role: role::PUBLISHER,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: role::SUCCESSOR_SIGNER,
+        role: role::PROJECT_AUTHOR,
+        admitted: ED25519,
+        person_held: false,
+    },
+    KeyRoleEntry {
+        role: role::AUTHORING,
         admitted: ED25519,
         person_held: false,
     },
@@ -224,8 +234,9 @@ mod tests {
             role::OPERATOR,
             role::NODE,
             role::REMOTE_NODE,
-            role::TRUSTED_SIGNER,
-            role::SUCCESSOR_SIGNER,
+            role::PUBLISHER,
+            role::PROJECT_AUTHOR,
+            role::AUTHORING,
             role::ITEM_SIGNER,
             role::VAULT,
             role::RECOVERY,
@@ -298,8 +309,9 @@ mod tests {
             role::OPERATOR,
             role::NODE,
             role::REMOTE_NODE,
-            role::TRUSTED_SIGNER,
-            role::SUCCESSOR_SIGNER,
+            role::PUBLISHER,
+            role::PROJECT_AUTHOR,
+            role::AUTHORING,
             role::ITEM_SIGNER,
             role::VAULT,
             role::RECOVERY,

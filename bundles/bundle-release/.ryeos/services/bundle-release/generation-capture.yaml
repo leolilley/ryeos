@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:291c7467d13fb2f9670cf22b3587e5c342ed5299b5459dbc14e86ecb0759b58e:EzBhWECKMsaL9LbF/vT7e14kcRdT7q5LltS+yhCZTkMtmscsUJHpZRi4XXEoWhKEAa7z8EyktVJT5P6OBSZUCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:326cd143271ac1339da45d6e23f92fb33e9a6ea21e386dcbd49138e41950888b:vyNudpDBzbRS7qN79uKoQNeqkws7ybFSpI1MtuO3kOLP3t7VtKDSBzJMUQtQeoY35bp6PxRVP0WYQvIxtK5xBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-capture
 version: "1.0.0"
@@ -10,8 +10,8 @@ availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
-  - ryeos.execute.config.bundle-release/portable-signed-capture-products
-  - ryeos.execute.config.bundle-release/signed-capture-products
+  - ryeos.execute.config.release-execution/portable-signed-capture-products
+  - ryeos.execute.config.release-execution/signed-capture-products
   - ryeos.execute.service.bundle-release/generation-capture
   - ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture
   - ryeos.execute.tool.ryeos/bundle-release/signed-capture

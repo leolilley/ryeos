@@ -49,6 +49,14 @@ pub(crate) fn tagged(text: &str, role: &str) -> Result<PublicKey, KeyRead> {
     admit(PublicKey::parse(text).map_err(read_refusal)?, role)
 }
 
+/// An untagged standard-base64 Ed25519 key, the key-link records' form.
+pub(crate) fn untagged_ed25519(encoded: &str) -> Result<PublicKey, KeyRead> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| KeyRead::Base64(error.to_string()))?;
+    PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes).map_err(read_refusal)
+}
+
 /// A trust store's Ed25519 key as the one path's key.
 pub(crate) fn from_trusted(key: &VerifyingKey) -> Result<PublicKey, String> {
     PublicKey::from_ed25519(*key).map_err(|error| format!("{}: {error}", error.code()))
@@ -99,13 +107,13 @@ mod tests {
             "p256:{}",
             base64::engine::general_purpose::STANDARD.encode(p256_bytes())
         );
-        match tagged(&text, lillux::crypto::role::TRUSTED_SIGNER) {
+        match tagged(&text, lillux::crypto::role::PUBLISHER) {
             Err(KeyRead::NotAdmitted(detail)) => {
                 assert!(
                     detail.starts_with("key_algorithm_not_admitted_for_role"),
                     "{detail}"
                 );
-                assert!(detail.contains("trusted signer"), "{detail}");
+                assert!(detail.contains("publisher"), "{detail}");
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -119,7 +127,7 @@ mod tests {
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().as_bytes())
         );
-        let key = tagged(&text, lillux::crypto::role::TRUSTED_SIGNER).unwrap();
+        let key = tagged(&text, lillux::crypto::role::PUBLISHER).unwrap();
         let signature = signing.sign(b"message").to_bytes();
         let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
         assert_eq!(verify_base64(&key, b"message", &encoded), Ok(()));
