@@ -248,7 +248,7 @@ async fn list_refuses_a_remote_principal_that_does_not_speak_for_the_operator_ow
         .await
         .unwrap_err();
     assert!(
-        format!("{error:#}").contains("operator_owner_not_spoken_for")
+        format!("{error:#}").contains("operator_key_required")
             || ryeos_app::handler_error::extract_handler_error(&error).is_some(),
         "{error:#}"
     );

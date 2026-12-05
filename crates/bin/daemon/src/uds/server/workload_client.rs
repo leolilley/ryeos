@@ -148,7 +148,13 @@ pub(super) fn prepare_for_dedicated_boot(
         state,
         owner_principal,
         &root_thread.origin_site_id,
-    )?;
+    )
+    .with_context(|| {
+        format!(
+            "workload-client root thread `{}`: its owner no longer has admitted operator authority",
+            identity.placement_thread_id
+        )
+    })?;
 
     let mut effective_caps = BTreeSet::new();
     for execution in &request.executions {
@@ -1103,7 +1109,13 @@ fn validate_live_boot(
         state,
         &grant.owner_principal,
         &grant.origin_site_id,
-    )?;
+    )
+    .with_context(|| {
+        format!(
+            "workload-client placement thread `{}`: its owner no longer has admitted operator authority",
+            grant.placement_thread_id
+        )
+    })?;
     if current_operator.grant_digest != grant.operator_grant_digest {
         bail!("workload-client operator grant generation changed");
     }
