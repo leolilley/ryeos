@@ -1238,8 +1238,19 @@ impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor {
 fn restore_old_action(
     app_root: &Path,
     action: &BundleSetAction,
-    _transaction_id: &str,
+    transaction_id: &str,
 ) -> anyhow::Result<()> {
+    // A crash inside a publication leaves its sibling beside the store
+    // folder whichever way recovery goes; it is never live state.
+    for digest in [&action.old_tree_digest, &action.new_tree_digest]
+        .into_iter()
+        .flatten()
+    {
+        remove_tree_if_present(&publication_sibling(
+            &store_tree(app_root, digest),
+            transaction_id,
+        )?)?;
+    }
     let live_registration = recovery_path(
         app_root,
         &format!(
@@ -1281,6 +1292,15 @@ fn complete_new_action(
     action: &BundleSetAction,
     transaction_id: &str,
 ) -> anyhow::Result<()> {
+    for digest in [&action.old_tree_digest, &action.new_tree_digest]
+        .into_iter()
+        .flatten()
+    {
+        remove_tree_if_present(&publication_sibling(
+            &store_tree(app_root, digest),
+            transaction_id,
+        )?)?;
+    }
     let live_registration = recovery_path(
         app_root,
         &format!(
@@ -1978,7 +1998,17 @@ mod tests {
     // them. Every one of those is in a different directory from its target.
 
     fn live_tree(app_root: &Path, name: &str) -> PathBuf {
-        app_root.join(".ryeos/bundles").join(name)
+        app_root.join(".ryeos/bundle-store").join(name)
+    }
+
+    /// A tree written under the store at the folder its digest names.
+    fn write_stored_tree(app_root: &Path, name: &str, marker: &str) -> String {
+        let scratch = app_root.join(format!("scratch-{name}"));
+        let digest = write_tree(&scratch, marker);
+        let folder = store_tree(app_root, &digest);
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::rename(&scratch, &folder).unwrap();
+        digest
     }
 
     fn live_registration(app_root: &Path, name: &str) -> PathBuf {
@@ -2051,7 +2081,7 @@ mod tests {
             new,
             "the transaction keeps its generation until the journal is consumed"
         );
-        assert!(leftovers(&app.join(".ryeos/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/bundle-store")).is_empty());
 
         // Repeating the step is a no-op, as recovery requires.
         install_exact_tree(&staging, &live, &new, &tx).unwrap();
@@ -2069,7 +2099,7 @@ mod tests {
 
         install_exact_tree(&staging, &live, &new, &tx).unwrap();
         assert_eq!(crate::bundle_transaction::tree_digest(&live).unwrap(), new);
-        assert!(leftovers(&app.join(".ryeos/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/bundle-store")).is_empty());
     }
 
     #[test]
@@ -2089,7 +2119,7 @@ mod tests {
                 .contains("tree digest mismatch")
         );
         assert_eq!(crate::bundle_transaction::tree_digest(&live).unwrap(), old);
-        assert!(leftovers(&app.join(".ryeos/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/bundle-store")).is_empty());
     }
 
     #[test]
@@ -2188,7 +2218,7 @@ mod tests {
         let mut old = BTreeMap::new();
         let mut new = BTreeMap::new();
         for name in ["knowledge", "retired"] {
-            let tree = write_tree(&live_tree(app, name), &format!("{name} old"));
+            let tree = write_stored_tree(app, name, &format!("{name} old"));
             let registration = write_file(
                 &live_registration(app, name),
                 format!("bundle: {name}\ngeneration: old\n").as_bytes(),
@@ -2334,7 +2364,7 @@ mod tests {
             match generation.get(name) {
                 Some((tree, registration)) => {
                     assert_eq!(
-                        &crate::bundle_transaction::tree_digest(&live_tree(app, name)).unwrap(),
+                        &crate::bundle_transaction::tree_digest(&store_tree(app, tree)).unwrap(),
                         tree,
                         "{name} tree"
                     );
@@ -2345,7 +2375,6 @@ mod tests {
                     );
                 }
                 None => {
-                    assert!(!live_tree(app, name).exists(), "{name} tree is absent");
                     assert!(
                         !live_registration(app, name).exists(),
                         "{name} registration is absent"
@@ -2353,7 +2382,7 @@ mod tests {
                 }
             }
         }
-        for directory in [".ryeos/bundles", ".ryeos/node/bundles", ".ryeos/node"] {
+        for directory in [".ryeos/bundle-store", ".ryeos/node/bundles", ".ryeos/node"] {
             assert!(
                 leftovers(&app.join(directory)).is_empty(),
                 "{directory} holds publication leftovers"
@@ -2446,7 +2475,7 @@ mod tests {
             // A crash inside a publication leaves its sibling behind.
             for name in ["fresh", "knowledge"] {
                 write_tree(
-                    &publication_sibling(&live_tree(app, name), &tx).unwrap(),
+                    &publication_sibling(&store_tree(app, &set.new[name].0), &tx).unwrap(),
                     "interrupted",
                 );
             }
