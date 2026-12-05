@@ -1804,6 +1804,7 @@ pub mod test_support {
                     host_origin: None,
                 },
                 admitted_project_root: None,
+                recording_depths: Vec::new(),
             },
             execution_realization_hash: "8".repeat(64),
             source_binding_hash: Some(source.binding_hash),
@@ -2098,6 +2099,7 @@ mod tests {
                 "opaque descriptor fixture; no production signature claim".into(),
             command,
             admitted_project_root: Some(ADMITTED_DIRECT_PROJECT_ROOT.into()),
+            recording_depths: Vec::new(),
         };
         let inputs = ExternalGuestInputProjection {
             workspace_view: ryeos_external_execution_contract::GuestWorkspaceView::FullSnapshot,
@@ -3561,6 +3563,7 @@ mod tests {
                     host_origin: None,
                 },
                 admitted_project_root: None,
+                recording_depths: Vec::new(),
             },
             execution_realization_hash: "8".repeat(64),
             source_binding_hash: Some(source.binding_hash),

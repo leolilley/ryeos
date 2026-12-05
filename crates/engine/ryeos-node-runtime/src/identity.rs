@@ -2,7 +2,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use lillux::crypto::{
+    KeyAlgorithm, KeySignature, PublicKey, Signature, Signer, SigningKey, VerifyingKey,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::grant_revocation::MAX_REVOCATION_REASON_BYTES;
@@ -73,23 +75,21 @@ impl PublicIdentityDoc {
         if self.kind != "identity/v1" {
             bail!("public node identity has an unsupported kind");
         }
-        let encoded = self
-            .signing_key
-            .strip_prefix("ed25519:")
+        let public = PublicKey::parse(&self.signing_key)
             .context("public node identity requires an ed25519 key")?;
-        let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-            .decode(encoded)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
-        let key = VerifyingKey::from_bytes(&bytes)?;
-        let fingerprint = lillux::sha256_hex(&bytes);
+        public
+            .require(&[KeyAlgorithm::Ed25519], "node identity")
+            .context("public node identity requires an ed25519 key")?;
+        let key = *public
+            .as_ed25519()
+            .context("public node identity requires an ed25519 key")?;
+        let fingerprint = public.fingerprint().to_hex();
         let principal = format!("fp:{fingerprint}");
         if self.principal_id != principal || self.signature.signer != principal {
             bail!("public node identity does not name its actual signing key");
         }
-        let signature = Signature::from_slice(
-            &base64::engine::general_purpose::STANDARD.decode(&self.signature.sig)?,
-        )?;
+        let signature = KeySignature::from_base64(&self.signature.sig)
+            .context("invalid public node identity self-signature")?;
         // Exactly the existing authoring contract in build_public_identity_at;
         // do not introduce a second signature envelope for host supervision.
         let payload = lillux::canonical_json(&serde_json::json!({
@@ -97,7 +97,8 @@ impl PublicIdentityDoc {
             "signing_key": self.signing_key, "created_at": self.created_at,
         }))?
         .into_bytes();
-        key.verify_strict(&payload, &signature)
+        public
+            .verify(&payload, &signature)
             .context("invalid public node identity self-signature")?;
         Ok((fingerprint, key))
     }
@@ -256,9 +257,11 @@ impl NodeIdentity {
         &self.signing_key
     }
 
-    pub fn verify_hash(&self, hash_hex: &str, signature: &Signature) -> Result<()> {
-        self.verifying_key
-            .verify(hash_hex.as_bytes(), signature)
+    pub fn verify_hash(&self, hash_hex: &str, signature: &[u8]) -> Result<()> {
+        let key = PublicKey::from_ed25519(self.verifying_key).context("node key refused")?;
+        let signature =
+            KeySignature::from_bytes(signature).context("signature verification failed")?;
+        key.verify(hash_hex.as_bytes(), &signature)
             .context("signature verification failed")
     }
 }
@@ -969,8 +972,7 @@ fn load_grant_ignoring_revocation(
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(&header.signature_b64)
         .context("authorized-key signature is not valid base64")?;
-    let signature = Signature::from_slice(&sig_bytes)?;
-    node_identity.verify_hash(&header.content_hash, &signature)?;
+    node_identity.verify_hash(&header.content_hash, &sig_bytes)?;
 
     let header: GrantBodyHeader = toml::from_str(&body)
         .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
@@ -1037,16 +1039,15 @@ fn load_grant_ignoring_revocation(
     if grant.fingerprint != fingerprint {
         bail!("fingerprint mismatch");
     }
-    let encoded = grant
-        .public_key
-        .strip_prefix("ed25519:")
+    let public = PublicKey::parse(&grant.public_key)
+        .map_err(|error| anyhow::anyhow!("invalid public key format: {}: {error}", error.code()))?;
+    public
+        .require(&[KeyAlgorithm::Ed25519], "authorized key")
+        .map_err(|error| anyhow::anyhow!("invalid public key format: {}: {error}", error.code()))?;
+    let public_key = *public
+        .as_ed25519()
         .ok_or_else(|| anyhow::anyhow!("invalid public key format"))?;
-    let key_bytes = base64::engine::general_purpose::STANDARD.decode(encoded)?;
-    let key_array: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("public key must be 32 bytes"))?;
-    let public_key = VerifyingKey::from_bytes(&key_array)?;
-    let computed = lillux::signature::compute_fingerprint(&public_key);
+    let computed = public.fingerprint().to_hex();
     if computed != fingerprint {
         bail!(
             "authorized-key grant public key computes to fingerprint {computed}, not {fingerprint}"
@@ -1293,12 +1294,9 @@ fn render_authorized_key_toml_for_subject(
     let key_bytes = base64::engine::general_purpose::STANDARD
         .decode(public_key_b64)
         .context("decode authorized-key public key")?;
-    let key_bytes: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("authorized-key public key must be 32 bytes"))?;
-    let public_key =
-        VerifyingKey::from_bytes(&key_bytes).context("decode authorized-key Ed25519 public key")?;
-    let computed_fingerprint = lillux::signature::compute_fingerprint(&public_key);
+    let public_key = PublicKey::from_raw(KeyAlgorithm::Ed25519, &key_bytes)
+        .context("decode authorized-key Ed25519 public key")?;
+    let computed_fingerprint = public_key.fingerprint().to_hex();
     if computed_fingerprint != fingerprint {
         bail!(
             "authorized-key fingerprint does not match its public key: declared {fingerprint}, computed {computed_fingerprint}"
@@ -1385,9 +1383,12 @@ pub fn verify_node_signed_toml_with_key(
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(&header.signature_b64)
         .context("record signature is not valid base64")?;
-    let signature = Signature::from_slice(&sig_bytes)?;
-    node_key
-        .verify(header.content_hash.as_bytes(), &signature)
+    PublicKey::from_ed25519(*node_key)
+        .context("node key refused")?
+        .verify(
+            header.content_hash.as_bytes(),
+            &KeySignature::from_bytes(&sig_bytes).context("signature verification failed")?,
+        )
         .context("signature verification failed")?;
     Ok(body.to_string())
 }
