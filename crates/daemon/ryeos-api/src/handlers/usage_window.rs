@@ -346,9 +346,15 @@ mod tests {
     fn named_windows_end_at_the_clock_and_today_starts_at_utc_midnight() {
         assert_eq!(iso(NOW), "2026-06-02T10:30:45Z");
         let (start, end) = window_bounds(Window::LastHour, NOW);
-        assert_eq!((iso(start), iso(end)), ("2026-06-02T09:30:45Z".into(), iso(NOW)));
+        assert_eq!(
+            (iso(start), iso(end)),
+            ("2026-06-02T09:30:45Z".into(), iso(NOW))
+        );
         let (start, end) = window_bounds(Window::Today, NOW);
-        assert_eq!((iso(start), iso(end)), ("2026-06-02T00:00:00Z".into(), iso(NOW)));
+        assert_eq!(
+            (iso(start), iso(end)),
+            ("2026-06-02T00:00:00Z".into(), iso(NOW))
+        );
         let (start, _) = window_bounds(Window::Last7d, NOW);
         assert_eq!(iso(start), "2026-05-26T10:30:45Z");
     }
