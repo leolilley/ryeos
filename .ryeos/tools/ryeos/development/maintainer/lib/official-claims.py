@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:02Z:e9f7b0aef871f9c5593f14020009518374c1c9fef5936b558ff1e27eb6e18d40:QGB9vlhjpac5Hyo4kJoUINmPyYEjkkkewfwzRyfSWHF2ejrlS/U2InfpretCeUkY68umMKsvjuSwDTAzvxBfDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:35:46Z:e44523cb7a49cb40c4589ec9972ced2d5af0e6ba9786f1ec7a5df845da20cbb8:caNy4W0tB3E5O/gggQ6sxU3XxSvC4UkGUN9DsKycuyAvIO5UsuTSeCvphqUXfVEu7IoB0gFKNk9s6m3PhXiEDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -10,6 +10,9 @@
 # the compiled-in official key (ryeos_engine::trust::PublisherClaimsDoc). This
 # helper never signs and never writes into the tree: the release path signs
 # the generated body with the official key.
+#
+# Only git-tracked bundles at the tree's HEAD are members; an untracked
+# directory under bundles/ is refused (exit 3), never skipped.
 #
 # Each bundle under <root>/bundles/<dir>/.ryeos/manifest.source.yaml claims
 # the first `/`-separated segment of its manifest `name` as a namespace, and
@@ -27,6 +30,7 @@
 import argparse
 import os
 import re
+import subprocess
 import sys
 import tomllib
 
@@ -79,19 +83,49 @@ def declared_kinds(authority, where):
     return kinds
 
 
+def tracked_members(root):
+    """Bundle directory names with a manifest tracked at the tree's HEAD."""
+    result = subprocess.run(
+        ["git", "-C", root, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "bundles"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        fail(f"cannot list tracked bundles at HEAD of {root}: {result.stderr.strip()}")
+    members = set()
+    for name in result.stdout.split("\0"):
+        parts = name.split("/")
+        if len(parts) == 4 and parts[2:] == [".ryeos", "manifest.source.yaml"]:
+            members.add(parts[1])
+    return members
+
+
 def read_bundles(root):
     """Return {namespace: set(kinds)} for every bundle under <root>/bundles."""
     bundles = os.path.join(root, "bundles")
     if not os.path.isdir(bundles):
         fail(f"no bundles directory under {root}")
+    members = tracked_members(root)
+    strays = sorted(
+        entry
+        for entry in os.listdir(bundles)
+        if not entry.startswith(".")
+        and os.path.isdir(os.path.join(bundles, entry))
+        and entry not in members
+    )
+    if strays:
+        print(
+            "official-claims: not release members (untracked at HEAD), refusing: "
+            + ", ".join(f"bundles/{entry}" for entry in strays),
+            file=sys.stderr,
+        )
+        sys.exit(3)
     claims = {}
-    for entry in sorted(os.listdir(bundles)):
+    for entry in sorted(members):
         directory = os.path.join(bundles, entry)
-        if entry.startswith(".") or not os.path.isdir(directory):
-            continue
         path = os.path.join(directory, ".ryeos", "manifest.source.yaml")
         if not os.path.isfile(path):
-            fail(f"bundle directory {entry} has no .ryeos/manifest.source.yaml")
+            fail(f"member bundle {entry} has no .ryeos/manifest.source.yaml")
         with open(path, encoding="utf-8") as handle:
             manifest = yaml.safe_load(handle)
         name = manifest.get("name") if isinstance(manifest, dict) else None

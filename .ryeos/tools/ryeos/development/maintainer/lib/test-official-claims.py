@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:02Z:10c38e803fba18a570d3efc92e1a17cf30170a08c9d92e10e40740b062593d45:Yhnyr7DnGpVINZ+PIaApBBkWFdfBFyY6/iqzaD4zdXoBinKW/HyD6hEMLoISyJ20HJtEnOQuF+O57wVtOxBYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:35:46Z:d50f5900ba4cb598a2b53f6dab0989f111ff8812ec4149fa94f5c8e359cf25bb:7f/ZbYNQFkar4ndvTidbDA4IIM4O6VnYpccnjgTbQxS8XNTiO7vr6HaypN6Ek5wQpZRfYG8lbzgF+UWdONWACg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -35,12 +35,20 @@ def bundle(root, name, extra=""):
     )
 
 
+def commit(root):
+    git = ["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "fixture"], check=True)
+
+
 def tree(root, trust, vault=False):
     bundle(root, "alpha")
     bundle(root, "beta", "runtime_authority:\n  state_home:\n    namespaces:\n      kind: launch_param\n"
            + ("  operator_vault: true\n" if vault else ""))
     bundle(root, "gamma", "runtime_authority:\n  project_snapshots: [status, log]\n  bundle_events: []\n")
     write(os.path.join(root, "bundles", ".ryeos", "PUBLISHER_TRUST.toml"), trust)
+    commit(root)
 
 
 MATCH = (
@@ -74,6 +82,22 @@ def main():
 
         result = run("check", "--root", root, "--fingerprint", FP)
         expect(result.returncode == 0, f"check failed on a match: {result.stdout}{result.stderr}")
+
+        # Test: untracked_bundle_is_refused. An untracked bundle directory is
+        # refused by name and claimed for nothing; removing it lets generate run.
+        stray = os.path.join(root, "bundles", "stray")
+        bundle(root, "stray")
+        before = open(out1, "rb").read()
+        os.remove(out2)
+        result = run("generate", "--root", root, "--out", out2, "--fingerprint", FP)
+        expect(result.returncode == 3 and "bundles/stray" in result.stderr, f"stray not refused: {result.returncode} {result.stderr}")
+        expect(not os.path.exists(out2), "output written despite a stray bundle")
+        result = run("check", "--root", root, "--fingerprint", FP)
+        expect(result.returncode == 3, "check accepted a stray bundle")
+        import shutil
+        shutil.rmtree(stray)
+        result = run("generate", "--root", root, "--out", out2, "--fingerprint", FP)
+        expect(result.returncode == 0 and open(out2, "rb").read() == before, "generate failed after removing the stray")
 
         # The fingerprint is read from init.rs when not given.
         write(os.path.join(root, "crates/daemon/ryeos-node/src/init.rs"),
