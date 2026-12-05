@@ -40,6 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use lillux::Sha256Digest;
 use lillux::crypto::{SigningKey, VerifyingKey};
 use ryeos_state::principal_id::{PRINCIPAL_ID_V1_PREFIX, PrincipalId};
 use serde::{Deserialize, Serialize};
@@ -54,10 +55,12 @@ use super::{
 };
 
 /// Schema tag of the signed pin body.
-pub const PRINCIPAL_PIN_SCHEMA: &str = "ryeos/principal-pin/v1";
+pub const PRINCIPAL_PIN_SCHEMA: &str = "ryeos/principal-pin/v2";
 /// Domain separator of the pin id.
 const SIGNING_DOMAIN: &str = "ryeos-principal-pin-v1";
-const STORE_SCHEMA_VERSION: u32 = 1;
+const STORE_SCHEMA_VERSION: u32 = 2;
+/// The store version whose pins named the head as bare hex.
+const RETIRED_STORE: u32 = 1;
 /// Directory of pinned records below `<app_root>/.ryeos/node/trust`.
 pub const PRINCIPAL_PINS_DIR: &str = "principals";
 /// Directory of tombstones inside it.
@@ -108,6 +111,12 @@ pub enum PrincipalPinRefusal {
          principal again"
     )]
     Invalid { path: String, reason: String },
+    #[error(
+        "principal_pin_schema_retired: {path} was written before pins named the head as \
+         `sha256:<hex>`. Remove the pins directory with the node stopped and pin again on this \
+         release with `ryeos trust principal pin`"
+    )]
+    SchemaRetired { path: String },
     #[error("principal_pin_store: {0}")]
     Store(String),
 }
@@ -123,6 +132,7 @@ impl PrincipalPinRefusal {
             Self::Unknown { .. } => "principal_pin_unknown",
             Self::Revoked { .. } => "principal_pin_revoked",
             Self::Invalid { .. } => "principal_pin_invalid",
+            Self::SchemaRetired { .. } => "principal_pin_schema_retired",
             Self::Store(_) => "principal_pin_store",
         }
     }
@@ -137,7 +147,8 @@ pub struct PrincipalPinBody {
     pub principal: String,
     /// Sequence number of the record's last event; 0 when it has none.
     pub head_seq: u64,
-    /// Digest of the record's last event; the inception digest when none.
+    /// Tagged `sha256:<hex>` digest of the record's last event; the tagged
+    /// inception digest when none.
     pub head_digest: String,
     /// Digest of the request that carried the record, for the receipt.
     pub request_digest: String,
@@ -189,6 +200,11 @@ pub struct PrincipalPinEntry {
 fn record_file_name(name: &str) -> Option<(&str, &str)> {
     let (hex, head) = name.strip_suffix(RECORD_SUFFIX)?.split_once('.')?;
     (is_digest(hex) && is_digest(head)).then_some((hex, head))
+}
+
+/// The bare hex of a tagged head digest, as record file names carry it.
+fn head_file_text(head: &str) -> &str {
+    head.strip_prefix("sha256:").unwrap_or(head)
 }
 
 fn hex_of_principal(principal: &str) -> Option<&str> {
@@ -265,6 +281,11 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
             };
             let tombstone: PrincipalPinTombstone = serde_json::from_str(&signed_body(&path)?)
                 .map_err(|e| invalid(&path, format!("is not a pin tombstone: {e}")))?;
+            if tombstone.schema_version == RETIRED_STORE {
+                return Err(PrincipalPinRefusal::SchemaRetired {
+                    path: path.display().to_string(),
+                });
+            }
             if tombstone.schema_version != STORE_SCHEMA_VERSION || tombstone.pin_id != id {
                 return Err(invalid(
                     &path,
@@ -285,13 +306,18 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
         } else if let Some(hex) = name.strip_suffix(PIN_SUFFIX).filter(|h| is_digest(h)) {
             let body: PrincipalPinBody = serde_json::from_str(&signed_body(&path)?)
                 .map_err(|e| invalid(&path, format!("is not a principal pin: {e}")))?;
+            if body.schema == "ryeos/principal-pin/v1" {
+                return Err(PrincipalPinRefusal::SchemaRetired {
+                    path: path.display().to_string(),
+                });
+            }
             let named = body
                 .principal_id()
                 .map_err(|e| invalid(&path, e.to_string()))?;
             if body.schema != PRINCIPAL_PIN_SCHEMA
                 || hex_of_principal(&body.principal) != Some(hex)
                 || named.to_string() != body.principal
-                || !is_digest(&body.head_digest)
+                || Sha256Digest::parse(&body.head_digest).is_err()
                 || !is_digest(&body.request_digest)
             {
                 return Err(invalid(
@@ -312,7 +338,11 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
     Ok(raw)
 }
 
-fn assemble(raw: &RawStore) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
+/// Every pin in force, each record judged under the row its owner takes.
+fn assemble(
+    raw: &RawStore,
+    facts: &super::PrincipalOwnerFacts,
+) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
     let mut entries = Vec::new();
     for (path, body, id) in &raw.pins {
         if raw.tombstoned.contains(id) {
@@ -323,20 +353,22 @@ fn assemble(raw: &RawStore) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusa
             reason,
         };
         let hex = hex_of_principal(&body.principal).unwrap_or_default();
-        let Some((record_path, record)) =
-            raw.records.get(&(hex.to_owned(), body.head_digest.clone()))
+        let Some((record_path, record)) = raw
+            .records
+            .get(&(hex.to_owned(), head_file_text(&body.head_digest).to_owned()))
         else {
             return Err(invalid(format!(
                 "has no record file for its head {}",
                 body.head_digest
             )));
         };
-        let verified = record
-            .verify()
-            .map_err(|error| PrincipalPinRefusal::Invalid {
-                path: record_path.display().to_string(),
-                reason: error.to_string(),
-            })?;
+        let verified =
+            record
+                .verify_owned(facts)
+                .map_err(|error| PrincipalPinRefusal::Invalid {
+                    path: record_path.display().to_string(),
+                    reason: error.to_string(),
+                })?;
         if verified.principal().to_string() != body.principal {
             return Err(invalid("pins a record of another principal".into()));
         }
@@ -366,7 +398,9 @@ pub fn load_principal_pins(
     app_root: &Path,
     node_verifying_key: &VerifyingKey,
 ) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
-    assemble(&read_raw(app_root, node_verifying_key)?)
+    let facts = super::PrincipalOwnerFacts::load(app_root, node_verifying_key)
+        .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
+    assemble(&read_raw(app_root, node_verifying_key)?, &facts)
 }
 
 // ── Writing the store ───────────────────────────────────────────────
@@ -417,7 +451,11 @@ pub fn write_principal_pin(
     record: &PrincipalRecord,
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
-    let verified = record.verify().map_err(PrincipalPinRefusal::Record)?;
+    let facts = super::PrincipalOwnerFacts::load(app_root, &node_key.verifying_key())
+        .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
+    let verified = record
+        .verify_owned(&facts)
+        .map_err(PrincipalPinRefusal::Record)?;
     if !is_digest(request_digest) {
         return Err(PrincipalPinRefusal::Malformed(
             "request_digest is not a lowercase SHA-256 digest".into(),
@@ -429,7 +467,7 @@ pub fn write_principal_pin(
         .to_owned();
 
     let raw = read_raw(app_root, &node_key.verifying_key())?;
-    let existing = assemble(&raw)?
+    let existing = assemble(&raw, &facts)?
         .into_iter()
         .find(|entry| entry.principal == *verified.principal());
     if let Some(pinned) = &existing {
@@ -462,7 +500,7 @@ pub fn write_principal_pin(
     let pin_text = serde_json::to_string(&body).map_err(store_error)?;
     let directory = lillux::PinnedDirectory::open_or_create(&principal_pins_dir(app_root))
         .map_err(store_error)?;
-    let head = verified.head_digest().to_owned();
+    let head = head_file_text(verified.head_digest()).to_owned();
     // The record of the new head goes under its own name first, so the pin in
     // force keeps the record it names until the new pin replaces it.
     write_bytes(
@@ -630,7 +668,7 @@ mod tests {
         format!(
             "{}.{}{RECORD_SUFFIX}",
             hex_of(record),
-            record.verify().unwrap().head_digest()
+            head_file_text(record.verify().unwrap().head_digest())
         )
     }
 
@@ -645,6 +683,83 @@ mod tests {
         assert_eq!(loaded, std::slice::from_ref(&written));
         assert_eq!(loaded[0].record.head_seq(), 1);
         assert_eq!(loaded[0].principal.to_string(), record.principal);
+    }
+
+    #[test]
+    fn a_pin_names_its_head_tagged_and_the_record_file_by_the_bare_hex() {
+        let app_root = tempfile::TempDir::new().unwrap();
+        let record = root_with(&[(ADD, &key(1), &key(2))]);
+        let written = write_principal_pin(app_root.path(), &node(), &record, &digest(1)).unwrap();
+        let head = written.record.head_digest().to_owned();
+        assert!(head.starts_with("sha256:"));
+        let pin = std::fs::read_to_string(file(
+            app_root.path(),
+            &format!("{}{PIN_SUFFIX}", hex_of(&record)),
+        ))
+        .unwrap();
+        assert!(pin.contains(&format!("\"head_digest\":\"{head}\"")));
+        assert!(pin.contains(PRINCIPAL_PIN_SCHEMA));
+        assert!(file(app_root.path(), &record_name(&record)).exists());
+        assert!(!record_name(&record).contains(':'));
+    }
+
+    #[test]
+    fn a_retired_store_pin_or_tombstone_is_refused_with_the_cure() {
+        let (root, a) = (key(1), key(2));
+        let record = root_with(&[(ADD, &root, &a)]);
+
+        // A pin of the retired schema, whose head was bare hex.
+        let app_root = tempfile::TempDir::new().unwrap();
+        write_principal_pin(app_root.path(), &node(), &record, &digest(1)).unwrap();
+        let pin_path = file(app_root.path(), &format!("{}{PIN_SUFFIX}", hex_of(&record)));
+        let head = record.verify().unwrap().head_digest().to_owned();
+        let retired_body = format!(
+            "{{\"schema\":\"ryeos/principal-pin/v1\",\"principal\":\"{}\",\"head_seq\":1,\
+             \"head_digest\":\"{}\",\"request_digest\":\"{}\"}}",
+            record.principal,
+            head_file_text(&head),
+            digest(1)
+        );
+        let signed = lillux::signature::sign_content(&retired_body, &node(), "#", None);
+        std::fs::write(&pin_path, signed).unwrap();
+        let refused = load(app_root.path()).unwrap_err();
+        assert_eq!(refused.code(), "principal_pin_schema_retired");
+        let message = refused.to_string();
+        assert!(message.contains("Remove the pins directory"), "{message}");
+        assert!(message.contains("ryeos trust principal pin"), "{message}");
+
+        // A tombstone of the retired store version.
+        let app_root = tempfile::TempDir::new().unwrap();
+        write_principal_pin(app_root.path(), &node(), &record, &digest(1)).unwrap();
+        let pin_id = revoke_principal_pin(
+            app_root.path(),
+            &node(),
+            &record.principal,
+            "old",
+            &digest(2),
+        )
+        .unwrap();
+        let tombstone_path = principal_pins_dir(app_root.path())
+            .join(PRINCIPAL_PIN_REVOKED_DIR)
+            .join(format!("{pin_id}.json"));
+        let retired = PrincipalPinTombstone {
+            schema_version: RETIRED_STORE,
+            pin_id,
+            principal: record.principal.clone(),
+            reason: "old".into(),
+            request_digest: digest(2),
+        };
+        let signed = lillux::signature::sign_content(
+            &serde_json::to_string(&retired).unwrap(),
+            &node(),
+            "#",
+            None,
+        );
+        std::fs::write(&tombstone_path, signed).unwrap();
+        assert_eq!(
+            load(app_root.path()).unwrap_err().code(),
+            "principal_pin_schema_retired"
+        );
     }
 
     #[test]
