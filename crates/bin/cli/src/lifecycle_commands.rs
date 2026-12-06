@@ -8312,13 +8312,11 @@ fn acts_on_node_files(argv: &[String]) -> bool {
     })
 }
 
+/// The app root the CLI acts on when none is given: the engine's one
+/// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
+/// never resolves the platform default).
 fn default_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 fn parse_binding_ref(value: &str) -> Result<ryeos_app::node_config::coherence::BindingRef> {

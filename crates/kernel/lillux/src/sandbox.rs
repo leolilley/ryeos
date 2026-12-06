@@ -282,6 +282,21 @@ impl LinuxSealedPrivateSourceFilesystem {
     }
 }
 
+/// Observation run inside the window in which the private source owner is
+/// temporarily dumpable for its identity-mapping writes. An error terminates
+/// the owner like any other failed transition step. Compiled only under
+/// `test-support`; production builds carry no hook.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+static DUMPABLE_WINDOW_PROBE: std::sync::OnceLock<fn() -> Result<(), String>> =
+    std::sync::OnceLock::new();
+
+/// Install the observation for the next private source entry in this
+/// process. Only the first installation takes effect.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub fn install_dumpable_window_probe(probe: fn() -> Result<(), String>) {
+    let _ = DUMPABLE_WINDOW_PROBE.set(probe);
+}
+
 /// Enter a fresh private filesystem view in a dedicated single-threaded
 /// occurrence-owner process, before importing any untrusted package bytes.
 /// The call changes the process's user and mount namespaces and hides its old
@@ -3634,6 +3649,10 @@ mod imp {
                 unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) },
                 "make private source owner dumpable for its identity mapping",
             )?;
+            #[cfg(feature = "test-support")]
+            if let Some(probe) = super::DUMPABLE_WINDOW_PROBE.get() {
+                probe()?;
+            }
             enter_mapped_user_namespace()?;
             syscall_zero(
                 unsafe { libc::unshare(libc::CLONE_NEWNS) },
