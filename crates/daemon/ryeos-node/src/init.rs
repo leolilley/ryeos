@@ -908,38 +908,54 @@ fn root_holds_resume_blockers(
     Ok(held)
 }
 
-/// Whether a failure of this run may roll back what it creates. True for a
-/// first initialization (no operator key yet) and for the resume of a root a
-/// failed first initialization left with nothing but its operator key; the
-/// rollback then keeps only that key and what was found. A root that holds a
-/// key and more, without a completion record, is refused by name; a completed
-/// node is re-initialised and never rolled back.
-fn plan_rollback(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<bool> {
+/// What kind of start this initialization is, judged from the app root before
+/// anything is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartKind {
+    /// No operator key yet: a first initialization.
+    First,
+    /// A root a failed first initialization left with an operator key and
+    /// none of the things a resume must not touch. Its keys are reused and
+    /// its capacity issuance, which was never written, is minted as for a
+    /// first initialization.
+    Resume,
+    /// A finished node, or one whose own replacement transaction is open.
+    Existing,
+}
+
+impl StartKind {
+    /// A failure of this run may roll back what it creates.
+    fn rolls_back(self) -> bool {
+        self != StartKind::Existing
+    }
+}
+
+/// A root that holds a key and more, without a completion record or an open
+/// transaction of the node's own, is refused by name.
+fn classify_start(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<StartKind> {
     if !matches!(authority, InitAuthority::OperatorProcess) {
-        return Ok(false);
+        return Ok(StartKind::Existing);
     }
     let key_path =
         ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).operator_signing_key_path();
     match fs::symlink_metadata(&key_path) {
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(StartKind::First),
         Err(error) => {
             return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
         }
     }
     let prior = PriorNodeState::observe(&opts.app_root)?;
-    // A completed node, or one whose own replacement transaction is open, is
-    // re-initialised and never rolled back.
     if prior.completion_present
         || init_transaction_marker_path(&opts.app_root)
             .try_exists()
             .context("inspect the init transaction record")?
     {
-        return Ok(false);
+        return Ok(StartKind::Existing);
     }
     let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
     if held.is_empty() {
-        return Ok(true);
+        return Ok(StartKind::Resume);
     }
     bail!(
         "init_incomplete_root: {} holds an operator key and {}, but no init completion record; \
@@ -962,7 +978,7 @@ fn run_init_journaled(
     observe_storage: impl FnOnce(&Path) -> lillux::process_control::RootStorageFacts,
     observe: impl FnMut(&InitProgress) -> Result<()>,
 ) -> Result<InitReport> {
-    let journal = if plan_rollback(opts, authority)? {
+    let journal = if classify_start(opts, authority)?.rolls_back() {
         Some(rollback::FirstInitJournal::begin(
             &opts.app_root.join(ryeos_engine::AI_DIR),
         )?)
@@ -1027,6 +1043,7 @@ fn run_init_under_lock_on_storage(
     // What exists before this ceremony writes anything decides whether it may
     // mint a node's first capacity issuance.
     let prior = PriorNodeState::observe(&opts.app_root)?;
+    let resuming = classify_start(opts, authority)? == StartKind::Resume;
 
     // ── 1. Layout ──
     create_layout(&opts.app_root)?;
@@ -1916,9 +1933,12 @@ fn run_init_under_lock_on_storage(
         state_lock,
         user_key.as_ref(),
         crate::native_capacity::FreshNodeIdentity {
-            node_key_created,
+            // A resume reuses the keys the failed first run made and finds the
+            // state it wrote; no issuance was ever written, which the resume
+            // test proved before anything was changed.
+            node_key_created: node_key_created || resuming,
             completion_absent: !prior.completion_present,
-            prior_state_absent: !prior.identity_state_present,
+            prior_state_absent: !prior.identity_state_present || resuming,
         },
         &node_fp,
         prospective_capacity_policy,
