@@ -47,7 +47,7 @@ async fn managed_activation_admits_an_origin_bound_remote_principal() {
     let detail = format!("{error:#}");
     assert!(
         !detail.contains("local_client configured operator")
-            && !detail.contains("operator_owner_not_spoken_for")
+            && !detail.contains("operator_key_required")
             && !detail.contains("admitted operator required"),
         "managed activation must preserve admitted remote-principal authority: {detail}"
     );
@@ -73,7 +73,7 @@ async fn managed_activation_refuses_a_stranger_remote_principal() {
     .expect_err("a key that does not speak for the operator owner is not an operator");
 
     assert!(
-        format!("{error:#}").contains("operator_owner_not_spoken_for"),
+        format!("{error:#}").contains("operator_key_required"),
         "{error:#}"
     );
 }

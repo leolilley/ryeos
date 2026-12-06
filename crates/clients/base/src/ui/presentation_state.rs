@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::ids::{PresentationId, RyeOsViewInstanceKey, SurfaceInstanceId, TileId, ViewSetId};
+use crate::ids::{PresentationId, RyeosViewInstanceKey, SurfaceInstanceId, TileId, ViewSetId};
 use crate::presentation::UiCompositionDefinition;
 use crate::view_set::{TileState, ViewLocalState, ViewSet};
 
@@ -748,7 +748,7 @@ mod tests {
         let mut owner =
             PresentationComposition::from_membership(&membership(&root), &root).unwrap();
         owner.open_dialog("launch", None).unwrap();
-        let stale = RyeOsViewInstanceKey::shared_dialog(owner.id(), "removed-origin").unwrap();
+        let stale = RyeosViewInstanceKey::shared_dialog(owner.id(), "removed-origin").unwrap();
 
         assert!(
             owner
@@ -899,8 +899,8 @@ mod tests {
                 .unwrap();
             ids.push(id);
         }
-        let first = RyeOsViewInstanceKey::surface_dialog(owner.id(), &ids[0], "launch").unwrap();
-        let second = RyeOsViewInstanceKey::surface_dialog(owner.id(), &ids[1], "launch").unwrap();
+        let first = RyeosViewInstanceKey::surface_dialog(owner.id(), &ids[0], "launch").unwrap();
+        let second = RyeosViewInstanceKey::surface_dialog(owner.id(), &ids[1], "launch").unwrap();
         let shared = owner.dialogs()["launch"].view().instance_key().clone();
         assert_ne!(first, second);
         assert_ne!(first, shared);
@@ -1071,8 +1071,8 @@ mod tests {
         PresentationComposition,
         PresentationSurfaceViewSetUpdate,
         PresentationSurfaceViewSetUpdate,
-        RyeOsViewInstanceKey,
-        RyeOsViewInstanceKey,
+        RyeosViewInstanceKey,
+        RyeosViewInstanceKey,
     ) {
         let root = root();
         let mut owner =
@@ -1125,7 +1125,7 @@ mod tests {
         assert!(source_sets[0].move_tile_to_view_set(&mut destination_sets[0], tile));
         let source_active = Some(source_sets[0].id);
         let destination_active = Some(destination_sets[0].id);
-        let new_key = RyeOsViewInstanceKey::surface_tile(owner.id(), &destination_id, tile);
+        let new_key = RyeosViewInstanceKey::surface_tile(owner.id(), &destination_id, tile);
         (
             owner,
             PresentationSurfaceViewSetUpdate {
@@ -1211,14 +1211,14 @@ mod tests {
 
 #[derive(Debug, Clone)]
 pub struct PresentationViewMount {
-    instance_key: RyeOsViewInstanceKey,
+    instance_key: RyeosViewInstanceKey,
     view_ref: String,
     binding: UiBindingAttachmentCoordinate,
     pub local: ViewLocalState,
 }
 
 impl PresentationViewMount {
-    pub fn instance_key(&self) -> &RyeOsViewInstanceKey {
+    pub fn instance_key(&self) -> &RyeosViewInstanceKey {
         &self.instance_key
     }
     pub fn view_ref(&self) -> &str {
@@ -1235,7 +1235,7 @@ pub struct DialogMount {
     title: String,
     open: bool,
     insertion: Option<PresentationInsertionDestination>,
-    context_origin: Option<RyeOsViewInstanceKey>,
+    context_origin: Option<RyeosViewInstanceKey>,
     /// None for a Config-owned shared mount; otherwise its exact live instance.
     surface_owner: Option<SurfaceInstanceId>,
 }
@@ -1256,7 +1256,7 @@ impl DialogMount {
     pub fn insertion(&self) -> Option<&PresentationInsertionDestination> {
         self.insertion.as_ref()
     }
-    pub fn context_origin(&self) -> Option<&RyeOsViewInstanceKey> {
+    pub fn context_origin(&self) -> Option<&RyeosViewInstanceKey> {
         self.context_origin.as_ref()
     }
     pub fn surface_owner(&self) -> Option<&SurfaceInstanceId> {
@@ -1273,7 +1273,7 @@ pub struct SurfaceComposition {
     binding: UiBindingAttachmentCoordinate,
     view_sets: Vec<ViewSet>,
     active_view_set: Option<ViewSetId>,
-    mount_bindings: BTreeMap<RyeOsViewInstanceKey, UiBindingAttachmentCoordinate>,
+    mount_bindings: BTreeMap<RyeosViewInstanceKey, UiBindingAttachmentCoordinate>,
     /// Immutable admission provenance, not another selection/layout owner.
     /// Seat facets override this baseline when the operator changes subject.
     admitted_saved_tabs: BTreeMap<ViewSetId, AdmittedSavedSurfaceTab>,
@@ -1301,7 +1301,7 @@ pub enum MountRef<'a> {
 }
 
 impl<'a> MountRef<'a> {
-    pub fn instance_key(&self) -> &'a RyeOsViewInstanceKey {
+    pub fn instance_key(&self) -> &'a RyeosViewInstanceKey {
         match self {
             Self::SharedDialog { mount, .. } | Self::SurfaceDialog { mount, .. } => {
                 mount.view.instance_key()
@@ -1465,7 +1465,7 @@ impl PresentationComposition {
     ) -> Result<
         (
             Vec<ViewSet>,
-            BTreeMap<RyeOsViewInstanceKey, UiBindingAttachmentCoordinate>,
+            BTreeMap<RyeosViewInstanceKey, UiBindingAttachmentCoordinate>,
         ),
         String,
     > {
@@ -1500,7 +1500,7 @@ impl PresentationComposition {
                     return Err("tile attachment coordinate is incomplete".into());
                 }
                 tile.instance_key =
-                    RyeOsViewInstanceKey::surface_tile(&self.presentation_id, surface, *id);
+                    RyeosViewInstanceKey::surface_tile(&self.presentation_id, surface, *id);
                 coordinates.insert(tile.instance_key.clone(), binding.clone());
             }
         }
@@ -1758,7 +1758,7 @@ impl PresentationComposition {
         from: &UiBindingAttachmentCoordinate,
         to: &UiBindingAttachmentCoordinate,
         has_view: &dyn Fn(&str) -> bool,
-    ) -> Result<Vec<RyeOsViewInstanceKey>, String> {
+    ) -> Result<Vec<RyeosViewInstanceKey>, String> {
         let owner = self
             .surfaces
             .get_mut(surface)
@@ -1946,7 +1946,7 @@ impl PresentationComposition {
             }
             let mount = DialogMount {
                 view: PresentationViewMount {
-                    instance_key: RyeOsViewInstanceKey::shared_dialog(&presentation_id, &dialog.id)
+                    instance_key: RyeosViewInstanceKey::shared_dialog(&presentation_id, &dialog.id)
                         .map_err(str::to_owned)?,
                     view_ref: dialog.view.0.clone(),
                     binding: root_binding.clone(),
@@ -2004,7 +2004,7 @@ impl PresentationComposition {
     pub fn resolve_dialog<'a>(
         &'a self,
         id: &str,
-        origin: Option<&RyeOsViewInstanceKey>,
+        origin: Option<&RyeosViewInstanceKey>,
     ) -> Option<(&'a str, &'a DialogMount)> {
         if id.starts_with("seat:") {
             return self
@@ -2025,7 +2025,7 @@ impl PresentationComposition {
                 ..
             }) = origin.mount_owner()
             {
-                let key = RyeOsViewInstanceKey::surface_dialog(
+                let key = RyeosViewInstanceKey::surface_dialog(
                     &self.presentation_id,
                     &surface_instance_id,
                     id,
@@ -2069,7 +2069,7 @@ impl PresentationComposition {
         &mut self,
         id: &str,
         destination: Option<PresentationInsertionDestination>,
-        context_origin: Option<RyeOsViewInstanceKey>,
+        context_origin: Option<RyeosViewInstanceKey>,
     ) -> Result<(), String> {
         if context_origin
             .as_ref()
@@ -2097,7 +2097,7 @@ impl PresentationComposition {
             .context_origin = context_origin;
         Ok(())
     }
-    pub fn close_dialog(&mut self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn close_dialog(&mut self, instance: &RyeosViewInstanceKey) -> bool {
         let Some(dialog) = self
             .dialogs
             .values_mut()
@@ -2140,7 +2140,7 @@ impl PresentationComposition {
     }
     pub fn view_set_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<(&SurfaceInstanceId, &ViewSet)> {
         self.view_sets().find(|(_, set)| {
             set.tiles
@@ -2148,7 +2148,7 @@ impl PresentationComposition {
                 .any(|tile| &tile.instance_key == instance)
         })
     }
-    pub fn mount(&self, instance: &RyeOsViewInstanceKey) -> Option<MountRef<'_>> {
+    pub fn mount(&self, instance: &RyeosViewInstanceKey) -> Option<MountRef<'_>> {
         for (id, mount) in &self.dialogs {
             if mount.view.instance_key() == instance {
                 if let Some(surface_id) = mount.surface_owner.as_ref() {
@@ -2163,7 +2163,7 @@ impl PresentationComposition {
                 for (tile_id, tile) in &set.tiles {
                     if &tile.instance_key == instance {
                         if tile.instance_key
-                            != RyeOsViewInstanceKey::surface_tile(
+                            != RyeosViewInstanceKey::surface_tile(
                                 &self.presentation_id,
                                 &surface.id,
                                 *tile_id,
@@ -2193,7 +2193,7 @@ impl PresentationComposition {
     }
     pub fn mount_local_mut(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<&mut ViewLocalState> {
         for mount in self.dialogs.values_mut() {
             if mount.view.instance_key() == instance {
@@ -2373,7 +2373,7 @@ impl PresentationComposition {
                     return Err("Surface tile View is absent from its admitted closure".into());
                 }
                 tile.instance_key =
-                    RyeOsViewInstanceKey::surface_tile(&self.presentation_id, &id, *tile_id);
+                    RyeosViewInstanceKey::surface_tile(&self.presentation_id, &id, *tile_id);
                 let tab_binding = manifest
                     .tabs
                     .iter()
@@ -2391,7 +2391,7 @@ impl PresentationComposition {
                 return Err("contextual dialog View is absent from its admitted closure".into());
             }
             let instance_key =
-                RyeOsViewInstanceKey::surface_dialog(&self.presentation_id, &id, &dialog.id)
+                RyeosViewInstanceKey::surface_dialog(&self.presentation_id, &id, &dialog.id)
                     .map_err(str::to_owned)?;
             let key = instance_key.as_str().to_owned();
             if self.dialogs.contains_key(&key) || contextual.contains_key(&key) {

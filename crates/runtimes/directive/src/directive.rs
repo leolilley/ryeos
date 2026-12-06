@@ -907,6 +907,10 @@ pub struct BootstrapConfig {
     #[serde(default)]
     pub provider_effects_recorded: bool,
     pub tools: Vec<ToolSchema>,
+    /// By tool name, the `config_schema` launch validates that tool's params
+    /// against, for each tool whose advertised schema is exactly that one.
+    #[serde(default)]
+    pub argument_schemas: HashMap<String, Value>,
     pub system_prompt: Option<String>,
     pub user_prompt: String,
     pub context_before: Option<String>,

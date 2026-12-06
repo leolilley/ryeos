@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:22:30Z:4f82312d66fdef0a4a7302a8c1a8946180a24c2821cfb43537693fafacf09b97:5LcnInFUHMAtOyZpmBqYCwvov5yCFXCh3Ee+ekvtQzh5XnbSxpYNHQ6424kdEUq91ko3QvuCq/2cD/OzbMtUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T02:25:57Z:da80d5a54234b653d431bc1db18419e52004b2a00a91d47b4a8f5d6f2a740bfb:5AzMle93cWePGW77u7XEBhzp9TW8XdGavwnT3hM5/hR5lopMb72m6HhaR4rJ/IOJFDee7pkHYNS1Gftptvn5DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -585,7 +585,10 @@ status_has_live_daemon() {
 stop_daemon_for_install() {
     local status_out final_status
 
+    # An uninitialized node and a failed daemon start are non-zero reports,
+    # each still named on stdout; any other failure establishes nothing.
     status_out="$(ryeos_status_quick)" || \
+        grep -Eq '^(not initialized|failed — daemon)' <<<"$status_out" || \
         die "cannot establish node lifecycle state; refusing binary replacement"
     if ! status_has_live_daemon <<<"$status_out"; then
         # Only an affirmative offline result permits an initially stopped
@@ -921,17 +924,12 @@ installed_user_bins=("${required_bins[@]}")
 installed_user_bins+=("${host_support_bins[@]}")
 
 native_substrate_digest() {
-    local binary digest
-    command -v sha256sum >/dev/null 2>&1 || return 1
-    {
-        printf '%s\n' 'ryeos/native-substrate/v1'
-        for binary in "${required_bins[@]}"; do
-            [[ -f "$target_dir/$binary" && ! -L "$target_dir/$binary" ]] || return 1
-            digest="$(sha256sum -- "$target_dir/$binary")" || return 1
-            digest="${digest%% *}"
-            printf '%s %s\n' "$binary" "$digest"
-        done
-    } | sha256sum | cut -d' ' -f1
+    # The digest recipe lives in the installed ryeos binary; print the hex only.
+    local digest
+    [[ -x "$target_dir/ryeos" && ! -L "$target_dir/ryeos" ]] || return 1
+    digest="$("$target_dir/ryeos" node substrate-digest --bin-dir "$target_dir")" || return 1
+    [[ "$digest" == sha256:* ]] || return 1
+    printf '%s\n' "${digest#sha256:}"
 }
 
 if [[ $run_populate -eq 1 && $install_transaction_active -eq 0 ]]; then

@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use ryeos_client_base::ui::binding::UiPresentationProducer;
 use ryeos_client_base::ui::{
-    BrowserSession, BrowserViewport, RyeOsCore, RyeOsEffect, RyeOsEffectResult, RyeOsEvent,
+    BrowserSession, BrowserViewport, RyeosCore, RyeosEffect, RyeosEffectResult, RyeosEvent,
     SeatEvent, UiBindingAttachmentCoordinate, UiPresentationProducerObservation,
     UiSeatControlRequest,
 };
@@ -104,7 +104,7 @@ pub struct SeatStatus {
 pub struct Drained {
     /// Effects the folds emitted, in order. Submit them with
     /// [`ClientRuntime::submit`].
-    pub effects: Vec<RyeOsEffect>,
+    pub effects: Vec<RyeosEffect>,
     /// Whether the core changed and the host should render.
     pub changed: bool,
     pub seat: SeatStatus,
@@ -130,7 +130,7 @@ struct ActiveSeat {
 
 struct EffectBatch<P: Platform> {
     task: TaskOf<P>,
-    effects: Vec<RyeOsEffect>,
+    effects: Vec<RyeosEffect>,
     tag: StreamTag,
 }
 
@@ -166,14 +166,14 @@ fn left_open(coordinate: &SeatCoordinate, message: String) -> RuntimeError {
     }
 }
 
-fn session_id_of(core: &RyeOsCore) -> Option<String> {
+fn session_id_of(core: &RyeosCore) -> Option<String> {
     core.data
         .session
         .as_ref()
         .map(|session| session.session_id.clone())
 }
 
-fn hints_path(core: &RyeOsCore) -> Option<String> {
+fn hints_path(core: &RyeosCore) -> Option<String> {
     let session = core.data.session.as_ref()?;
     session
         .events_url
@@ -359,7 +359,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         viewport: BrowserViewport,
         mode: StartMode,
         config: CoreConfig,
-    ) -> Result<(RyeOsCore, Vec<RyeOsEffect>), RuntimeError> {
+    ) -> Result<(RyeosCore, Vec<RyeosEffect>), RuntimeError> {
         self.config = config;
         self.viewport.set(viewport);
         if let StartMode::Retained {
@@ -413,7 +413,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
             }
         };
         let initial_acknowledged = core.acknowledged_seat_prefix_len();
-        let producer_effects = core.dispatch(RyeOsEvent::PresentationProducerReady {
+        let producer_effects = core.dispatch(RyeosEvent::PresentationProducerReady {
             producer: producer.clone(),
             next_engine_seq,
         });
@@ -525,7 +525,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         output: ReplayOutput,
         completion: &HistoryCompletion,
         viewport: BrowserViewport,
-    ) -> Result<(RyeOsCore, Vec<RyeOsEffect>), RuntimeError> {
+    ) -> Result<(RyeosCore, Vec<RyeosEffect>), RuntimeError> {
         let (_, admitted) = read_session(self.platform()).await?;
         check_admitted_session(
             &admitted,
@@ -590,12 +590,12 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// answers; those that finish together report as one message, in
     /// emission order. An effect re-checks, when it runs, that its batch is
     /// still the current one and reads the producer then.
-    pub fn submit(&mut self, effects: Vec<RyeOsEffect>) {
+    pub fn submit(&mut self, effects: Vec<RyeosEffect>) {
         self.reap_batches();
         if effects.is_empty() || self.inbox.is_detached() {
             return;
         }
-        let accepted: Vec<RyeOsEffect> = effects
+        let accepted: Vec<RyeosEffect> = effects
             .into_iter()
             .filter(|effect| self.inbox.register_effect(effect.id))
             .collect();
@@ -687,7 +687,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// It first reaps effect tasks that ended without a result, so a panicked
     /// task yields failure results (folded by the next `drain`, which the
     /// inbox's wake announces) and cannot hold the close until the deadline.
-    pub fn may_close(&mut self, core: &RyeOsCore) -> bool {
+    pub fn may_close(&mut self, core: &RyeosCore) -> bool {
         self.reap_batches();
         may_close_seat(
             core.seat.events().len(),
@@ -741,8 +741,8 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// [`reconcile_pending`]). Refused while an append is in flight.
     pub async fn reconcile_pending_append(
         &mut self,
-        core: &mut RyeOsCore,
-    ) -> Result<Vec<RyeOsEffect>, RuntimeError> {
+        core: &mut RyeosCore,
+    ) -> Result<Vec<RyeosEffect>, RuntimeError> {
         if self.append_inflight {
             return Err(RuntimeError::Fatal(
                 "seat append is still in flight".to_owned(),
@@ -754,12 +754,12 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// Reconcile, then read the writer and the choices it supports.
     pub async fn observe_reconnect(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
     ) -> Result<
         (
             UiPresentationProducerObservation,
             Vec<ReconnectChoice>,
-            Vec<RyeOsEffect>,
+            Vec<RyeosEffect>,
         ),
         RuntimeError,
     > {
@@ -848,7 +848,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     pub fn reconnect_mode(
         &self,
         choice: &ReconnectChoice,
-        core: &RyeOsCore,
+        core: &RyeosCore,
     ) -> Result<StartMode, RuntimeError> {
         ensure_settled(&self.shared, core)?;
         let presentation_id = self

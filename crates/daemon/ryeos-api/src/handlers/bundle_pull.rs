@@ -1039,6 +1039,7 @@ pub(crate) fn lane_receipt(
 
 /// `core` is never installed through a publication pull.
 fn refuse_core_name(bundle_name: &str) -> HandlerResult<()> {
+    ryeos_app::admission_events::refuse_reserved_bundle_id(bundle_name)?;
     if bundle_name == "core" {
         return Err(ryeos_app::handler_error::typed_refusal(
             "bundle_core_never_pulled",

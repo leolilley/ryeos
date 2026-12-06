@@ -34,11 +34,7 @@ impl ProjectMint {
         trust_store: &ryeos_engine::trust::TrustStore,
         key: &str,
     ) -> Self {
-        if crate::operator_authority::is_operator_key_or_active_operator_signer(
-            app_root,
-            trust_store,
-            key,
-        ) {
+        if crate::operator_authority::is_operator_key(app_root, trust_store, key) {
             Self::OperatorKey
         } else {
             Self::NoProjectMint

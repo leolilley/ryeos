@@ -10170,11 +10170,11 @@ pub fn readmit_resumed_live_project(
 
 /// Admit `project_root` as a live project for the key `requested_by` acts
 /// with, through the same admission a launch of that path goes through. The
-/// key is judged by key alone at the node's time now: the node's operator
-/// names any directory the node allows; any other key needs a checkout
-/// registered to an owner it speaks for. A key that has been revoked or
-/// retired, an operator link that has expired and a checkout that has been
-/// unregistered all refuse.
+/// key is judged by key alone: the configured operator key or an active
+/// operator signer names any directory the node allows; any other key,
+/// including one linked to the operator's owner, needs a checkout registered
+/// to an owner it speaks for. A key that has been revoked or retired and a
+/// checkout that has been unregistered all refuse.
 pub fn readmit_live_project(
     state: &AppState,
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
@@ -10189,11 +10189,10 @@ fn admit_resumed_live_directory(
     project_root: &Path,
 ) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
     let key = ryeos_app::operator_authority::requesting_key(requested_by);
-    let operator = ryeos_app::operator_authority::is_admitted_operator_key(
+    let operator = ryeos_app::operator_authority::is_operator_key(
         &state.config.app_root,
         &state.engine.trust_store,
         key,
-        lillux::time::unix_secs_now(),
     );
     ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))

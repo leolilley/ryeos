@@ -1,0 +1,96 @@
+# ryeos:signed:2026-12-05T23:08:54Z:24bb6f2ccbb3d7fab0979fef89c9b093b46565a460490de12302820cd1a1e2c7:IqqJJcoxzYL27/0/mYirzRPGZg0ss+FBVoxbAcToqifuZbVaha8oG6J9+bDKduLGfNoCLWkFmN1oE0zzMxA/Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: ryeos/onboarding
+description: "The first steps of a new node, with no model: fixed text and one next step each, in this file's order, with the node's own state read through its signed reads. It calls no provider and reads no secret."
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.service.node/status
+      - ryeos.execute.service.identity/public_key
+      - ryeos.execute.service.items/list
+      - ryeos.execute.service.threads/list
+config:
+  start: node_status
+  max_steps: 10
+  on_error: fail
+  state:
+    version: ""
+    isolation_mode: ""
+    node_fingerprint: ""
+    worker_installed: false
+    has_run: false
+  nodes:
+    node_status:
+      action:
+        item_id: "service:node/status"
+        ref_bindings: {}
+        params: {}
+      assign:
+        version: "${result.version}"
+        isolation_mode: "${result.isolation.mode}"
+      next: {type: unconditional, to: node_identity}
+
+    node_identity:
+      action:
+        item_id: "service:identity/public_key"
+        ref_bindings: {}
+        params: {}
+      assign:
+        node_fingerprint: "${result.fingerprint}"
+      next: {type: unconditional, to: workers}
+
+    workers:
+      action:
+        item_id: "service:items/list"
+        ref_bindings: {}
+        params:
+          kind: "worker"
+          limit: 1
+      assign:
+        worker_installed: "${length(result.rows) > 0}"
+      next: {type: unconditional, to: runs}
+
+    # The walkthrough's own run is left out, and so are service calls (its own
+    # reads are recorded as threads), so a new node reads as one that has run
+    # nothing.
+    runs:
+      action:
+        item_id: "service:threads/list"
+        ref_bindings: {}
+        params:
+          exclude_item_prefixes: ["graph:ryeos/onboarding/", "service:"]
+          limit: 1
+      assign:
+        has_run: "${length(result.rows) > 0}"
+      next: {type: unconditional, to: done}
+
+    done:
+      node_type: return
+      output:
+        steps:
+          - id: node
+            title: "Your node"
+            text: "This is a ryeos node: one running instance on this machine. It holds signed items from its installed bundles, keys of its own, a vault for secrets and a record of what ran."
+            facts:
+              version: "${state.version}"
+              isolation: "${state.isolation_mode}"
+              node_fingerprint: "${state.node_fingerprint}"
+            next: "ryeos node status shows the daemon at any time."
+          - id: key
+            title: "Your key"
+            text: "Keys say who signed what. Setting up this node made your operator key, which signs your requests, and a separate key for the node. Authority comes from keys and the grants made to them. The operator key is the file .ryeos/node/operator/signing/private_key.pem under the app root (by default ~/.local/share/ryeos/.ryeos/node/operator/signing/private_key.pem): keep it private and keep a private backup copy."
+            next: "ryeos identity public-key prints the node's public key, which is not your operator key."
+          - id: provider
+            title: "A model provider"
+            text: "A model is needed only for model-driven work. This walkthrough runs without one. Setup shows what it will write, writes only when you confirm, and keeps the provider's secret in the node vault."
+            next: "Run ryeos setup to add a provider."
+          - id: worker
+            title: "A worker"
+            text: "A worker is a coding tool that runs inside ryeos under the authority you grant it."
+            present: "${state.worker_installed}"
+            next: "${state.worker_installed ? \"A worker is installed. ryeos bundle list shows the installed bundles.\" : \"No worker is installed. Add a worker bundle with ryeos bundle install, giving its name and source directory.\"}"
+          - id: first_run
+            title: "Running something"
+            text: "Everything that runs is a signed item, and what ran stays on record."
+            present: "${state.has_run}"
+            next: "${state.has_run ? \"ryeos thread list --sort newest shows what ran last.\" : \"Nothing else has run yet. List what you can run with ryeos execute service:items/list, then run one with ryeos execute and its ref.\"}"

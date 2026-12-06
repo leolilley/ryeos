@@ -175,6 +175,7 @@ fn write_node_schema(kinds_dir: &Path) {
 /// `max_depth` last time can ever be discovered.
 #[test]
 fn references_bfs_does_not_drop_edges_on_long_path_first() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_node_schema(&kinds_dir);
@@ -305,6 +306,7 @@ execution:
 /// keeps it, and the resolution payload must too.
 #[test]
 fn raw_content_uses_envelope_aware_strip_for_markdown() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     let dir = kinds_dir.join("directive");
@@ -399,6 +401,7 @@ fn write_tool_item(tools_dir: &Path, name: &str, body: &str) {
 
 #[test]
 fn composition_violation_returns_typed_resolution_error() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -440,6 +443,7 @@ fn composition_violation_returns_typed_resolution_error() {
 
 #[test]
 fn nested_violation_reports_dotted_path() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
 
@@ -508,6 +512,7 @@ composed_value_contract:
 
 #[test]
 fn valid_composition_passes_through() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -544,6 +549,7 @@ fn valid_composition_passes_through() {
 
 #[test]
 fn effective_item_with_probes_accepts_non_executable_data_kind() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -585,6 +591,7 @@ fn effective_item_with_probes_accepts_non_executable_data_kind() {
 
 #[test]
 fn warnings_do_not_block_effective_item() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -627,6 +634,7 @@ fn warnings_do_not_block_effective_item() {
 /// retirement is refused, and a held one still resolves.
 #[test]
 fn retired_publisher_resolves_only_held_content() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_engine::contracts::SignatureEnvelope;
     use ryeos_engine::trust::{
         RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus, held_content_digests,

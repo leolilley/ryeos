@@ -409,6 +409,40 @@ impl UsageSummaryRow {
     }
 }
 
+/// A usage window read: threads whose latest effective usage settled in
+/// `[settled_at_gte, settled_at_lt)`. `asserted_by` confines the read to
+/// threads whose usage subject that principal asserted; `None` is the whole
+/// node.
+#[derive(Debug, Clone)]
+pub struct UsageWindowFilter<'a> {
+    pub asserted_by: Option<&'a str>,
+    pub settled_at_gte: &'a str,
+    pub settled_at_lt: &'a str,
+}
+
+/// Window totals for one provider/model/profile. The projection carries no
+/// unit for `spend_usd`, so a row has none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageWindowRow {
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub profile: Option<String>,
+    pub thread_count: i64,
+    pub completed_turns: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub spend_usd: f64,
+}
+
+/// One thread whose effective usage settled in a usage window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageWindowThread {
+    pub thread_id: String,
+    pub chain_root_id: String,
+    pub settled_at: String,
+    pub output_tokens: i64,
+}
+
 // ============= Query functions =============
 
 const THREAD_COLUMNS: &str = r#"
@@ -1137,10 +1171,27 @@ pub fn execution_tree(
                 SELECT
                     e.parent_thread_id,
                     e.child_thread_id,
+                    -- The relation is the parent's signed decision: an edge
+                    -- derived from a `child_thread_spawned` event is `follow`
+                    -- or `spawned`, whatever the child's chain; a chain
+                    -- successor is `continued` only when the parent signed
+                    -- `thread_continued`. The verifier proves each label
+                    -- against the signed event and refuses an edge with none.
                     CASE
+                        WHEN MAX(CASE WHEN e.source_event_hash IS NOT NULL
+                                       AND e.spawn_reason = 'follow' THEN 1 ELSE 0 END) = 1
+                            THEN 'follow'
+                        WHEN MAX(CASE WHEN e.source_event_hash IS NOT NULL THEN 1 ELSE 0 END) = 1
+                            THEN 'spawned'
                         WHEN MAX(
                             CASE WHEN child.upstream_thread_id = e.parent_thread_id THEN 1 ELSE 0 END
-                        ) = 1 THEN 'continued'
+                        ) = 1
+                            AND EXISTS (
+                                SELECT 1 FROM events continued
+                                WHERE continued.thread_id = e.parent_thread_id
+                                  AND continued.event_type = 'thread_continued'
+                            )
+                            THEN 'continued'
                         WHEN MAX(CASE WHEN e.spawn_reason = 'follow' THEN 1 ELSE 0 END) = 1
                             THEN 'follow'
                         ELSE 'spawned'
@@ -1254,6 +1305,68 @@ pub fn count_thread_events_by_type(
             );
         }
         Ok(counts)
+    })
+}
+
+/// One stored event placed in time: its type, its stamp and the `approval_id`
+/// string its payload carries, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventStamp {
+    pub event_type: String,
+    /// The event's `YYYY-MM-DDTHH:MM:SSZ` stamp, whole seconds.
+    pub ts: String,
+    pub approval_id: Option<String>,
+}
+
+/// The stored events of one thread whose type is one of `event_types`, oldest
+/// first. The payload is not returned: only its `approval_id` string is read.
+/// A payload without a string `approval_id` reads as `None`.
+pub fn thread_event_stamps(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+    event_types: &[&str],
+) -> anyhow::Result<Vec<EventStamp>> {
+    if event_types.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = (0..event_types.len())
+        .map(|index| format!("?{}", index + 3))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT event_type, ts, payload \
+         FROM events WHERE chain_root_id = ?1 AND thread_id = ?2 \
+         AND event_type IN ({placeholders}) ORDER BY chain_seq"
+    );
+    db.with_sql(|connection| {
+        let mut statement = connection
+            .prepare(&sql)
+            .context("prepare thread_event_stamps")?;
+        let mut arguments: Vec<&str> = vec![chain_root_id, thread_id];
+        arguments.extend(event_types.iter().copied());
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(arguments), |row| {
+                let payload: Vec<u8> = row.get(2)?;
+                Ok(EventStamp {
+                    event_type: row.get(0)?,
+                    ts: row.get(1)?,
+                    approval_id: serde_json::from_slice::<serde_json::Value>(&payload)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("approval_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        }),
+                })
+            })
+            .context("query thread_event_stamps")?;
+        let mut stamps = Vec::new();
+        for row in rows {
+            stamps.push(row.context("read thread_event_stamps row")?);
+        }
+        Ok(stamps)
     })
 }
 
@@ -2929,6 +3042,110 @@ pub fn summarize_usage_by_subject(
     })
 }
 
+/// Effective usage settled in a window, grouped by provider/model/profile.
+/// Same continuation-aware rows and window rule as
+/// [`summarize_usage_by_subject`] (`settled_at` inclusive start, exclusive end).
+pub fn summarize_usage_window(
+    db: &ProjectionDb,
+    filter: UsageWindowFilter<'_>,
+) -> anyhow::Result<Vec<UsageWindowRow>> {
+    db.with_sql(|connection| {
+        let sql = format!(
+            "{EFFECTIVE_USAGE_CTE}
+             SELECT
+                u.provider_id AS provider_id,
+                u.model AS model,
+                u.profile AS profile,
+                COUNT(DISTINCT u.thread_id) AS thread_count,
+                COALESCE(SUM(u.completed_turns), 0) AS completed_turns,
+                COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+                COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+                COALESCE(SUM(u.spend_usd), 0.0) AS spend_usd
+             FROM effective_usage u
+             WHERE (?1 IS NULL OR EXISTS (
+                    SELECT 1 FROM thread_usage_subjects s
+                    WHERE s.chain_root_id = u.chain_root_id AND s.asserted_by = ?1))
+               AND u.settled_at >= ?2
+               AND u.settled_at < ?3
+             GROUP BY u.provider_id, u.model, u.profile
+             ORDER BY u.provider_id, u.model, u.profile"
+        );
+        let mut stmt = connection
+            .prepare(&sql)
+            .context("prepare summarize_usage_window")?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![
+                    filter.asserted_by,
+                    filter.settled_at_gte,
+                    filter.settled_at_lt
+                ],
+                |row| {
+                    Ok(UsageWindowRow {
+                        provider_id: row.get("provider_id")?,
+                        model: row.get("model")?,
+                        profile: row.get("profile")?,
+                        thread_count: row.get("thread_count")?,
+                        completed_turns: row.get("completed_turns")?,
+                        input_tokens: row.get("input_tokens")?,
+                        output_tokens: row.get("output_tokens")?,
+                        spend_usd: row.get("spend_usd")?,
+                    })
+                },
+            )
+            .context("query summarize_usage_window")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("read summarize_usage_window")
+    })
+}
+
+/// The newest `limit` threads whose effective usage settled in the window,
+/// newest `settled_at` first (thread id descending breaks ties).
+pub fn list_usage_window_threads(
+    db: &ProjectionDb,
+    filter: UsageWindowFilter<'_>,
+    limit: i64,
+) -> anyhow::Result<Vec<UsageWindowThread>> {
+    db.with_sql(|connection| {
+        let sql = format!(
+            "{EFFECTIVE_USAGE_CTE}
+             SELECT u.thread_id AS thread_id, u.chain_root_id AS chain_root_id,
+                    u.settled_at AS settled_at, u.output_tokens AS output_tokens
+             FROM effective_usage u
+             WHERE (?1 IS NULL OR EXISTS (
+                    SELECT 1 FROM thread_usage_subjects s
+                    WHERE s.chain_root_id = u.chain_root_id AND s.asserted_by = ?1))
+               AND u.settled_at >= ?2
+               AND u.settled_at < ?3
+             ORDER BY u.settled_at DESC, u.thread_id DESC
+             LIMIT ?4"
+        );
+        let mut stmt = connection
+            .prepare(&sql)
+            .context("prepare list_usage_window_threads")?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![
+                    filter.asserted_by,
+                    filter.settled_at_gte,
+                    filter.settled_at_lt,
+                    limit
+                ],
+                |row| {
+                    Ok(UsageWindowThread {
+                        thread_id: row.get("thread_id")?,
+                        chain_root_id: row.get("chain_root_id")?,
+                        settled_at: row.get("settled_at")?,
+                        output_tokens: row.get("output_tokens")?,
+                    })
+                },
+            )
+            .context("query list_usage_window_threads")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("read list_usage_window_threads")
+    })
+}
+
 // ============= Provider attempt budget projection =============
 
 const PROVIDER_ATTEMPT_BUDGET_COLUMNS: &str = r#"
@@ -4243,6 +4460,12 @@ mod tests {
             )?)
         })
         .unwrap();
+        // The parent's signed handoff is what makes `T-resume` a continuation.
+        db.with_sql(|connection| Ok(connection.execute(
+            "INSERT INTO events (event_hash, chain_root_id, chain_seq, thread_id, thread_seq, event_type, durability, ts, payload) \
+             VALUES (?, 'T-root', 9, 'T-root', 9, 'thread_continued', 'durable', '2026-01-01T00:00:09Z', X'00')",
+            ["f".repeat(64)],
+        )?)).unwrap();
         project_thread_edge(&db, "T-root", "T-root", "T-child", Some(1), Some("follow")).unwrap();
         project_thread_edge(
             &db,
@@ -4962,6 +5185,124 @@ mod tests {
         assert_eq!(rows[0].thread_count, 1);
         assert_eq!(rows[0].input_tokens, 150);
         assert_eq!(rows[0].output_tokens, 15);
+    }
+
+    /// A settled usage row for a chain-root thread with an exact `settled_at`.
+    fn plant_window_usage(
+        db: &ProjectionDb,
+        thread_id: &str,
+        asserted_by: &str,
+        settled_at: &str,
+        output_tokens: u64,
+    ) {
+        insert_thread(db, thread_id, thread_id, ThreadStatus::Completed);
+        let created = NewEvent::new(thread_id, thread_id, "thread_created")
+            .chain_seq(1)
+            .thread_seq(1)
+            .payload(json!({
+                "kind": "directive",
+                "item_ref": "directive:apps/example-app/ai_chat",
+                "executor_ref": "runtime:directive-runtime",
+                "launch_mode": "wait",
+                "usage_subject": { "namespace": "example-app", "subject": thread_id },
+                "usage_subject_asserted_by": asserted_by
+            }))
+            .build_with_ts("2026-06-01T00:00:00Z".to_string());
+        project_event(db, &created).unwrap();
+        let usage = NewEvent::new(thread_id, thread_id, "thread_usage")
+            .chain_seq(2)
+            .thread_seq(2)
+            .payload(json!({
+                "completed_turns": 1,
+                "input_tokens": 100,
+                "output_tokens": output_tokens,
+                "spend_usd": ryeos_accounting::UsdNanos::from_nanos(1_000_000).unwrap(),
+                "spawns_used": 0,
+                "started_at": "2026-06-01T00:00:00Z",
+                "settled_at": settled_at,
+                "last_settled_turn_seq": 1,
+                "elapsed_ms": 0,
+            }))
+            .build_with_ts(settled_at.to_string());
+        project_event(db, &usage).unwrap();
+    }
+
+    const WINDOW_START: &str = "2026-06-02T10:00:00Z";
+    const WINDOW_END: &str = "2026-06-02T11:00:00Z";
+
+    fn window<'a>(asserted_by: Option<&'a str>) -> UsageWindowFilter<'a> {
+        UsageWindowFilter {
+            asserted_by,
+            settled_at_gte: WINDOW_START,
+            settled_at_lt: WINDOW_END,
+        }
+    }
+
+    #[test]
+    fn usage_window_start_is_inclusive_and_end_is_exclusive() {
+        let db = test_db();
+        plant_window_usage(&db, "T-before", "fp:a", "2026-06-02T09:59:59Z", 1);
+        plant_window_usage(&db, "T-at-start", "fp:a", WINDOW_START, 2);
+        plant_window_usage(&db, "T-inside", "fp:a", "2026-06-02T10:30:00Z", 4);
+        plant_window_usage(&db, "T-last-second", "fp:a", "2026-06-02T10:59:59Z", 8);
+        plant_window_usage(&db, "T-at-end", "fp:a", WINDOW_END, 16);
+
+        let rows = summarize_usage_window(&db, window(None)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].thread_count, 3);
+        assert_eq!(rows[0].output_tokens, 2 + 4 + 8);
+        assert_eq!(rows[0].input_tokens, 300);
+        assert_eq!(rows[0].completed_turns, 3);
+
+        let threads = list_usage_window_threads(&db, window(None), 10).unwrap();
+        let ids: Vec<&str> = threads.iter().map(|t| t.thread_id.as_str()).collect();
+        assert_eq!(ids, ["T-last-second", "T-inside", "T-at-start"]);
+    }
+
+    #[test]
+    fn usage_window_own_scope_is_the_asserting_principal_and_node_is_everyone() {
+        let db = test_db();
+        plant_window_usage(&db, "T-mine", "fp:a", "2026-06-02T10:10:00Z", 5);
+        plant_window_usage(&db, "T-theirs", "fp:b", "2026-06-02T10:20:00Z", 7);
+
+        let own = summarize_usage_window(&db, window(Some("fp:a"))).unwrap();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].thread_count, 1);
+        assert_eq!(own[0].output_tokens, 5);
+        let own_threads = list_usage_window_threads(&db, window(Some("fp:a")), 10).unwrap();
+        assert_eq!(own_threads.len(), 1);
+        assert_eq!(own_threads[0].thread_id, "T-mine");
+
+        let node = summarize_usage_window(&db, window(None)).unwrap();
+        assert_eq!(node[0].thread_count, 2);
+        assert_eq!(node[0].output_tokens, 12);
+        assert!(
+            summarize_usage_window(&db, window(Some("fp:nobody")))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn usage_window_thread_list_is_newest_first_and_limited() {
+        let db = test_db();
+        for (index, minute) in [10, 11, 12, 13].iter().enumerate() {
+            plant_window_usage(
+                &db,
+                &format!("T-{index}"),
+                "fp:a",
+                &format!("2026-06-02T10:{minute}:00Z"),
+                1,
+            );
+        }
+        let threads = list_usage_window_threads(&db, window(None), 2).unwrap();
+        let ids: Vec<&str> = threads.iter().map(|t| t.thread_id.as_str()).collect();
+        assert_eq!(ids, ["T-3", "T-2"]);
+        // The aggregate is not limited: it counts the whole window.
+        assert_eq!(
+            summarize_usage_window(&db, window(None)).unwrap()[0].thread_count,
+            4
+        );
     }
 
     /// Raw insert with a controlled `created_at`, so watch ordering (which lives
