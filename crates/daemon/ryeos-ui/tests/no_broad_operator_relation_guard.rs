@@ -46,6 +46,14 @@ const OWNERSHIP_SITES: &[(&str, &str)] = &[
         "publish",
     ),
     (
+        "crates/daemon/ryeos-api/src/handlers/grants_list.rs",
+        "handle",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/grants_list.rs",
+        "visible",
+    ),
+    (
         "crates/daemon/ryeos-api/src/handlers/project_owner.rs",
         "handle",
     ),

@@ -196,7 +196,7 @@ const CALLERS: &[Caller] = &[
         files: &["crates/daemon/ryeos-api/src/handlers/grants_list.rs"],
         class: "DATA",
         unlocks: "the grants list: the operator sees every grant on the node with its granting authority; any other key sees only the grants of keys with its own owner, without the granting authority",
-        test: "grants_list.rs (another_members_grant_never_appears_and_never_moves_the_count; a_key_linked_to_the_operators_owner_and_its_forwarded_remote_get_the_principal_tier; the_principal_answer_leaves_out_the_granting_authority_and_the_key)",
+        test: "grants_list.rs (another_members_grant_never_appears_and_never_moves_the_count; a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_principal_tier; the_principal_answer_leaves_out_the_granting_authority_and_the_key)",
     },
     Caller {
         files: &[
