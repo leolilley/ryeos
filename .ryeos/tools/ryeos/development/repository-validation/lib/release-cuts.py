@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-06T01:20:18Z:720eb19f9ab263fde8e1a65a7679dd193f7861db356ab784fc35d7d913af8d07:nMobB3dTRbn6RIuW3cg6PAbuxlIGUl2cpxmBDvgl2HlOwsmZb2O7PdD4yh/6w2T3YjaoXbPEBZ/gI28lWH+tBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T08:17:57Z:1e9d81ed9a87a536fb83415b58bfc1ec7021e3c869291bf4efb4d45fe235d88b:j+qKtQ0OKjpiO+cdNpmjH3jvnzC/+Xwam1pbQYvs3Avf8zPNjd8LUWtGT2k/mxQ46dKCMzATLgeM9KMv72J4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -438,7 +438,10 @@ def _notes_sections(text: str) -> list[str] | None:
 
 
 def _demoted(lines: list[str]) -> str:
-    """Markdown lines with every heading one level deeper, so they nest under a new `## `."""
+    """Markdown lines with every heading one level deeper, so they nest under a new `## `.
+
+    A `#`-led line inside a fenced code block is deepened too: release notes
+    keep code examples free of `#` comment lines that start a line."""
     return "\n".join("#" + line if re.match(r"^#{1,5} ", line) else line for line in lines).rstrip("\n")
 
 
@@ -449,7 +452,9 @@ def notes_body(to: str, version: str) -> str:
     pending file's entries while that file does not exist yet. A stable version
     with rc notes files folds in every rc's notes, oldest first, then the entries
     added since the last rc (its own file, else pending), each under its own
-    `## ` heading with the file's headings one level deeper.
+    `## ` heading with the file's headings one level deeper. For a stable version
+    with rc files, a post-rc file with no `## ` section adds nothing (the rc
+    notes still make a body) rather than being refused.
     """
     own = f"{NOTES_DIR}/v{version}.md"
     post_path, post = own, show(to, own)

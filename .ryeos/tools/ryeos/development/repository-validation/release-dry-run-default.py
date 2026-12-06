@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T21:18:47Z:7f45280484699d33399463eff17846ae133756cb3b5fa88c625c49e97b8b2e74:0eFdJVuPwle333I6s5rU239B+7rlXZuIC0ru4uROEjXq2jgdy7D1Ihz0N7dVrrQ4yIi0Lw2+r24i7DDF7fAiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T08:17:57Z:3d8430098dfc455658d5ed8df232ed13873ed5394dfa2f0efd274cd1efc0845a:WFKR08oeBHJWWmoaSuhN0UqFlEDNbrZvG0PuLz8kln4RsPmui2gAybjd0GrgqhGmBAF6I9U84TPDS/W5HiyhBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -183,6 +183,10 @@ def _bake_push_problem(body):
     judged wherever it sits in the list, never only the first or the last.
     Anything about `push:` or `set:` that cannot be read as plain text fails
     closed.
+
+    Only the `output` and `push` leaves are judged: a `*.cache-to=type=registry`
+    override would also write to a registry, which is harmless while the
+    rehearsal job holds no registry write credential.
     """
     lines = body.splitlines()
     for l in lines:

@@ -292,8 +292,10 @@ jobs:
           # shellcheck source=scripts/pkg/bundle-sets.sh
           source scripts/pkg/bundle-sets.sh
           floor="$(ryeos_glibc_floor "$GITHUB_WORKSPACE")"
-          ryeos_assert_glibc_floor "$floor" "$GITHUB_WORKSPACE/bundles" \
-            "$STAGE/target/release/ryeosd" "$STAGE/target/release/ryeos"
+          # Every staged binary ships (ryeosd, ryeos, lillux when built, the
+          # host-support bins and each extra_bins package), so each is judged.
+          staged=("$STAGE"/target/release/*)
+          ryeos_assert_glibc_floor "$floor" "$GITHUB_WORKSPACE/bundles" "${staged[@]}"
           cat > "$RUNNER_TEMP/bookworm-verify.sh" <<'INNER'
           set -euo pipefail
           ldd --version | sed -n 1p
