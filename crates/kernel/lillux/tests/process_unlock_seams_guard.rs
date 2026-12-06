@@ -61,14 +61,16 @@ fn only_pinned_sites_install_the_process_unlock() {
     }
     installing.sort();
     ensuring.sort();
-    // The definition (and the test-support installer beside it) and the
-    // test-only descriptor adoption. No production caller exists yet: the node
-    // unlock holder, the platform-held source, the agent and the prompt are the
-    // only sources that may be added here.
+    // The definition (and the test-support installer beside it), the
+    // platform unlock source's two named installers (the secret a platform's
+    // secret store provides, and the password a person types at the prompt),
+    // and the test-only descriptor adoption. The node unlock holder and the
+    // agent are the only further sources that may be added here.
     assert_eq!(
         installing,
         [
             "crates/kernel/lillux/src/crypto/key_file.rs",
+            "crates/kernel/lillux/src/crypto/platform_unlock.rs",
             "crates/kernel/lillux/src/crypto/test_unlock.rs",
         ]
     );
@@ -76,6 +78,45 @@ fn only_pinned_sites_install_the_process_unlock() {
     for path in &ensuring {
         assert!(path.starts_with("crates/kernel/lillux/src/"), "{path}");
     }
+}
+
+/// The named installers of the platform unlock source are called from exactly
+/// the places that hold such a source: the CLI's non-interactive init and
+/// start, the daemon's start, and the interactive onboarding prompt.
+#[test]
+fn only_pinned_sites_call_the_named_unlock_installers() {
+    let root = workspace_root();
+    let mut files = Vec::new();
+    files_with_extension(&root.join("crates"), ".rs", &mut files);
+    let platform = ["install_platform_held", "_unlock("].concat();
+    let prompted = ["install_prompted_password", "_unlock("].concat();
+    let mut platform_callers = Vec::new();
+    let mut prompted_callers = Vec::new();
+    for file in files {
+        let rel = relative(&root, &file);
+        if rel == "crates/kernel/lillux/tests/process_unlock_seams_guard.rs"
+            || rel == "crates/kernel/lillux/src/crypto/platform_unlock.rs"
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        if text.contains(&platform) {
+            platform_callers.push(rel.clone());
+        }
+        if text.contains(&prompted) {
+            prompted_callers.push(rel);
+        }
+    }
+    platform_callers.sort();
+    prompted_callers.sort();
+    assert_eq!(
+        platform_callers,
+        ["crates/daemon/ryeos-node/src/platform_unlock.rs"]
+    );
+    assert_eq!(
+        prompted_callers,
+        ["crates/bin/cli/src/tty/onboarding_flow.rs"]
+    );
 }
 
 #[test]

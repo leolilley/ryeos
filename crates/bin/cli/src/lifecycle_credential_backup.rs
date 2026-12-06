@@ -39,7 +39,7 @@ struct RecoveryKeyArgs {
 #[command(
     name = "ryeos node backup create",
     about = "Write a signed backup of a stopped node's credentials",
-    long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, grant-use ledger, signer registry, key links, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. The node must be stopped. --out is a new file outside the app root.",
+    long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, grant-use ledger, signer registry, key links, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. A platform unlock source (the secret a platform-held node's key files are sealed under) is NOT part of the backup: keep it in the platform's secret store, or those keys cannot be opened after a restore. The node must be stopped. --out is a new file outside the app root.",
     no_binary_name = true
 )]
 struct CreateArgs {

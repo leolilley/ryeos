@@ -226,7 +226,15 @@ PY
         done
     } | sha256sum | cut -d' ' -f1)"
     printf '%s substrate-digest sha256:%s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
+    # The platform unlock source: a random secret in a 0600 file beside the
+    # node's own state, never inside the app root. The daemon needs it at
+    # every start; keep it where the platform's secret store would.
+    platform_unlock_file="$base/platform-unlock"
+    if [[ ! -e $platform_unlock_file ]]; then
+        (umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$platform_unlock_file")
+    fi
     "$ryeos" init --non-interactive \
+        --platform-unlock-file "$platform_unlock_file" \
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
         --substrate-image-digest "sha256:$substrate_digest" --substrate-protocol 1 \

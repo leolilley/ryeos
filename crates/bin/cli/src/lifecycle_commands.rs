@@ -2438,6 +2438,22 @@ struct InitArgs {
     /// `--json` instead of relying on terminal detection.
     #[arg(long, conflicts_with = "json")]
     non_interactive: bool,
+
+    /// With --non-interactive or --json: a file the platform's secret store
+    /// provides, holding the secret every key this init generates is sealed
+    /// under (platform held). An absolute path to a regular file you own,
+    /// mode exactly 0600, outside the app root, holding at least 32 bytes.
+    /// The environment may name it with RYEOS_PLATFORM_UNLOCK_FILE, never the
+    /// secret. Keep it in the platform's secret store: it is not part of a
+    /// credential backup, and a node cannot restart without it.
+    #[arg(long, conflicts_with = "platform_unlock_fd")]
+    platform_unlock_file: Option<PathBuf>,
+
+    /// With --non-interactive or --json: an inherited descriptor (3 or above)
+    /// holding that secret; it is read once and closed. The environment may
+    /// name it with RYEOS_PLATFORM_UNLOCK_FD.
+    #[arg(long)]
+    platform_unlock_fd: Option<i32>,
 }
 
 async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -2508,6 +2524,11 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         && console.capabilities().interactive()
         && crate::tty::onboarding_flow::supported_geometry()
     {
+        if args.platform_unlock_file.is_some() || args.platform_unlock_fd.is_some() {
+            anyhow::bail!(
+                "init_unlock_source_not_applicable: interactive init seals every key under a password it prompts for; pass --non-interactive or --json to use a platform unlock source"
+            );
+        }
         return crate::tty::onboarding_flow::run(
             console,
             crate::tty::onboarding_flow::OnboardingOptions {
@@ -2520,6 +2541,19 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     if let Some(error) = source_unresolved {
         return Err(error);
     }
+
+    // A non-interactive init seals every key it generates under the platform
+    // unlock source; with none it is refused here, before any key or node
+    // state is written.
+    let unlock_source = ryeos_node::platform_unlock::resolve_source(
+        args.platform_unlock_file,
+        args.platform_unlock_fd,
+    )?;
+    ryeos_node::platform_unlock::seal_non_interactive_init(
+        opts.node_profile.as_deref(),
+        &opts.app_root,
+        unlock_source.as_ref(),
+    )?;
 
     let mut progress = if args.json {
         None
@@ -2571,6 +2605,16 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             crate::tty::Row::key_value("node", report.node_key_fingerprint),
             crate::tty::Row::key_value("authoring", report.authoring_key_fingerprint),
             crate::tty::Row::key_value("vault", report.vault_pubkey_fingerprint),
+            crate::tty::Row::key_value(
+                "key protection",
+                format!(
+                    "operator {}, node {}, authoring {}, vault {}",
+                    report.key_protection.operator,
+                    report.key_protection.node,
+                    report.key_protection.authoring,
+                    report.key_protection.vault
+                ),
+            ),
             crate::tty::Row::key_value("bundles", report.bundles_installed.join(", ")),
         ];
         if let Some(replacement) = &report.substrate_image_replacement {
@@ -3632,6 +3676,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             &config.app_root,
             lillux::time::unix_secs_now(),
         ));
+        checks.push(key_protection_check(&config.app_root));
     } else {
         checks.push(check(
             "authorized_keys",
@@ -3640,6 +3685,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "key_age",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "key_protection",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -4406,6 +4456,23 @@ fn operator_grant_revoked(
 /// each with the time it entered service and its age in days. Age is a
 /// report, never a failure. The row warns when the node has no active
 /// operator or authoring key, because `ryeos init` creates both.
+/// The protection class of the operator, node, authoring and vault key files,
+/// read from their slot lists: `platform_held` (sealed under a platform unlock
+/// source, which a backup does not carry) or `password`.
+fn key_protection_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    let protection = ryeos_node::platform_unlock::key_protection(app_root);
+    check(
+        "key_protection",
+        ryeos_core_tools::actions::doctor::OK,
+        serde_json::json!({
+            "keys": protection,
+            "note": "platform_held keys open only under the platform unlock source they were sealed with; keep it in the platform's secret store, it is not backed up",
+        }),
+    )
+}
+
 fn key_age_check(
     app_root: &std::path::Path,
     now_unix: u64,
@@ -7174,6 +7241,19 @@ struct StartArgs {
     /// Persist this local lifecycle endpoint if the node is stopped, then start it.
     #[arg(long)]
     uds_path: Option<PathBuf>,
+
+    /// A file the platform's secret store provides, holding the secret the
+    /// node's platform-held key files are sealed under (see `ryeos init
+    /// --platform-unlock-file`). Forwarded to the spawned daemon as a path.
+    /// Not part of a credential backup. Without it a platform-held node
+    /// refuses to start with `key_file_locked`; nothing waits or prompts.
+    #[arg(long, conflicts_with = "platform_unlock_fd")]
+    platform_unlock_file: Option<PathBuf>,
+
+    /// An inherited descriptor (3 or above) holding that secret; it is read
+    /// once, closed, and handed to the spawned daemon on a fresh descriptor.
+    #[arg(long)]
+    platform_unlock_fd: Option<i32>,
 }
 
 /// Apply the signed offline operations waiting for a node, before this start
@@ -7225,6 +7305,10 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
         uds_path: args.uds_path,
+        platform_unlock: ryeos_node::platform_unlock::resolve_source(
+            args.platform_unlock_file,
+            args.platform_unlock_fd,
+        )?,
     };
     let mut progress = crate::tty::LifecycleProgress::new(
         crate::tty::LifecycleProgressAction::Boot,

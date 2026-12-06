@@ -29,7 +29,8 @@
 //!   [`ARGON2_LANES_FLOOR`]) and a ceiling, both enforced on every read, the
 //!   ceiling before any memory is allocated.
 //! - `supplied_secret`: a random 256-bit secret; the key-encryption key is
-//!   HKDF-SHA256 of the secret with the file id as salt (no slow kdf).
+//!   HKDF-SHA256 of the secret with the file id as salt (no slow kdf). The slot
+//!   carries its kdf id ([`KDF_HKDF_SHA256_V1`]) in its authenticated data.
 //!
 //! The unlock is an explicit value ([`Unlock`]): password bytes, a supplied
 //! secret, or nothing (locked). Nothing in this module reads the environment.
@@ -76,6 +77,10 @@ pub const MAX_KEY_FILE_BYTES: u64 = 64 * 1024;
 
 const SLOT_PASSWORD: &str = "password";
 const SLOT_SUPPLIED_SECRET: &str = "supplied_secret";
+/// The kdf id a `supplied_secret` slot carries: HKDF-SHA256 of the secret with
+/// the file id as salt. The id is part of the slot's authenticated data, so a
+/// later method takes a new id and the slot cannot be re-labelled.
+pub const KDF_HKDF_SHA256_V1: &str = "hkdf-sha256-v1";
 const SUPPLIED_SECRET_INFO: &[u8] = b"ryeos/key-file/v1/supplied_secret";
 const SALT_LEN: usize = 16;
 const FILE_ID_LEN: usize = 16;
@@ -606,10 +611,12 @@ pub fn seal(
                 let id_bytes = B64.decode(&file_id).expect("file id is base64");
                 let kek = hkdf_sha256_32(secret.as_slice(), &id_bytes, SUPPLIED_SECRET_INFO);
                 let nonce = super::generate_random_bytes::<NONCE_LEN>();
-                let aad = slot_aad(&file_id, &public, SLOT_SUPPLIED_SECRET, None);
+                let kdf = json!({ "id": KDF_HKDF_SHA256_V1 });
+                let aad = slot_aad(&file_id, &public, SLOT_SUPPLIED_SECRET, Some(&kdf));
                 let wrapped = aead_seal(&kek, &nonce, &aad, data_key.as_slice());
                 json!({
                     "kind": SLOT_SUPPLIED_SECRET,
+                    "kdf": kdf,
                     "nonce": B64.encode(nonce),
                     "wrapped": B64.encode(wrapped),
                 })
@@ -740,7 +747,7 @@ fn unwrap_slot(
     let wrapped = B64
         .decode(text(slot, "wrapped")?)
         .map_err(|_| malformed("slot wrapping is not base64"))?;
-    let kek = match kind {
+    match kind {
         SLOT_PASSWORD => {
             let kdf = slot
                 .get("kdf")
@@ -783,21 +790,31 @@ fn unwrap_slot(
             }
             let aad = slot_aad(file_id, public, kind, Some(kdf));
             let kek = argon2id_32(password, &salt, params)?;
-            return Ok(aead_open(&kek, &nonce, &aad, &wrapped).and_then(into_key));
+            Ok(aead_open(&kek, &nonce, &aad, &wrapped).and_then(into_key))
         }
         SLOT_SUPPLIED_SECRET => {
+            let kdf = slot
+                .get("kdf")
+                .ok_or_else(|| malformed("a supplied_secret slot names no kdf"))?;
+            let id = text(kdf, "id")?;
+            if id != KDF_HKDF_SHA256_V1 {
+                return Err(KeyFileError::new(
+                    "key_file_kdf_unknown",
+                    format!("kdf `{id}` is not one this build reads"),
+                ));
+            }
             let Some(secret) = &unlock.supplied_secret else {
                 return Ok(None);
             };
             let id_bytes = B64
                 .decode(file_id)
                 .map_err(|_| malformed("the file id is not base64"))?;
-            hkdf_sha256_32(secret.as_slice(), &id_bytes, SUPPLIED_SECRET_INFO)
+            let kek = hkdf_sha256_32(secret.as_slice(), &id_bytes, SUPPLIED_SECRET_INFO);
+            let aad = slot_aad(file_id, public, kind, Some(kdf));
+            Ok(aead_open(&kek, &nonce, &aad, &wrapped).and_then(into_key))
         }
-        _ => return Ok(None),
-    };
-    let aad = slot_aad(file_id, public, kind, None);
-    Ok(aead_open(&kek, &nonce, &aad, &wrapped).and_then(into_key))
+        _ => Ok(None),
+    }
 }
 
 fn into_key(bytes: Zeroizing<Vec<u8>>) -> Option<Zeroizing<[u8; 32]>> {
@@ -832,9 +849,20 @@ pub fn open(bytes: &[u8], unlock: &Unlock) -> Result<OpenedKeyFile, KeyFileError
     }
     let Some((opened_with, data_key)) = opened else {
         if unlock.is_empty() {
+            let platform_held = header
+                .slot_kinds
+                .iter()
+                .any(|kind| kind == SLOT_SUPPLIED_SECRET);
             return Err(KeyFileError::new(
                 "key_file_locked",
-                "no unlock material was supplied for this key file",
+                if platform_held {
+                    "no unlock material was supplied for this platform_held key file: \
+                     start with the platform unlock source it was sealed under \
+                     (--platform-unlock-file <path> or --platform-unlock-fd <n>); \
+                     nothing waits for it or prompts for it"
+                } else {
+                    "no unlock material was supplied for this key file"
+                },
             ));
         }
         return Err(KeyFileError::new(
@@ -1521,6 +1549,46 @@ mod tests {
         assert_eq!(
             header.fingerprint_hex().unwrap(),
             crate::crypto::fingerprint(&key.verifying_key())
+        );
+    }
+
+    #[test]
+    fn a_supplied_secret_slot_carries_its_kdf_id_in_its_authenticated_data() {
+        let bytes = supplied_file(&[5u8; 32], 7);
+        let document: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(document["slots"][0]["kdf"]["id"], KDF_HKDF_SHA256_V1);
+        assert!(open(&bytes, &secret_unlock(7)).is_ok());
+
+        let mut renamed = document.clone();
+        renamed["slots"][0]["kdf"]["id"] = json!("hkdf-sha256-v2");
+        let renamed = serde_json::to_vec(&renamed).unwrap();
+        assert_eq!(
+            code(open(&renamed, &secret_unlock(7))),
+            "key_file_kdf_unknown"
+        );
+
+        let mut absent = document.clone();
+        absent["slots"][0].as_object_mut().unwrap().remove("kdf");
+        let absent = serde_json::to_vec(&absent).unwrap();
+        assert_eq!(code(open(&absent, &secret_unlock(7))), "key_file_malformed");
+
+        let mut extended = document;
+        extended["slots"][0]["kdf"]["extra"] = json!(1);
+        let extended = serde_json::to_vec(&extended).unwrap();
+        assert_eq!(
+            code(open(&extended, &secret_unlock(7))),
+            "key_file_no_slot_opens"
+        );
+    }
+
+    #[test]
+    fn a_platform_held_file_with_no_unlock_is_locked_and_names_the_source() {
+        let bytes = supplied_file(&[5u8; 32], 7);
+        let error = open(&bytes, &Unlock::none()).err().expect("locked");
+        assert_eq!(error.code(), "key_file_locked");
+        assert!(
+            error.to_string().contains("--platform-unlock-file"),
+            "{error}"
         );
     }
 }

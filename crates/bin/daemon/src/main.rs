@@ -3927,6 +3927,16 @@ fn main() -> Result<()> {
             Err(error) => Err(error),
         };
     }
+    // The platform unlock source, when one is named, is read and installed as
+    // the process unlock before any key is opened. A source that fails its
+    // checks refuses the start, typed.
+    if let Some(source) = ryeos_node::platform_unlock::resolve_source(
+        cli.platform_unlock_file.clone(),
+        cli.platform_unlock_fd,
+    )? {
+        let app_root = Config::selected_app_root(&cli.to_sources())?;
+        ryeos_node::platform_unlock::install_for_start(&source, &app_root)?;
+    }
     // A supervisor that started this node from a descriptor-bound image left
     // that descriptor inheritable. No worker or tool this node spawns may
     // receive it, so it becomes close-on-exec before anything is spawned.

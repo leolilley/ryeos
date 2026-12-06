@@ -5,6 +5,7 @@ use rand::RngCore as _;
 pub mod agreement;
 pub mod key;
 pub mod key_file;
+pub mod platform_unlock;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_unlock;
 

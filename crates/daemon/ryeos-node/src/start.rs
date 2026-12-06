@@ -26,6 +26,11 @@ pub struct StartReport {
 pub struct StartEndpointConfiguration {
     pub bind: Option<SocketAddr>,
     pub uds_path: Option<PathBuf>,
+    /// The platform unlock source a directly spawned daemon opens the node's
+    /// key files with. It is forwarded as a path or a fresh sealed
+    /// descriptor, never through the environment, and is not an endpoint: it
+    /// is never persisted.
+    pub platform_unlock: Option<lillux::crypto::platform_unlock::PlatformUnlockSource>,
 }
 
 pub async fn start(env: &LocalLifecycleEnv, timeout: Duration) -> Result<StartReport> {
@@ -178,6 +183,13 @@ pub async fn start_with_endpoint_configuration(
     ) {
         bail!("node is uninitialized or its live control socket is unusable; refusing launch");
     }
+    if service.is_some() && endpoints.platform_unlock.is_some() {
+        bail!(
+            "platform_unlock_source_not_forwardable: a supervised host service starts the \
+             daemon itself; give the platform unlock source in the service's own launch \
+             definition, not to `ryeos start`"
+        );
+    }
     // Establish intent under the lifecycle gate even for an already-running
     // daemon. A readiness observation must not bypass a concurrent stop's Down.
     if let Some(service) = &service {
@@ -209,6 +221,13 @@ pub async fn start_with_endpoint_configuration(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr_log));
+        if let Some(source) = &endpoints.platform_unlock {
+            crate::platform_unlock::forward_to_daemon(
+                source,
+                &config.app_root,
+                command.as_std_mut(),
+            )?;
+        }
         // A test-built CLI hands the unlock it adopted on to the daemon; any
         // other build does nothing here.
         lillux::crypto::forward_test_unlock_to_command(command.as_std_mut());

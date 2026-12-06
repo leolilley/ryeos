@@ -209,6 +209,8 @@ fn page<'a>(pages: &'a [PageSpec], id: &str) -> Result<&'a PageSpec> {
 struct OperatorProfileInput {
     profile: InitOperatorProfile,
     contribution: Option<Zeroizing<Vec<u8>>>,
+    /// The password every key this init generates is sealed under.
+    key_password: Zeroizing<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -256,6 +258,35 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
         Some(_) => None,
         None => return Ok(None),
     };
+    let key_password = loop {
+        let Some(mut first) = ui
+            .secret_field(
+                "Key password",
+                "Seals every private key this node creates. Starting the node needs it again; it is never stored.",
+                256,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let first = first.take_secret();
+        let Some(mut again) = ui
+            .secret_field(
+                "Repeat key password",
+                "Type the same key password again to confirm it.",
+                256,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let again = again.take_secret();
+        if *first == *again {
+            break first;
+        }
+    };
     if !ui
         .confirm(
             "Create operator and node identities?",
@@ -271,6 +302,7 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
             identity_statement,
         },
         contribution,
+        key_password,
     }))
 }
 
@@ -279,6 +311,14 @@ async fn run_core_initialization(
     options: &InitOptions,
     profile: OperatorProfileInput,
 ) -> Result<Option<InitReport>> {
+    // Every key the init generates is sealed in a password slot under the
+    // password just typed; the process unlock is installed before any key is
+    // written.
+    lillux::crypto::platform_unlock::install_prompted_password_unlock(
+        profile.key_password.as_bytes(),
+    )
+    .map_err(anyhow::Error::new)
+    .context("install the key password")?;
     let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<InitProgress>();
     let cancelled = Arc::new(AtomicBool::new(false));
     let worker_cancelled = Arc::clone(&cancelled);

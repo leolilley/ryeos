@@ -316,6 +316,10 @@ PY
     printf 'no profile declares a host class\n' >&2
     return 1
   }
+  # The platform unlock source every non-interactive init here seals its keys
+  # under: a random secret in a 0600 file beside, never inside, the app roots.
+  local unlock_file="$work/platform-unlock"
+  (umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$unlock_file")
   while read -r profile host_class bundles; do
     n=$((n + 1))
     label="$profile/$host_class"
@@ -338,6 +342,7 @@ PY
     if timeout 300 "$ryeos_bin" init \
         --non-interactive \
         --app-root "$app_root" \
+        --platform-unlock-file "$unlock_file" \
         --source "$source_dir" \
         "${trust_args[@]+"${trust_args[@]}"}" \
         --substrate-image-digest "$substrate_digest" \
@@ -355,6 +360,9 @@ PY
       printf 'FAIL %s: refused at the durable-root gate\n' "$label" >&2
       sed 's/^/    /' "$log" >&2
       failed=$((failed + 1))
+    elif grep -q 'init_platform_held_refused_for_official_publisher' "$log"; then
+      printf 'skip %s: the official publisher is initialised interactively, never platform held\n' "$label"
+      skipped=$((skipped + 1))
     elif grep -q 'enforced_lane_admission_refused' "$log"; then
       printf 'host %s: this host cannot provide the enforced sandbox (not counted as initialised)\n' "$label"
       host_refused=$((host_refused + 1))

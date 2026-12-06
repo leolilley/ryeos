@@ -195,6 +195,9 @@ pub struct InitReport {
     /// so operators can sanity-check that subsequent vault writes are
     /// being sealed to the right key (and so audit logs can pin it).
     pub vault_pubkey_fingerprint: String,
+    /// The protection class of each key file this node holds: `platform_held`
+    /// (sealed under a platform unlock source) or `password`.
+    pub key_protection: crate::platform_unlock::KeyProtection,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1715,6 +1718,7 @@ fn run_init_under_lock_on_storage(
         authoring_key_fingerprint: authoring_fp,
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
+        key_protection: crate::platform_unlock::key_protection(&opts.app_root),
         bundles_installed,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),

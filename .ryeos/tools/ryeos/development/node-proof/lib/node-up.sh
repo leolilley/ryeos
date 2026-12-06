@@ -178,6 +178,7 @@ associated=0
 service_log_dir=""
 identity_sha256=""
 start_unix=""
+platform_unlock_file=""
 
 # Rewrites the whole state file from the variables above, so a partial bring-up
 # still tells node-down what exists.
@@ -197,6 +198,7 @@ save_state() {
         printf 'cli=%q\n' "$cli"
         printf 'cgroup=%q\n' "$cgroup"
         printf 'wrapper_pid=%q\n' "$wrapper_pid"
+        printf 'platform_unlock_file=%q\n' "$platform_unlock_file"
     } >"$state_file.new"
     chmod 0600 "$state_file.new"
     mv -f "$state_file.new" "$state_file"
@@ -300,8 +302,25 @@ fi
 #   --host-class                  the kind of host the node runs on
 #   --bind                        the persisted loopback endpoint
 #   --trust-file (when given)     the publisher trust for a dev-signed tree
+# The platform unlock source: a random secret in a 0600 file under the job's
+# work directory (outside the app root), owned by the user the node runs as
+# (root for a hosted node). Init seals every key under it and the daemon opens
+# them with it; it is never on a command line as a value or in the environment.
+platform_unlock_file="$work/platform-unlock"
+unlock_tmp="$(mktemp -- "$work/platform-unlock.XXXXXX")"
+head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$unlock_tmp"
+if [[ "$mode" == hosted ]]; then
+    sudo -n install -o root -g root -m 0600 -- "$unlock_tmp" "$platform_unlock_file"
+    rm -f -- "$unlock_tmp"
+else
+    chmod 0600 -- "$unlock_tmp"
+    mv -f -- "$unlock_tmp" "$platform_unlock_file"
+fi
+save_state
+
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
 init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
+    --platform-unlock-file "$platform_unlock_file"
     --substrate-image-digest "sha256:$(sha256sum -- "$ryeosd_bin" | awk '{print $1}')"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
