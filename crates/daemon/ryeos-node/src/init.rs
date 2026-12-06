@@ -5560,6 +5560,78 @@ mod tests {
         assert_eq!(second.policy_generation_digest, pinned);
     }
 
+    /// A policy replacement and its init re-run write the signed policy
+    /// generation and the onboarding records, and nothing else under the node
+    /// config directory: a node's own directive `limits` caps, set there by the
+    /// operator, are byte-identical afterwards.
+    #[test]
+    fn a_policy_replacement_leaves_the_node_config_limits_caps_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        run_init(&make_opts(&state, &user)).expect("initial standard generation");
+
+        let limits_dir = state.join(".ryeos/config/directive-runtime");
+        fs::create_dir_all(&limits_dir).unwrap();
+        let limits = limits_dir.join("limits.yaml");
+        let planted: &[u8] = b"limits:\n  turns: 7\n  tokens: 12345\n  spend_usd: 0.5\n";
+        fs::write(&limits, planted).unwrap();
+
+        let source = workspace_root().join("bundles");
+        let pinned = prospective_replacement_policy_digest(
+            &state,
+            &source,
+            "standard-central-auth",
+            "local",
+            &[dev_trust_file()],
+            &Default::default(),
+        )
+        .expect("the generation the seed would install");
+        let replacement = InitOptions {
+            app_root: state.clone(),
+            bind: None,
+            uds_path: None,
+            source_dir: source,
+            trust_files: vec![dev_trust_file()],
+            node_profile: Some("standard-central-auth".to_owned()),
+            host_class: Some("local".to_owned()),
+            substrate_identity: None,
+            replace_node_policy_generation: true,
+            policy_carry: Default::default(),
+            replace_substrate_identity: false,
+            confirm_substrate_identity_replacement: false,
+            invalidate_bindings: Vec::new(),
+            skip_preflight: true,
+        };
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        run_init_under_lock(
+            &replacement,
+            &lock,
+            Some(&pinned),
+            InitAuthority::OperatorProcess,
+        )
+        .expect("replacement");
+        // The init re-run of the same request, as after an interrupted apply.
+        invalidate_init_completion(&state).unwrap();
+        run_init_under_lock(
+            &replacement,
+            &lock,
+            Some(&pinned),
+            InitAuthority::OperatorProcess,
+        )
+        .expect("init re-run");
+
+        assert_eq!(fs::read(&limits).unwrap(), planted);
+        let entries = fs::read_dir(&limits_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, [std::ffi::OsString::from("limits.yaml")]);
+    }
+
     /// The `native_capacity` member of the node's installed policy generation.
     fn installed_native_capacity(state: &Path) -> serde_json::Value {
         let trust = TrustStore::load_node_registry(state).expect("node trust");
