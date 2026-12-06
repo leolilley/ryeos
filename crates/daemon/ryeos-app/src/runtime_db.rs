@@ -3026,7 +3026,14 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `currency`), so a stored capsule of schema 43 no longer decodes. Any
 // earlier-epoch store is a predecessor and is reset without decoding:
 // `--schema-cut-from <stored epoch> --schema-cut-to 156`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 156;
+//
+// Epoch 157: the per-unit envelopes cut. The launch's `HardLimits`,
+// `RuntimeCost` and `FinalCost` carry spend per unit, launch metadata is
+// schema 43, the sealed request is schema 24, and the `cost.spend` facet is
+// stored as unit map text. An epoch-156 store holds the earlier shapes, which
+// the strict decodes refuse, so it is a predecessor and is reset without
+// decoding: `--schema-cut-from 156 --schema-cut-to 157`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 157;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a

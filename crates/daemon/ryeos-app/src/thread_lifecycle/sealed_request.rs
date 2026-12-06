@@ -125,7 +125,7 @@ where
 /// Exact sealed root execution request contract. Absent optional fields are
 /// meaningful and are never inferred on recovery; a stored request of any
 /// other version is refused before nested decoding.
-pub(super) const SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION: u32 = 23;
+pub(super) const SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION: u32 = 24;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -122,7 +122,7 @@ pub enum ScheduleManagedBy {
 
 impl ScheduleSourceRecord {
     pub fn validate(&self, expected_id: Option<&str>) -> Result<()> {
-        if self.spec_version != 3 {
+        if self.spec_version != ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION {
             anyhow::bail!(
                 "schedule {} declares unsupported spec_version {}",
                 self.schedule_id,

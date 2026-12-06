@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:14:41Z:59c662f23a10f14d1657c36a3b78591a83d225e728cf1996369aaa193b30ab3b:xym8TqKimTcnQR2IT5sk4nsBGSoM91MTO/VEVik7gJhYXWEiC91KBsbgY7ywj3GyjBM6bRVkh+m9OQk2hWdXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T11:17:20Z:767fdcea9379cb5e69a28898572f198f4b952ca357a19fb4a3f861b2ba51383e:q0oKl+QLmeRqSrNxZKwltrT59t+WprFH/8LuRbVR7fopsf/HAoo4lGzAgCve8sWuz6P51Ra4iZzTK6lKskPMAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -161,6 +161,10 @@ Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 
 Operator note for the spend unit cut, epoch 156.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` on its next upgrade; the reset accepts any earlier epoch in one step. The admitted launch capsule is now schema 44: the sealed financial authority names the unit of its spend bound, where schema 43 named a currency. Capsules sealed earlier are refused rather than read, so the reset clears them.
+
+Operator note for the per-unit envelopes cut, epoch 157.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157` on its next upgrade; the reset accepts any earlier epoch in one step. A launch's spend limits, running cost and final cost are now kept per unit: launch metadata is schema 43, the sealed request is schema 24, and the `cost.spend` facet is stored as a unit map. Launch records, requests and facets stored earlier are refused rather than read, so the reset clears them.
 
 Operator note for the settled recording depth cut, epoch 154.
 

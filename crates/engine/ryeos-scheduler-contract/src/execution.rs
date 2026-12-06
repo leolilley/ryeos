@@ -10,6 +10,10 @@ use ryeos_engine::scheduled_fire_context::ScheduleFireLimits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// The `spec_version` of the one schedule source shape this build runs. A
+/// signed schedule spec declaring any other version is refused at load.
+pub const SCHEDULE_SPEC_VERSION: u32 = 3;
+
 /// The largest `max_fires` a schedule may declare. Counting boundaries for a
 /// cron expression walks them from registration, so the bound keeps every
 /// planning pass to the same iteration cap the cron planner already uses.

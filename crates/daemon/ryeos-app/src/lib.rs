@@ -9,6 +9,10 @@ pub(crate) const APP_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::ne
 pub mod accounting_anchor;
 pub mod accounting_db;
 pub mod accounting_version;
+/// The schedule spec version this build runs, re-exported so the stopped-node
+/// upgrade check reads the constant the scheduler enforces at load without a
+/// second dependency on the scheduler contract.
+pub use ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION;
 pub mod admission_events;
 pub mod admitted_program_trust;
 pub mod app_state_tasks;

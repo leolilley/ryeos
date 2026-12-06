@@ -216,11 +216,11 @@ Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
-Runtime operator epoch 156 covers launch capsule schema 44 and thread snapshot schema 16 above, and the replay index epoch 23: a store whose replay index is at epoch 22 is refused typed at open (`ReplayIndexActivationRequired`, naming `ryeos node reset replay-indexes --confirm`), and the execution-history reset below clears those rows too.
+Runtime operator epoch 157 covers the per-unit spend envelopes (launch metadata 43, sealed root execution request 24, the `cost.spend` facet as a unit map), and also covers launch capsule schema 44 and thread snapshot schema 16 above, and the replay index epoch 23: a store whose replay index is at epoch 22 is refused typed at open (`ReplayIndexActivationRequired`, naming `ryeos node reset replay-indexes --confirm`), and the execution-history reset below clears those rows too.
 
 Detector: D6
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` once on the next upgrade (a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 156 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157` once on the next upgrade (a node at epoch 156 uses `--schema-cut-from 156`; a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 156 first, the numbers in this entry move to the next free epoch.
 
 ### version crates/engine/ryeos-accounting/src/authority.rs::SPEND_TARIFF_SCHEMA_VERSION
 The signed spend tariff is schema 2: it states `unit` (an opaque label, 1 to 16 bytes of lower-case letters and digits with single hyphens, starting with a letter) where schema 1 stated `currency`, and the sealed spend certificate carries the same `unit`. A schema 1 tariff is refused, not read. A route whose tariff unit differs from its certificate or from the provider's `reported_cost_unit` is refused `amount_unit_mismatch` at config load or verification.
@@ -893,3 +893,52 @@ The core read service `service:items/list` answers on the schema `ryeos.read.ite
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
+
+### version crates/daemon/ryeos-app/src/launch_metadata.rs::LAUNCH_METADATA_SCHEMA_VERSION
+Launch metadata is schema 43: the parent context's `hard_limits` states `spend` as a per-unit map (`{"usd": "4"}`) in place of `spend_usd`, and is decoded strictly, so a stored schema-42 record is refused, not read.
+Detector: D6
+
+Operator steps:
+- Covered by the single runtime operator epoch reset in the epoch entry above. Nothing is migrated; older launch metadata is cleared, not read.
+
+### version crates/daemon/ryeos-app/src/thread_lifecycle/sealed_request.rs::SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION
+The sealed root execution request is schema 24: it embeds the scheduled fire context, whose limits now state `spend` per unit. A stored schema-23 request is refused, not read.
+Detector: D6
+
+Operator steps:
+- Covered by the single runtime operator epoch reset in the epoch entry above. Nothing is migrated; older sealed requests are cleared, not read.
+
+### version crates/engine/ryeos-engine/src/scheduled_fire_context.rs::SCHEDULED_FIRE_CONTEXT_SCHEMA_VERSION
+The scheduled fire context is schema 2: its limits state `spend` as a per-unit map in place of `spend_usd`. A fire context rides in launch metadata and sealed requests, which the runtime operator epoch reset clears.
+Detector: D6
+
+Operator steps:
+- Covered by the single runtime operator epoch reset in the epoch entry above.
+
+### version crates/engine/ryeos-scheduler-contract/src/execution.rs::SCHEDULE_SPEC_VERSION
+A schedule spec is version 3: its limits state `spend` as a per-unit map (`limits.spend: {usd: "0.25"}`) in place of `limits.spend_usd`. A stored version-2 spec is refused at load, not read. Schedule specs live in `<app>/.ryeos/node/schedules/`.
+Detector: D8
+
+Operator steps:
+- With the node stopped, move each older spec file out of `.ryeos/node/schedules`, start the node, and register the schedule again with `ryeos scheduler register`, giving `limits.spend` as a unit map in place of `limits.spend_usd`. `ryeos node upgrade` lists each older spec and refuses its plan until they are rewritten.
+
+### version crates/runtimes/graph/src/walker.rs::GRAPH_CHECKPOINT_SCHEMA_VERSION
+The graph checkpoint is schema 6: its cost rollups state `spend` per unit in place of `total_usd`. A stored schema-5 checkpoint is refused typed at resume, not read.
+Detector: D6
+
+Operator steps:
+- Covered by the execution-history reset in the epoch entry above: it removes every thread's `threads/<thread-id>/checkpoints` directory (bounded, no-follow), so no older checkpoint survives it.
+
+### version crates/state/ryeos-state/src/objects/persistent_session_capsule.rs::STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION
+The structured-session worker profile is schema 14: `result_cost` names the `unit` its outside tool's cost figure is in (the claude-code profile states `usd`), in place of the hard-coded micro-dollar reading. The five shipped profiles are re-signed.
+Detector: D3b
+
+Operator steps:
+- If you author a structured-session profile, add `unit: <label>` to its `result_cost` block and change its schema version to 14, then re-sign.
+
+### bundle-resign directive
+The advisory `pricing` block of a provider config now requires `unit` (no default): a rate block without a unit would have an inferred unit. Its unit must equal the tariff's, the charge cap's and `reported_cost_unit`; a mismatch is refused at config load as `amount_unit_mismatch` (`at: config`). The shipped provider configs are re-signed with `unit: usd`. Directive `limits.spend_usd: N` is now `limits.spend: {usd: "N"}`; the five shipped directives, the shipped `limits.yaml` and the docs say so.
+Detector: D3b, D8
+
+Operator steps:
+- If you author provider configs, add `unit: <label>` to each `pricing` block (the same label as the tariff's `unit`) and re-sign. If you author directives or node limits, rewrite `limits.spend_usd: N` as `limits.spend: {usd: "N"}`.

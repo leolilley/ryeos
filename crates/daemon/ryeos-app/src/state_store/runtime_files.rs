@@ -882,3 +882,70 @@ impl StateStore {
         state.and(runtime)
     }
 }
+
+#[cfg(test)]
+mod checkpoint_reset_tests {
+    use super::*;
+
+    /// A node app root with its runtime state directory, pinned the way the
+    /// reset pins it.
+    fn node() -> (tempfile::TempDir, lillux::PinnedDirectory) {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join(ryeos_engine::AI_DIR).join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let runtime = lillux::PinnedDirectory::open(&state).unwrap().unwrap();
+        (root, runtime)
+    }
+
+    fn plant_checkpoint(root: &Path, thread_id: &str) -> std::path::PathBuf {
+        let dir = crate::launch_metadata::daemon_checkpoint_dir(root, thread_id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("latest.json"), b"{\"schema_version\":5}").unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_execution_history_reset_removes_graph_checkpoints_of_cleared_threads() {
+        let (root, runtime) = node();
+        let first = plant_checkpoint(root.path(), "T-first");
+        let second = plant_checkpoint(root.path(), "T-second");
+
+        // The preview counts them without removing anything.
+        let previewed = discard_all_thread_runtime_files(root.path(), &runtime, true).unwrap();
+        assert!(
+            previewed >= 4,
+            "two thread dirs, two checkpoint dirs and files"
+        );
+        assert!(first.join("latest.json").exists());
+
+        discard_all_thread_runtime_files(root.path(), &runtime, false).unwrap();
+        assert!(!first.exists() && !second.exists());
+        assert!(
+            !root.path().join("threads/T-first").exists(),
+            "the thread's own state directory goes with its checkpoints"
+        );
+        // The `threads/` root stays as the current empty namespace.
+        assert!(root.path().join("threads").is_dir());
+    }
+
+    #[test]
+    fn a_symlinked_checkpoint_entry_is_refused_and_never_followed() {
+        let (root, runtime) = node();
+        let checkpoints = plant_checkpoint(root.path(), "T-linked");
+        let outside = tempfile::tempdir().unwrap();
+        let precious = outside.path().join("precious.json");
+        std::fs::write(&precious, b"keep").unwrap();
+        lillux::PinnedDirectory::open(&checkpoints)
+            .unwrap()
+            .unwrap()
+            .create_symlink(
+                std::ffi::OsStr::new("alias"),
+                outside.path().as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+
+        assert!(discard_all_thread_runtime_files(root.path(), &runtime, true).is_err());
+        assert!(discard_all_thread_runtime_files(root.path(), &runtime, false).is_err());
+        assert_eq!(std::fs::read(&precious).unwrap(), b"keep");
+    }
+}

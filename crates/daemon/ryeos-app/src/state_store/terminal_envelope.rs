@@ -295,20 +295,41 @@ pub(super) fn validate_final_cost(
 }
 
 // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+/// The only unit the unit-less thread usage snapshot can mean until 2c gives
+/// it a unit column.
+pub(super) const SNAPSHOT_UNIT_UNTIL_2C: &str = "usd";
+
+// INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
 /// The unit-less snapshot figure for a final cost's per-unit spend. No spend
-/// is zero; exactly one unit is that unit's amount; several units are refused
-/// `amount_unit_mismatch` at `arithmetic`, never summed. The unit itself
-/// travels in the terminal `cost.spend` facet.
+/// is zero; exactly one unit that is the snapshot unit is that unit's amount;
+/// several units, or one unit that is not the snapshot unit, is refused
+/// `amount_unit_mismatch` at `arithmetic`: never summed and never stored as
+/// the snapshot unit. The unit itself travels in the terminal `cost.spend`
+/// facet.
 pub(super) fn spend_single_unit_total(
     spend: &ryeos_accounting::AmountSet,
 ) -> Result<ryeos_engine::launch_envelope_types::UsdNanos> {
     if spend.is_empty() {
         return Ok(ryeos_engine::launch_envelope_types::UsdNanos::ZERO);
     }
-    spend
+    let total = spend
         .single_unit_total()
         .map_err(anyhow::Error::new)
-        .context("final cost spend cannot be carried by the unit-less thread usage")
+        .context("final cost spend cannot be carried by the unit-less thread usage")?;
+    if let Some(unit) = spend
+        .units()
+        .into_iter()
+        .find(|unit| *unit != SNAPSHOT_UNIT_UNTIL_2C)
+    {
+        return Err(anyhow::Error::new(ryeos_accounting::AmountUnitMismatch {
+            left_unit: SNAPSHOT_UNIT_UNTIL_2C.to_string(),
+            right_unit: unit.to_string(),
+            at: ryeos_accounting::RefusalAt::Arithmetic,
+            reservation_id: None,
+        })
+        .context("final cost spend is not in the unit the thread usage snapshot means"));
+    }
+    Ok(total)
 }
 
 pub(super) fn validated_follow_candidate_cost(
@@ -689,13 +710,24 @@ mod tests {
 
     // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
     #[test]
-    fn the_thread_usage_bridge_carries_one_unit_and_refuses_two() {
-        let one = validate_final_cost(&final_cost_with(r#"{"eur":"0.03"}"#)).unwrap();
+    fn the_thread_usage_bridge_carries_one_usd_unit_and_refuses_two() {
+        let one = validate_final_cost(&final_cost_with(r#"{"usd":"0.03"}"#)).unwrap();
         assert_eq!(one.spend_usd.to_canonical_string(), "0.03");
         let none = validate_final_cost(&final_cost_with("{}")).unwrap();
         assert!(none.spend_usd.is_zero());
         let error = validate_final_cost(&final_cost_with(r#"{"eur":"1","usd":"2"}"#)).unwrap_err();
         let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed mismatch");
+        assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Arithmetic);
+    }
+
+    // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+    #[test]
+    fn a_non_usd_total_is_a_typed_refusal_never_written_as_usd() {
+        let error = validate_final_cost(&final_cost_with(r#"{"eur":"0.03"}"#)).unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed mismatch");
+        assert_eq!(mismatch.code(), "amount_unit_mismatch");
+        assert_eq!(mismatch.left_unit, SNAPSHOT_UNIT_UNTIL_2C);
+        assert_eq!(mismatch.right_unit, "eur");
         assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Arithmetic);
     }
 

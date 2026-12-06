@@ -2137,14 +2137,15 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// and reads no more than the store's own bounds allow without following a
 /// link. An absent store has no finding; a record whose schema cannot be told
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
-/// the calibration platform evidence (4), the accounting ledger's header (5)
-/// and the operator-authored provider configs' tariff and charge-cap
-/// documents (6).
+/// the calibration platform evidence (4), the accounting ledger's header (5),
+/// the operator-authored provider configs' tariff and charge-cap documents
+/// (6), and the signed schedule specs' `spec_version` (7).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
     found.extend(detect_accounting_ledger(app_root)?);
     found.extend(detect_provider_config_spend_schemas(app_root)?);
+    found.extend(detect_schedule_spec_versions(app_root)?);
     Ok(found)
 }
 
@@ -2604,6 +2605,83 @@ fn detect_provider_config_spend_schemas(app_root: &Path) -> Observed<Vec<StoredR
     )
     .map_err(|error| format!("{}: {error:#}", root.display()))?;
     found.sort_by(|a, b| a.file.cmp(&b.file).then(a.record_kind.cmp(b.record_kind)));
+    Ok(found)
+}
+
+/// The signed schedule specs live in node space, at
+/// `<app>/.ryeos/node/schedules/<schedule id>.yaml`.
+const NODE_SCHEDULE_SPEC_DIR: &str = "node/schedules";
+/// Reader 7 reads at most this many schedule specs.
+const MAX_SCHEDULE_SPECS: usize = 4096;
+/// Reader 7 reads at most this many bytes of one schedule spec.
+const MAX_SCHEDULE_SPEC_BYTES: u64 = 1024 * 1024;
+/// Reader 7 observes at most this many directory entries in the walk.
+const MAX_SCHEDULE_SPEC_TRAVERSAL_ENTRIES: usize = MAX_SCHEDULE_SPECS * 2;
+
+/// What an operator does about a schedule spec at an older version. The
+/// scheduler refuses to load it; its per-fire spend ceiling was `spend_usd`
+/// and is now `spend`, a map from unit to amount.
+const SCHEDULE_SPEC_CURE: &str = "with the node stopped, move this spec file out of `.ryeos/node/schedules`, start the node, and register the schedule again with `ryeos scheduler register`, giving any per-fire spend ceiling as `limits.spend` (a map from unit to amount, for example `{usd: \"0.25\"}`) in place of `limits.spend_usd`";
+
+/// Reader 7 over one schedule spec: the `spec_version` it declares.
+///
+/// Mirrors `ScheduleSourceRecord::validate` in `ryeos-scheduler`: the typed
+/// spec requires `spec_version` as a `u32` and refuses any value other than
+/// the current constant, so a missing or non-`u32` version does not load
+/// (damaged here) and any other number is a finding. Nothing else in the spec
+/// is read.
+fn schedule_spec_finding(
+    file: &Path,
+    document: &serde_json::Value,
+) -> Observed<Option<StoredRecordFinding>> {
+    let found = document
+        .get("spec_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|version| u32::try_from(version).ok())
+        .ok_or_else(|| format!("{} has no `spec_version` number", file.display()))?;
+    let current = ryeos_app::SCHEDULE_SPEC_VERSION;
+    Ok((found != current).then(|| StoredRecordFinding {
+        record_kind: "schedule spec",
+        file: file.display().to_string(),
+        found: found.to_string(),
+        expected: current.to_string(),
+        cure: SCHEDULE_SPEC_CURE.to_owned(),
+    }))
+}
+
+/// Reader 7 over the signed schedule spec directory: a bounded no-follow walk
+/// (spec count, spec size, traversal entries), reading each `*.yaml` as a
+/// generic document. An absent directory has no finding. The fire context a
+/// schedule stamps on a launch is not a stored file: it travels in the
+/// runtime ledger's launch metadata, which the epoch reset clears.
+fn detect_schedule_spec_versions(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let root = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join(NODE_SCHEDULE_SPEC_DIR);
+    let mut found = Vec::new();
+    let mut specs = 0_usize;
+    lillux::visit_regular_files_no_follow_bounded(
+        &root,
+        lillux::DirectoryTraversalBudget::new(MAX_SCHEDULE_SPEC_TRAVERSAL_ENTRIES, 1),
+        |_, _| Ok(false),
+        |relative, file| {
+            if relative.extension().and_then(std::ffi::OsStr::to_str) != Some("yaml") {
+                return Ok(());
+            }
+            specs += 1;
+            if specs > MAX_SCHEDULE_SPECS {
+                anyhow::bail!("the schedule spec directory exceeds {MAX_SCHEDULE_SPECS} specs");
+            }
+            let bytes = lillux::read_open_regular_file_bounded(file, MAX_SCHEDULE_SPEC_BYTES)?;
+            let path = root.join(relative);
+            let peeked = peek_yaml_document(&bytes)
+                .map_err(|reason| anyhow::anyhow!("{} {reason}", path.display()))?;
+            found.extend(schedule_spec_finding(&path, &peeked).map_err(anyhow::Error::msg)?);
+            Ok(())
+        },
+    )
+    .map_err(|error| format!("{}: {error:#}", root.display()))?;
+    found.sort_by(|a, b| a.file.cmp(&b.file));
     Ok(found)
 }
 
@@ -6135,6 +6213,117 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         assert_eq!(plan.blockers.len(), 1);
         assert_eq!(plan.blockers[0].kind, "stored_record_schema_refused");
         assert!(plan.blockers[0].detail.contains("provider config tariff"));
+    }
+
+    // ── D8 reader 7: signed schedule specs ──
+
+    fn plant_schedule(app: &Path, name: &str, text: &str) -> PathBuf {
+        let dir = app.join(ryeos_engine::AI_DIR).join(NODE_SCHEDULE_SPEC_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn schedule_text(version: u32) -> String {
+        format!("# ryeos:signed:x\nspec_version: {version}\nschedule_id: nightly\n")
+    }
+
+    #[test]
+    fn an_absent_schedule_spec_directory_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_schedule_spec_versions(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_current_schedule_spec_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant_schedule(
+            app.path(),
+            "nightly.yaml",
+            &schedule_text(ryeos_app::SCHEDULE_SPEC_VERSION),
+        );
+        plant_schedule(app.path(), "notes.txt", "{not read");
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn an_older_schedule_spec_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let path = plant_schedule(app.path(), "nightly.yaml", &schedule_text(2));
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].record_kind, "schedule spec");
+        assert_eq!(found[0].found, "2");
+        assert_eq!(
+            found[0].expected,
+            ryeos_app::SCHEDULE_SPEC_VERSION.to_string()
+        );
+        assert_eq!(found[0].file, path.display().to_string());
+        assert!(found[0].cure.contains("ryeos scheduler register"));
+        assert!(found[0].cure.contains("limits.spend_usd"));
+    }
+
+    #[test]
+    fn a_damaged_schedule_spec_is_an_unobserved_check() {
+        for text in [
+            "spec_version: [unclosed",
+            "- just\n- a list\n",
+            "schedule_id: nightly\n",
+            "spec_version: three\n",
+            "spec_version: 4294967296\n",
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            plant_schedule(app.path(), "bad.yaml", text);
+            assert!(detect_stored_records(app.path()).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_oversized_or_overfull_schedule_spec_directory_is_an_unobserved_check() {
+        let app = tempfile::tempdir().unwrap();
+        plant_schedule(
+            app.path(),
+            "big.yaml",
+            &" ".repeat(MAX_SCHEDULE_SPEC_BYTES as usize + 1),
+        );
+        assert!(detect_schedule_spec_versions(app.path()).is_err());
+        let app = tempfile::tempdir().unwrap();
+        for index in 0..=MAX_SCHEDULE_SPECS {
+            plant_schedule(app.path(), &format!("s{index}.yaml"), &schedule_text(3));
+        }
+        assert!(detect_schedule_spec_versions(app.path()).is_err());
+    }
+
+    #[test]
+    fn a_symlinked_schedule_spec_is_not_followed() {
+        let app = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("s.yaml");
+        std::fs::write(&target, schedule_text(2)).unwrap();
+        let dir = app
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join(NODE_SCHEDULE_SPEC_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        lillux::create_tree_symlink(&target, &dir.join("link.yaml")).unwrap();
+        let observed = detect_schedule_spec_versions(app.path());
+        assert!(
+            !matches!(&observed, Ok(found) if !found.is_empty()),
+            "the link target was read"
+        );
+    }
+
+    #[test]
+    fn an_older_schedule_spec_blocks_the_plan() {
+        let app = tempfile::tempdir().unwrap();
+        plant_schedule(app.path(), "nightly.yaml", &schedule_text(2));
+        let mut facts = settled();
+        facts.stored_records = detect_stored_records(app.path());
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers.len(), 1);
+        assert_eq!(plan.blockers[0].kind, "stored_record_schema_refused");
+        assert!(plan.blockers[0].detail.contains("schedule spec"));
     }
 
     fn refused_record() -> StoredRecordFinding {
