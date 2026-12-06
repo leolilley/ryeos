@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T03:56:01Z:c79ada6c1ddb425943e851eff3b5119dd28f2ce4a28bb5d7fc313e8e1639839d:U9yVhPPJEPYaNmGJPuN/aEGX0qh/T7/saqv3RiEpip0PfMj6mr9ZfUUZv/FFqL2uvW1plXXcGmSS9RBUoH22Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T06:56:09Z:b9ebd3862a219bf7b8e81a152158519fe5ce00301f727518f57bb548a3d8a239:Qyh76Jg0KcWXF16A0otRAgdgDAxEun0Fet0DI82xC5qTbG39Z+TW00VyapWUnO3IhKniLWUDz7KBTSCcdi2yAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
@@ -11,7 +11,7 @@ version: "2.8.0"
 # RyeOS UI Frame Contract v2
 
 Frame contract version `2.5.0`, implemented with UI binding contract
-`ryeos.ui.binding.v18` and timeline contract `ryeos.timeline.v1` (the
+`ryeos.ui.binding.v19` and timeline contract `ryeos.timeline.v1` (the
 `timeline-v1` document). A renderer and the daemon cut over together: the
 frame, the binding contract and the timeline contract each have exactly one
 version in force, and there is no reader for an earlier one.
