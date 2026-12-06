@@ -45,13 +45,6 @@ pub const MAX_PRINCIPAL_VOUCHED: usize = 1024;
 /// Largest serialized signed event, in bytes.
 pub const MAX_PRINCIPAL_EVENT_BYTES: usize = 64 * 1024;
 
-fn is_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 fn digest_refusal(field: &'static str, error: DigestParseError) -> PrincipalRecordRefusal {
     match error {
         DigestParseError::Untagged => PrincipalRecordRefusal::DigestUntagged { field },
@@ -59,8 +52,12 @@ fn digest_refusal(field: &'static str, error: DigestParseError) -> PrincipalReco
     }
 }
 
-fn is_fingerprint(value: &str) -> bool {
-    value.strip_prefix("fp:").is_some_and(is_digest)
+/// Why `value` is not an `fp:<64 lowercase hex>` key, or `None` when it is.
+fn fingerprint_problem(value: &str) -> Option<String> {
+    let hex = value.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(hex)
+        .err()
+        .map(|error| error.to_string())
 }
 
 /// Why a record was not accepted. Every refusal has a stable code.
@@ -248,11 +245,11 @@ impl PrincipalEventBody {
         if self.principal.parse::<PrincipalId>().is_err() {
             return malformed("principal is not a `pid:v1:` id");
         }
-        if !is_fingerprint(&self.subject) {
-            return malformed("subject is not a canonical `fp:` key");
+        if let Some(reason) = fingerprint_problem(&self.subject) {
+            return malformed(&format!("subject is not a canonical `fp:` key: {reason}"));
         }
-        if !is_fingerprint(&self.signer) {
-            return malformed("signer is not a canonical `fp:` key");
+        if let Some(reason) = fingerprint_problem(&self.signer) {
+            return malformed(&format!("signer is not a canonical `fp:` key: {reason}"));
         }
         if self.vouched.windows(2).any(|pair| pair[0] >= pair[1]) {
             return malformed("vouched is not sorted and unique");
@@ -915,6 +912,34 @@ pub fn principal_record_vouching_for_tests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uppercase_subject_and_signer_fingerprints_are_refused() {
+        let a = key(2);
+        let fx = Fx::new();
+        let upper = |text: &str| {
+            format!(
+                "fp:{}",
+                text.strip_prefix("fp:").unwrap().to_ascii_uppercase()
+            )
+        };
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.subject = upper(&body.subject);
+        let error = body.shape_check().unwrap_err().to_string();
+        assert!(
+            error.contains("subject is not a canonical `fp:` key"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.signer = upper(&body.signer);
+        let error = body.shape_check().unwrap_err().to_string();
+        assert!(
+            error.contains("signer is not a canonical `fp:` key"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
 
     fn key(byte: u8) -> SigningKey {
         SigningKey::from_bytes(&[byte; 32])

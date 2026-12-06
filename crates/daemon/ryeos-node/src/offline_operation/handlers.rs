@@ -484,6 +484,19 @@ pub struct RegistryPinArguments {
     pub node_fingerprint: String,
 }
 
+/// Why `text` is not a key fingerprint (exactly 64 lowercase hex), or `None`
+/// when it is one. When only the case is wrong the reason names the
+/// lowercased form, since these arguments are typed by an operator.
+fn fingerprint_refusal(text: &str) -> Option<String> {
+    let error = lillux::crypto::Fingerprint::parse(text).err()?;
+    let lower = text.to_ascii_lowercase();
+    if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+        Some(format!("{error}; did you mean {lower}?"))
+    } else {
+        Some(error.to_string())
+    }
+}
+
 impl RegistryPinArguments {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -495,10 +508,9 @@ impl RegistryPinArguments {
             .node_fingerprint
             .strip_prefix("fp:")
             .unwrap_or(&self.node_fingerprint);
-        ensure!(
-            lillux::valid_hash(fingerprint),
-            "node_fingerprint must be 64 lowercase hex digits"
-        );
+        if let Some(reason) = fingerprint_refusal(fingerprint) {
+            bail!("node_fingerprint must be 64 lowercase hex digits: {reason}");
+        }
         ensure!(!self.url.is_empty(), "the registry url is empty");
         Ok(())
     }
@@ -1958,13 +1970,9 @@ impl KeyUnlinkArguments {
         }
         if let Some(signer) = &self.signed_by {
             let hex = signer.strip_prefix("fp:").unwrap_or_default();
-            ensure!(
-                hex.len() == 64
-                    && hex
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "signed_by is not a canonical `fp:` key"
-            );
+            if let Some(reason) = fingerprint_refusal(hex) {
+                bail!("signed_by is not a canonical `fp:` key: {reason}");
+            }
         }
         ensure!(
             !self.reason.trim().is_empty()
@@ -2811,10 +2819,9 @@ pub struct AuthorizationRevokeArguments {
 
 impl AuthorizationRevokeArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            lillux::valid_hash(&self.fingerprint),
-            "the fingerprint must be a lowercase SHA-256 digest"
-        );
+        if let Some(reason) = fingerprint_refusal(&self.fingerprint) {
+            bail!("the fingerprint must be a lowercase SHA-256 digest: {reason}");
+        }
         let reason = self.reason.trim();
         ensure!(
             !reason.is_empty()
@@ -2920,6 +2927,35 @@ mod tests {
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::NodeIdentity;
     use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+
+    #[test]
+    fn operator_typed_uppercase_fingerprints_are_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let pin = RegistryPinArguments {
+            name: "main".into(),
+            url: "https://registry.example".into(),
+            node_fingerprint: format!("fp:{upper}"),
+        };
+        let revoke = AuthorizationRevokeArguments {
+            fingerprint: upper.clone(),
+            reason: "retired".into(),
+            keep_delegates: false,
+        };
+        let unlink = KeyUnlinkArguments {
+            link_id: None,
+            signed_by: Some(format!("fp:{upper}")),
+            reason: "compromised".into(),
+        };
+        for error in [
+            pin.validate().unwrap_err().to_string(),
+            revoke.validate().unwrap_err().to_string(),
+            unlink.validate().unwrap_err().to_string(),
+        ] {
+            assert!(error.contains("64 lowercase hex"), "{error}");
+            assert!(error.contains(&format!("did you mean {lower}?")), "{error}");
+        }
+    }
 
     #[test]
     fn a_policy_apply_admits_an_import_root_declared_after_init() {

@@ -71,8 +71,12 @@ fn is_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn fingerprint_of(principal: &str) -> Option<&str> {
-    principal.strip_prefix("fp:").filter(|fp| is_digest(fp))
+/// The key fingerprint of an `fp:` principal. Fingerprints are exactly 64
+/// lowercase hex; digests keep [`is_digest`].
+fn fingerprint_of(principal: &str) -> Result<&str, lillux::crypto::key::FingerprintParseError> {
+    let fingerprint = principal.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint)?;
+    Ok(fingerprint)
 }
 
 /// Why a link was not accepted. Every refusal has a stable code.
@@ -133,14 +137,15 @@ impl KeyLinkBody {
 
     /// The added key's fingerprint without the `fp:` prefix.
     pub fn key_fingerprint(&self) -> Result<&str, KeyLinkRefusal> {
-        fingerprint_of(&self.key)
-            .ok_or_else(|| KeyLinkRefusal::Malformed("key is not a canonical `fp:` key".into()))
+        fingerprint_of(&self.key).map_err(|error| {
+            KeyLinkRefusal::Malformed(format!("key is not a canonical `fp:` key: {error}"))
+        })
     }
 
     /// The linking key's fingerprint without the `fp:` prefix.
     pub fn linked_by_fingerprint(&self) -> Result<&str, KeyLinkRefusal> {
-        fingerprint_of(&self.linked_by).ok_or_else(|| {
-            KeyLinkRefusal::Malformed("linked_by is not a canonical `fp:` key".into())
+        fingerprint_of(&self.linked_by).map_err(|error| {
+            KeyLinkRefusal::Malformed(format!("linked_by is not a canonical `fp:` key: {error}"))
         })
     }
 
@@ -523,10 +528,10 @@ pub fn revoke_key_link(
             "the link id is not a lowercase SHA-256 digest".into(),
         ));
     }
-    if fingerprint_of(revoked_by).is_none() {
-        return Err(KeyLinkRefusal::Malformed(
-            "revoked_by is not a canonical `fp:` key".into(),
-        ));
+    if let Err(error) = fingerprint_of(revoked_by) {
+        return Err(KeyLinkRefusal::Malformed(format!(
+            "revoked_by is not a canonical `fp:` key: {error}"
+        )));
     }
     if reason.len() > MAX_LINK_REVOCATION_REASON_BYTES || reason.contains('\0') {
         return Err(KeyLinkRefusal::Malformed(format!(
@@ -606,6 +611,22 @@ pub fn pin_link_for_tests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uppercase_fingerprint_is_refused_while_digests_keep_their_check() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        // Fingerprint half.
+        let error = fingerprint_of(&format!("fp:{upper}")).unwrap_err();
+        assert_eq!(error.code(), "fingerprint_malformed");
+        assert_eq!(
+            fingerprint_of(&format!("fp:{lower}")).unwrap(),
+            lower.as_str()
+        );
+        // Digest half: uppercase was refused before this split and still is.
+        assert!(!is_digest(&upper));
+        assert!(is_digest(&lower));
+    }
 
     fn key(byte: u8) -> SigningKey {
         SigningKey::from_bytes(&[byte; 32])
