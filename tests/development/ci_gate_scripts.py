@@ -2274,55 +2274,75 @@ class ProductionSpawns(unittest.TestCase):
 
 SKIP_LIVE_BUNDLES_ENV = "RYEOS_TEST_SKIP_LIVE_BUNDLES"
 
+# The only tracked files that may name the variable, each with its reason.
+SKIP_ENV_ALLOWED = {
+    "crates/engine/ryeos-engine/src/test_support.rs": "defines and reads the variable",
+    ".ryeos/knowledge/ryeos/development/build-and-test.md": "documents the bundle-less invocation",
+    ".github/workflows/remote-cargo.yml": "refuses it in dispatch args and prebuild",
+    "scripts/gate.sh": "refuses it in forwarded gate args",
+    "tests/development/ci_gate_scripts.py": "this guard",
+}
 
-def files_naming_skip_env(root: Path, relative_roots: list[str]) -> list[str]:
-    """Files under the given roots that contain the bundle-less skip variable."""
-    found = []
-    for relative in relative_roots:
-        base = root / relative
-        if not base.is_dir():
+
+def skip_env_problems(root: Path, files: list[str], allowed: dict[str, str]) -> list[str]:
+    """Unlisted files naming the variable, and listed files that no longer do."""
+    named = set()
+    for relative in files:
+        path = root / relative
+        if not path.is_file() or path.is_symlink():
             continue
-        for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.is_symlink():
-                continue
-            try:
-                text = path.read_text(errors="replace")
-            except OSError:
-                continue
-            if SKIP_LIVE_BUNDLES_ENV in text:
-                found.append(str(path.relative_to(root)))
-    return found
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        if SKIP_LIVE_BUNDLES_ENV in text:
+            named.add(relative)
+    problems = [f"{name}: names {SKIP_LIVE_BUNDLES_ENV} but is not allowed to" for name in sorted(named - set(allowed))]
+    problems += [f"{name}: allowlisted but no longer names it (stale)" for name in sorted(set(allowed) - named)]
+    return problems
 
 
 class SkipLiveBundlesNeverInCI(unittest.TestCase):
     """The bundle-less unit-run skip is for local containers, never CI."""
 
-    ROOTS = [".github", "scripts", ".ryeos/tools"]
+    def tracked(self) -> list[str]:
+        out = subprocess.run(
+            ["git", "-C", str(TOP), "ls-files", "-z"], check=True, capture_output=True
+        ).stdout.decode()
+        return [name for name in out.split("\0") if name]
 
-    def test_no_workflow_or_script_sets_the_skip_variable(self):
-        self.assertEqual(files_naming_skip_env(TOP, self.ROOTS), [])
+    def test_only_the_allowlisted_tracked_files_name_the_skip_variable(self):
+        self.assertEqual(skip_env_problems(TOP, self.tracked(), SKIP_ENV_ALLOWED), [])
 
-    def test_a_planted_workflow_naming_it_is_refused(self):
+    def planted(self, name: str, text: str) -> list[str]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        write(
-            Path(tmp.name),
-            ".github/workflows/ci.yml",
-            f"env:\n  {SKIP_LIVE_BUNDLES_ENV}: \"1\"\n",
-        )
-        write(Path(tmp.name), "scripts/clean.sh", "echo ok\n")
-        self.assertEqual(
-            files_naming_skip_env(Path(tmp.name), self.ROOTS),
-            [".github/workflows/ci.yml"],
-        )
+        write(Path(tmp.name), name, text)
+        write(Path(tmp.name), "clean.txt", "nothing\n")
+        allowed = {"clean.txt": "stale control"}
+        problems = skip_env_problems(Path(tmp.name), [name, "clean.txt"], allowed)
+        return [p for p in problems if p.startswith(name)]
 
-    def test_a_planted_script_naming_it_is_refused(self):
+    def test_planted_controls_are_each_refused(self):
+        v = SKIP_LIVE_BUNDLES_ENV
+        plants = {
+            ".github/workflows/ci.yml": f"jobs:\n  t:\n    env:\n      {v}: \"1\"\n",
+            ".github/workflows/x.yml": f"steps:\n  - uses: a/b@v1\n    with:\n      {v}: \"1\"\n",
+            ".cargo/config.toml": f"[env]\n{v} = \"1\"\n",
+            "Dockerfile": f"FROM scratch\nENV {v}=1\n",
+            "tests/development/run.py": f"import os\nos.environ[\"{v}\"] = \"1\"\n",
+            "crates/x/build.rs": f"fn main() {{ println!(\"cargo:rustc-env={v}=1\"); }}\n",
+        }
+        for name, text in plants.items():
+            with self.subTest(name):
+                self.assertEqual(len(self.planted(name, text)), 1)
+
+    def test_a_stale_allowlist_entry_is_refused(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        write(Path(tmp.name), "scripts/ci/run.sh", f"export {SKIP_LIVE_BUNDLES_ENV}=1\n")
-        self.assertEqual(
-            files_naming_skip_env(Path(tmp.name), self.ROOTS), ["scripts/ci/run.sh"]
-        )
+        write(Path(tmp.name), "a.txt", "no mention\n")
+        problems = skip_env_problems(Path(tmp.name), ["a.txt"], {"a.txt": "claimed"})
+        self.assertTrue(any("stale" in p for p in problems), problems)
 
 
 if __name__ == "__main__":
