@@ -293,8 +293,14 @@ jobs:
           source scripts/pkg/bundle-sets.sh
           floor="$(ryeos_glibc_floor "$GITHUB_WORKSPACE")"
           # Every staged binary ships (ryeosd, ryeos, lillux when built, the
-          # host-support bins and each extra_bins package), so each is judged.
-          staged=("$STAGE"/target/release/*)
+          # host-support bins and each extra_bins package), so each is judged:
+          # the depth-1 regular executable ELF files the pack step installed.
+          staged=()
+          while IFS= read -r -d '' f; do
+            [[ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" == 7f454c46 ]] && staged+=("$f")
+          done < <(find "$STAGE/target/release" -maxdepth 1 -type f -perm -u+x -print0 | sort -z)
+          [[ ${#staged[@]} -gt 0 ]] || { echo "::error::no staged ELF binary under $STAGE/target/release"; exit 1; }
+          echo "judging ${#staged[@]} staged binaries: $(printf '%s ' "${staged[@]##*/}")"
           ryeos_assert_glibc_floor "$floor" "$GITHUB_WORKSPACE/bundles" "${staged[@]}"
           cat > "$RUNNER_TEMP/bookworm-verify.sh" <<'INNER'
           set -euo pipefail
