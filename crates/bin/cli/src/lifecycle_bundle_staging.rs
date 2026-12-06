@@ -35,7 +35,7 @@ const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
 #[command(
     name = "ryeos node bundle-staging apply",
     about = "Queue the signed request that activates a staged bundle at the node's next start",
-    long_about = "Signs a `node.bundle.apply-staged` request with this node's operator key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. Only the node's own operator key can sign this operation. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`.",
+    long_about = "Signs a `node.bundle.apply-staged` request with this node's operator key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. Only the node's own operator key can sign this operation. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
     no_binary_name = true
 )]
 struct ApplyArgs {
@@ -65,16 +65,34 @@ struct ApplyArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
 
+    /// Apply now: queue the request, stop the node, start it so its startup
+    /// applies the request, and print the receipt. The node is stopped
+    /// gracefully, as `ryeos stop` does: running threads are given their
+    /// grace and the rest are recovered when the node restarts; they are not
+    /// waited for or named. A node that is already stopped is only started.
+    #[arg(long, conflicts_with = "json")]
+    now: bool,
+
+    /// With --now: how long to wait for the node to stop, in seconds.
+    /// Defaults to 60; at most 600.
+    #[arg(long, requires = "now", value_parser = clap::value_parser!(u64).range(1..=600))]
+    wait_secs: Option<u64>,
+
     /// Emit JSON instead of human-readable text.
     #[arg(long)]
     json: bool,
 }
 
-pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+pub async fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<ApplyArgs>(argv, console)? else {
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    if args.now {
+        // Before anything is queued or stopped: a start that would refuse
+        // must not follow a stop.
+        crate::lifecycle_commands::refuse_start_if_blocked(args.app_root.clone(), console).await?;
+    }
     let installed = installed_bundle_names(&app_root)?;
     let arguments = BundleApplyStagedArguments {
         mode: ApplyMode::NextStart,
@@ -125,7 +143,176 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         crate::tty::Row::key_value("request", accepted.request_digest.clone()),
     ];
     console.status(&banner)?;
+    if args.now {
+        apply_now(
+            &app_root,
+            args.wait_secs.unwrap_or(DEFAULT_WAIT_SECS),
+            &accepted.request_digest,
+            console,
+        )
+        .await?;
+    }
     Ok(())
+}
+
+const DEFAULT_WAIT_SECS: u64 = 60;
+
+/// Stop the node, start it so its own startup applies the queued request, and
+/// print what the node recorded for it. The node is not drained of running
+/// threads: its graceful stop gives each a grace and restart recovery takes
+/// the rest, as on any `ryeos stop`.
+async fn apply_now(
+    app_root: &Path,
+    wait_secs: u64,
+    request_digest: &str,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let root = app_root.display().to_string();
+    let stop_argv = [
+        "--app-root".to_owned(),
+        root.clone(),
+        "--timeout-secs".to_owned(),
+        wait_secs.to_string(),
+    ];
+    if let Err(error) = crate::lifecycle_commands::run_stop_command(&stop_argv, console).await {
+        return Err(stop_failure(error, wait_secs, request_digest));
+    }
+    let start_argv = ["--app-root".to_owned(), root];
+    crate::lifecycle_commands::run_start_command(&start_argv, console)
+        .await
+        .with_context(|| {
+            format!(
+                "the node stopped but did not start; the request {request_digest} stays queued and applies at the next successful start"
+            )
+        })?;
+    let report = ryeos_node::offline_operation::deliver::local_status_report(app_root)?;
+    let outcome = request_outcome(&report, request_digest);
+    let (tone, title) = match &outcome {
+        RequestOutcome::Receipt { refused: false, .. } => (crate::tty::Tone::Good, "APPLIED"),
+        RequestOutcome::Receipt { refused: true, .. } => (crate::tty::Tone::Warn, "REFUSED"),
+        RequestOutcome::Refused { .. } => (crate::tty::Tone::Warn, "NOT APPLIED"),
+        RequestOutcome::StillQueued => (crate::tty::Tone::Warn, "STILL QUEUED"),
+    };
+    let mut banner = crate::tty::StatusBanner::new(tone, title);
+    banner
+        .rows
+        .push(crate::tty::Row::key_value("request", request_digest));
+    match &outcome {
+        RequestOutcome::Receipt {
+            outcome,
+            code,
+            recorded_at,
+            ..
+        } => {
+            banner
+                .rows
+                .push(crate::tty::Row::key_value("outcome", outcome.clone()));
+            if let Some(code) = code {
+                banner
+                    .rows
+                    .push(crate::tty::Row::key_value("code", code.clone()));
+            }
+            banner.rows.push(crate::tty::Row::key_value(
+                "recorded at",
+                recorded_at.clone(),
+            ));
+        }
+        RequestOutcome::Refused { reason } => {
+            banner
+                .rows
+                .push(crate::tty::Row::key_value("reason", reason.clone()));
+        }
+        RequestOutcome::StillQueued => {
+            banner.detail = Some(
+                "the node started without applying the request; see `ryeos node offline-operation list`"
+                    .to_owned(),
+            );
+        }
+    }
+    console.status(&banner)?;
+    match outcome {
+        RequestOutcome::Receipt { refused: false, .. } => Ok(()),
+        RequestOutcome::Receipt { code, .. } => bail!(
+            "the node refused the apply request: {}",
+            code.as_deref().unwrap_or("no code recorded")
+        ),
+        RequestOutcome::Refused { reason } => {
+            bail!("the node did not apply the request: {reason}")
+        }
+        RequestOutcome::StillQueued => bail!("the node started without applying the request"),
+    }
+}
+
+/// The failure of the stop that `--now` runs. A stop that timed out asked the
+/// node to stop (a supervised node stays down until `ryeos start`) and may
+/// still be shutting down; any other failure is shown as the stop gave it.
+/// The request stays queued either way.
+fn stop_failure(error: anyhow::Error, wait_secs: u64, request_digest: &str) -> anyhow::Error {
+    if format!("{error:#}").contains(ryeos_node::stop::GRACEFUL_STOP_TIMEOUT) {
+        return error.context(format!(
+            "the node was asked to stop and had not stopped after {wait_secs}s; it may still be shutting down, and a supervised node stays down until `ryeos start` (check `ryeos status`); the request {request_digest} stays queued and applies at the node's next start"
+        ));
+    }
+    error.context(format!(
+        "the request {request_digest} stays queued and applies at the node's next start"
+    ))
+}
+
+/// What a node's status report says about one request.
+#[derive(Debug, PartialEq, Eq)]
+enum RequestOutcome {
+    /// The node recorded a receipt; `refused` when the operation's result is a
+    /// refusal or a plan stopped part-way.
+    Receipt {
+        outcome: String,
+        code: Option<String>,
+        recorded_at: String,
+        refused: bool,
+    },
+    /// The node refused the request before applying it and recorded why.
+    Refused { reason: String },
+    /// The request is still in the inbox.
+    StillQueued,
+}
+
+fn request_outcome(report: &Value, request_digest: &str) -> RequestOutcome {
+    let items = |field: &str| {
+        report
+            .get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item.get("request_digest").and_then(Value::as_str) == Some(request_digest)
+            })
+            .collect::<Vec<_>>()
+    };
+    if let Some(receipt) = items("receipts").into_iter().next_back() {
+        let text = |field: &str| {
+            receipt
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let outcome = text("outcome").unwrap_or_else(|| "unknown".to_owned());
+        let code = text("code");
+        return RequestOutcome::Receipt {
+            refused: code.is_some() || outcome != "applied",
+            outcome,
+            code,
+            recorded_at: text("recorded_at").unwrap_or_default(),
+        };
+    }
+    if let Some(refusal) = items("refusals").into_iter().next_back() {
+        let reason = refusal
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("no reason recorded");
+        return RequestOutcome::Refused {
+            reason: reason.to_owned(),
+        };
+    }
+    RequestOutcome::StillQueued
 }
 
 /// Sign `arguments` for `operation` with the node's own operator key and
@@ -385,6 +572,103 @@ mod tests {
         for flag in ["--name", "--digest", "--replace", "--signing-key", "--json"] {
             assert!(help.contains(flag), "{flag}");
         }
+    }
+
+    #[test]
+    fn help_names_the_now_flags() {
+        let help = <ApplyArgs as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for flag in ["--now", "--wait-secs"] {
+            assert!(help.contains(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn now_conflicts_with_json_and_wait_secs_needs_now() {
+        use clap::Parser;
+        let base = ["--name", "docs", "--digest", &"a".repeat(64)];
+        let parse =
+            |extra: &[&str]| ApplyArgs::try_parse_from(base.iter().chain(extra.iter()).copied());
+        assert!(parse(&["--now", "--wait-secs", "30"]).is_ok());
+        assert!(parse(&["--now", "--json"]).is_err());
+        assert!(parse(&["--wait-secs", "30"]).is_err());
+        assert!(parse(&["--now", "--wait-secs", "0"]).is_err());
+        assert!(parse(&["--now", "--wait-secs", "601"]).is_err());
+    }
+
+    #[test]
+    fn a_stop_that_timed_out_says_the_node_was_asked_to_stop_and_other_failures_keep_their_own_text()
+     {
+        let timed_out = anyhow::anyhow!(
+            "{}; try: ryeos stop --force",
+            ryeos_node::stop::GRACEFUL_STOP_TIMEOUT
+        );
+        let text = format!("{:#}", stop_failure(timed_out, 30, "req1"));
+        assert!(
+            text.contains("asked to stop and had not stopped after 30s"),
+            "{text}"
+        );
+        assert!(text.contains("ryeos status"), "{text}");
+        assert!(text.contains("req1 stays queued"), "{text}");
+        assert!(!text.contains("left as it was"), "{text}");
+
+        let other = anyhow::anyhow!("stale daemon metadata: gone");
+        let text = format!("{:#}", stop_failure(other, 30, "req1"));
+        assert!(text.contains("stale daemon metadata: gone"), "{text}");
+        assert!(!text.contains("had not stopped"), "{text}");
+        assert!(text.contains("req1 stays queued"), "{text}");
+    }
+
+    #[test]
+    fn a_receipt_with_neither_outcome_nor_code_is_not_reported_applied() {
+        let report = json!({
+            "receipts": [{ "request_digest": "x", "recorded_at": "t" }],
+        });
+        match request_outcome(&report, "x") {
+            RequestOutcome::Receipt { refused, .. } => assert!(refused),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_request_is_reported_by_its_receipt_its_refusal_or_its_place_in_the_inbox() {
+        let report = json!({
+            "queued": [{ "request_digest": "q" }],
+            "receipts": [
+                { "request_digest": "ok", "outcome": "applied", "code": null,
+                  "recorded_at": "2026-12-06T00:00:00Z" },
+                { "request_digest": "no", "outcome": "refused", "code": "lane_refused",
+                  "recorded_at": "2026-12-06T00:01:00Z" },
+            ],
+            "refusals": [{ "request_digest": "r", "reason": "expired" }],
+        });
+        assert_eq!(
+            request_outcome(&report, "ok"),
+            RequestOutcome::Receipt {
+                outcome: "applied".into(),
+                code: None,
+                recorded_at: "2026-12-06T00:00:00Z".into(),
+                refused: false,
+            }
+        );
+        assert_eq!(
+            request_outcome(&report, "no"),
+            RequestOutcome::Receipt {
+                outcome: "refused".into(),
+                code: Some("lane_refused".into()),
+                recorded_at: "2026-12-06T00:01:00Z".into(),
+                refused: true,
+            }
+        );
+        assert_eq!(
+            request_outcome(&report, "r"),
+            RequestOutcome::Refused {
+                reason: "expired".into()
+            }
+        );
+        assert_eq!(request_outcome(&report, "q"), RequestOutcome::StillQueued);
+        assert_eq!(request_outcome(&report, "x"), RequestOutcome::StillQueued);
     }
 
     #[test]
