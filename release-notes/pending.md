@@ -21,7 +21,7 @@ new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
 policy generation was built from a profile whose shipped content changed), `D5`
 (native substrate identity of the installed binaries differs), `D6` (runtime
 operator schema epoch), `D7` (the publication store holds a document of an
-older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store or calibration platform evidence, is at a schema this build refuses), joined with `, `; or `fresh-install-only`; or
+older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store or calibration platform evidence, is at a schema this build refuses, or a removed record such as a key link file is still present), joined with `, `; or `fresh-install-only`; or
 `none: <reason>` when the cut needs nothing on an existing node. A release that
 crosses a minor or major version as a clean cut (every node reinstalls fresh)
 may instead carry one entry whose id is `clean-cut`, with the reinstall steps.

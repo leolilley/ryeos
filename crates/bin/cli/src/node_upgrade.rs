@@ -147,7 +147,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
-    /// `principal record` or `calibration platform evidence`.
+    /// `principal record`, `calibration platform evidence` or `key link`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2138,7 +2138,35 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
+    found.extend(detect_retired_key_links(app_root)?);
     Ok(found)
+}
+
+/// Reader 5: every file left in `<app>/.ryeos/node/trust/links/`. Key links
+/// are removed and no schema of them is read any more, so each file there,
+/// a link, a withdrawal or one that cannot be read, is a finding: daemon
+/// start refuses `key_links_retired` while any remain. The engine's own
+/// display reader walks the directory with the trust store's bounds and
+/// verifies nothing; a directory too large to read is an unobserved check.
+fn detect_retired_key_links(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let directory = ryeos_engine::trust::retired_key_links_dir(app_root);
+    let links = ryeos_engine::trust::retired_key_links(app_root)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    let cure = format!(
+        "with the node stopped, note the keys `ryeos node doctor` lists under `{}`, add each key that should keep acting for its owner to the owner's principal record and pin it with `ryeos trust principal pin` (or give it its own grant with `ryeos authorize-client`), then remove {}",
+        ryeos_engine::trust::KEY_LINKS_RETIRED,
+        directory.display()
+    );
+    Ok(links
+        .iter()
+        .map(|link| StoredRecordFinding {
+            record_kind: "key link",
+            file: directory.join(&link.path).display().to_string(),
+            found: link.describe(),
+            expected: "no key link files (key links are removed)".to_owned(),
+            cure: cure.clone(),
+        })
+        .collect())
 }
 
 /// Parse one stored document far enough to read its fields: a node-signed
@@ -5394,6 +5422,31 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
 
     fn kinds_found(found: &[StoredRecordFinding]) -> Vec<&'static str> {
         found.iter().map(|record| record.record_kind).collect()
+    }
+
+    #[test]
+    fn each_file_left_in_the_retired_key_links_directory_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let links = ryeos_engine::trust::retired_key_links_dir(app.path());
+        std::fs::create_dir_all(links.join("revoked")).unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        std::fs::write(
+            links.join("aa.json"),
+            "{\"link\":{\"body\":{\"key\":\"fp:11\",\"principal\":\"pid:v1:22\",\"not_after\":\"t\"}}}",
+        )
+        .unwrap();
+        std::fs::write(
+            links.join("revoked/bb.json"),
+            "{\"link_id\":\"bb\",\"revoked_at\":\"t\"}",
+        )
+        .unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["key link", "key link"]);
+        assert!(found[0].file.ends_with("aa.json"), "{:?}", found[0]);
+        assert!(found[0].found.contains("key fp:11"), "{:?}", found[0]);
+        assert!(found[1].found.contains("withdrawal of link bb"));
+        assert!(found[0].cure.contains("key_links_retired"));
+        assert!(found[0].cure.contains("ryeos trust principal pin"));
     }
 
     #[test]
