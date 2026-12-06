@@ -19,7 +19,7 @@ mod rust_source_text;
 const EXPECTED: &[(&str, usize)] = &[
     ("require_admitted_operator(", 112),
     ("require_admitted_operator_or_this_node(", 1),
-    ("disclosure_class_for(", 13),
+    ("disclosure_class_for(", 14),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
