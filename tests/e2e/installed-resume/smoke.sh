@@ -363,6 +363,11 @@ host_service_diagnostics() {
   echo "--- ryeos node doctor" >&2
   timeout 60 ryeos node doctor 2>&1 | head -n 120 >&2 || true
   echo "--- host service logs" >&2
+  if [[ "$EXPECT_MANAGER" == systemd ]]; then
+    echo "--- the unit's journal" >&2
+    sudo -n journalctl --no-pager -n 150 -u 'ryeos-*.service' >&2 2>&1 || true
+    sudo -n systemctl --no-pager status 'ryeos-*.service' >&2 2>&1 || true
+  fi
   sudo -n sh -c 'for f in /var/log/lillux-host-service/*/current; do echo "== $f"; tail -n 80 "$f"; done' >&2 2>&1 || true
 }
 
