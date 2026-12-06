@@ -239,3 +239,8 @@ path = "tests/install_boundary_guard.rs"
 [[test]]
 name = "bundle_release_bootstrap_e2e"
 path = "tests/bundle_release_bootstrap_e2e.rs"
+
+# needs a process-scope enclosure with a small memory envelope: routed by its coverage entry (isolation) to the process-scope job.
+[[test]]
+name = "job_memory_limit_e2e"
+path = "tests/job_memory_limit_e2e.rs"

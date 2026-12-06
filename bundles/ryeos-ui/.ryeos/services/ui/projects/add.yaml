@@ -1,6 +1,6 @@
-# ryeos:signed:2026-12-01T23:40:13Z:a082db9a72c217602b28d11dc98028ce33df1ed1bde13be17bcd26a1dca9be5d:y/FQckVjTeKbbqp/84x9/zFTvf54FPOXpiUYDd+WkOMMGcCBM8qQN2b36U4ex3MJ8SmO8pmQoVJ4ruq20llnDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T08:57:48Z:934c0ca92a74f1e829d3092445b0564746dfc036661ed02e8569345bfb238f7a:5xkDKXyoLTdNHUI8OuejK2TZ0hDDnXsci6g1n1vM9aOOVrlwduq+l5JwnVdagLPEGKARPaYQrXWClKWpqBfeBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
-required_caps: ["ryeos.execute.service.projects/add"]
+required_caps: ["ryeos.execute.service.projects/add", "ryeos.write.project.live"]
 name: projects/add
 version: "1.0.0"
 description: Add or update a canonical local project root in the project registry.
