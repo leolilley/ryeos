@@ -61,25 +61,39 @@ pub async fn handle(
                 .transpose()
                 .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
             // Counted from the thread's start and result project snapshots at
-            // read, never stored; null where there is nothing to compare. A
-            // count that cannot be made (a collected snapshot) reads as null
-            // and is logged, so a thread read never fails on it.
-            let edit_counts = state
-                .acquire_cas_read()
-                .and_then(|cas_read| {
-                    ryeos_app::edit_counts::edit_counts_for_thread(cas_read.cas(), &view.thread)
-                })
-                .unwrap_or_else(|error| {
-                    tracing::warn!(
-                        thread_id = %req.thread_id,
-                        error = %format!("{error:#}"),
-                        "edit counts unavailable"
-                    );
-                    None
-                });
+            // read, never stored. When there is nothing to count, `edit_counts`
+            // is null and `edit_counts_unavailable` says why; a snapshot that
+            // can no longer be read is logged and reads `snapshot_unavailable`.
+            let (edit_counts, edit_counts_unavailable) =
+                match state.acquire_cas_read().and_then(|cas_read| {
+                    ryeos_app::edit_counts::edit_counts_for_thread(
+                        cas_read.cas(),
+                        view.thread.project_authority.as_ref(),
+                        &view.thread.status,
+                        view.thread.result_project_snapshot_hash.as_deref(),
+                    )
+                }) {
+                    Ok(Ok(counts)) => (Some(counts), None),
+                    Ok(Err(why)) => (None, Some(why.code())),
+                    Err(error) => {
+                        tracing::warn!(
+                            thread_id = %req.thread_id,
+                            error = %format!("{error:#}"),
+                            "edit counts unavailable"
+                        );
+                        (
+                            None,
+                            Some(
+                                ryeos_app::edit_counts::EditCountsUnavailable::SnapshotUnavailable
+                                    .code(),
+                            ),
+                        )
+                    }
+                };
             serde_json::to_value(serde_json::json!({
                 "thread": view,
                 "edit_counts": edit_counts,
+                "edit_counts_unavailable": edit_counts_unavailable,
                 "result": result,
                 "result_digest": result_digest,
                 "artifacts": artifacts,

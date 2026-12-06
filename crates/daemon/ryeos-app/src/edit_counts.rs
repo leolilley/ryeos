@@ -28,7 +28,7 @@ pub const MAX_EDIT_DISTANCE: usize = 2000;
 
 /// The measure of one turn's edit. `binary_files` are counted in
 /// `files_touched` and add nothing to the line counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EditCounts {
     pub files_touched: u64,
     pub lines_added: u64,
@@ -36,16 +36,72 @@ pub struct EditCounts {
     pub binary_files: u64,
     /// True when a bound stopped some line counts from being exact.
     pub truncated: bool,
+    /// Which bounds fired, as value-free codes in a fixed order: `files`,
+    /// `blob_bytes`, `total_bytes`, `edit_distance`. Empty exactly when
+    /// `truncated` is false.
+    pub truncated_by: Vec<&'static str>,
 }
 
+/// More than [`MAX_FILES_READ`] changed files.
+pub const CUT_FILES: &str = "files";
+/// A side larger than [`MAX_BLOB_BYTES`].
+pub const CUT_BLOB_BYTES: &str = "blob_bytes";
+/// More than [`MAX_TOTAL_BYTES`] to read in all.
+pub const CUT_TOTAL_BYTES: &str = "total_bytes";
+/// A file needing more than [`MAX_EDIT_DISTANCE`] line edits.
+pub const CUT_EDIT_DISTANCE: &str = "edit_distance";
+const CUT_ORDER: [&str; 4] = [
+    CUT_FILES,
+    CUT_BLOB_BYTES,
+    CUT_TOTAL_BYTES,
+    CUT_EDIT_DISTANCE,
+];
+
 impl EditCounts {
-    const NONE: Self = Self {
-        files_touched: 0,
-        lines_added: 0,
-        lines_removed: 0,
-        binary_files: 0,
-        truncated: false,
-    };
+    fn none() -> Self {
+        Self {
+            files_touched: 0,
+            lines_added: 0,
+            lines_removed: 0,
+            binary_files: 0,
+            truncated: false,
+            truncated_by: Vec::new(),
+        }
+    }
+
+    fn cut(&mut self, code: &'static str) {
+        self.truncated = true;
+        if !self.truncated_by.contains(&code) {
+            self.truncated_by.push(code);
+            self.truncated_by
+                .sort_by_key(|c| CUT_ORDER.iter().position(|o| o == c));
+        }
+    }
+}
+
+/// Why a thread has no edit counts to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditCountsUnavailable {
+    /// No pinned project: projectless, or a live checkout, which keeps no
+    /// start snapshot.
+    NotPinned,
+    /// The thread has not settled.
+    NotSettled,
+    /// It settled without retaining a result snapshot.
+    NoResultSnapshot,
+    /// A retained snapshot could no longer be read.
+    SnapshotUnavailable,
+}
+
+impl EditCountsUnavailable {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotPinned => "not_pinned",
+            Self::NotSettled => "not_settled",
+            Self::NoResultSnapshot => "no_result_snapshot",
+            Self::SnapshotUnavailable => "snapshot_unavailable",
+        }
+    }
 }
 
 /// Count the edit between two retained project snapshots.
@@ -55,36 +111,36 @@ pub fn edit_counts_between(
     result_snapshot_hash: &str,
 ) -> Result<EditCounts> {
     if base_snapshot_hash == result_snapshot_hash {
-        return Ok(EditCounts::NONE);
+        return Ok(EditCounts::none());
     }
     let base = VerifiedProjectSnapshotClosure::load(cas, base_snapshot_hash)?;
     let result = VerifiedProjectSnapshotClosure::load(cas, result_snapshot_hash)?;
     count_files(cas, base.tree().files(), result.tree().files())
 }
 
-/// The edit a settled thread made to its pinned project, or `None` when no
-/// two snapshots exist to compare: a thread without a pinned project (none,
-/// or a live checkout, which keeps no start snapshot), one still running, or
-/// one that settled without retaining a result snapshot. Identical start and
-/// result snapshots are an edit of zeros.
+/// The edit a settled thread made to its pinned project, or the reason there
+/// is nothing to read. Identical start and result snapshots are an edit of
+/// zeros.
 pub fn edit_counts_for_thread(
     cas: &lillux::CasStore,
-    thread: &crate::state_store::ThreadDetail,
-) -> Result<Option<EditCounts>> {
+    authority: Option<&ryeos_state::objects::ExecutionProjectAuthority>,
+    status: &str,
+    result_snapshot_hash: Option<&str>,
+) -> Result<std::result::Result<EditCounts, EditCountsUnavailable>> {
     let Some(ryeos_state::objects::ExecutionProjectAuthority::PinnedGeneration {
         snapshot_hash,
         ..
-    }) = &thread.project_authority
+    }) = authority
     else {
-        return Ok(None);
+        return Ok(Err(EditCountsUnavailable::NotPinned));
     };
-    let Some(result_hash) = &thread.result_project_snapshot_hash else {
-        return Ok(None);
-    };
-    if !crate::state_store::is_terminal_status(&thread.status) {
-        return Ok(None);
+    if !crate::state_store::is_terminal_status(status) {
+        return Ok(Err(EditCountsUnavailable::NotSettled));
     }
-    edit_counts_between(cas, snapshot_hash, result_hash).map(Some)
+    let Some(result_hash) = result_snapshot_hash else {
+        return Ok(Err(EditCountsUnavailable::NoResultSnapshot));
+    };
+    edit_counts_between(cas, snapshot_hash, result_hash).map(Ok)
 }
 
 fn count_files(
@@ -92,7 +148,7 @@ fn count_files(
     base: &BTreeMap<String, ProjectFile>,
     result: &BTreeMap<String, ProjectFile>,
 ) -> Result<EditCounts> {
-    let mut counts = EditCounts::NONE;
+    let mut counts = EditCounts::none();
     let mut files_read = 0usize;
     let mut bytes_read = 0u64;
     let paths = base
@@ -109,11 +165,17 @@ fn count_files(
         }
         let sizes = old.map_or(0, |f| f.size).max(new.map_or(0, |f| f.size));
         let spent = old.map_or(0, |f| f.size) + new.map_or(0, |f| f.size);
-        if files_read >= MAX_FILES_READ
-            || sizes > MAX_BLOB_BYTES
-            || bytes_read.saturating_add(spent) > MAX_TOTAL_BYTES
-        {
-            counts.truncated = true;
+        let cut = if files_read >= MAX_FILES_READ {
+            Some(CUT_FILES)
+        } else if sizes > MAX_BLOB_BYTES {
+            Some(CUT_BLOB_BYTES)
+        } else if bytes_read.saturating_add(spent) > MAX_TOTAL_BYTES {
+            Some(CUT_TOTAL_BYTES)
+        } else {
+            None
+        };
+        if let Some(cut) = cut {
+            counts.cut(cut);
             continue;
         }
         files_read += 1;
@@ -127,7 +189,9 @@ fn count_files(
         let (added, removed, exact) = line_edit(&old_bytes, &new_bytes);
         counts.lines_added += added;
         counts.lines_removed += removed;
-        counts.truncated |= !exact;
+        if !exact {
+            counts.cut(CUT_EDIT_DISTANCE);
+        }
     }
     Ok(counts)
 }
