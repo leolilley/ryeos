@@ -8,6 +8,8 @@ export function hasNavigatorGpu() {
     return typeof globalThis.navigator?.gpu === 'object' && globalThis.navigator.gpu !== null;
 }
 
+const SOFTWARE_ADAPTER_RE = /swiftshader|llvmpipe|lavapipe|mesa offscreen|microsoft basic render driver|software rasterizer/i;
+
 // The adapter a device runs on, as far as the browser says: vendor, architecture, device and
 // description (each may be empty), whether it is a fallback adapter, and its texture limit.
 export function gpuSummary(device) {
@@ -18,17 +20,46 @@ export function gpuSummary(device) {
     return parts.join(', ');
 }
 
+// Whether `device.adapterInfo` reports a software/fallback WebGPU adapter (catching both
+// `isFallbackAdapter` and software rasterizer strings in vendor/architecture/device/description).
+export function isSoftwareDevice(device) {
+    const info = device?.adapterInfo;
+    if (!info) return false;
+    if (info.isFallbackAdapter) return true;
+    const fields = [info.vendor, info.architecture, info.device, info.description];
+    return fields.some((value) => typeof value === 'string' && SOFTWARE_ADAPTER_RE.test(value));
+}
+
+// Dispatches a bubbling `runegpufallback` CustomEvent on `canvas` when Rune permanently falls
+// back off the GPU or exhausts GPU recovery, mirroring `runepresent` in `bridge.js`.
+export function dispatchGpuFallback(canvas, stage, reason) {
+    if (!canvas || typeof canvas.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+    canvas.dispatchEvent(new CustomEvent('runegpufallback', {
+        bubbles: true,
+        detail: { stage, reason },
+    }));
+}
+
 // Calls `onError(kind, message)` for each uncaptured error and keeps it out of the browser's own
 // log (`onError` logs what's worth logging), and `onLost(reason, message)` once if the device is
 // lost for any reason but being destroyed.
-export function watchGpu(device, onError, onLost) {
+export function watchGpu(device, onError, onLost, terminal) {
     device.addEventListener('uncapturederror', (event) => {
         event.preventDefault();
         onError(event.error?.constructor?.name ?? 'GPUError', event.error?.message ?? '');
     });
     device.lost.then((info) => {
-        if (info.reason !== 'destroyed') onLost(info.reason ?? 'unknown', info.message ?? '');
+        if (terminal || info.reason !== 'destroyed') onLost(info.reason ?? 'unknown', info.message ?? '');
     });
+}
+
+// Clears any single-slot JS `device.onuncapturederror` handler installed by an embedded renderer
+// while leaving Rune's `addEventListener('uncapturederror', ...)` and `device.lost.then(...)`
+// listeners intact without registering duplicates.
+export function restoreGpu(device) {
+    if (device && 'onuncapturederror' in device) {
+        device.onuncapturederror = null;
+    }
 }
 
 export function pushScopes(device) {
@@ -50,11 +81,11 @@ export function popScopes(device) {
 // Watches `canvas` for WebGL2 context loss and restore. Calls `event.preventDefault()` on loss
 // so the browser can restore the context, and caches the existing context handle once so
 // `webglWatchLost` checks `isContextLost()` without calling `getContext` on every frame.
-export function watchWebglContext(canvas, onLost, onRestored) {
+export function watchWebglContext(canvas, preventDefault, onLost, onRestored) {
     let gl = canvas.getContext('webgl2');
     let lost = !gl || gl.isContextLost();
     const handleLost = (event) => {
-        event.preventDefault();
+        if (preventDefault) event.preventDefault();
         lost = true;
         const detail = event.statusMessage ? `: ${event.statusMessage}` : '';
         onLost(`WebGL2 context lost${detail}`);
