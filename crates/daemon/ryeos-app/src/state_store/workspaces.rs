@@ -5,6 +5,9 @@ use super::*;
 pub(super) struct WorkspaceReleaseTokens {
     minted: u64,
     held: HashMap<String, u64>,
+    /// Release threads still running. Each holds a clone of the store, so
+    /// close joins them before it asks for sole ownership.
+    releases: Vec<std::thread::JoinHandle<()>>,
 }
 
 /// Remove one workspace root by descriptor, without following links. An absent
@@ -191,11 +194,35 @@ impl StateStore {
                     );
                 }
             });
-        if let Err(error) = spawned {
-            tracing::warn!(
+        match spawned {
+            Ok(handle) => {
+                if let Ok(mut tokens) = self.release_tokens() {
+                    tokens.releases.retain(|running| !running.is_finished());
+                    tokens.releases.push(handle);
+                }
+            }
+            Err(error) => tracing::warn!(
                 error = %error,
                 "no thread to retire an unclaimed workspace; left for the startup reconcile"
-            );
+            ),
+        }
+    }
+
+    /// Wait for every release thread to finish, so none still holds the store
+    /// when close needs it to be the sole owner. A release that fails has
+    /// already logged and left its workspace for the startup reconcile.
+    pub(super) fn drain_workspace_releases(&self) {
+        loop {
+            let running = match self.release_tokens() {
+                Ok(mut tokens) => std::mem::take(&mut tokens.releases),
+                Err(_) => return,
+            };
+            if running.is_empty() {
+                return;
+            }
+            for handle in running {
+                let _ = handle.join();
+            }
         }
     }
 

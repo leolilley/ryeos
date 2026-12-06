@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-13T06:47:49Z:6db6fc5be0df4fda91259e84ab57186506e248ee95f6878ff65fb3ea8e57483d:KhAjdh/tx7kOM8FnIheKVgB+H/sZnRTlTLbXTAyGzz5vs0qrlaLwqyfImtnDJwiQ1rkyx7Ey4aqapZZqpYKfDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:05:23Z:7ff6fa1a56d9c976e75736224f421e80157c932ec2cc6eafd3ab8db971bdeb56:kr9WeXLbCEJc7vGKqLPqRWQiA9CO2NQ8aOqEZprF8qWiN1ZyHDrIE+lyuP6qwIyz3c/IPUkZt6SfbYy43RcOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Initialise a throwaway node from a worktree's bundles and check it admits them.
 
 External development host tool; it grants no RyeOS authority and spends
@@ -41,8 +41,13 @@ dev_host = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(dev_host)
 ToolError = dev_host.ToolError
 
-# A development node is not running under a measured substrate image.
-UNBOUND_SUBSTRATE = "sha256:" + "0" * 64
+
+def native_substrate(ryeos: Path) -> str:
+    """The native substrate identity of the ryeosd and ryeos beside `ryeos`;
+    `ryeos start` refuses a node whose binaries no longer match it."""
+    return subprocess.run([str(ryeos), "node", "substrate-digest", "--bin-dir", str(ryeos.parent)],
+                          check=True, capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL).stdout.strip()
 
 
 def free_port() -> int:
@@ -56,7 +61,7 @@ def init_command(ryeos: Path, app_root: Path, source: Path, profile: str, host_c
     return [str(ryeos), "init", "--json", "--app-root", str(app_root), "--source", str(source),
             "--node-profile", profile, "--host-class", host_class, "--trust-file", str(trust_file),
             "--bind", f"127.0.0.1:{port}", "--uds-path", str(socket_path),
-            "--substrate-image-digest", UNBOUND_SUBSTRATE, "--substrate-protocol", "1"]
+            "--substrate-image-digest", native_substrate(ryeos), "--substrate-protocol", "1"]
 
 
 def ready(port: int) -> bool:
