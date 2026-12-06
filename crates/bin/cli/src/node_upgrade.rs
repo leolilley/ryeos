@@ -1880,17 +1880,71 @@ fn record_not_reapplied_sections(facts: &Facts) -> Result<()> {
         return Ok(());
     };
     let entries = not_reapplied_entries(own_sections, &facts.section_choices)?;
+    write_not_reapplied(&facts.app_root, entries)
+}
+
+/// Record the operator sections `ryeos node reset policy-generation` takes
+/// from the new profile, as the upgrade apply does: each operator-applied
+/// section named in `--reset-section` and not in `--keep-section`, with the
+/// digest of the operator's value and of the profile's. Run before the reset
+/// operation; a reset the operation then refuses leaves a record the doctor
+/// row clears by itself, since the generation still holds the section.
+pub(crate) fn record_not_reapplied_for_reset(
+    app_root: &Path,
+    source: &Path,
+    node_profile: &str,
+    host_class: &str,
+    keep: &[String],
+    reset: &[String],
+) -> Result<()> {
+    let choices = SectionChoices {
+        keep: keep.iter().cloned().collect(),
+        reset: reset.iter().cloned().collect(),
+    };
+    if choices.reset.is_empty() {
+        return Ok(());
+    }
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .context("load the node signer registry")?;
+    let shipped = ryeos_node::load_shipped_node_profile(
+        app_root,
+        source,
+        node_profile,
+        Some(host_class),
+        &trust,
+    )
+    .with_context(|| format!("read the shipped profile `{node_profile}`"))?;
+    let Some(installed) =
+        ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(app_root, &trust)
+            .context("read the installed policy generation")?
+    else {
+        return Ok(());
+    };
+    let own = own_sections(
+        &installed.policies,
+        installed.operator_sections.as_ref(),
+        &shipped.policies,
+    );
+    let entries = not_reapplied_entries(&own, &choices)?;
+    write_not_reapplied(app_root, entries)
+}
+
+/// Write recorded sections under the node's state lock.
+fn write_not_reapplied(
+    app_root: &Path,
+    entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
     let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
-        &ryeos_node_runtime::state_lock::default_lock_path(&facts.app_root),
+        &ryeos_node_runtime::state_lock::default_lock_path(app_root),
     )
     .context(
         "recording the operator sections the replacement resets requires the daemon to be stopped",
     )?;
-    let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(&facts.app_root)?;
-    ryeos_node::unreapplied_sections::record_not_reapplied(&facts.app_root, &node_key, entries)
+    let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(app_root)?;
+    ryeos_node::unreapplied_sections::record_not_reapplied(app_root, &node_key, entries)
 }
 
 /// The section bodies the not-re-applied record is judged against: the
@@ -1904,9 +1958,12 @@ pub(crate) struct SectionBodies {
 }
 
 /// Read the shipped profile's section values and the installed generation's,
-/// from the bundle tree beside the running binary.
-pub(crate) fn current_section_bodies(app_root: &Path) -> Result<SectionBodies> {
-    let source = crate::lifecycle_commands::resolve_bundle_source(None)?;
+/// from `source`, else the bundle tree beside the running binary.
+pub(crate) fn current_section_bodies(
+    app_root: &Path,
+    source: Option<PathBuf>,
+) -> Result<SectionBodies> {
+    let source = crate::lifecycle_commands::resolve_bundle_source(source)?;
     let substrate = detect_recorded_substrate(app_root);
     let (profile, trust) = load_named_shipped_profile(app_root, &source, &substrate)
         .map_err(anyhow::Error::msg)?

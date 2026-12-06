@@ -1322,6 +1322,20 @@ fn run_node_policy_generation_reset_command(
         &policy_carry,
     )
     .context("compute the policy generation the image seed would install")?;
+    // The operator sections this reset takes from the profile are recorded
+    // first, so the doctor row names them until they are re-applied or the
+    // shipped value is accepted.
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
+    crate::client_key::require_operator_key(&app_root)?;
+    crate::node_upgrade::record_not_reapplied_for_reset(
+        &app_root,
+        &source,
+        &args.node_profile,
+        &args.host_class,
+        &args.keep_sections,
+        &args.reset_sections,
+    )
+    .context("record the operator sections this reset takes from the profile")?;
     let host = crate::offline_apply::CliHost::new()
         .with_image_seed(source.clone(), substrate_image_digest);
     let applied = host.apply(
@@ -1378,6 +1392,11 @@ struct NodePolicyApplyArgs {
         conflicts_with_all = ["section", "source"]
     )]
     accept_shipped: Vec<String>,
+
+    /// Bundle tree whose shipped profile `--accept-shipped` reads. Defaults
+    /// to the bundle tree beside the running binary.
+    #[arg(long = "source", requires = "accept_shipped")]
+    bundle_source: Option<PathBuf>,
 
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
@@ -1472,44 +1491,51 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
 }
 
 /// `ryeos node policy-apply --accept-shipped`: the operator accepts the
-/// shipped value an upgrade left in place of their own section. Local only:
-/// the node signs a record of the digest accepted and nothing is installed,
-/// so it is not an offline operation. Like `policy-apply` it acts on the
-/// stopped node's files and needs the node's operator key.
+/// shipped value an upgrade left in place of their own section. The request
+/// pins each section and the digest of the shipped value read now; the
+/// signed offline operation applies it locally through this process's host
+/// and writes the node-signed acceptance. It is signed by the node's own
+/// operator and never queued for a daemon.
 fn run_node_policy_accept_shipped(
     args: &NodePolicyApplyArgs,
     console: &crate::tty::Console,
 ) -> Result<()> {
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
-    crate::client_key::require_operator_key(&app_root)?;
-    let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
-        &ryeos_node_runtime::state_lock::default_lock_path(&app_root),
-    )
-    .context("accepting a shipped section value requires the daemon to be stopped")?;
-    let bodies = crate::node_upgrade::current_section_bodies(&app_root)?;
-    let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(&app_root)?;
-    let accepted = ryeos_node::unreapplied_sections::accept_shipped(
-        &app_root,
-        &node_key,
+    let bodies =
+        crate::node_upgrade::current_section_bodies(&app_root, args.bundle_source.clone())?;
+    let record = ryeos_node::unreapplied_sections::load_not_reapplied(&app_root)?;
+    let planned = ryeos_node::unreapplied_sections::plan_acceptances(
+        record.as_ref(),
         &args.accept_shipped,
         &bodies.shipped,
     )?;
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.policy.accept-shipped",
+        serde_json::to_value(ryeos_node::unreapplied_sections::AcceptShippedArguments {
+            sections: planned,
+        })?,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    )?;
+    let accepted = applied.result["accepted"].clone();
     let record = ryeos_node::unreapplied_sections::acceptances_path(&app_root);
     if args.json {
         crate::tty::write_json(&serde_json::json!({
             "status": "accepted",
             "accepted": accepted,
             "record": record,
+            "receipt": applied.receipt.digest()?,
         }))?;
     } else {
-        for entry in &accepted {
+        for entry in accepted.as_array().into_iter().flatten() {
             console.text(&format!(
                 "Accepted the shipped value of `{}` ({})\n",
-                entry.section,
-                entry
-                    .shipped_digest
-                    .as_deref()
+                entry["section"].as_str().unwrap_or("?"),
+                entry["shipped_digest"]
+                    .as_str()
                     .unwrap_or("the profile has no such section")
             ))?;
         }
@@ -7605,6 +7631,15 @@ async fn upgrade_check(
 fn unreapplied_sections_check(
     app_root: &std::path::Path,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
+    unreapplied_sections_check_from(app_root, None)
+}
+
+/// The row, reading the shipped profile from `source` (else the bundle tree
+/// beside the running binary).
+fn unreapplied_sections_check_from(
+    app_root: &std::path::Path,
+    source: Option<PathBuf>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
     const ROW: &str = "operator_sections_not_reapplied";
     let inspect = || -> Result<Option<Vec<ryeos_node::unreapplied_sections::PendingSection>>> {
@@ -7612,7 +7647,7 @@ fn unreapplied_sections_check(
             return Ok(None);
         };
         let acceptances = ryeos_node::unreapplied_sections::load_acceptances(app_root)?;
-        let bodies = crate::node_upgrade::current_section_bodies(app_root)?;
+        let bodies = crate::node_upgrade::current_section_bodies(app_root, source)?;
         ryeos_node::unreapplied_sections::pending_sections(
             &record,
             acceptances.as_ref(),
@@ -9710,6 +9745,210 @@ mod tests {
             .expect("replace the generation");
         assert_eq!(node_policy_check(&app_root).status, OK);
         assert_eq!(ui_browser_sessions_check(&app_root, true).status, OK);
+    }
+
+    /// A node whose operator applied their own `ui_browser_sessions` through
+    /// the signed `policy-apply`, and a shipped source holding the standard
+    /// profile (signed by the development key, which the node trusts) that
+    /// the tests can change.
+    struct OperatorAppliedNode {
+        /// Keeps the node's directory alive.
+        _directory: tempfile::TempDir,
+        app_root: PathBuf,
+        shipped: PathBuf,
+        profile: String,
+        console: crate::tty::Console,
+    }
+
+    impl OperatorAppliedNode {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let app_root = directory.path().join("state");
+            ryeos_node::run_init(&doctor_init_options(&app_root, false))
+                .expect("initialize the node");
+            let console = crate::tty::Console::new(crate::tty::TerminalCapabilities::plain(80));
+            let trust = ryeos_engine::trust::TrustStore::load_node_registry(&app_root).unwrap();
+            let current = ryeos_node_runtime::node_policy::generation::load_policy_generation(
+                &app_root,
+                &trust,
+                &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+            )
+            .unwrap();
+            let mut body = current.policies()["ui_browser_sessions"].clone();
+            body["max_art_grants"] = serde_json::json!(300);
+            let source_file = directory.path().join("ui_browser_sessions.yaml");
+            std::fs::write(&source_file, serde_json::to_string(&body).unwrap()).unwrap();
+            run_node_policy_apply_command(
+                &[
+                    "ui_browser_sessions".to_owned(),
+                    source_file.display().to_string(),
+                    "--app-root".to_owned(),
+                    app_root.display().to_string(),
+                ],
+                &console,
+            )
+            .expect("the operator applies their own section");
+
+            let workspace = ryeos_engine::test_support::workspace_root();
+            let profile = std::fs::read_to_string(
+                workspace.join("bundles/.ryeos/node/init/profiles/standard.yaml"),
+            )
+            .unwrap();
+            let node = Self {
+                shipped: directory.path().join("shipped"),
+                _directory: directory,
+                app_root,
+                profile,
+                console,
+            };
+            node.ship(&node.profile.clone());
+            node
+        }
+
+        /// Install `text` as the shipped standard profile, signed by the
+        /// development key.
+        fn ship(&self, text: &str) {
+            let workspace = ryeos_engine::test_support::workspace_root();
+            let key =
+                lillux::crypto::load_signing_key(&workspace.join(".dev-keys/PUBLISHER_DEV.pem"))
+                    .unwrap();
+            let profiles = self.shipped.join(".ryeos/node/init/profiles");
+            std::fs::create_dir_all(&profiles).unwrap();
+            let body = lillux::signature::strip_signature_lines(text);
+            std::fs::write(
+                profiles.join("standard.yaml"),
+                lillux::signature::sign_content(&body, &key, "#", None),
+            )
+            .unwrap();
+        }
+
+        fn row(&self) -> ryeos_core_tools::actions::doctor::CheckResult {
+            unreapplied_sections_check_from(&self.app_root, Some(self.shipped.clone()))
+        }
+
+        fn accept(&self, section: &str) -> Result<()> {
+            run_node_policy_apply_command(
+                &[
+                    "--accept-shipped".to_owned(),
+                    section.to_owned(),
+                    "--source".to_owned(),
+                    self.shipped.display().to_string(),
+                    "--app-root".to_owned(),
+                    self.app_root.display().to_string(),
+                ],
+                &self.console,
+            )
+        }
+
+        /// What `ryeos node reset policy-generation --reset-section` does to
+        /// the generation: record the reset sections, then replace it.
+        fn reset(&self, keep: &[&str], reset: &[&str]) {
+            let names = |list: &[&str]| {
+                list.iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>()
+            };
+            crate::node_upgrade::record_not_reapplied_for_reset(
+                &self.app_root,
+                &self.shipped,
+                "standard",
+                "local",
+                &names(keep),
+                &names(reset),
+            )
+            .unwrap();
+            let mut options = doctor_init_options(&self.app_root, true);
+            options.policy_carry =
+                ryeos_node_runtime::node_policy::generation::PolicyCarryChoices {
+                    keep: keep.iter().map(|name| (*name).to_owned()).collect(),
+                    reset: reset.iter().map(|name| (*name).to_owned()).collect(),
+                };
+            ryeos_node::run_init(&options).expect("replace the generation");
+        }
+    }
+
+    #[test]
+    fn a_reset_operator_section_is_listed_until_accepted_and_again_when_the_shipped_value_changes()
+    {
+        use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+        let node = OperatorAppliedNode::new();
+        assert_eq!(node.row().status, NA, "no upgrade has reset anything yet");
+
+        node.reset(&[], &["ui_browser_sessions"]);
+        let row = node.row();
+        assert_eq!(row.status, WARN, "{}", row.detail);
+        assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");
+
+        // A section the record does not hold is refused with its code.
+        let error = node.accept("launch_trust").unwrap_err();
+        let refusal =
+            ryeos_node::unreapplied_sections::SectionNotPendingAcceptance::find(&error).unwrap();
+        assert_eq!(refusal.code, "policy_section_not_pending_acceptance");
+        assert_eq!(node.row().status, WARN);
+
+        // The signed accept-shipped operation clears the row.
+        node.accept("ui_browser_sessions")
+            .expect("accept the shipped value");
+        let row = node.row();
+        assert_eq!(row.status, OK, "{}", row.detail);
+
+        // A different shipped value is pending again.
+        let changed = node
+            .profile
+            .replace("    max_art_grants: 256", "    max_art_grants: 257");
+        assert_ne!(changed, node.profile);
+        node.ship(&changed);
+        let row = node.row();
+        assert_eq!(row.status, WARN, "{}", row.detail);
+        assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");
+    }
+
+    #[test]
+    fn a_policy_generation_reset_records_only_the_operator_sections_it_resets() {
+        use ryeos_core_tools::actions::doctor::NA;
+        let node = OperatorAppliedNode::new();
+        // Kept, or not named, the operator's section carries forward and
+        // nothing is recorded.
+        node.reset(&["ui_browser_sessions"], &[]);
+        assert_eq!(node.row().status, NA);
+        assert!(
+            ryeos_node::unreapplied_sections::load_not_reapplied(&node.app_root)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_policy_generation_reset_of_an_operator_section_records_both_digests() {
+        use ryeos_node::unreapplied_sections::{load_not_reapplied, section_value_digest};
+        let node = OperatorAppliedNode::new();
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(&node.app_root).unwrap();
+        let operator_value =
+            ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(
+                &node.app_root,
+                &trust,
+            )
+            .unwrap()
+            .unwrap()
+            .policies["ui_browser_sessions"]
+                .clone();
+        node.reset(&[], &["ui_browser_sessions"]);
+        let record = load_not_reapplied(&node.app_root).unwrap().unwrap();
+        assert_eq!(record.sections.len(), 1);
+        let entry = &record.sections[0];
+        assert_eq!(entry.section, "ui_browser_sessions");
+        assert_eq!(
+            entry.operator_digest,
+            section_value_digest(&operator_value).unwrap()
+        );
+        let shipped_now =
+            crate::node_upgrade::current_section_bodies(&node.app_root, Some(node.shipped.clone()))
+                .unwrap()
+                .shipped;
+        assert_eq!(
+            entry.shipped_digest,
+            Some(section_value_digest(&shipped_now["ui_browser_sessions"]).unwrap())
+        );
     }
 
     #[test]

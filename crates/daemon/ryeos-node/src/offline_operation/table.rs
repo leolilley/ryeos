@@ -310,6 +310,36 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.policy.accept-shipped",
+        authority_bearing: true,
+        // The acceptance is the operator's own act on their own policy
+        // sections; a delegated grant cannot make it.
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_POLICY_GENERATION],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: crate::unreapplied_sections::AcceptShippedArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::policy_accept_shipped),
+        recovery: Recovery {
+            record: "the node-signed acceptance record, whose entry for each section carries the request's digest",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "an entry is keyed by its section, so writing the same pinned digests again rewrites the same entries from the same request",
+        },
+    },
+    OperationSpec {
         id: "node.external-execution.compose",
         authority_bearing: true,
         local_signer_only: false,
@@ -1876,6 +1906,7 @@ mod tests {
         for id in [
             "node.reset.policy-generation",
             "node.policy-apply",
+            "node.policy.accept-shipped",
             "node.external-execution.compose",
             "node.external-execution.qualification-session-compose",
             "node.external-execution.snapshot-compose",
@@ -1922,7 +1953,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 45);
+        assert_eq!(operations().len(), 46);
     }
 
     #[test]
@@ -1953,6 +1984,7 @@ mod tests {
             [
                 "node.reset.policy-generation",
                 "node.policy-apply",
+                "node.policy.accept-shipped",
                 "node.external-execution.compose",
                 "node.external-execution.qualification-session-compose",
                 "node.external-execution.snapshot-compose",
@@ -2007,6 +2039,16 @@ mod tests {
             assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
+    }
+
+    #[test]
+    fn accepting_a_shipped_section_is_local_signer_only_and_authority_bearing() {
+        let spec = lookup("node.policy.accept-shipped").unwrap();
+        assert!(spec.local_signer_only && spec.authority_bearing);
+        assert!(!spec.requires_grant_constraint);
+        assert!(!spec.daemon_start_only);
+        assert!(spec.preconditions.contains(&FACT_POLICY_GENERATION));
+        assert!(!spec.id.contains("upgrade"));
     }
 
     #[test]

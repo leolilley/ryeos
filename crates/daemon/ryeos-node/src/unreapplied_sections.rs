@@ -68,6 +68,17 @@ pub struct ShippedAcceptance {
     /// Digest of the shipped value accepted; `None` accepts the profile
     /// carrying no such section.
     pub shipped_digest: Option<String>,
+    /// Digest of the operator-signed request that made the acceptance.
+    pub request_digest: String,
+}
+
+/// One section and the shipped value digest a signed request accepts. The
+/// request pins these, and the handler writes only what it pinned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptedSection {
+    pub section: String,
+    pub shipped_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +197,9 @@ fn validate_acceptances(record: &AcceptanceRecord) -> Result<()> {
     }
     validate_names(record.accepted.iter().map(|entry| entry.section.as_str()))?;
     for entry in &record.accepted {
+        if entry.request_digest.is_empty() {
+            bail!("section `{}` names no request digest", entry.section);
+        }
         if entry
             .shipped_digest
             .as_deref()
@@ -343,17 +357,51 @@ pub fn record_not_reapplied(
     write_signed(&not_reapplied_path(app_root), node_key, record)
 }
 
-/// Accept the shipped value of each named section as it is now.
-///
-/// Every section must be in the not-re-applied record; the first that is not
-/// is refused with [`SectionNotPendingAcceptance`] and nothing is written. An
-/// earlier acceptance of the same section is replaced. The caller holds the
-/// node's state lock.
-pub fn accept_shipped(
-    app_root: &Path,
-    node_key: &SigningKey,
+fn not_pending(section: &str) -> anyhow::Error {
+    anyhow::Error::new(SectionNotPendingAcceptance {
+        code: CODE_POLICY_SECTION_NOT_PENDING_ACCEPTANCE,
+        section: section.to_owned(),
+    })
+}
+
+/// What accepting each named section's shipped value as it is now would
+/// pin. Every section must be in the not-re-applied record; the first that is
+/// not is refused with [`SectionNotPendingAcceptance`]. Writes nothing: the
+/// operator's request carries this plan, and the handler applies it.
+pub fn plan_acceptances(
+    record: Option<&NotReappliedRecord>,
     sections: &[String],
     shipped: &BTreeMap<String, Value>,
+) -> Result<Vec<AcceptedSection>> {
+    let recorded: BTreeSet<&str> = record
+        .into_iter()
+        .flat_map(|record| record.sections.iter().map(|entry| entry.section.as_str()))
+        .collect();
+    sections
+        .iter()
+        .map(|section| {
+            if !recorded.contains(section.as_str()) {
+                return Err(not_pending(section));
+            }
+            Ok(AcceptedSection {
+                section: section.clone(),
+                shipped_digest: shipped.get(section).map(section_value_digest).transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// Write the acceptances a signed request pinned, naming the request's
+/// digest. Every section is checked against the not-re-applied record again
+/// and the first that is absent is refused with
+/// [`SectionNotPendingAcceptance`], with nothing written. An earlier
+/// acceptance of the same section is replaced. The caller holds the node's
+/// state lock.
+pub fn write_acceptances(
+    app_root: &Path,
+    node_key: &SigningKey,
+    accepted: &[AcceptedSection],
+    request_digest: &str,
 ) -> Result<Vec<ShippedAcceptance>> {
     let verifying = node_key.verifying_key();
     let recorded: BTreeSet<String> =
@@ -363,16 +411,14 @@ pub fn accept_shipped(
             .map(|entry| entry.section)
             .collect();
     let mut accepting = Vec::new();
-    for section in sections {
-        if !recorded.contains(section) {
-            return Err(anyhow::Error::new(SectionNotPendingAcceptance {
-                code: CODE_POLICY_SECTION_NOT_PENDING_ACCEPTANCE,
-                section: section.clone(),
-            }));
+    for entry in accepted {
+        if !recorded.contains(&entry.section) {
+            return Err(not_pending(&entry.section));
         }
         accepting.push(ShippedAcceptance {
-            section: section.clone(),
-            shipped_digest: shipped.get(section).map(section_value_digest).transpose()?,
+            section: entry.section.clone(),
+            shipped_digest: entry.shipped_digest.clone(),
+            request_digest: request_digest.to_owned(),
         });
     }
     let mut by_section: BTreeMap<String, ShippedAcceptance> =
@@ -391,6 +437,36 @@ pub fn accept_shipped(
     validate_acceptances(&record)?;
     write_signed(&acceptances_path(app_root), node_key, record)?;
     Ok(accepting)
+}
+
+/// The arguments of the signed accept-shipped request: the sections and the
+/// shipped digests it accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptShippedArguments {
+    pub sections: Vec<AcceptedSection>,
+}
+
+impl AcceptShippedArguments {
+    pub fn validate(&self) -> Result<()> {
+        if self.sections.is_empty() {
+            bail!("the request accepts no section");
+        }
+        validate_names(self.sections.iter().map(|entry| entry.section.as_str()))?;
+        for entry in &self.sections {
+            if entry
+                .shipped_digest
+                .as_deref()
+                .is_some_and(|d| !valid_digest(d))
+            {
+                bail!(
+                    "section `{}` carries a digest that is not sha256:<hex>",
+                    entry.section
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A recorded section that is still waiting for the operator.
@@ -486,6 +562,19 @@ mod tests {
         (root, node)
     }
 
+    /// What the CLI plans and the handler writes for one signed request.
+    fn accept(
+        root: &Path,
+        node: &SigningKey,
+        sections: &[&str],
+        shipped: &BTreeMap<String, Value>,
+    ) -> Result<Vec<ShippedAcceptance>> {
+        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.verifying_key())?;
+        let names: Vec<String> = sections.iter().map(|name| (*name).to_owned()).collect();
+        let plan = plan_acceptances(record.as_ref(), &names, shipped)?;
+        write_acceptances(root, node, &plan, &format!("sha256:{}", "7".repeat(64)))
+    }
+
     fn pending_now(
         root: &Path,
         node: &SigningKey,
@@ -523,7 +612,7 @@ mod tests {
             ["isolation"]
         );
 
-        accept_shipped(root.path(), &node, &["isolation".to_owned()], &shipped_now).unwrap();
+        accept(root.path(), &node, &["isolation"], &shipped_now).unwrap();
         assert!(pending_now(root.path(), &node, &installed, &none, &shipped_now).is_empty());
     }
 
@@ -532,7 +621,7 @@ mod tests {
         let shipped = json!({ "lane": "enforced" });
         let (root, node) = node_with_record(&shipped);
         let shipped_now = values(&[("isolation", shipped)]);
-        accept_shipped(root.path(), &node, &["isolation".to_owned()], &shipped_now).unwrap();
+        accept(root.path(), &node, &["isolation"], &shipped_now).unwrap();
 
         let changed = values(&[("isolation", json!({ "lane": "disabled" }))]);
         let none = applied(&[]);
@@ -541,7 +630,7 @@ mod tests {
             ["isolation"]
         );
         // Accepting the new value clears it again.
-        accept_shipped(root.path(), &node, &["isolation".to_owned()], &changed).unwrap();
+        accept(root.path(), &node, &["isolation"], &changed).unwrap();
         assert!(pending_now(root.path(), &node, &changed, &none, &changed).is_empty());
     }
 
@@ -574,10 +663,10 @@ mod tests {
         let shipped = json!({ "lane": "enforced" });
         let (root, node) = node_with_record(&shipped);
         let shipped_now = values(&[("isolation", shipped), ("launch_trust", json!({}))]);
-        let error = accept_shipped(
+        let error = accept(
             root.path(),
             &node,
-            &["isolation".to_owned(), "launch_trust".to_owned()],
+            &["isolation", "launch_trust"],
             &shipped_now,
         )
         .unwrap_err();
@@ -593,10 +682,10 @@ mod tests {
         let (root, node) = node_with_record(&shipped);
         record_not_reapplied(root.path(), &node, vec![entry("launch_trust", &json!({}))]).unwrap();
         let shipped_now = values(&[("isolation", shipped.clone()), ("launch_trust", json!({}))]);
-        accept_shipped(
+        accept(
             root.path(),
             &node,
-            &["isolation".to_owned(), "launch_trust".to_owned()],
+            &["isolation", "launch_trust"],
             &shipped_now,
         )
         .unwrap();
@@ -628,12 +717,62 @@ mod tests {
         .unwrap();
         let none = applied(&[]);
         let absent = values(&[]);
-        accept_shipped(root.path(), &node, &["extra".to_owned()], &absent).unwrap();
+        accept(root.path(), &node, &["extra"], &absent).unwrap();
         assert!(pending_now(root.path(), &node, &absent, &none, &absent).is_empty());
         let shipped_later = values(&[("extra", json!({ "b": 2 }))]);
         assert_eq!(
             pending_now(root.path(), &node, &shipped_later, &none, &shipped_later),
             ["extra"]
+        );
+    }
+
+    #[test]
+    fn an_acceptance_names_the_request_that_made_it() {
+        let shipped = json!({ "lane": "enforced" });
+        let (root, node) = node_with_record(&shipped);
+        let shipped_now = values(&[("isolation", shipped)]);
+        accept(root.path(), &node, &["isolation"], &shipped_now).unwrap();
+        let record = read_acceptances_at(&acceptances_path(root.path()), &node.verifying_key())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record.accepted[0].request_digest,
+            format!("sha256:{}", "7".repeat(64))
+        );
+    }
+
+    #[test]
+    fn the_request_arguments_refuse_an_empty_duplicate_or_malformed_set() {
+        let one = |section: &str, digest: Option<&str>| AcceptedSection {
+            section: section.to_owned(),
+            shipped_digest: digest.map(str::to_owned),
+        };
+        let good = format!("sha256:{}", "a".repeat(64));
+        assert!(
+            AcceptShippedArguments { sections: vec![] }
+                .validate()
+                .is_err()
+        );
+        assert!(
+            AcceptShippedArguments {
+                sections: vec![one("a", None), one("a", None)]
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            AcceptShippedArguments {
+                sections: vec![one("a", Some("nope"))]
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            AcceptShippedArguments {
+                sections: vec![one("a", Some(&good)), one("b", None)]
+            }
+            .validate()
+            .is_ok()
         );
     }
 
