@@ -325,6 +325,164 @@ impl NodePolicySection for UiBrowserSessionPolicySection {
     }
 }
 
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<UiBrowserSessionPolicy> {
+    serde_json::from_value::<UiBrowserSessionPolicy>(body.clone())
+        .ok()
+        .filter(|policy| policy.schema == CURRENT_SCHEMA)
+}
+
+/// Whether `body` reads as the current schema of this section.
+pub fn parses(body: &Value) -> bool {
+    read_current(body).is_some()
+}
+
+/// The body of a section that lets a browser session do nothing: no
+/// capability, no lifetime and no attachment or presentation allowance. It is
+/// the base a section absent from a node is judged against, not a body a node
+/// can run with.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({
+        "schema": CURRENT_SCHEMA,
+        "session_ttl_secs": 0,
+        "session_idle_secs": 0,
+        "launch_token_ttl_secs": 0,
+        "session_scopes": [],
+        "max_session_bootstrap_bytes": 0,
+        "max_live_binding_attachments_per_session": 0,
+        "max_presentations_per_session": 0,
+        "max_surface_instances_per_presentation": 0,
+        "max_art_grants": 0,
+        "shared_presentation": {
+            "max_declaration_bytes": 0,
+            "max_dialogs": 0,
+            "max_initial_surfaces": 0,
+            "max_label_bytes": 0,
+            "max_mount_id_bytes": 0
+        },
+        "seat": {
+            "kind": "",
+            "max_replay_frame_events": 0,
+            "max_replay_frame_bytes": 0
+        }
+    })
+}
+
+/// Whether `candidate` lets a browser session do more than `base`: any
+/// lifetime (session, idle, launch token) raised, a session scope `base` lacks,
+/// or any `max_*` limit raised, including the shared-presentation and
+/// seat-replay bounds. A body that does not read as the current schema of this
+/// section is judged wider; [`parses`] tells that case apart.
+pub fn widens(base: &Value, candidate: &Value) -> bool {
+    let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
+        return true;
+    };
+    // Every field of the policy and of each nested struct is named, so a
+    // field added later is a compile error here until it is given a rule or
+    // stated to grant nothing.
+    let UiBrowserSessionPolicy {
+        // Checked on reading; grants nothing.
+        schema: _,
+        session_ttl_secs: base_session_ttl,
+        session_idle_secs: base_session_idle,
+        launch_token_ttl_secs: base_launch_token_ttl,
+        session_scopes: base_scopes,
+        max_session_bootstrap_bytes: base_bootstrap_bytes,
+        max_live_binding_attachments_per_session: base_attachments,
+        max_presentations_per_session: base_presentations,
+        max_surface_instances_per_presentation: base_surface_instances,
+        max_art_grants: base_art_grants,
+        shared_presentation: base_shared,
+        seat: base_seat,
+        // The origin launch URLs carry launch tokens to and the cookie's
+        // `Secure` attribute follow it, so any change to it is wider:
+        // added, removed, a different origin or a weaker scheme.
+        public_origin: base_public_origin,
+    } = &base;
+    let UiBrowserSessionPolicy {
+        schema: _,
+        session_ttl_secs,
+        session_idle_secs,
+        launch_token_ttl_secs,
+        session_scopes,
+        max_session_bootstrap_bytes,
+        max_live_binding_attachments_per_session,
+        max_presentations_per_session,
+        max_surface_instances_per_presentation,
+        max_art_grants,
+        shared_presentation,
+        seat,
+        public_origin,
+    } = &candidate;
+    let SharedPresentationPolicyLimits {
+        max_declaration_bytes: base_declaration_bytes,
+        max_dialogs: base_dialogs,
+        max_initial_surfaces: base_initial_surfaces,
+        max_label_bytes: base_label_bytes,
+        max_mount_id_bytes: base_mount_id_bytes,
+    } = base_shared;
+    let SharedPresentationPolicyLimits {
+        max_declaration_bytes,
+        max_dialogs,
+        max_initial_surfaces,
+        max_label_bytes,
+        max_mount_id_bytes,
+    } = shared_presentation;
+    let SeatPolicy {
+        // The fenced chain kind a seat binds names which thread kind holds
+        // the seat's history; it is not an allowance.
+        kind: _,
+        max_replay_frame_events: base_replay_events,
+        max_replay_frame_bytes: base_replay_bytes,
+    } = base_seat;
+    let SeatPolicy {
+        kind: _,
+        max_replay_frame_events,
+        max_replay_frame_bytes,
+    } = seat;
+    [
+        (*base_session_ttl, *session_ttl_secs),
+        (*base_session_idle, *session_idle_secs),
+        (*base_launch_token_ttl, *launch_token_ttl_secs),
+        (*base_bootstrap_bytes, *max_session_bootstrap_bytes),
+        (
+            u64::from(*base_attachments),
+            u64::from(*max_live_binding_attachments_per_session),
+        ),
+        (
+            u64::from(*base_presentations),
+            u64::from(*max_presentations_per_session),
+        ),
+        (
+            u64::from(*base_surface_instances),
+            u64::from(*max_surface_instances_per_presentation),
+        ),
+        (u64::from(*base_art_grants), u64::from(*max_art_grants)),
+        (*base_declaration_bytes, *max_declaration_bytes),
+        (u64::from(*base_dialogs), u64::from(*max_dialogs)),
+        (
+            u64::from(*base_initial_surfaces),
+            u64::from(*max_initial_surfaces),
+        ),
+        (u64::from(*base_label_bytes), u64::from(*max_label_bytes)),
+        (
+            u64::from(*base_mount_id_bytes),
+            u64::from(*max_mount_id_bytes),
+        ),
+        (
+            u64::from(*base_replay_events),
+            u64::from(*max_replay_frame_events),
+        ),
+        (*base_replay_bytes, *max_replay_frame_bytes),
+    ]
+    .into_iter()
+    .any(|(base, candidate)| candidate > base)
+        || session_scopes
+            .iter()
+            .any(|scope| !base_scopes.contains(scope))
+        || public_origin != base_public_origin
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +876,154 @@ mod tests {
                 .parse(&context(), &body)
                 .is_ok()
         );
+    }
+
+    fn changed(mutate: impl Fn(&mut Value)) -> Value {
+        let mut candidate = current_body();
+        mutate(&mut candidate);
+        candidate
+    }
+
+    #[test]
+    fn a_raised_lifetime_scope_or_limit_is_wider() {
+        let base = current_body();
+        for (what, candidate) in [
+            (
+                "session ttl",
+                changed(|b| b["session_ttl_secs"] = 28801.into()),
+            ),
+            ("idle", changed(|b| b["session_idle_secs"] = 3601.into())),
+            (
+                "launch token",
+                changed(|b| b["launch_token_ttl_secs"] = 61.into()),
+            ),
+            (
+                "scope added",
+                changed(|b| {
+                    b["session_scopes"] =
+                        serde_json::json!(["ryeos.execute.service.ui/*", "ryeos.fetch.item.*"])
+                }),
+            ),
+            (
+                "scope replaced",
+                changed(|b| b["session_scopes"] = serde_json::json!(["ryeos.fetch.item.*"])),
+            ),
+            (
+                "bootstrap bytes",
+                changed(|b| b["max_session_bootstrap_bytes"] = 4194305.into()),
+            ),
+            (
+                "attachments",
+                changed(|b| b["max_live_binding_attachments_per_session"] = 17.into()),
+            ),
+            (
+                "presentations",
+                changed(|b| b["max_presentations_per_session"] = 17.into()),
+            ),
+            (
+                "surface instances",
+                changed(|b| b["max_surface_instances_per_presentation"] = 17.into()),
+            ),
+            ("art grants", changed(|b| b["max_art_grants"] = 257.into())),
+            (
+                "declaration bytes",
+                changed(|b| b["shared_presentation"]["max_declaration_bytes"] = 65537.into()),
+            ),
+            (
+                "dialogs",
+                changed(|b| b["shared_presentation"]["max_dialogs"] = 17.into()),
+            ),
+            (
+                "replay events",
+                changed(|b| b["seat"]["max_replay_frame_events"] = 65.into()),
+            ),
+            (
+                "replay bytes",
+                changed(|b| b["seat"]["max_replay_frame_bytes"] = 4194305.into()),
+            ),
+        ] {
+            assert!(super::widens(&base, &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_public_origin_set_where_there_was_none_is_wider() {
+        let base = current_body();
+        let candidate = changed(|b| b["public_origin"] = "https://node.example".into());
+        assert!(widens(&base, &candidate));
+        assert!(
+            widens(&candidate, &base),
+            "removing the origin is wider too"
+        );
+    }
+
+    #[test]
+    fn a_different_public_origin_is_wider() {
+        let base = changed(|b| b["public_origin"] = "https://node.example".into());
+        let candidate = changed(|b| b["public_origin"] = "https://other.example".into());
+        assert!(widens(&base, &candidate));
+    }
+
+    #[test]
+    fn a_public_origin_moved_from_https_to_http_is_wider() {
+        let base = changed(|b| b["public_origin"] = "https://node.example".into());
+        let candidate = changed(|b| b["public_origin"] = "http://node.example".into());
+        assert!(widens(&base, &candidate));
+        assert!(
+            !widens(&base, &base.clone()),
+            "the same origin is not wider"
+        );
+    }
+
+    #[test]
+    fn a_lowered_or_removed_session_grant_is_not_wider() {
+        let base = current_body();
+        for (what, candidate) in [
+            (
+                "ttl lowered",
+                changed(|b| b["session_ttl_secs"] = 100.into()),
+            ),
+            ("limit lowered", changed(|b| b["max_art_grants"] = 1.into())),
+            (
+                "scope removed",
+                changed(|b| b["session_scopes"] = serde_json::json!([])),
+            ),
+            (
+                "seat kind is not a grant",
+                changed(|b| b["seat"]["kind"] = "other_seat".into()),
+            ),
+        ] {
+            assert!(!super::widens(&base, &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_same_ui_browser_sessions_body_is_not_wider() {
+        assert!(!super::widens(&current_body(), &current_body()));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+    }
+
+    #[test]
+    fn an_unparsable_ui_browser_sessions_body_is_not_judged() {
+        for unparsable in [
+            serde_json::json!({"schema": 6}),
+            changed(|b| b["schema"] = 5.into()),
+            changed(|b| {
+                b.as_object_mut().unwrap().remove("seat");
+            }),
+        ] {
+            assert!(!super::parses(&unparsable));
+            assert!(super::widens(&super::grants_nothing(), &unparsable));
+        }
+        assert!(super::parses(&current_body()));
+        assert!(super::parses(&super::grants_nothing()));
+    }
+
+    #[test]
+    fn a_new_ui_browser_sessions_section_is_judged_against_an_empty_base() {
+        assert!(super::widens(&super::grants_nothing(), &current_body()));
     }
 }

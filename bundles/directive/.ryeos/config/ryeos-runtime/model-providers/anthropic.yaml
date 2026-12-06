@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T14:32:31Z:c53fcc02f7c5bda84750259ead5f1d981b760a154f3f9023a94490cfad400a42:VN5h86HEkTpztlvXh6P5zNhBreDZyhBCfzMlmR6CGHZL0tB+6hwM5+KFOgBq8gjPPdnU0nHQtoc13Qpv6jDPCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T07:30:14Z:250cf1807cb0209c328cf2552d22cc310321ba2534f88e00df7b5d76c1615702:GDc3X2O5sbzoPLShFjAlZR1TM2+PaYNXa7jG07K9dWbMthbGo+50KNnAaEs6Hmg8qWFAyC0qL4c7zVGVJUY3Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: anthropic_messages
 transport:
@@ -79,8 +79,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: anthropic-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: anthropic-2026-07
         input_per_million: "1"
         output_per_million: "5"
@@ -92,8 +92,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: anthropic-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: anthropic-2026-07
         input_per_million: "3"
         output_per_million: "15"
@@ -105,8 +105,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: anthropic-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: anthropic-2026-07
         input_per_million: "15"
         output_per_million: "75"

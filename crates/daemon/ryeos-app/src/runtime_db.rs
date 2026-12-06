@@ -3019,7 +3019,14 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // and compaction count. An epoch-154 store holds snapshots without it, which
 // the strict snapshot decode refuses, so it is a predecessor and is reset
 // without decoding: `--schema-cut-from 154 --schema-cut-to 155`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 155;
+//
+// Epoch 156: the admitted launch capsule is schema 44. The
+// sealed financial authority inside it names the unit of its spend bound
+// (`unit` on the certificate and on the embedded tariff, in place of
+// `currency`), so a stored capsule of schema 43 no longer decodes. Any
+// earlier-epoch store is a predecessor and is reset without decoding:
+// `--schema-cut-from <stored epoch> --schema-cut-to 156`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 156;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
