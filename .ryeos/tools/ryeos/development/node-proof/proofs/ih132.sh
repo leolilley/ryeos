@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:34:01Z:4c67b73764b6883d05a3964515e33942731be2898d2f6834dfa62a0364087de4:+oRSJh+HKxIUJTlKXgMCbebhN7ykaSGzXsdxqLi3R8Rc47BJETvKxE6WTncdULcK0x8FFsvw584vSoi42bcsBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T06:03:00Z:f1301bfedfd9772beb13c804ae3d390e690aa074d88358d469f5bc6323e5e2ab:IRk1BcoNR2WuqGTMlm9+HkknYWWSR0zSXx7SdpIoc+yzLTYJSppYQiaNEsvZbddakX6Hu9SIONGbNf85DwFFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -57,7 +57,15 @@ finish() {
 }
 
 work="$(mktemp -d)"
-trap 'rm -rf "${work:?}"' EXIT
+# Cleanup never changes the proof's result: a hosted node's commands can leave
+# files in the work tree owned by the node's user, so a failed removal is
+# retried with non-interactive sudo and otherwise left for the runner.
+cleanup() {
+    local status=$?
+    rm -rf "${work:?}" 2>/dev/null || sudo -n rm -rf "${work:?}" 2>/dev/null || true
+    exit "$status"
+}
+trap cleanup EXIT
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
 
