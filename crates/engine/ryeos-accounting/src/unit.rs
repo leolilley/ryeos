@@ -212,6 +212,51 @@ impl std::fmt::Display for AmountUnitDuplicate {
 
 impl std::error::Error for AmountUnitDuplicate {}
 
+/// What kind of party asked for a charge a budget level refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskerKind {
+    /// A directive's own sealed authority named the unit.
+    Directive,
+    /// The execution itself asked; no directive is known at the refusing site.
+    Execution,
+}
+
+impl AskerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Directive => "directive",
+            Self::Execution => "execution",
+        }
+    }
+}
+
+/// Who asked for a refused charge: a kind and, for a directive, its
+/// canonical ref.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asker {
+    pub kind: AskerKind,
+    pub reference: Option<String>,
+}
+
+impl Asker {
+    /// An execution asker: no ref is known.
+    pub fn execution() -> Self {
+        Self {
+            kind: AskerKind::Execution,
+            reference: None,
+        }
+    }
+
+    /// A directive asker named by its canonical ref.
+    pub fn directive(reference: impl Into<String>) -> Self {
+        Self {
+            kind: AskerKind::Directive,
+            reference: Some(reference.into()),
+        }
+    }
+}
+
 /// Typed refusal: a charge in a unit that no budget the caller is under can
 /// hold. `units_budgeted` lists the units that can be held, sorted by bytes.
 /// For the interim ledger the refusing level is the ledger itself:
@@ -224,21 +269,53 @@ pub struct BudgetUnitNotBudgeted {
     pub budget_kind: String,
     /// The units the refusing level can hold, sorted by bytes.
     pub units_budgeted: Vec<String>,
+    /// The refusing budget's id, when the level has one.
+    pub budget_id: Option<String>,
+    /// What kind of party asked for the refused charge.
+    pub asker_kind: AskerKind,
+    /// The asker's canonical ref, when it has one (a directive).
+    pub asker_ref: Option<String>,
 }
 
 impl BudgetUnitNotBudgeted {
     pub const CODE: &'static str = "budget_unit_not_budgeted";
 
     /// A refusal by the ledger: `budgeted` is the ledger's unit set.
-    pub fn ledger(unit_required: &str, budgeted: &[&str]) -> Self {
-        let mut units_budgeted: Vec<String> =
-            budgeted.iter().map(|unit| unit.to_string()).collect();
+    pub fn ledger(unit_required: &str, budgeted: &[&str], asker: Asker) -> Self {
+        Self::level(
+            "ledger",
+            None,
+            unit_required,
+            budgeted.iter().map(|unit| unit.to_string()).collect(),
+            asker,
+        )
+    }
+
+    /// A refusal by a budget level of `budget_kind` (with its id, when it
+    /// has one). The unit set is sorted by bytes on construction.
+    pub fn level(
+        budget_kind: &str,
+        budget_id: Option<String>,
+        unit_required: &str,
+        mut units_budgeted: Vec<String>,
+        asker: Asker,
+    ) -> Self {
         units_budgeted.sort();
         Self {
             unit_required: unit_required.to_string(),
-            budget_kind: "ledger".to_string(),
+            budget_kind: budget_kind.to_string(),
             units_budgeted,
+            budget_id,
+            asker_kind: asker.kind,
+            asker_ref: asker.reference,
         }
+    }
+
+    /// The same refusal attributed to `asker`.
+    pub fn with_asker(mut self, asker: Asker) -> Self {
+        self.asker_kind = asker.kind;
+        self.asker_ref = asker.reference;
+        self
     }
 
     pub fn code(&self) -> &'static str {
@@ -247,11 +324,22 @@ impl BudgetUnitNotBudgeted {
 
     /// The structured fields the refusal carries on every error surface.
     pub fn details(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut details = serde_json::json!({
             "unit_required": self.unit_required,
             "budget_kind": self.budget_kind,
             "units_budgeted": self.units_budgeted,
-        })
+            "asker_kind": self.asker_kind.as_str(),
+        });
+        let map = details
+            .as_object_mut()
+            .expect("a json! object literal is an object");
+        if let Some(budget_id) = &self.budget_id {
+            map.insert("budget_id".to_string(), budget_id.clone().into());
+        }
+        if let Some(asker_ref) = &self.asker_ref {
+            map.insert("asker_ref".to_string(), asker_ref.clone().into());
+        }
+        details
     }
 
     /// The refusal in `error`'s cause chain, if any.
@@ -549,7 +637,7 @@ mod tests {
 
     #[test]
     fn interim_refusals_carry_their_structured_fields() {
-        let refusal = BudgetUnitNotBudgeted::ledger("eur", &["usd"]);
+        let refusal = BudgetUnitNotBudgeted::ledger("eur", &["usd"], Asker::execution());
         assert_eq!(refusal.code(), "budget_unit_not_budgeted");
         assert_eq!(
             refusal.details(),
@@ -557,10 +645,39 @@ mod tests {
                 "unit_required": "eur",
                 "budget_kind": "ledger",
                 "units_budgeted": ["usd"],
+                "asker_kind": "execution",
             })
         );
         let error = anyhow::Error::new(refusal);
         assert!(BudgetUnitNotBudgeted::find(&error).is_some());
+    }
+
+    #[test]
+    fn budget_unit_not_budgeted_details_omit_absent_budget_id() {
+        let refusal = BudgetUnitNotBudgeted::ledger("gbp", &["usd", "eur"], Asker::execution());
+        let details = refusal.details();
+        assert!(details.get("budget_id").is_none());
+        assert!(details.get("asker_ref").is_none());
+        // The unit set is byte-sorted on construction, whatever order it came in.
+        assert_eq!(details["units_budgeted"], serde_json::json!(["eur", "usd"]));
+        let refusal = BudgetUnitNotBudgeted::level(
+            "execution",
+            Some("budget-1".to_string()),
+            "gbp",
+            vec!["usd".to_string(), "eur".to_string()],
+            Asker::directive("directive:a/b"),
+        );
+        assert_eq!(
+            refusal.details(),
+            serde_json::json!({
+                "unit_required": "gbp",
+                "budget_kind": "execution",
+                "units_budgeted": ["eur", "usd"],
+                "asker_kind": "directive",
+                "budget_id": "budget-1",
+                "asker_ref": "directive:a/b",
+            })
+        );
     }
 
     #[test]

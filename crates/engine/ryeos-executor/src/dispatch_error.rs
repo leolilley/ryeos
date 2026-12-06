@@ -239,6 +239,18 @@ pub enum DispatchError {
         binding: Option<String>,
         details: Box<BTreeMap<String, LaunchDiagnosticScalarWire>>,
     },
+    /// A typed launch refusal whose structured details are arbitrary JSON
+    /// (for example a list). Executor-internal: it never crosses the handler
+    /// protocol, whose diagnostic map is scalar-only. Reported like a
+    /// `configuration` launch preparation refusal.
+    #[error("launch preparation failed ({code}/{classification}): {message}")]
+    LaunchTypedRefusal {
+        code: String,
+        message: String,
+        classification: String,
+        binding: Option<String>,
+        details: serde_json::Value,
+    },
     #[error("launch policy rejected request ({code}): {message}")]
     LaunchPolicyForbidden {
         code: String,
@@ -652,6 +664,7 @@ impl DispatchError {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             Self::LaunchPreparationFailed { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::LaunchTypedRefusal { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::TargetSiteForwardConflict { .. } => StatusCode::CONFLICT,
             Self::ProtocolNotRegistered(_) | Self::TargetSiteForwardBadGateway { .. } => {
                 StatusCode::BAD_GATEWAY
@@ -732,7 +745,9 @@ impl DispatchError {
             Self::RuntimeMaterializationFailed { .. } => "runtime_materialization_failed",
             Self::LaunchCancelled { .. } => "launch_cancelled",
             Self::RequiredSecretMissing { .. } => "required_secret_missing",
-            Self::LaunchPreparationFailed { code, .. } => code,
+            Self::LaunchPreparationFailed { code, .. } | Self::LaunchTypedRefusal { code, .. } => {
+                code
+            }
             Self::LaunchPolicyForbidden { code, .. }
             | Self::LaunchResourceNotFound { code, .. } => code,
             Self::LaunchContentBindingRefused { refusal, .. } => refusal.code(),

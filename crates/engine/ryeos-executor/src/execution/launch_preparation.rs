@@ -2118,11 +2118,15 @@ fn finish_runtime_launch_preparation_parts(
         result.environment_contributions,
     )?;
     let config_contributors = collect_config_contributors(&inputs.config_inputs);
-    let financial_authority = validate_financial_authority(contract, result.financial_authority)?;
-    let external_effect_authority =
-        validate_external_effect_authority(contract, result.external_effect_authority)?;
     let primary_ref = CanonicalRef::parse(&inputs.primary.canonical_ref)
         .map_err(|error| DispatchError::Internal(error.into()))?;
+    let financial_authority = validate_financial_authority(
+        contract,
+        result.financial_authority,
+        &launch_asker(&primary_ref.kind, &inputs.primary.canonical_ref),
+    )?;
+    let external_effect_authority =
+        validate_external_effect_authority(contract, result.external_effect_authority)?;
     let execution = engine
         .kinds
         .get(&primary_ref.kind)
@@ -3697,9 +3701,13 @@ fn collect_config_contributors(
 /// bounded shape, strict typed decode with an internal digest check,
 /// canonicalization, and hashing. No item-kind or provider-name branch —
 /// only the contract-declared kind selects the decoder.
+///
+/// `asker` is who the launch is for: a refusal names it. The unit check runs
+/// here, at launch admission, so a refused unit never reaches a provider.
 fn validate_financial_authority(
     contract: &ryeos_engine::runtime_registry::LaunchContractDecl,
     result: ryeos_handler_protocol::FinancialAuthorityResultWire,
+    asker: &ryeos_accounting::Asker,
 ) -> Result<Option<PreparedFinancialAuthority>, DispatchError> {
     use ryeos_engine::runtime_registry::FinancialAuthorityDecl;
     use ryeos_handler_protocol::FinancialAuthorityResultWire;
@@ -3723,7 +3731,7 @@ fn validate_financial_authority(
                         LaunchPrepareErrorClass::Internal,
                     )
                 })?;
-            require_ledger_units(&admitted)?;
+            require_ledger_units(&admitted, asker)?;
             Ok(Some(admitted))
         }
         (declared, produced) => Err(preparation_error(
@@ -3741,11 +3749,23 @@ fn validate_financial_authority(
     }
 }
 
+/// The asker of a launch: a directive primary asks as itself, named by its
+/// canonical ref; any other primary is the execution asking, with no ref.
+fn launch_asker(primary_kind: &str, canonical_ref: &str) -> ryeos_accounting::Asker {
+    if primary_kind == "directive" {
+        ryeos_accounting::Asker::directive(canonical_ref)
+    } else {
+        ryeos_accounting::Asker::execution()
+    }
+}
+
 /// Refuse, before any provider contact, a sealed financial authority that
 /// states money in a unit the daemon's ledger cannot hold, or in more than one
-/// unit inside the one execution. The refusal keeps its typed code and fields.
+/// unit inside the one execution. The refusal keeps its typed code and fields,
+/// and names `asker`.
 fn require_ledger_units(
     admitted: &ryeos_accounting::AdmittedFinancialAuthority,
+    asker: &ryeos_accounting::Asker,
 ) -> Result<(), DispatchError> {
     let decoded: ryeos_accounting::ProviderAccountingAuthority =
         serde_json::from_value(admitted.authority.clone()).map_err(|error| {
@@ -3756,38 +3776,27 @@ fn require_ledger_units(
             )
         })?;
     ryeos_app::accounting_db::require_provider_authority_units_budgeted(&decoded)
-        .map_err(unit_refusal_error)
+        .map_err(|error| unit_refusal_error(error, asker))
 }
 
-fn unit_refusal_error(error: anyhow::Error) -> DispatchError {
-    let string = |value: &str| LaunchDiagnosticScalarWire::String(value.to_owned());
+fn unit_refusal_error(error: anyhow::Error, asker: &ryeos_accounting::Asker) -> DispatchError {
     if let Some(refusal) = ryeos_accounting::BudgetUnitNotBudgeted::find(&error) {
-        return DispatchError::LaunchPreparationFailed {
+        let refusal = refusal.clone().with_asker(asker.clone());
+        return DispatchError::LaunchTypedRefusal {
             code: ryeos_accounting::BudgetUnitNotBudgeted::CODE.to_owned(),
             message: refusal.to_string(),
             classification: "configuration".to_owned(),
             binding: None,
-            // Scalars only on this wire: the sorted units are comma-joined.
-            details: Box::new(BTreeMap::from([
-                ("unit_required".to_owned(), string(&refusal.unit_required)),
-                ("budget_kind".to_owned(), string(&refusal.budget_kind)),
-                (
-                    "units_budgeted".to_owned(),
-                    string(&refusal.units_budgeted.join(",")),
-                ),
-            ])),
+            details: refusal.details(),
         };
     }
     if let Some(conflict) = ryeos_accounting::ExecutionUnitConflict::find(&error) {
-        return DispatchError::LaunchPreparationFailed {
+        return DispatchError::LaunchTypedRefusal {
             code: ryeos_accounting::ExecutionUnitConflict::CODE.to_owned(),
             message: conflict.to_string(),
             classification: "configuration".to_owned(),
             binding: None,
-            details: Box::new(BTreeMap::from([
-                ("unit_held".to_owned(), string(&conflict.unit_held)),
-                ("unit_required".to_owned(), string(&conflict.unit_required)),
-            ])),
+            details: conflict.details(),
         };
     }
     preparation_error(
@@ -4648,17 +4657,26 @@ mod financial_authority_unit_tests {
         serde_json::to_value(authority).unwrap()
     }
 
+    fn execution_asker() -> ryeos_accounting::Asker {
+        launch_asker("tool", "tool:x/y")
+    }
+
+    fn typed_refusal_value(error: &DispatchError) -> serde_json::Value {
+        crate::structured_error::dispatch_error_value(error)
+    }
+
     #[test]
     fn a_usd_authority_is_admitted_to_the_ledger() {
         let admitted = ryeos_accounting::admit_financial_authority(paid_authority("usd")).unwrap();
-        require_ledger_units(&admitted).unwrap();
+        require_ledger_units(&admitted, &execution_asker()).unwrap();
     }
 
     #[test]
     fn a_non_usd_authority_is_refused_at_admission_with_the_typed_code() {
         let admitted = ryeos_accounting::admit_financial_authority(paid_authority("eur")).unwrap();
-        match require_ledger_units(&admitted).unwrap_err() {
-            DispatchError::LaunchPreparationFailed {
+        let error = require_ledger_units(&admitted, &execution_asker()).unwrap_err();
+        match &error {
+            DispatchError::LaunchTypedRefusal {
                 code,
                 classification,
                 details,
@@ -4666,29 +4684,71 @@ mod financial_authority_unit_tests {
             } => {
                 assert_eq!(code, "budget_unit_not_budgeted");
                 assert_eq!(classification, "configuration");
-                assert!(
-                    matches!(
-                        details.get("units_budgeted"),
-                        Some(LaunchDiagnosticScalarWire::String(value)) if value == "usd"
-                    ),
-                    "units_budgeted"
-                );
-                assert!(
-                    matches!(
-                        details.get("unit_required"),
-                        Some(LaunchDiagnosticScalarWire::String(value)) if value == "eur"
-                    ),
-                    "unit_required"
-                );
-                assert!(
-                    matches!(
-                        details.get("budget_kind"),
-                        Some(LaunchDiagnosticScalarWire::String(value)) if value == "ledger"
-                    ),
-                    "budget_kind"
+                assert_eq!(
+                    details,
+                    &serde_json::json!({
+                        "unit_required": "eur",
+                        "budget_kind": "ledger",
+                        "units_budgeted": ["usd"],
+                        "asker_kind": "execution",
+                    })
                 );
             }
-            other => panic!("expected a launch preparation refusal, got {other:?}"),
+            other => panic!("expected a typed launch refusal, got {other:?}"),
         }
+        assert_eq!(
+            error.http_status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert!(!error.retryable());
+    }
+
+    #[test]
+    fn units_budgeted_is_a_byte_sorted_json_array_on_the_launch_surface() {
+        let admitted = ryeos_accounting::admit_financial_authority(paid_authority("eur")).unwrap();
+        let error = require_ledger_units(&admitted, &execution_asker()).unwrap_err();
+        let value = typed_refusal_value(&error);
+        assert_eq!(value["code"], "budget_unit_not_budgeted");
+        assert_eq!(
+            value["details"]["units_budgeted"],
+            serde_json::json!(["usd"])
+        );
+        // The set is widened here, out of order, through the refusal itself:
+        // the launch surface carries it as the sorted array, never joined.
+        let widened = ryeos_accounting::BudgetUnitNotBudgeted::ledger(
+            "gbp",
+            &["usd", "eur"],
+            execution_asker(),
+        );
+        let error = unit_refusal_error(anyhow::Error::new(widened), &execution_asker());
+        let value = typed_refusal_value(&error);
+        assert_eq!(
+            value["details"]["units_budgeted"],
+            serde_json::json!(["eur", "usd"])
+        );
+    }
+
+    #[test]
+    fn a_directive_naming_an_unbudgeted_unit_is_refused_at_admission_with_asker_and_zero_contact() {
+        // Zero provider contact is structural: this check runs inside
+        // `validate_financial_authority` at launch preparation, before the
+        // launch exists, so no provider call can precede the refusal.
+        let admitted = ryeos_accounting::admit_financial_authority(paid_authority("eur")).unwrap();
+        let asker = launch_asker("directive", "directive:acme/review");
+        let error = require_ledger_units(&admitted, &asker).unwrap_err();
+        let value = typed_refusal_value(&error);
+        assert_eq!(value["code"], "budget_unit_not_budgeted");
+        assert_eq!(value["details"]["asker_kind"], "directive");
+        assert_eq!(value["details"]["asker_ref"], "directive:acme/review");
+        assert_eq!(value["details"]["unit_required"], "eur");
+    }
+
+    #[test]
+    fn an_execution_asker_has_no_asker_ref() {
+        let admitted = ryeos_accounting::admit_financial_authority(paid_authority("eur")).unwrap();
+        let error = require_ledger_units(&admitted, &launch_asker("tool", "tool:x/y")).unwrap_err();
+        let value = typed_refusal_value(&error);
+        assert_eq!(value["details"]["asker_kind"], "execution");
+        assert!(value["details"].get("asker_ref").is_none());
     }
 }

@@ -42,8 +42,8 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use ryeos_accounting::{
-    AttemptBudgetState, AuthorityHealth, BillableDimension, BudgetUnitNotBudgeted, ChargeBasis,
-    ChargeReconciliationAuthority, HexDigest, MAX_RAW_DECIMAL_LEN, MoneyError,
+    Asker, AttemptBudgetState, AuthorityHealth, BillableDimension, BudgetUnitNotBudgeted,
+    ChargeBasis, ChargeReconciliationAuthority, HexDigest, MAX_RAW_DECIMAL_LEN, MoneyError,
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_VERSION, ProviderAccountingAuthority,
     ProviderAttemptBudgetRecord, ProviderAttemptBudgetTransitionV1, ProviderCallPublicationProof,
     ProviderRetryAdvance, ProviderRetryDecision, ReconciliationReason, ResourceAccountingAuthority,
@@ -72,7 +72,11 @@ pub fn require_ledger_unit(unit: &str) -> std::result::Result<(), BudgetUnitNotB
     if LEDGER_BUDGETED_UNITS.contains(&unit) {
         Ok(())
     } else {
-        Err(BudgetUnitNotBudgeted::ledger(unit, LEDGER_BUDGETED_UNITS))
+        Err(BudgetUnitNotBudgeted::ledger(
+            unit,
+            LEDGER_BUDGETED_UNITS,
+            Asker::execution(),
+        ))
     }
 }
 
@@ -14778,6 +14782,7 @@ mod tests {
                 "unit_required": "eur",
                 "budget_kind": "ledger",
                 "units_budgeted": ["usd"],
+                "asker_kind": "execution",
             })
         );
     }

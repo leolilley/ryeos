@@ -250,6 +250,18 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                 }),
                 ..Self::generic(code, public_error.to_string())
             },
+            DispatchError::LaunchTypedRefusal {
+                code,
+                classification,
+                binding,
+                details,
+                ..
+            } => Self {
+                classification: Some(classification.clone()),
+                binding: binding.clone(),
+                details: (!details.is_null()).then(|| details.clone()),
+                ..Self::generic(code, public_error.to_string())
+            },
             DispatchError::LaunchPolicyForbidden { code, binding, .. }
             | DispatchError::LaunchResourceNotFound { code, binding, .. } => Self {
                 binding: binding.clone(),

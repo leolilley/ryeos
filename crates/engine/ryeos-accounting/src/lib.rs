@@ -64,7 +64,8 @@ pub use state::{
 };
 pub use unit::{
     Amount, AmountArithmeticError, AmountSet, AmountUnitDuplicate, AmountUnitInvalid,
-    AmountUnitMismatch, BudgetUnitNotBudgeted, ExecutionUnitConflict, MAX_UNIT_BYTES,
-    MAX_UNIT_ECHO_BYTES, RefusalAt, ensure_single_unit, require_same_unit, validate_unit,
+    AmountUnitMismatch, Asker, AskerKind, BudgetUnitNotBudgeted, ExecutionUnitConflict,
+    MAX_UNIT_BYTES, MAX_UNIT_ECHO_BYTES, RefusalAt, ensure_single_unit, require_same_unit,
+    validate_unit,
 };
 pub use usage_status::{InvalidUsageStatus, UsageStatus};
