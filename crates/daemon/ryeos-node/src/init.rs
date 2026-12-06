@@ -66,7 +66,12 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
 mod bundle_install;
+mod completion_chain;
 mod derived_views;
+mod policy_profile_identity;
+
+#[cfg(feature = "test-support")]
+pub use completion_chain::write_test_fixture_successor;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -74,6 +79,10 @@ use bundle_install::{
     bundle_registration_value, install_bundle, replace_bundle, verify_bundle_structure,
 };
 use derived_views::materialize_node_derived_views;
+pub use policy_profile_identity::{
+    POLICY_PROFILE_IDENTITY_SCHEMA_VERSION, PolicyProfileIdentity, load_policy_profile_identity,
+    policy_profile_identity_path, profile_file_digest, write_policy_profile_identity,
+};
 
 /// SHA-256 fingerprint of the official publisher Ed25519 public key.
 ///
@@ -291,7 +300,7 @@ pub struct SubstrateImageReplacement {
     pub new_image_digest: String,
 }
 
-const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v5";
+const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
 /// the completion.
 const COMPLETION_OPERATIONS: &[&str] = &[
@@ -317,6 +326,10 @@ struct InitCompletionBody {
     capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
+    /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
+    /// `null` on a root completion. Present on the wire either way: the
+    /// signature covers it, so a document that omits it does not verify.
+    previous_completion_digest: Option<String>,
 }
 
 /// Immutable deployment identity used when admitting independently published
@@ -1162,21 +1175,27 @@ fn run_init_under_lock_on_storage(
     // bundle registrations or bundle names into parallel policy authority.
     let seed_trust_store = TrustStore::load_node_registry(&opts.app_root)
         .context("load trust store for source-root seed data")?;
-    let selected_node_profile = opts
+    let selected_profile_load = opts
         .node_profile
         .as_deref()
         .map(|name| {
-            load_trusted_init_node_profile(&opts.source_dir, name, &seed_trust_store)
-                .and_then(|profile| {
+            load_trusted_init_node_profile_with_digest(&opts.source_dir, name, &seed_trust_store)
+                .and_then(|(profile, digest)| {
                     select_profile_host_class(name, &profile, opts.host_class.as_deref())
+                        .map(|profile| (profile, digest))
                 })
-                .and_then(|profile| {
+                .and_then(|(profile, digest)| {
                     profile
                         .admit_import_roots(&opts.app_root)
                         .context("admit declared external-content import roots")
+                        .map(|profile| (profile, digest))
                 })
         })
         .transpose()?;
+    let selected_profile_digest = selected_profile_load
+        .as_ref()
+        .map(|(_, digest)| digest.clone());
+    let selected_node_profile = selected_profile_load.map(|(profile, _)| profile);
     if let Some(profile) = selected_node_profile.as_ref() {
         let mut available = discovered.into_iter().collect::<BTreeMap<_, _>>();
         let mut selected = Vec::with_capacity(profile.exact_bundles().len());
@@ -1733,6 +1752,16 @@ fn run_init_under_lock_on_storage(
         )
         .context("materialize selected node policy generation")?;
     }
+    // The generation now follows the selected profile as it was read above;
+    // record which profile and which bytes, so a later upgrade can tell when
+    // the shipped profile has changed since.
+    if let (Some(name), Some(digest)) = (
+        opts.node_profile.as_deref(),
+        selected_profile_digest.as_deref(),
+    ) {
+        write_policy_profile_identity(&opts.app_root, &node_key, name, digest)
+            .context("record the node profile the policy generation follows")?;
+    }
 
     // ── 9. Post-init trust verification ──
     progress(InitPhase::Finalizing, None, None, None)?;
@@ -1927,7 +1956,8 @@ fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
     Ok(digests)
 }
 
-fn installed_bundle_names(app_root: &Path) -> Result<BTreeSet<String>> {
+/// The names of the bundles installed under `app_root`.
+pub fn installed_bundle_names(app_root: &Path) -> Result<BTreeSet<String>> {
     const MAX_INSTALLED_BUNDLES: usize = 256;
     const MAX_INSTALLED_BUNDLE_ROOT_ENTRIES: usize = MAX_INSTALLED_BUNDLES * 2;
     let mut names = BTreeSet::new();
@@ -2028,6 +2058,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         authority: signer.authority()?,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let document = InitCompletionDocument {
@@ -2041,6 +2072,10 @@ fn write_init_completion(
     }
     let path = init_completion_path(app_root);
     lillux::with_exclusive_file_lock(&path, || {
+        // A root completion ends the successor chain before it.
+        if let Some(onboarding) = path.parent() {
+            completion_chain::end_chain(onboarding)?;
+        }
         lillux::atomic_write(&path, &bytes)
             .map_err(|error| anyhow!("write init completion {}: {error}", path.display()))
     })
@@ -2083,6 +2118,7 @@ pub fn prepare_prospective_init_completion(
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
         authority: crate::apply_authority::Authority::Operator,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
@@ -2446,20 +2482,31 @@ fn verify_init_completion_checking_capacity(
             .resolve(fingerprint)
             .copied()
     };
-    crate::apply_authority::verify(
-        canonical.as_bytes(),
-        &document.signature,
-        &document.body.authority,
-        document.request.as_ref(),
-        &crate::apply_authority::Acceptance {
-            node_key: &node_key,
-            operator_key: &lineage_lookup,
-            operations: COMPLETION_OPERATIONS,
-            allow_node_alone: true,
-            claimed_operator: &document.body.operator_fingerprint,
-        },
-    )
-    .context("verify init completion signature")?;
+    if document.body.previous_completion_digest.is_none() {
+        crate::apply_authority::verify(
+            canonical.as_bytes(),
+            &document.signature,
+            &document.body.authority,
+            document.request.as_ref(),
+            &crate::apply_authority::Acceptance {
+                node_key: &node_key,
+                operator_key: &lineage_lookup,
+                operations: COMPLETION_OPERATIONS,
+                allow_node_alone: true,
+                claimed_operator: &document.body.operator_fingerprint,
+            },
+        )
+        .context("verify init completion signature")?;
+    } else {
+        completion_chain::verify_head_chain(
+            app_root,
+            &path,
+            &bytes,
+            &node_key,
+            &lineage_lookup,
+            COMPLETION_OPERATIONS,
+        )?;
+    }
 
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
@@ -2907,6 +2954,51 @@ pub fn load_trusted_init_node_profile(
     name: &str,
     trust_store: &TrustStore,
 ) -> Result<ryeos_node_runtime::node_policy::generation::NodeInitProfile> {
+    load_trusted_init_node_profile_with_digest(source_dir, name, trust_store)
+        .map(|(profile, _)| profile)
+}
+
+/// A profile the shipped source tree carries, read under the node's trust and
+/// narrowed to the node's host class exactly as initialization narrows it.
+#[derive(Debug, Clone)]
+pub struct ShippedNodeProfile {
+    /// `sha256:<hex>` over the profile file's exact bytes.
+    pub digest: String,
+    /// The policy sections the profile would install for the host class.
+    pub policies: BTreeMap<String, serde_json::Value>,
+    /// The exact bundle inventory an initialization from this profile installs.
+    pub bundles: Vec<String>,
+}
+
+/// Read, verify and narrow the profile `name` of `source_dir` for `app_root`,
+/// as an initialization from it would.
+pub fn load_shipped_node_profile(
+    app_root: &Path,
+    source_dir: &Path,
+    name: &str,
+    host_class: Option<&str>,
+    trust_store: &TrustStore,
+) -> Result<ShippedNodeProfile> {
+    let (profile, digest) =
+        load_trusted_init_node_profile_with_digest(source_dir, name, trust_store)?;
+    let profile = select_profile_host_class(name, &profile, host_class)?
+        .admit_import_roots(app_root)
+        .context("admit declared external-content import roots")?;
+    Ok(ShippedNodeProfile {
+        digest,
+        policies: profile.policies().clone(),
+        bundles: profile.exact_bundles().to_vec(),
+    })
+}
+
+fn load_trusted_init_node_profile_with_digest(
+    source_dir: &Path,
+    name: &str,
+    trust_store: &TrustStore,
+) -> Result<(
+    ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+    String,
+)> {
     ryeos_node_runtime::node_policy::generation::validate_init_profile_name(name)?;
     let path = source_init_profiles_dir(source_dir).join(format!("{name}.yaml"));
     let raw = read_trusted_seed_yaml(&path, trust_store)
@@ -2919,7 +3011,7 @@ pub fn load_trusted_init_node_profile(
         &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
         &path,
     )?;
-    Ok(parsed)
+    Ok((parsed, profile_file_digest(raw.as_bytes())))
 }
 
 fn read_trusted_seed_yaml(path: &Path, trust_store: &TrustStore) -> Result<String> {
@@ -2976,7 +3068,7 @@ fn verify_trusted_seed_yaml(content: &str, path: &Path, trust_store: &TrustStore
 /// and names that don't pass [`is_valid_bundle_name`] are skipped.
 /// Returns `(name, source_path)` pairs sorted by name for
 /// deterministic registration order.
-fn discover_bundles(source_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+pub fn discover_bundles(source_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     if !source_dir.is_dir() {
         bail!("source directory does not exist: {}", source_dir.display());
     }

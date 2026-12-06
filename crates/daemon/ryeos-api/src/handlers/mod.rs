@@ -69,6 +69,7 @@ pub mod federation_capabilities;
 pub mod federation_heads_list;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
+pub mod grants_list;
 pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
@@ -81,6 +82,7 @@ pub mod launch_status;
 pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
+pub mod models_options;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -253,6 +255,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
     usage_window::DESCRIPTOR,
+    models_options::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,
@@ -386,6 +389,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     rebuild::VERIFY_DESCRIPTOR,
     rebuild::REBUILD_DESCRIPTOR,
     authorize_key::DESCRIPTOR,
+    grants_list::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     self_enrol::DESCRIPTOR,
