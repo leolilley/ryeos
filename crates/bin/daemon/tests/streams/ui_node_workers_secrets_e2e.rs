@@ -262,7 +262,10 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
         }
     }
     assert!(
-        answers[4].2.to_string().contains(SECRET_NAME),
+        answers
+            .iter()
+            .find(|(what, _, _)| *what == "secrets")
+            .is_some_and(|(_, _, answer)| answer.to_string().contains(SECRET_NAME)),
         "the operator's secrets list names the planted secret:\n{all}"
     );
 
