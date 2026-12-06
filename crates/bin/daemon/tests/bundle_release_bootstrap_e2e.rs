@@ -137,7 +137,17 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
             .expect("the node provides every per-scope floor capability");
         let provided = common::process_scopes::provided_scope_capabilities(&h.state_path)
             .expect("read the node's capability report");
-        println!("node started under process scopes: {}", provided.join(", "));
+        // Written on the raw stderr handle: libtest captures `println!` and
+        // shows it only for a failing test, and the routed step runs the
+        // binary without `--show-output`, so a captured line would never reach
+        // the log of a passing run.
+        use std::io::Write as _;
+        writeln!(
+            std::io::stderr(),
+            "node started under process scopes: {}",
+            provided.join(", ")
+        )
+        .expect("write the process-scope line");
     }
     let operator = h.user_key.clone().expect("fast fixture operator key");
 
