@@ -357,6 +357,102 @@ impl NodePolicySection for NodeNativeCapacityPolicySection {
     }
 }
 
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<NodeNativeCapacityPolicy> {
+    serde_json::from_value::<NodeNativeCapacityPolicy>(body.clone())
+        .ok()
+        .filter(|policy| matches!(policy.schema, 6 | 7))
+}
+
+/// Whether `body` reads as a current schema of this section.
+pub fn parses(body: &Value) -> bool {
+    read_current(body).is_some()
+}
+
+/// The body of a section that issues no allowance: every unit, step,
+/// duration and attempt is zero, no renewal path is open and no further epoch
+/// may open. It is the base a section absent from a node is judged against,
+/// not a body a node can run with.
+pub fn grants_nothing() -> Value {
+    let units = serde_json::json!({
+        "storage_bytes": 0,
+        "host_control_storage_bytes": 0,
+        "allocator_steps": 0,
+        "connection_tickets": 0,
+        "cleanup_steps": 0
+    });
+    serde_json::json!({
+        "schema": 7,
+        "issuance_nonce": "",
+        "allowance": units,
+        "incarnation": {
+            "units": units,
+            "maximum_occupancy_ms": 0,
+            "cleanup_occupancy_ms": 0,
+            "rollover_drain_margin_ms": 0,
+            "rollover_work_margin_steps": 0,
+            "host_release_steps": 0,
+            "outside_cleanup_steps": 0
+        },
+        "recovery": {
+            "maximum_attempts": 0,
+            "work_per_attempt": 0,
+            "control_storage_bytes": 0,
+            "maximum_duration_ms": 0
+        },
+        "renewal": {
+            "at_orderly_rollover": false,
+            "operator_reissue": false,
+            "maximum_epochs": 0
+        }
+    })
+}
+
+fn units_widen(base: &NativeCapacityUnits, candidate: &NativeCapacityUnits) -> bool {
+    candidate.storage_bytes > base.storage_bytes
+        || candidate.host_control_storage_bytes > base.host_control_storage_bytes
+        || candidate.allocator_steps > base.allocator_steps
+        || candidate.connection_tickets > base.connection_tickets
+        || candidate.cleanup_steps > base.cleanup_steps
+}
+
+/// Whether `candidate` allows more than `base`: any unit of the allowance or
+/// of an incarnation raised, a longer occupancy or cleanup occupancy, more
+/// host-release or outside-cleanup steps, any recovery bound raised, a
+/// renewal path opened, a higher epoch bound (or none, where there was one),
+/// or another issuance nonce, which issues a new allowance. A body that does
+/// not read as a current schema of this section is judged wider; [`parses`]
+/// tells that case apart.
+pub fn widens(base: &Value, candidate: &Value) -> bool {
+    let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
+        return true;
+    };
+    let (bi, ci) = (&base.incarnation, &candidate.incarnation);
+    let (br, cr) = (&base.recovery, &candidate.recovery);
+    let epochs_widen = match (
+        base.renewal.maximum_epochs,
+        candidate.renewal.maximum_epochs,
+    ) {
+        (_, None) => base.renewal.maximum_epochs.is_some(),
+        (None, Some(_)) => false,
+        (Some(base), Some(candidate)) => candidate > base,
+    };
+    candidate.issuance_nonce != base.issuance_nonce
+        || units_widen(&base.allowance, &candidate.allowance)
+        || units_widen(&bi.units, &ci.units)
+        || ci.maximum_occupancy_ms > bi.maximum_occupancy_ms
+        || ci.cleanup_occupancy_ms > bi.cleanup_occupancy_ms
+        || ci.host_release_steps > bi.host_release_steps
+        || ci.outside_cleanup_steps > bi.outside_cleanup_steps
+        || cr.maximum_attempts > br.maximum_attempts
+        || cr.work_per_attempt > br.work_per_attempt
+        || cr.control_storage_bytes > br.control_storage_bytes
+        || cr.maximum_duration_ms > br.maximum_duration_ms
+        || (candidate.renewal.at_orderly_rollover && !base.renewal.at_orderly_rollover)
+        || (candidate.renewal.operator_reissue && !base.renewal.operator_reissue)
+        || epochs_widen
+}
+
 #[cfg(test)]
 mod outside_cleanup_tests {
     use super::*;
@@ -560,5 +656,197 @@ mod outside_cleanup_tests {
         }
         policy.recovery.maximum_attempts = i64::MAX as u64;
         assert!(policy.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod judge_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn current() -> Value {
+        let units = json!({
+            "storage_bytes": 67_108_864,
+            "host_control_storage_bytes": 1_048_576,
+            "allocator_steps": 20_000_000,
+            "connection_tickets": 64,
+            "cleanup_steps": 300_000
+        });
+        json!({
+            "schema": 7,
+            "issuance_nonce": "a".repeat(32),
+            "allowance": units,
+            "incarnation": {
+                "units": units,
+                "maximum_occupancy_ms": 7_200_000,
+                "cleanup_occupancy_ms": 120_000,
+                "rollover_drain_margin_ms": 90_000,
+                "rollover_work_margin_steps": 2_000_000,
+                "host_release_steps": 64,
+                "outside_cleanup_steps": 32_768
+            },
+            "recovery": {
+                "maximum_attempts": 32,
+                "work_per_attempt": 65_536,
+                "control_storage_bytes": 262_144,
+                "maximum_duration_ms": 120_000
+            },
+            "renewal": {
+                "at_orderly_rollover": false,
+                "operator_reissue": false,
+                "maximum_epochs": 4
+            }
+        })
+    }
+
+    fn with(pointer: &str, value: Value) -> Value {
+        let mut body = current();
+        *body.pointer_mut(pointer).unwrap() = value;
+        body
+    }
+
+    #[test]
+    fn a_raised_unit_or_amount_is_wider() {
+        for (what, pointer, value) in [
+            (
+                "allowance storage",
+                "/allowance/storage_bytes",
+                json!(67_108_865),
+            ),
+            (
+                "allowance host control",
+                "/allowance/host_control_storage_bytes",
+                json!(1_048_577),
+            ),
+            (
+                "allowance steps",
+                "/allowance/allocator_steps",
+                json!(20_000_001),
+            ),
+            (
+                "allowance tickets",
+                "/allowance/connection_tickets",
+                json!(65),
+            ),
+            (
+                "allowance cleanup",
+                "/allowance/cleanup_steps",
+                json!(300_001),
+            ),
+            (
+                "incarnation storage",
+                "/incarnation/units/storage_bytes",
+                json!(67_108_865),
+            ),
+            (
+                "incarnation steps",
+                "/incarnation/units/allocator_steps",
+                json!(20_000_001),
+            ),
+            (
+                "occupancy",
+                "/incarnation/maximum_occupancy_ms",
+                json!(7_200_001),
+            ),
+            (
+                "cleanup occupancy",
+                "/incarnation/cleanup_occupancy_ms",
+                json!(120_001),
+            ),
+            ("host release", "/incarnation/host_release_steps", json!(65)),
+            (
+                "outside cleanup",
+                "/incarnation/outside_cleanup_steps",
+                json!(32_769),
+            ),
+            ("recovery attempts", "/recovery/maximum_attempts", json!(33)),
+            ("recovery work", "/recovery/work_per_attempt", json!(65_537)),
+            (
+                "recovery storage",
+                "/recovery/control_storage_bytes",
+                json!(262_145),
+            ),
+            (
+                "recovery duration",
+                "/recovery/maximum_duration_ms",
+                json!(120_001),
+            ),
+            (
+                "rollover renewal opened",
+                "/renewal/at_orderly_rollover",
+                json!(true),
+            ),
+            ("reissue opened", "/renewal/operator_reissue", json!(true)),
+            ("epochs raised", "/renewal/maximum_epochs", json!(5)),
+            ("epochs unbounded", "/renewal/maximum_epochs", Value::Null),
+            ("new issuance", "/issuance_nonce", json!("b".repeat(32))),
+        ] {
+            let candidate = with(pointer, value);
+            assert!(super::parses(&candidate), "{what}");
+            assert!(super::widens(&current(), &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_lowered_amount_is_not_wider() {
+        for (what, pointer, value) in [
+            ("allowance storage", "/allowance/storage_bytes", json!(1)),
+            (
+                "incarnation steps",
+                "/incarnation/units/allocator_steps",
+                json!(1),
+            ),
+            ("occupancy", "/incarnation/maximum_occupancy_ms", json!(1)),
+            ("recovery attempts", "/recovery/maximum_attempts", json!(1)),
+            ("epochs lowered", "/renewal/maximum_epochs", json!(1)),
+            (
+                "margins are not allowances",
+                "/incarnation/rollover_drain_margin_ms",
+                json!(900_000),
+            ),
+        ] {
+            assert!(!super::widens(&current(), &with(pointer, value)), "{what}");
+        }
+        let unbounded = with("/renewal/maximum_epochs", Value::Null);
+        assert!(!super::widens(&unbounded, &current()));
+        assert!(!super::widens(&unbounded, &unbounded));
+    }
+
+    #[test]
+    fn a_same_native_capacity_body_is_not_wider() {
+        assert!(!super::widens(&current(), &current()));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+    }
+
+    #[test]
+    fn schema_6_and_7_both_read_and_other_schemas_do_not() {
+        let mut six = current();
+        six["schema"] = json!(6);
+        six["incarnation"]
+            .as_object_mut()
+            .unwrap()
+            .remove("rollover_work_margin_steps");
+        assert!(super::parses(&six));
+        assert!(!super::widens(&six, &six));
+        assert!(!super::parses(&with("/schema", json!(5))));
+    }
+
+    #[test]
+    fn an_unparsable_native_capacity_body_is_not_judged() {
+        let mut missing = current();
+        missing.as_object_mut().unwrap().remove("renewal");
+        for unparsable in [json!({"schema": 7}), with("/schema", json!(8)), missing] {
+            assert!(!super::parses(&unparsable));
+            assert!(super::widens(&super::grants_nothing(), &unparsable));
+        }
+        assert!(super::parses(&super::grants_nothing()));
+    }
+
+    #[test]
+    fn a_new_native_capacity_section_is_judged_against_an_empty_base() {
+        assert!(super::widens(&super::grants_nothing(), &current()));
     }
 }

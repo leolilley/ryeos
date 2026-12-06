@@ -337,6 +337,94 @@ pub fn check_generation(
     Ok(())
 }
 
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<MembershipPolicy> {
+    serde_json::from_value::<MembershipPolicy>(body.clone())
+        .ok()
+        .filter(|policy| policy.schema == 2)
+}
+
+/// Whether `body` reads as the current schema of this section.
+pub fn parses(body: &Value) -> bool {
+    read_current(body).is_some()
+}
+
+/// The body of a section that declares no class, so no token-admitted key has
+/// a class.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({"schema": 2, "classes": {}})
+}
+
+/// Whether `candidate` is more than `base` for a limit where `None` is
+/// unlimited: removing a limit, or raising it, widens.
+fn limit_widens(base: Option<u64>, candidate: Option<u64>) -> bool {
+    match (base, candidate) {
+        (_, None) => base.is_some(),
+        (None, Some(_)) => false,
+        (Some(base), Some(candidate)) => candidate > base,
+    }
+}
+
+/// Whether `candidate` holds an entry `base` lacks.
+fn gains_entry<T: PartialEq>(base: &[T], candidate: &[T]) -> bool {
+    candidate.iter().any(|entry| !base.contains(entry))
+}
+
+fn class_widens(base: &MembershipClass, candidate: &MembershipClass) -> bool {
+    let (b, c) = (&base.quotas, &candidate.quotas);
+    gains_entry(&base.admitted_through, &candidate.admitted_through)
+        || gains_entry(&base.scope_ceiling, &candidate.scope_ceiling)
+        || gains_entry(&base.surfaces, &candidate.surfaces)
+        || gains_entry(&base.execute_allowlist, &candidate.execute_allowlist)
+        || gains_entry(
+            &base.runtime_cap_bundles_reviewed,
+            &candidate.runtime_cap_bundles_reviewed,
+        )
+        || gains_entry(&base.interpreter_products, &candidate.interpreter_products)
+        || [
+            (b.sessions, c.sessions),
+            (b.requests_per_minute, c.requests_per_minute),
+            (b.max_request_bytes, c.max_request_bytes),
+            (b.max_response_bytes, c.max_response_bytes),
+            (b.enrolled_keys, c.enrolled_keys),
+            (b.storage_bytes, c.storage_bytes),
+            (b.live_threads, c.live_threads),
+            (b.schedules, c.schedules),
+            (b.provider_contacts_per_day, c.provider_contacts_per_day),
+        ]
+        .into_iter()
+        .any(|(base, candidate)| limit_widens(base, candidate))
+        || candidate.lifetime.session_sliding_days > base.lifetime.session_sliding_days
+        || candidate.lifetime.retention_days_after_last_renewal
+            > base.lifetime.retention_days_after_last_renewal
+        || (candidate.directory_listed_by_default && !base.directory_listed_by_default)
+        || (candidate.self_enrolment.enabled && !base.self_enrolment.enabled)
+        || (candidate.owner_head_statements == OwnerHeadStatements::NotRequired
+            && base.owner_head_statements == OwnerHeadStatements::Required)
+        || (candidate.record_self_extension == RecordSelfExtension::Allowed
+            && base.record_self_extension == RecordSelfExtension::NotAllowed)
+}
+
+/// Whether `candidate` grants more than `base`: a class `base` lacks, an entry
+/// in any list a class grants (admission paths, scope ceiling, Surfaces,
+/// execute allowlist, reviewed runtime-capability bundles, interpreter
+/// products) that the base class lacks, a raised quota, a quota whose limit
+/// is removed (`null` is unlimited), a longer session or retention lifetime,
+/// or a class flag that turns on listing, self-enrolment, record
+/// self-extension or turns off owner head statements. A body that does not
+/// read as the current schema of this section is judged wider; [`parses`]
+/// tells that case apart.
+pub fn widens(base: &Value, candidate: &Value) -> bool {
+    let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
+        return true;
+    };
+    candidate.classes.iter().any(|(id, class)| {
+        base.classes
+            .get(id)
+            .is_none_or(|known| class_widens(known, class))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,5 +826,166 @@ mod tests {
         class["record_self_extension"] = Value::String("sometimes".into());
         let message = refusal(&body(class));
         assert!(message.contains("sometimes"), "{message}");
+    }
+
+    /// The base body and a candidate whose class has the value at `pointer`
+    /// (a path inside the class) replaced.
+    fn judged(pointer: &str, value: Value) -> (Value, Value) {
+        let mut candidate_class = class();
+        *candidate_class.pointer_mut(pointer).unwrap() = value;
+        (body(class()), body(candidate_class))
+    }
+
+    #[test]
+    fn a_widened_class_field_is_wider() {
+        use serde_json::json;
+        let cases = [
+            (
+                "scope added",
+                "/scope_ceiling",
+                json!(["ryeos.fetch.item.*", "x.y"]),
+            ),
+            (
+                "surface added",
+                "/surfaces",
+                json!(["surface:ryeos/ui/member-home", "surface:a/b"]),
+            ),
+            (
+                "allowlist entry added",
+                "/execute_allowlist",
+                json!(["tool:a/b"]),
+            ),
+            (
+                "reviewed bundle added",
+                "/runtime_cap_bundles_reviewed",
+                json!(["core"]),
+            ),
+            (
+                "interpreter product added",
+                "/interpreter_products",
+                json!(["python"]),
+            ),
+            ("limit raised", "/quotas/sessions", json!(3)),
+            ("limit removed", "/quotas/requests_per_minute", Value::Null),
+            ("zero limit raised", "/quotas/live_threads", json!(1)),
+            ("bytes raised", "/quotas/max_request_bytes", json!(2097152)),
+            (
+                "daily provider contacts raised",
+                "/quotas/provider_contacts_per_day",
+                json!(5),
+            ),
+            (
+                "session lifetime raised",
+                "/lifetime/session_sliding_days",
+                json!(8),
+            ),
+            (
+                "retention raised",
+                "/lifetime/retention_days_after_last_renewal",
+                json!(91),
+            ),
+            (
+                "listing turned on",
+                "/directory_listed_by_default",
+                json!(true),
+            ),
+            (
+                "self enrolment turned on",
+                "/self_enrolment/enabled",
+                json!(true),
+            ),
+            (
+                "record self extension allowed",
+                "/record_self_extension",
+                json!("allowed"),
+            ),
+        ];
+        for (what, pointer, value) in cases {
+            let (base, candidate) = judged(pointer, value);
+            assert!(super::parses(&candidate), "{what}");
+            assert!(super::widens(&base, &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn an_added_class_is_wider() {
+        let base = body(class());
+        let mut candidate = base.clone();
+        candidate["classes"]["visitor"] = class();
+        assert!(super::widens(&base, &candidate));
+        assert!(!super::widens(&candidate, &base));
+    }
+
+    #[test]
+    fn lowered_or_removed_grants_are_not_wider() {
+        use serde_json::json;
+        let cases = [
+            ("limit lowered", "/quotas/sessions", json!(1)),
+            (
+                "limit added where unlimited",
+                "/quotas/storage_bytes",
+                json!(10),
+            ),
+            ("limit zeroed", "/quotas/requests_per_minute", json!(0)),
+            ("scope removed", "/scope_ceiling", json!([])),
+            ("allowlist emptied", "/execute_allowlist", json!([])),
+            (
+                "lifetime lowered",
+                "/lifetime/session_sliding_days",
+                json!(1),
+            ),
+            (
+                "purge flag flipped",
+                "/lifetime/purge_after_retention",
+                json!(false),
+            ),
+        ];
+        for (what, pointer, value) in cases {
+            let (base, candidate) = judged(pointer, value);
+            assert!(!super::widens(&base, &candidate), "{what}");
+        }
+        let with_extra = {
+            let mut two = body(class());
+            two["classes"]["visitor"] = class();
+            two
+        };
+        assert!(!super::widens(&with_extra, &body(class())));
+    }
+
+    #[test]
+    fn the_same_body_is_not_wider() {
+        let same = body(class());
+        assert!(!super::widens(&same, &same));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+    }
+
+    #[test]
+    fn an_unparsable_body_is_not_judged() {
+        let other_schema = serde_json::json!({"schema": 1, "classes": {}});
+        let bare = serde_json::json!({"schema": 2});
+        let mut missing_quota = body(class());
+        missing_quota["classes"]["guest"]["quotas"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sessions");
+        for unparsable in [other_schema, bare, missing_quota] {
+            assert!(!super::parses(&unparsable));
+            assert!(super::widens(&super::grants_nothing(), &unparsable));
+            assert!(super::widens(&unparsable, &super::grants_nothing()));
+        }
+        assert!(super::parses(&super::grants_nothing()));
+    }
+
+    #[test]
+    fn a_new_section_is_judged_against_an_empty_base() {
+        let base = super::grants_nothing();
+        assert!(super::widens(&base, &body(class())));
+        assert!(!super::widens(
+            &base,
+            &serde_json::json!({"schema": 2, "classes": {}})
+        ));
     }
 }

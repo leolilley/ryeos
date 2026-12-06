@@ -4914,6 +4914,81 @@ mod tests {
         );
     }
 
+    fn membership_body(sessions: serde_json::Value) -> serde_json::Value {
+        json!({
+            "schema": 2,
+            "classes": {"guest": {
+                "admitted_through": ["admission_token"],
+                "scope_ceiling": ["ryeos.fetch.item.*"],
+                "surfaces": ["surface:ryeos/ui/member-home"],
+                "execute_allowlist": [],
+                "runtime_cap_bundles_reviewed": [],
+                "interpreter_products": [],
+                "quotas": {
+                    "sessions": sessions,
+                    "requests_per_minute": 60,
+                    "max_request_bytes": 1048576,
+                    "max_response_bytes": 1048576,
+                    "enrolled_keys": 3,
+                    "storage_bytes": null,
+                    "live_threads": 0,
+                    "schedules": 0,
+                    "provider_contacts_per_day": 0
+                },
+                "lifetime": {
+                    "session_sliding_days": 7,
+                    "retention_days_after_last_renewal": 90,
+                    "purge_after_retention": true
+                },
+                "directory_listed_by_default": false,
+                "self_enrolment": {"enabled": false},
+                "owner_head_statements": "not_required",
+                "record_self_extension": "not_allowed"
+            }}
+        })
+    }
+
+    #[test]
+    fn a_retaken_membership_section_with_a_raised_limit_is_wider_and_needs_a_choice() {
+        let node = membership_body(json!(2));
+        let shipped = membership_body(json!(3));
+        let sections = one_section("membership", node.clone(), Some(shipped.clone()), false);
+        assert_eq!(sections[0].judgement, Judgement::Wider);
+        assert!(!sections[0].unparsed);
+        assert!(
+            sections[0]
+                .verdict_text()
+                .contains("shipped value is WIDER")
+        );
+        let mut facts = with_sections(sections, true);
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["membership"]);
+        assert_eq!(
+            apply_preconditions(&plan, everything_allowed())
+                .unwrap_err()
+                .code,
+            CODE_SECTION_CHOICE_REQUIRED
+        );
+        facts.section_choices.keep.insert("membership".to_owned());
+        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
+
+        let mut reset = with_sections(
+            one_section("membership", node.clone(), Some(shipped.clone()), false),
+            true,
+        );
+        reset.section_choices.reset.insert("membership".to_owned());
+        assert!(apply_preconditions(&build_plan(&reset), everything_allowed()).is_ok());
+
+        // A shipped limit that is lower, or the same, needs no choice.
+        let lowered = one_section("membership", shipped, Some(node), false);
+        assert_eq!(lowered[0].judgement, Judgement::NotWider);
+        assert!(
+            build_plan(&with_sections(lowered, true))
+                .section_choices_needed
+                .is_empty()
+        );
+    }
+
     #[test]
     fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
         let new = only_in_profile(

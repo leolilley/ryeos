@@ -325,6 +325,109 @@ impl NodePolicySection for UiBrowserSessionPolicySection {
     }
 }
 
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<UiBrowserSessionPolicy> {
+    serde_json::from_value::<UiBrowserSessionPolicy>(body.clone())
+        .ok()
+        .filter(|policy| policy.schema == CURRENT_SCHEMA)
+}
+
+/// Whether `body` reads as the current schema of this section.
+pub fn parses(body: &Value) -> bool {
+    read_current(body).is_some()
+}
+
+/// The body of a section that lets a browser session do nothing: no
+/// capability, no lifetime and no attachment or presentation allowance. It is
+/// the base a section absent from a node is judged against, not a body a node
+/// can run with.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({
+        "schema": CURRENT_SCHEMA,
+        "session_ttl_secs": 0,
+        "session_idle_secs": 0,
+        "launch_token_ttl_secs": 0,
+        "session_scopes": [],
+        "max_session_bootstrap_bytes": 0,
+        "max_live_binding_attachments_per_session": 0,
+        "max_presentations_per_session": 0,
+        "max_surface_instances_per_presentation": 0,
+        "max_art_grants": 0,
+        "shared_presentation": {
+            "max_declaration_bytes": 0,
+            "max_dialogs": 0,
+            "max_initial_surfaces": 0,
+            "max_label_bytes": 0,
+            "max_mount_id_bytes": 0
+        },
+        "seat": {
+            "kind": "",
+            "max_replay_frame_events": 0,
+            "max_replay_frame_bytes": 0
+        }
+    })
+}
+
+/// Whether `candidate` lets a browser session do more than `base`: any
+/// lifetime (session, idle, launch token) raised, a session scope `base` lacks,
+/// or any `max_*` limit raised, including the shared-presentation and
+/// seat-replay bounds. A body that does not read as the current schema of this
+/// section is judged wider; [`parses`] tells that case apart.
+pub fn widens(base: &Value, candidate: &Value) -> bool {
+    let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
+        return true;
+    };
+    let (bs, cs) = (&base.shared_presentation, &candidate.shared_presentation);
+    let (bt, ct) = (&base.seat, &candidate.seat);
+    [
+        (base.session_ttl_secs, candidate.session_ttl_secs),
+        (base.session_idle_secs, candidate.session_idle_secs),
+        (base.launch_token_ttl_secs, candidate.launch_token_ttl_secs),
+        (
+            base.max_session_bootstrap_bytes,
+            candidate.max_session_bootstrap_bytes,
+        ),
+        (
+            u64::from(base.max_live_binding_attachments_per_session),
+            u64::from(candidate.max_live_binding_attachments_per_session),
+        ),
+        (
+            u64::from(base.max_presentations_per_session),
+            u64::from(candidate.max_presentations_per_session),
+        ),
+        (
+            u64::from(base.max_surface_instances_per_presentation),
+            u64::from(candidate.max_surface_instances_per_presentation),
+        ),
+        (
+            u64::from(base.max_art_grants),
+            u64::from(candidate.max_art_grants),
+        ),
+        (bs.max_declaration_bytes, cs.max_declaration_bytes),
+        (u64::from(bs.max_dialogs), u64::from(cs.max_dialogs)),
+        (
+            u64::from(bs.max_initial_surfaces),
+            u64::from(cs.max_initial_surfaces),
+        ),
+        (u64::from(bs.max_label_bytes), u64::from(cs.max_label_bytes)),
+        (
+            u64::from(bs.max_mount_id_bytes),
+            u64::from(cs.max_mount_id_bytes),
+        ),
+        (
+            u64::from(bt.max_replay_frame_events),
+            u64::from(ct.max_replay_frame_events),
+        ),
+        (bt.max_replay_frame_bytes, ct.max_replay_frame_bytes),
+    ]
+    .into_iter()
+    .any(|(base, candidate)| candidate > base)
+        || candidate
+            .session_scopes
+            .iter()
+            .any(|scope| !base.session_scopes.contains(scope))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +821,128 @@ mod tests {
                 .parse(&context(), &body)
                 .is_ok()
         );
+    }
+
+    fn changed(mutate: impl Fn(&mut Value)) -> Value {
+        let mut candidate = current_body();
+        mutate(&mut candidate);
+        candidate
+    }
+
+    #[test]
+    fn a_raised_lifetime_scope_or_limit_is_wider() {
+        let base = current_body();
+        for (what, candidate) in [
+            (
+                "session ttl",
+                changed(|b| b["session_ttl_secs"] = 28801.into()),
+            ),
+            ("idle", changed(|b| b["session_idle_secs"] = 3601.into())),
+            (
+                "launch token",
+                changed(|b| b["launch_token_ttl_secs"] = 61.into()),
+            ),
+            (
+                "scope added",
+                changed(|b| {
+                    b["session_scopes"] =
+                        serde_json::json!(["ryeos.execute.service.ui/*", "ryeos.fetch.item.*"])
+                }),
+            ),
+            (
+                "scope replaced",
+                changed(|b| b["session_scopes"] = serde_json::json!(["ryeos.fetch.item.*"])),
+            ),
+            (
+                "bootstrap bytes",
+                changed(|b| b["max_session_bootstrap_bytes"] = 4194305.into()),
+            ),
+            (
+                "attachments",
+                changed(|b| b["max_live_binding_attachments_per_session"] = 17.into()),
+            ),
+            (
+                "presentations",
+                changed(|b| b["max_presentations_per_session"] = 17.into()),
+            ),
+            (
+                "surface instances",
+                changed(|b| b["max_surface_instances_per_presentation"] = 17.into()),
+            ),
+            ("art grants", changed(|b| b["max_art_grants"] = 257.into())),
+            (
+                "declaration bytes",
+                changed(|b| b["shared_presentation"]["max_declaration_bytes"] = 65537.into()),
+            ),
+            (
+                "dialogs",
+                changed(|b| b["shared_presentation"]["max_dialogs"] = 17.into()),
+            ),
+            (
+                "replay events",
+                changed(|b| b["seat"]["max_replay_frame_events"] = 65.into()),
+            ),
+            (
+                "replay bytes",
+                changed(|b| b["seat"]["max_replay_frame_bytes"] = 4194305.into()),
+            ),
+        ] {
+            assert!(super::widens(&base, &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_lowered_or_removed_session_grant_is_not_wider() {
+        let base = current_body();
+        for (what, candidate) in [
+            (
+                "ttl lowered",
+                changed(|b| b["session_ttl_secs"] = 100.into()),
+            ),
+            ("limit lowered", changed(|b| b["max_art_grants"] = 1.into())),
+            (
+                "scope removed",
+                changed(|b| b["session_scopes"] = serde_json::json!([])),
+            ),
+            (
+                "origin and seat kind are not grants",
+                changed(|b| {
+                    b["public_origin"] = "https://node.example.org".into();
+                    b["seat"]["kind"] = "other_seat".into();
+                }),
+            ),
+        ] {
+            assert!(!super::widens(&base, &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_same_ui_browser_sessions_body_is_not_wider() {
+        assert!(!super::widens(&current_body(), &current_body()));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+    }
+
+    #[test]
+    fn an_unparsable_ui_browser_sessions_body_is_not_judged() {
+        for unparsable in [
+            serde_json::json!({"schema": 6}),
+            changed(|b| b["schema"] = 5.into()),
+            changed(|b| {
+                b.as_object_mut().unwrap().remove("seat");
+            }),
+        ] {
+            assert!(!super::parses(&unparsable));
+            assert!(super::widens(&super::grants_nothing(), &unparsable));
+        }
+        assert!(super::parses(&current_body()));
+        assert!(super::parses(&super::grants_nothing()));
+    }
+
+    #[test]
+    fn a_new_ui_browser_sessions_section_is_judged_against_an_empty_base() {
+        assert!(super::widens(&super::grants_nothing(), &current_body()));
     }
 }
