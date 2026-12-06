@@ -361,7 +361,7 @@ PY
       sed 's/^/    /' "$log" >&2
       failed=$((failed + 1))
     elif grep -q 'init_platform_held_refused_for_official_publisher' "$log"; then
-      printf 'skip %s: the official publisher is initialised interactively, never platform held\n' "$label"
+      printf 'skip %s: its operator key takes a password, so it is initialised interactively\n' "$label"
       skipped=$((skipped + 1))
     elif grep -q 'enforced_lane_admission_refused' "$log"; then
       printf 'host %s: this host cannot provide the enforced sandbox (not counted as initialised)\n' "$label"

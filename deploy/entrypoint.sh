@@ -531,6 +531,7 @@ build_ryeos_init_args() {
     --substrate-image-digest "${RYEOS_SUBSTRATE_IMAGE##*@}"
     --substrate-protocol "$RYEOS_SUBSTRATE_PROTOCOL"
     --platform-unlock-file "$RYEOS_PLATFORM_UNLOCK_FILE"
+    --platform-unlock-kind platform
   )
   warn_on_changed_host_class "$app_root"
   # An absent generation is published from the image seed exactly once. A

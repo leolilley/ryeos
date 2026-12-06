@@ -238,4 +238,42 @@ fn an_init_under_a_platform_source_seals_every_key_and_the_daemon_opens_them() {
         "stop failed: {}",
         stderr(&stopped)
     );
+
+    // Init recorded the path (and kind) beside the node identity, so a start
+    // with no flag and no environment variable finds the source and reaches
+    // ready.
+    assert_eq!(report["key_protection"]["source_kind"], "local_file");
+    assert_eq!(report["platform_unlock"]["kind"], "local_file");
+    assert!(
+        report["platform_unlock"]["notice"]
+            .as_str()
+            .is_some_and(|notice| notice.contains("cannot be recovered")),
+        "{report}"
+    );
+    let restarted = rig
+        .command(&[
+            OsStr::new("start"),
+            OsStr::new("--app-root"),
+            rig.app_root.as_os_str(),
+        ])
+        .output()
+        .expect("run ryeos start without a source");
+    assert!(
+        restarted.status.success(),
+        "start from the recorded source failed: {}",
+        stderr(&restarted)
+    );
+    let stopped_again = rig
+        .command(&[
+            OsStr::new("stop"),
+            OsStr::new("--app-root"),
+            rig.app_root.as_os_str(),
+        ])
+        .output()
+        .expect("run ryeos stop");
+    assert!(
+        stopped_again.status.success(),
+        "stop failed: {}",
+        stderr(&stopped_again)
+    );
 }

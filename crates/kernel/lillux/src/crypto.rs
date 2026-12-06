@@ -147,6 +147,36 @@ pub fn create_signing_key_file_from(
         .with_context(|| format!("write key file {}", path.display()))
 }
 
+/// Write an existing signing key as a key file with exactly `slots` (not the
+/// process unlock), replacing any file at `path` in one atomic private write.
+/// A key whose slot kind differs from the rest of the node's keys, such as the
+/// operator key's password slot, is written this way.
+pub fn create_signing_key_file_with_slots(
+    path: &std::path::Path,
+    role: &str,
+    key: &SigningKey,
+    slots: &[key_file::SlotSpec],
+) -> anyhow::Result<()> {
+    let seed = zeroize::Zeroizing::new(key.to_bytes());
+    let bytes = key_file::seal(key_file::KeyFileAlgorithm::Ed25519, &seed, role, slots)
+        .map_err(anyhow::Error::new)?;
+    crate::atomic_write_private(path, &bytes)
+        .with_context(|| format!("write key file {}", path.display()))
+}
+
+/// The fingerprint of the key a pinned key file holds, read from its header.
+/// Nothing is unsealed: no unlock material is needed and none is used.
+pub fn key_file_fingerprint_from_pinned_file(
+    file: &crate::PinnedRegularFile,
+) -> anyhow::Result<String> {
+    let observation = file.observation().context("observe key-file descriptor")?;
+    let bytes = file
+        .read_stable_bounded(&observation, key_file::MAX_KEY_FILE_BYTES)
+        .context("read stable key-file descriptor")?;
+    let header = key_file::read_header(&bytes).map_err(anyhow::Error::new)?;
+    header.fingerprint_hex().map_err(anyhow::Error::new)
+}
+
 /// Write `key` as a key file at `path` under a fresh random supplied secret
 /// and return the explicit unlock that opens it. Fixtures pass the unlock to
 /// [`load_signing_key_with`]; the secret exists nowhere else.

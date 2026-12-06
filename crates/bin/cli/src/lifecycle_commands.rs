@@ -2474,6 +2474,13 @@ struct InitArgs {
     /// name it with RYEOS_PLATFORM_UNLOCK_FD.
     #[arg(long)]
     platform_unlock_fd: Option<i32>,
+
+    /// What kind of source --platform-unlock-file is: `local-file` (the
+    /// default: a file you or a harness made) or `platform` (a file the
+    /// platform's secret store provides). A descriptor is always `platform`.
+    /// Recorded beside the node identity and reported by `ryeos node doctor`.
+    #[arg(long, value_parser = ["platform", "local-file"])]
+    platform_unlock_kind: Option<String>,
 }
 
 async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -2484,6 +2491,16 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
 
     // Before anything is written: a host below the floor is refused by name.
     require_host_floor()?;
+
+    let unlock_source = ryeos_node::platform_unlock::resolve_source(
+        args.platform_unlock_file.clone(),
+        args.platform_unlock_fd,
+    )?;
+    let declared_kind = args
+        .platform_unlock_kind
+        .as_deref()
+        .map(ryeos_node::platform_unlock::SourceKind::parse)
+        .transpose()?;
 
     let substrate_identity = match (args.substrate_image_digest, args.substrate_protocol) {
         (Some(digest), Some(protocol)) => Some(ryeos_node::SubstrateIdentity::new(
@@ -2544,16 +2561,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         && console.capabilities().interactive()
         && crate::tty::onboarding_flow::supported_geometry()
     {
-        if args.platform_unlock_file.is_some() || args.platform_unlock_fd.is_some() {
-            anyhow::bail!(
-                "init_unlock_source_not_applicable: interactive init seals every key under a password it prompts for; pass --non-interactive or --json to use a platform unlock source"
-            );
-        }
+        let platform_unlock = unlock_source.map(|source| {
+            let kind =
+                ryeos_node::platform_unlock::SourceKind::of_named_source(&source, declared_kind);
+            (source, kind)
+        });
         return crate::tty::onboarding_flow::run(
             console,
             crate::tty::onboarding_flow::OnboardingOptions {
                 init: opts,
                 source_unresolved,
+                platform_unlock,
             },
         )
         .await;
@@ -2565,10 +2583,6 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     // A non-interactive init seals every key it generates under the platform
     // unlock source; with none it is refused here, before any key or node
     // state is written.
-    let unlock_source = ryeos_node::platform_unlock::resolve_source(
-        args.platform_unlock_file,
-        args.platform_unlock_fd,
-    )?;
     ryeos_node::platform_unlock::seal_non_interactive_init(
         opts.node_profile.as_deref(),
         &opts.app_root,
@@ -2610,8 +2624,31 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     if let Some(progress) = progress {
         progress.finish()?;
     }
+    // `ryeos start` finds a file source by this record (path and kind, never
+    // the secret); the report is read again so it carries the recorded kind.
+    let mut report = report;
+    let source_kind = unlock_source.as_ref().map(|source| {
+        ryeos_node::platform_unlock::SourceKind::of_named_source(source, declared_kind)
+    });
+    let loss_notice = match (&unlock_source, source_kind) {
+        (Some(source), Some(kind)) => {
+            ryeos_node::platform_unlock::record_source(&opts.app_root, source, kind)?;
+            report.key_protection = ryeos_node::platform_unlock::key_protection(&opts.app_root);
+            Some(ryeos_node::platform_unlock::source_loss_notice(
+                source, kind,
+            ))
+        }
+        _ => None,
+    };
     if args.json {
-        crate::tty::write_json(&report)?;
+        let mut value = serde_json::to_value(&report)?;
+        if let Some(notice) = &loss_notice {
+            value["platform_unlock"] = serde_json::json!({
+                "kind": source_kind.map(|kind| kind.as_str()),
+                "notice": notice,
+            });
+        }
+        crate::tty::write_json(&value)?;
     } else {
         let mut status =
             crate::tty::StatusBanner::new(crate::tty::Tone::Good, "INITIALIZATION COMPLETE");
@@ -2628,15 +2665,22 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             crate::tty::Row::key_value(
                 "key protection",
                 format!(
-                    "operator {}, node {}, authoring {}, vault {}",
+                    "operator {}, node {}, authoring {}, vault {} (source: {})",
                     report.key_protection.operator,
                     report.key_protection.node,
                     report.key_protection.authoring,
-                    report.key_protection.vault
+                    report.key_protection.vault,
+                    report.key_protection.source_kind
                 ),
             ),
             crate::tty::Row::key_value("bundles", report.bundles_installed.join(", ")),
         ];
+        if let Some(notice) = &loss_notice {
+            status.rows.push(crate::tty::Row::key_value(
+                "platform unlock",
+                notice.clone(),
+            ));
+        }
         if let Some(replacement) = &report.substrate_image_replacement {
             status.rows.push(crate::tty::Row::key_value(
                 "substrate image",

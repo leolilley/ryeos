@@ -230,27 +230,83 @@ fn read_file(
             format!("{} has more than one link", path.display()),
         ));
     }
-    let resolved = std::fs::canonicalize(path).map_err(|error| {
-        PlatformUnlockRefusal::new("unreadable", format!("resolve {}: {error}", path.display()))
-    })?;
-    for root in excluded_roots {
-        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        if resolved.starts_with(&root) || path.starts_with(&root) {
+    require_outside_roots(path, excluded_roots)?;
+    read_bounded(
+        |buffer, offset| file.read_at(buffer, offset),
+        &path.display().to_string(),
+    )
+}
+
+/// `path` with its longest existing prefix resolved through every link: the
+/// canonical form a file that does not exist yet would have.
+fn resolve_for_check(path: &Path) -> PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut rest = Vec::new();
+    loop {
+        match std::fs::canonicalize(&existing) {
+            Ok(mut resolved) => {
+                for part in rest.iter().rev() {
+                    resolved.push(part);
+                }
+                return resolved;
+            }
+            Err(_) => match existing.file_name().map(std::ffi::OsStr::to_owned) {
+                Some(name) => {
+                    rest.push(name);
+                    existing.pop();
+                }
+                None => return path.to_path_buf(),
+            },
+        }
+    }
+}
+
+/// Refuse a source path that lies inside any of `roots`, judged on the
+/// canonical form of both (every link resolved), so a root that itself sits
+/// under the source's directory, or is reached through a link, is still found.
+pub fn require_outside_roots(path: &Path, roots: &[&Path]) -> Result<(), PlatformUnlockRefusal> {
+    let resolved = resolve_for_check(path);
+    for root in roots {
+        let root_resolved = resolve_for_check(root);
+        if resolved.starts_with(&root_resolved) || path.starts_with(root) {
             return Err(PlatformUnlockRefusal::new(
                 "inside_excluded_root",
                 format!(
                     "{} lies inside {}; keep the platform unlock source in the platform's \
                      secret store, outside the node's app root and its backups",
                     path.display(),
-                    root.display()
+                    root_resolved.display()
                 ),
             ));
         }
     }
-    read_bounded(
-        |buffer, offset| file.read_at(buffer, offset),
-        &path.display().to_string(),
-    )
+    Ok(())
+}
+
+/// Create a new platform unlock file at `path`: 32 random bytes written as 64
+/// hex digits, mode 0600, created exclusively without following a link, after
+/// the same outside-the-roots check a source read makes. An existing file is
+/// never replaced.
+pub fn create_source_file(
+    path: &Path,
+    excluded_roots: &[&Path],
+) -> Result<(), PlatformUnlockRefusal> {
+    if !path.is_absolute() {
+        return Err(PlatformUnlockRefusal::new(
+            "not_absolute",
+            format!("{} is not an absolute path", path.display()),
+        ));
+    }
+    require_outside_roots(path, excluded_roots)?;
+    let random = super::generate_random_bytes::<32>();
+    let text: Zeroizing<String> =
+        Zeroizing::new(random.iter().map(|byte| format!("{byte:02x}")).collect());
+    key_file::write_new_bytes(path, text.as_bytes()).map_err(|error| {
+        PlatformUnlockRefusal::new(
+            "create_failed",
+            format!("create {}: {error:#}", path.display()),
+        )
+    })
 }
 
 fn read_descriptor(descriptor: i32) -> Result<Zeroizing<Vec<u8>>, PlatformUnlockRefusal> {
@@ -307,12 +363,6 @@ fn read_descriptor(descriptor: i32) -> Result<Zeroizing<Vec<u8>>, PlatformUnlock
 /// platform-held node.
 pub fn install_platform_held_unlock(secret: &PlatformSecret) -> Result<(), KeyFileError> {
     key_file::install_process_unlock(secret.unlock())
-}
-
-/// Install a password the person typed as this process's unlock: the named
-/// installer for the interactive path.
-pub fn install_prompted_password_unlock(password: &[u8]) -> Result<(), KeyFileError> {
-    key_file::install_process_unlock(Unlock::none().with_password(password))
 }
 
 /// Arrange for `command`'s child to find the secret in a fresh sealed memory
@@ -480,6 +530,61 @@ mod tests {
             reason(read_source(&PlatformUnlockSource::Fd(4000), &[])),
             "fd_invalid"
         );
+    }
+
+    #[test]
+    fn a_created_source_is_0600_exclusive_hex_and_reads_back() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/ryeos/platform-unlock");
+        create_source_file(&path, &[]).unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert_eq!(metadata.mode() & 0o7777, 0o600);
+        assert_eq!(std::fs::read(&path).unwrap().len(), 64);
+        assert!(read_source(&PlatformUnlockSource::File(path.clone()), &[]).is_ok());
+        assert_eq!(
+            create_source_file(&path, &[]).unwrap_err().reason(),
+            "create_failed",
+            "an existing file is never replaced"
+        );
+    }
+
+    #[test]
+    fn a_source_is_refused_inside_an_app_root_that_sits_under_the_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        let app_root = config.join("ryeos");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let inside = app_root.join("platform-unlock");
+        assert_eq!(
+            create_source_file(&inside, &[app_root.as_path()])
+                .unwrap_err()
+                .reason(),
+            "inside_excluded_root"
+        );
+        assert!(!inside.exists(), "nothing is written when refused");
+        // Reached through a link to the config dir, and not yet existing.
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&config, &alias).unwrap();
+        let through_link = alias.join("ryeos/platform-unlock");
+        assert_eq!(
+            create_source_file(&through_link, &[app_root.as_path()])
+                .unwrap_err()
+                .reason(),
+            "inside_excluded_root"
+        );
+        // An app root named through the link, a source named directly.
+        let root_via_link = alias.join("ryeos");
+        assert_eq!(
+            create_source_file(&inside, &[root_via_link.as_path()])
+                .unwrap_err()
+                .reason(),
+            "inside_excluded_root"
+        );
+        assert!(!inside.exists());
+        // A sibling of the app root under the same config dir is fine.
+        let sibling = config.join("platform-unlock");
+        create_source_file(&sibling, &[app_root.as_path()]).unwrap();
     }
 
     #[test]

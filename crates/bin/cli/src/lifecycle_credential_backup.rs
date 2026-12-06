@@ -39,7 +39,7 @@ struct RecoveryKeyArgs {
 #[command(
     name = "ryeos node backup create",
     about = "Write a signed backup of a stopped node's credentials",
-    long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, grant-use ledger, signer registry, key links, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. A platform unlock source (the secret a platform-held node's key files are sealed under) is NOT part of the backup: keep it in the platform's secret store, or those keys cannot be opened after a restore. The node must be stopped. --out is a new file outside the app root.",
+    long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, grant-use ledger, signer registry, key links, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. A platform unlock source (the secret a platform-held node's key files are sealed under) is NOT part of the backup: keep it in the platform's secret store, apart from this backup. If the source is lost, the node's identity cannot be recovered, and a restore onto a host without it refuses at start with `key_file_locked`, naming the missing platform unlock source. The node must be stopped. --out is a new file outside the app root.",
     no_binary_name = true
 )]
 struct CreateArgs {
@@ -57,7 +57,7 @@ struct CreateArgs {
 #[command(
     name = "ryeos node backup verify",
     about = "Verify a credential backup or revocation export offline",
-    long_about = "Proves the manifest is signed by the node key the backup names, every file matches its manifest entry, and every node-signed record verifies under that key. --node pins the node fingerprint the backup must belong to; without it only internal consistency is proved, and the output says so. --recovery-key also opens every sealed file in memory and proves the sealed node key is that node and the sealed vault key opens the vault store. Needs no node.",
+    long_about = "Proves the manifest is signed by the node key the backup names, every file matches its manifest entry, and every node-signed record verifies under that key. --node pins the node fingerprint the backup must belong to; without it only internal consistency is proved, and the output says so. --recovery-key also opens every sealed file in memory and proves the sealed node key is that node and the sealed vault key opens the vault store. Needs no node. A platform unlock source is not in the backup; a restored node needs its own copy of it to start.",
     no_binary_name = true
 )]
 struct VerifyArgs {

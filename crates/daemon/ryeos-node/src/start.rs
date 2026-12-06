@@ -227,7 +227,15 @@ pub async fn start_with_endpoint_configuration(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr_log));
-        if let Some(source) = &endpoints.platform_unlock {
+        // The source named for this start, or else the file path init recorded
+        // beside the node identity: a start needs no flag or variable.
+        let unlock = match &endpoints.platform_unlock {
+            Some(source) => Some(source.clone()),
+            None => crate::platform_unlock::recorded_source(&config.app_root)?.map(|record| {
+                lillux::crypto::platform_unlock::PlatformUnlockSource::File(record.path)
+            }),
+        };
+        if let Some(source) = &unlock {
             crate::platform_unlock::forward_to_daemon(
                 source,
                 &config.app_root,

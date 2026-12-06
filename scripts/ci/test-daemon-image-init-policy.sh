@@ -439,7 +439,7 @@ fi
         exit 1
     fi
     RYEOS_SUBSTRATE_PROTOCOL=1
-    substrate_args="--substrate-image-digest sha256:$(printf '1%.0s' {1..64}) --substrate-protocol 1 --platform-unlock-file $unlock_file"
+    substrate_args="--substrate-image-digest sha256:$(printf '1%.0s' {1..64}) --substrate-protocol 1 --platform-unlock-file $unlock_file --platform-unlock-kind platform"
     # Without the platform's unlock file init is refused, naming the variable.
     unset RYEOS_PLATFORM_UNLOCK_FILE
     if unlock_refusal="$(build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' 2>&1 >/dev/null)"; then
