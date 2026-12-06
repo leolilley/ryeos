@@ -616,7 +616,7 @@ mod tests {
         let lower = upper.to_ascii_lowercase();
         let mut value = body();
         value["principals"] = json!([format!("pid:v1:{upper}")]);
-        let error = parsed(&value).err().expect("refused").to_string();
+        let error = parsed(&value).expect_err("refused").to_string();
         assert!(error.contains("64 lowercase hex"), "{error}");
         assert!(
             error.contains(&format!("did you mean `pid:v1:{lower}`?")),
