@@ -31,8 +31,8 @@ use std::task::Poll;
 
 use ryeos_client_base::ui::binding::UiPresentationProducer;
 use ryeos_client_base::ui::{
-    BrowserViewport, RyeOsEffect, RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind,
-    RyeOsUiError,
+    BrowserViewport, RyeosEffect, RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind,
+    RyeosUiError,
 };
 use serde_json::{Value, json};
 
@@ -53,22 +53,22 @@ use crate::seat::{SeatShared, random_uuid, replace_session_in_place};
 pub type AdapterFuture = Pin<Box<dyn Future<Output = Result<Option<Value>, RuntimeError>>>>;
 
 /// The host's implementation of the effects the runtime cannot perform.
-pub type AdapterHandler = Rc<dyn Fn(RyeOsEffect) -> AdapterFuture>;
+pub type AdapterHandler = Rc<dyn Fn(RyeosEffect) -> AdapterFuture>;
 
 /// The handler of a host that implements none of them: every such effect is
 /// a definite failure naming the missing capability.
 pub fn unsupported_adapter() -> AdapterHandler {
-    Rc::new(|effect: RyeOsEffect| -> AdapterFuture {
+    Rc::new(|effect: RyeosEffect| -> AdapterFuture {
         Box::pin(async move {
             let capability = match effect.kind {
-                RyeOsEffectKind::OpenNewPresentationDocument { .. }
-                | RyeOsEffectKind::ShowPreparedPresentationDocument { .. } => {
+                RyeosEffectKind::OpenNewPresentationDocument { .. }
+                | RyeosEffectKind::ShowPreparedPresentationDocument { .. } => {
                     "independent document hosting"
                 }
-                RyeOsEffectKind::SetLocationHash { .. } => "location hash navigation",
-                RyeOsEffectKind::CopyToClipboard { .. } => "clipboard copying",
-                RyeOsEffectKind::OpenUrl { .. } => "external URL opening",
-                RyeOsEffectKind::ReplaceSession { .. } => "session replacement by navigation",
+                RyeosEffectKind::SetLocationHash { .. } => "location hash navigation",
+                RyeosEffectKind::CopyToClipboard { .. } => "clipboard copying",
+                RyeosEffectKind::OpenUrl { .. } => "external URL opening",
+                RyeosEffectKind::ReplaceSession { .. } => "session replacement by navigation",
                 _ => "this effect",
             };
             Err(RuntimeError::BindingRequest(format!(
@@ -109,38 +109,38 @@ pub fn unwrap_envelope(envelope: &Value) -> Value {
     }
 }
 
-fn is_mutation(kind: &RyeOsEffectKind) -> bool {
+fn is_mutation(kind: &RyeosEffectKind) -> bool {
     matches!(
         kind,
-        RyeOsEffectKind::InvokeBinding { .. }
-            | RyeOsEffectKind::PrepareTransfer { .. }
-            | RyeOsEffectKind::ContactTransfer { .. }
-            | RyeOsEffectKind::InvokePresentationOperation { .. }
-            | RyeOsEffectKind::ReplaceSession { .. }
-            | RyeOsEffectKind::ReleaseBindingAttachment { .. }
-            | RyeOsEffectKind::ReviseBindingAttachment { .. }
+        RyeosEffectKind::InvokeBinding { .. }
+            | RyeosEffectKind::PrepareTransfer { .. }
+            | RyeosEffectKind::ContactTransfer { .. }
+            | RyeosEffectKind::InvokePresentationOperation { .. }
+            | RyeosEffectKind::ReplaceSession { .. }
+            | RyeosEffectKind::ReleaseBindingAttachment { .. }
+            | RyeosEffectKind::ReviseBindingAttachment { .. }
     )
 }
 
 /// The result of an effect that failed with `error`.
-pub fn failure_result(effect: &RyeOsEffect, error: &RuntimeError) -> RyeOsEffectResult {
+pub fn failure_result(effect: &RyeosEffect, error: &RuntimeError) -> RyeosEffectResult {
     let unknown = is_mutation(&effect.kind) && error.is_unknown_delivery();
     let ui_error = if unknown {
         let code = match &effect.kind {
-            RyeOsEffectKind::ReplaceSession { .. } => "session_replacement_outcome_unknown",
-            RyeOsEffectKind::ReleaseBindingAttachment { .. } => {
+            RyeosEffectKind::ReplaceSession { .. } => "session_replacement_outcome_unknown",
+            RyeosEffectKind::ReleaseBindingAttachment { .. } => {
                 "attachment_release_outcome_unknown"
             }
-            RyeOsEffectKind::ReviseBindingAttachment { .. } => {
+            RyeosEffectKind::ReviseBindingAttachment { .. } => {
                 "attachment_revision_outcome_unknown"
             }
             _ => "invocation_outcome_unknown",
         };
-        RyeOsUiError::outcome_unknown(code, error.to_string())
+        RyeosUiError::outcome_unknown(code, error.to_string())
     } else {
-        RyeOsUiError::definite("platform_effect_failed", error.to_string())
+        RyeosUiError::definite("platform_effect_failed", error.to_string())
     };
-    RyeOsEffectResult {
+    RyeosEffectResult {
         id: effect.id,
         ok: false,
         kind: result_kind_for(effect),
@@ -150,11 +150,11 @@ pub fn failure_result(effect: &RyeOsEffect, error: &RuntimeError) -> RyeOsEffect
 }
 
 fn success_result(
-    effect: &RyeOsEffect,
-    kind: RyeOsEffectResultKind,
+    effect: &RyeosEffect,
+    kind: RyeosEffectResultKind,
     data: Option<Value>,
-) -> RyeOsEffectResult {
-    RyeOsEffectResult {
+) -> RyeosEffectResult {
+    RyeosEffectResult {
         id: effect.id,
         ok: true,
         kind,
@@ -184,13 +184,13 @@ fn require_producer(
 
 async fn run<P: Platform>(
     env: &EffectEnv<P>,
-    effect: &RyeOsEffect,
-) -> Result<(RyeOsEffectResultKind, Option<Value>), RuntimeError> {
+    effect: &RyeosEffect,
+) -> Result<(RyeosEffectResultKind, Option<Value>), RuntimeError> {
     let platform = &*env.shared.platform;
     // Read at execution time: a producer fenced since submission fails here.
     let producer = env.shared.current_producer();
     match &effect.kind {
-        RyeOsEffectKind::FetchSource {
+        RyeosEffectKind::FetchSource {
             request,
             request_bounds,
             ..
@@ -201,9 +201,9 @@ async fn run<P: Platform>(
             )?;
             let encoded = dispatch_request(&producer, request, None, *request_bounds)?;
             let data = post(platform, INVOCATION_DISPATCH_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::SourceData, Some(data)))
+            Ok((RyeosEffectResultKind::SourceData, Some(data)))
         }
-        RyeOsEffectKind::InvokeBinding {
+        RyeosEffectKind::InvokeBinding {
             request,
             request_bounds,
             ..
@@ -214,9 +214,9 @@ async fn run<P: Platform>(
             )?;
             let encoded = dispatch_request(&producer, request, None, *request_bounds)?;
             let data = post(platform, INVOCATION_DISPATCH_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::BindingInvoked, Some(data)))
+            Ok((RyeosEffectResultKind::BindingInvoked, Some(data)))
         }
-        RyeOsEffectKind::InvokePresentationOperation { operation } => {
+        RyeosEffectKind::InvokePresentationOperation { operation } => {
             let admission = operation.admission().ok_or_else(|| {
                 RuntimeError::BindingRequest(
                     "composition operations are not executable invocations".to_owned(),
@@ -236,9 +236,9 @@ async fn run<P: Platform>(
                 operation.request_bounds,
             )?;
             let data = post(platform, INVOCATION_DISPATCH_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::BindingInvoked, Some(data)))
+            Ok((RyeosEffectResultKind::BindingInvoked, Some(data)))
         }
-        RyeOsEffectKind::ObserveTransferDestination {
+        RyeosEffectKind::ObserveTransferDestination {
             destination_presentation_id,
             destination_thread_id,
             destination_chain_root_id,
@@ -259,14 +259,14 @@ async fn run<P: Platform>(
             )?;
             let observation = post(platform, SEAT_OPEN_PATH, encoded).await?;
             Ok((
-                RyeOsEffectResultKind::TransferDestinationObserved,
+                RyeosEffectResultKind::TransferDestinationObserved,
                 Some(json!({
                     "operation_id": random_uuid(platform),
                     "observation": observation,
                 })),
             ))
         }
-        RyeOsEffectKind::ContactTransfer {
+        RyeosEffectKind::ContactTransfer {
             request,
             request_bounds,
         } => {
@@ -286,9 +286,9 @@ async fn run<P: Platform>(
             // current lease; the seat owner authenticates the current one.
             let encoded = transfer_contact_request(request, *request_bounds)?;
             let data = post(platform, SEAT_TRANSFER_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::BindingInvoked, Some(data)))
+            Ok((RyeosEffectResultKind::BindingInvoked, Some(data)))
         }
-        RyeOsEffectKind::PrepareTransfer {
+        RyeosEffectKind::PrepareTransfer {
             transfer,
             export,
             freeze,
@@ -308,9 +308,9 @@ async fn run<P: Platform>(
             }
             let encoded = transfer_prepare_request(transfer, export, freeze, *request_bounds)?;
             let data = post(platform, SEAT_TRANSFER_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::BindingInvoked, Some(data)))
+            Ok((RyeosEffectResultKind::BindingInvoked, Some(data)))
         }
-        RyeOsEffectKind::ReleaseBindingAttachment {
+        RyeosEffectKind::ReleaseBindingAttachment {
             binding_attachment_id,
             binding_generation,
             binding_digest,
@@ -326,9 +326,9 @@ async fn run<P: Platform>(
                 binding_digest,
             )?;
             let data = post(platform, ATTACHMENT_DETACH_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::BrowserOnly, Some(data)))
+            Ok((RyeosEffectResultKind::BrowserOnly, Some(data)))
         }
-        RyeOsEffectKind::ReviseBindingAttachment {
+        RyeosEffectKind::ReviseBindingAttachment {
             presentation_id,
             binding_attachment_id,
             binding_generation,
@@ -346,9 +346,9 @@ async fn run<P: Platform>(
                 binding_digest,
             )?;
             let data = post(platform, ATTACHMENT_REVISE_PATH, encoded).await?;
-            Ok((RyeOsEffectResultKind::BrowserOnly, Some(data)))
+            Ok((RyeosEffectResultKind::BrowserOnly, Some(data)))
         }
-        RyeOsEffectKind::ReplaceSession {
+        RyeosEffectKind::ReplaceSession {
             session_id,
             launch_url,
         } => match platform.auth().replacement() {
@@ -361,14 +361,14 @@ async fn run<P: Platform>(
                     env.config,
                 )
                 .await?;
-                Ok((RyeOsEffectResultKind::BrowserOnly, Some(data)))
+                Ok((RyeosEffectResultKind::BrowserOnly, Some(data)))
             }
             ReplacementMode::Navigate => {
                 let data = (env.adapter)(effect.clone()).await?;
-                Ok((RyeOsEffectResultKind::BrowserOnly, data))
+                Ok((RyeosEffectResultKind::BrowserOnly, data))
             }
         },
-        RyeOsEffectKind::OpenNewPresentationDocument {
+        RyeosEffectKind::OpenNewPresentationDocument {
             expected_session_id,
             root_binding,
         } => match &env.documents {
@@ -376,30 +376,30 @@ async fn run<P: Platform>(
                 documents
                     .prepare_new(&*env.shared.platform, expected_session_id, root_binding)
                     .await?;
-                Ok((RyeOsEffectResultKind::BrowserOnly, None))
+                Ok((RyeosEffectResultKind::BrowserOnly, None))
             }
             None => {
                 let data = (env.adapter)(effect.clone()).await?;
-                Ok((RyeOsEffectResultKind::BrowserOnly, data))
+                Ok((RyeosEffectResultKind::BrowserOnly, data))
             }
         },
-        RyeOsEffectKind::ShowPreparedPresentationDocument { presentation_id } => {
+        RyeosEffectKind::ShowPreparedPresentationDocument { presentation_id } => {
             match &env.documents {
                 Some(documents) => {
                     documents.offer_prepared(presentation_id)?;
-                    Ok((RyeOsEffectResultKind::BrowserOnly, None))
+                    Ok((RyeosEffectResultKind::BrowserOnly, None))
                 }
                 None => {
                     let data = (env.adapter)(effect.clone()).await?;
-                    Ok((RyeOsEffectResultKind::BrowserOnly, data))
+                    Ok((RyeosEffectResultKind::BrowserOnly, data))
                 }
             }
         }
-        RyeOsEffectKind::SetLocationHash { .. }
-        | RyeOsEffectKind::CopyToClipboard { .. }
-        | RyeOsEffectKind::OpenUrl { .. } => {
+        RyeosEffectKind::SetLocationHash { .. }
+        | RyeosEffectKind::CopyToClipboard { .. }
+        | RyeosEffectKind::OpenUrl { .. } => {
             let data = (env.adapter)(effect.clone()).await?;
-            Ok((RyeOsEffectResultKind::BrowserOnly, data))
+            Ok((RyeosEffectResultKind::BrowserOnly, data))
         }
     }
 }
@@ -408,8 +408,8 @@ async fn run<P: Platform>(
 /// result for the same effect id.
 pub async fn execute_effect<P: Platform>(
     env: &EffectEnv<P>,
-    effect: &RyeOsEffect,
-) -> RyeOsEffectResult {
+    effect: &RyeosEffect,
+) -> RyeosEffectResult {
     if env.inbox.current_tag(Stream::Effects) != env.tag {
         return failure_result(
             effect,
@@ -430,13 +430,13 @@ pub async fn execute_effect<P: Platform>(
 /// emission order.
 pub async fn execute_batch<P: Platform>(
     env: &EffectEnv<P>,
-    effects: &[RyeOsEffect],
-    deliver: impl FnMut(Vec<RyeOsEffectResult>),
+    effects: &[RyeosEffect],
+    deliver: impl FnMut(Vec<RyeosEffectResult>),
 ) {
     let running = effects
         .iter()
         .map(|effect| {
-            let future: Pin<Box<dyn Future<Output = RyeOsEffectResult> + '_>> =
+            let future: Pin<Box<dyn Future<Output = RyeosEffectResult> + '_>> =
                 Box::pin(execute_effect(env, effect));
             future
         })
@@ -547,28 +547,28 @@ mod tests {
 
     #[test]
     fn only_mutations_report_an_unknown_outcome() {
-        use ryeos_client_base::ui::RyeOsEffectOutcome;
+        use ryeos_client_base::ui::RyeosEffectOutcome;
         let network = RuntimeError::Network {
             path: "/p".into(),
             message: "down".into(),
         };
-        let hash = RyeOsEffect {
+        let hash = RyeosEffect {
             id: 1,
-            kind: RyeOsEffectKind::SetLocationHash { hash: "#x".into() },
+            kind: RyeosEffectKind::SetLocationHash { hash: "#x".into() },
         };
-        let release = RyeOsEffect {
+        let release = RyeosEffect {
             id: 2,
-            kind: RyeOsEffectKind::ReleaseBindingAttachment {
+            kind: RyeosEffectKind::ReleaseBindingAttachment {
                 binding_attachment_id: "a".into(),
                 binding_generation: 1,
                 binding_digest: "d".into(),
             },
         };
         let refused = failure_result(&hash, &network).error.unwrap();
-        assert_eq!(refused.outcome, RyeOsEffectOutcome::Refused);
+        assert_eq!(refused.outcome, RyeosEffectOutcome::Refused);
         assert_eq!(refused.code, "platform_effect_failed");
         let unknown = failure_result(&release, &network).error.unwrap();
-        assert_eq!(unknown.outcome, RyeOsEffectOutcome::Unknown);
+        assert_eq!(unknown.outcome, RyeosEffectOutcome::Unknown);
         assert_eq!(unknown.code, "attachment_release_outcome_unknown");
     }
 }

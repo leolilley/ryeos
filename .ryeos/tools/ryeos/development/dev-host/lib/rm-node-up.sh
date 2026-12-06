@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T02:27:04Z:5e8c21b0ccff50e41705df91fa6358c792755c097820d60a8d48859d01fcba39:XInJunZQsKgZZKbCAxfs/7JBp0eEWYCra2MnQ+xm7Td4tlqVjmLD3tO5M4TSKMP+aByb0SKMZyc+7Mz63pa8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T02:25:57Z:8698e46539863374a2cc9dd0ab84526eb92084f39417b82871d6432001563419:ChH/8W7J8gD+nbIaET2LPzQKZ+DIJMo63T+eJ6m76hUzttV2McgWVpIVlmdnigo7rXxUDDxS3THavBbXh/sbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -34,6 +34,17 @@
 #                        in its Build profile cell, and this flag is also given
 #     --bundle-trust     also pass each staged bundle's PUBLISHER_TRUST.toml that
 #                        names the development key's fingerprint and nothing else
+#     --operator-keys-dir DIR  initialise the node with the thread-held roadmap
+#                        operator key DIR/roadmap-operator.pem (created by
+#                        rm-node-keys.sh when absent) as its operator key, and record
+#                        its fingerprint for this track in --registry. Given with
+#                        --registry, or neither; without them the node makes its own.
+#                        Such a node holds no operator private key in its app root, so
+#                        every command that calls its daemon as the operator (doctor's
+#                        daemon-call rows among them) needs
+#                        RYEOS_CLIENT_KEY=DIR/roadmap-operator.pem beside RYEOS_APP_ROOT;
+#                        without it they report the operator signing key not found.
+#     --registry PATH    the registered test keys (G-7) to record the operator key in
 #     --no-dev-trust     initialise the node with no development trust file at all, so
 #                        it pins the official key only (the init default). Refused
 #                        with --bundle-trust, and refused when any staged bundle's
@@ -59,7 +70,7 @@ set -euo pipefail
 usage() { sed -n '/^#   rm-node-up.sh/,/^# class needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 5 ]] || usage
 track=$1 profile=$2 class=$3 run=$4 bind=$5; shift 5
-memory=1073741824 processes=512 reserve=268435456 oom_score=-500 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table=
+memory=1073741824 processes=512 reserve=268435456 oom_score=-500 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table= operator_keys_dir= registry=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
@@ -72,11 +83,15 @@ while [[ $# -gt 0 ]]; do
         --bundle-trust) bundle_trust=1; shift ;;
         --no-dev-trust) no_dev_trust=1; shift ;;
         --throwaway) throwaway=1; shift ;;
+        --operator-keys-dir) operator_keys_dir=${2:?}; shift 2 ;;
+        --registry) registry=${2:?}; shift 2 ;;
         *) usage ;;
     esac
 done
 
 [[ $no_dev_trust == 0 || $bundle_trust == 0 ]] || { echo "rm-node-up: --no-dev-trust and --bundle-trust name opposite things; give one" >&2; exit 2; }
+[[ -n $operator_keys_dir && -n $registry ]] || [[ -z $operator_keys_dir && -z $registry ]] \
+    || { echo "rm-node-up: --operator-keys-dir and --registry go together" >&2; exit 2; }
 [[ $track =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ && $track != stage ]] || { echo "rm-node-up: bad track name: $track" >&2; exit 2; }
 [[ $profile =~ ^[a-z][a-z0-9-]*$ && $class =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "rm-node-up: bad profile or class" >&2; exit 2; }
 [[ $run =~ ^[0-9]+$ ]] || { echo "rm-node-up: the run id must be a number" >&2; exit 2; }
@@ -95,6 +110,33 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/rm-node-table.sh"
 [[ -n $node_table ]] || { echo "rm-node-up: --node-table PATH is required: the node table that records each track" >&2; exit 2; }
 private_file "rm-node-up: --node-table" "$node_table" || exit 2
+if [[ -n $registry ]]; then
+    # shellcheck source=rm-node-members.sh
+    . "$here/rm-node-members.sh"
+    private_file "rm-node-up: --registry" "$registry" || exit 2
+    # Refused before init: the operator key could not be recorded afterwards.
+    registry_fingerprints "$registry" >/dev/null || { echo "rm-node-up: the key registry $registry is unusable" >&2; exit 4; }
+    # The thread-held keys never sit in any node's state: not under an
+    # operator's own node, not the node root itself, and not inside a track's
+    # folder (one with an app root or a lifecycle log, or a row in the table).
+    refuse_operator_root "$operator_keys_dir" || exit 3
+    keys_real="$(realpath -m -- "$operator_keys_dir")" root_real="$(realpath -m -- "$node_root")"
+    if [[ $keys_real == "$root_real" ]]; then
+        echo "rm-node-up: --operator-keys-dir $operator_keys_dir is the node root itself" >&2; exit 3
+    fi
+    if [[ $keys_real == "$root_real"/* ]]; then
+        keys_track=${keys_real#"$root_real"/}; keys_track=${keys_track%%/*}
+        if [[ -e $root_real/$keys_track/app || -e $root_real/$keys_track/lifecycle.log ]] \
+            || node_table_cell "$node_table" "$keys_track" "Throwaway" >/dev/null 2>&1; then
+            echo "rm-node-up: --operator-keys-dir $operator_keys_dir lies inside the node track $keys_track" >&2; exit 3
+        fi
+    fi
+    # The keys directory's own form, checked before anything is fetched or
+    # installed (rm-node-keys.sh checks it again when it makes or reads the key).
+    [[ $operator_keys_dir == /* && -d $operator_keys_dir && -O $operator_keys_dir && ! -L $operator_keys_dir \
+        && $(stat -c %a -- "$operator_keys_dir") == 700 ]] \
+        || { echo "rm-node-up: --operator-keys-dir must be an existing absolute directory you own, mode 0700, not a link: $operator_keys_dir" >&2; exit 3; }
+fi
 fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
 [[ -z ${RM_NODE_FETCH:-} ]] || private_file "rm-node-up: RM_NODE_FETCH" "$fetch" || exit 2
 root="$(cd "$here/../../../../../.." && pwd)"
@@ -221,13 +263,33 @@ PY
     substrate_digest="$("$prefix/bin/ryeos" node substrate-digest --bin-dir "$prefix/bin")" \
         || { echo "rm-node-up: cannot measure the native substrate in $prefix/bin" >&2; exit 1; }
     printf '%s substrate-digest %s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
+    operator_args=()
+    if [[ -n $operator_keys_dir ]]; then
+        # The thread-held roadmap operator key, created once and never replaced.
+        operator_line="$("$here/rm-node-keys.sh" roadmap-operator --keys-dir "$operator_keys_dir")" \
+            || { echo "rm-node-up: the roadmap operator key in $operator_keys_dir is unusable" >&2; exit 4; }
+        operator_fingerprint="$(awk '{for (i = 1; i < NF; i++) if ($i == "fingerprint") print $(i + 1)}' <<<"$operator_line")"
+        [[ $operator_fingerprint =~ ^[0-9a-f]{64}$ ]] \
+            || { echo "rm-node-up: rm-node-keys.sh gave no fingerprint: $operator_line" >&2; exit 4; }
+        operator_args=(--operator-key "${operator_keys_dir%/}/roadmap-operator.pem")
+        printf '%s operator-key roadmap-operator fingerprint %s\n' "$(date -u +%FT%TZ)" "$operator_fingerprint" >> "$log"
+    fi
     "$ryeos" init --non-interactive \
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
+        "${operator_args[@]}" \
         --substrate-image-digest "$substrate_digest" --substrate-protocol 1 \
         --node-profile "$profile" --host-class "$class" \
         --bind "$bind" --app-root "$app_root" </dev/null
+    if [[ -n $operator_keys_dir ]]; then
+        record_test_key "$registry" roadmap-operator "$operator_fingerprint" "$track"
+    fi
     mark initialised
+elif [[ -n $operator_keys_dir ]]; then
+    # Init already ran, so its operator key is fixed: say so rather than
+    # silently ignore the option.
+    echo "rm-node-up[$track]: already initialised; --operator-keys-dir is not applied and the node keeps the operator key it was made with" >&2
+    printf '%s operator-key not-applied already-initialised\n' "$(date -u +%FT%TZ)" >> "$log"
 fi
 
 # A class whose process scopes are required needs one root `host setup`.

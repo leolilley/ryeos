@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T05:28:53Z:45817e4aab98959297bbc6bf001578b0f6bfdfe9de437c1fc230d4d95064cbf3:svWOHkFESMgHMXCA9+pNb59uugQbJIZvZ62+4OIoJYvRl/BQTBHin6AdUwkgZSafUbi9PdVzxUZfvHpjwrTvAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T06:59:40Z:ba00680bdbf73bc95cac18f07e2f6dac63904ed1fada31994019aea26870bc9f:ijOWd1CfXHt82TmjbW6kAynPZg4UjGE1zjIsxo7siyL/3BjsWw9XvbDcTLWS+hC0SDzmfwKI3/g/+Wukc+0RDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -303,7 +303,7 @@ for profile_name in "${node_init_profiles[@]}"; do
   # composition profiles a strict local class and a hosted class, the hosted
   # workflow and member profiles only a hosted class, every other profile only its
   # local class. Initialization selects one, named by the deployment.
-  grep -Fxq '      version: 11' "$node_init_profile"
+  grep -Fxq '      version: 12' "$node_init_profile"
   grep -Fxq '      host_classes:' "$node_init_profile"
   declared_host_classes="$(
     sed -n '/^      host_classes:$/,/^      [a-z_]*:/p' "$node_init_profile" \
