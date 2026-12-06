@@ -1260,7 +1260,15 @@ class DeltaSince(unittest.TestCase):
         self.commit({"crates/a/src/lib.rs": "pub fn f() { 1 }\n"}, "branch")
         old = self.head()
         self.on_next({"crates/a/src/lib.rs": "pub fn f() { 2 }\n"})
-        subprocess.run(["git", "-C", str(self.root), "merge", "-q", "--no-edit", "next"], capture_output=True)
+        # The merge must stop on a real conflict (exit 1, MERGE_HEAD present); it carries the same
+        # identity as git() so a runner with no global git identity builds the same fixture.
+        merged = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(self.root), "merge", "-q", "--no-edit", "next"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(merged.returncode, 1, merged.stdout + merged.stderr)
+        self.assertTrue((self.root / ".git" / "MERGE_HEAD").exists(), "the fixture merge did not stop on a conflict")
         write(self.root, "crates/a/src/lib.rs", "pub fn f() { 3 }\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "resolve")
