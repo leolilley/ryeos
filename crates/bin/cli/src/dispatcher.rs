@@ -1736,13 +1736,9 @@ fn surface_continuation_identity(payload: &mut Value) {
     }
 }
 
+/// The engine's one app-root resolution (see `ryeos_engine::roots::app_root`).
 fn discover_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 #[cfg(test)]

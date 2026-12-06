@@ -373,6 +373,20 @@ pub(crate) fn configure_host_endpoints_while_locked(
 /// Refuse a host association written by an older daemon before its record is
 /// parsed, so the operator is told the cure rather than a field error. A
 /// binding of another schema is never read or converted.
+/// The daemon's job ceiling and the host service's reserve come from one
+/// administrator record; a binding where they differ was not written by setup.
+fn require_one_reserve(binding: &HostServiceBinding) -> Result<()> {
+    if binding.runtime.controller_reserve_bytes != Some(binding.controller_reserve_bytes) {
+        bail!(
+            "host_service_reserve_mismatch: the host service keeps {} bytes for the daemon \
+             but its runtime binding carries {:?}",
+            binding.controller_reserve_bytes,
+            binding.runtime.controller_reserve_bytes
+        );
+    }
+    Ok(())
+}
+
 fn require_current_binding_schema(raw: &[u8], app_root: &Path) -> Result<()> {
     let version = serde_json::from_slice::<serde_json::Value>(raw)?
         .get("schema_version")
@@ -522,7 +536,7 @@ pub fn provision_host_service(
             &app_root,
             node_fingerprint,
             account,
-            node_resources.envelope(),
+            &node_resources,
             process_scopes,
         )?,
         daemon_executable: daemon.path().to_path_buf(),
@@ -793,9 +807,10 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
             .binding
             .runtime
             .process_scopes
-            .exec_controller(
+            .exec_controller_with_reserve(
                 &service.binding.runtime.account,
                 service.binding.runtime.node_resources,
+                service.binding.controller_reserve_bytes,
                 &executable,
                 &arguments,
                 &service.app_root,
@@ -1343,6 +1358,7 @@ impl InstalledService {
         let raw = description.read_stable_bounded(&observation, MAX_HOST_DOCUMENT_BYTES)?;
         require_current_binding_schema(&raw, expected_root)?;
         let binding: HostServiceBinding = serde_json::from_slice(&raw)?;
+        require_one_reserve(&binding)?;
         let app_root = binding.runtime.validate(expected_root)?;
         if launch != expected_native_launch(&binding) {
             bail!("native host service launch differs from its application association");
@@ -1696,11 +1712,16 @@ impl InstalledService {
                 let crate::LifecycleStatus::Running { metadata, .. } = status else {
                     bail!("restored daemon has not reached lifecycle readiness");
                 };
-                if metadata.pid != Some(target.pid())
-                    || target.executable_digest_exact(observation.size())? != expected_daemon_sha256
-                {
+                if metadata.pid != Some(target.pid()) {
                     bail!("running daemon is not the exact restored installation generation");
                 }
+                // The daemon is not dumpable, so its image cannot be read from
+                // here. It proves the digest of its own image under the node
+                // key; a daemon that cannot sign proves nothing and is refused.
+                crate::daemon_identity::require_proven_digest(
+                    target.identity(),
+                    expected_daemon_sha256,
+                )?;
             }
             DesiredState::Down => {
                 if !matches!(
@@ -2037,6 +2058,7 @@ mod tests {
                 "node_fingerprint": "a".repeat(64),
                 "account": {"implementation": "unix", "uid": 1000, "gid": 1000},
                 "node_resources": {"maximum_memory_bytes": 268435456, "maximum_processes": 64},
+                "controller_reserve_bytes": 67108864,
                 "process_scopes": {
                     "version": 3,
                     "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
@@ -2050,19 +2072,42 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_four_binding_is_refused_typed_with_its_cure() {
+    fn the_runtime_reserve_equals_the_host_services() {
+        let binding = current_host_binding();
+        require_one_reserve(&binding).unwrap();
+        assert_eq!(
+            binding.runtime.job_memory_ceiling(),
+            Some(268435456 - binding.controller_reserve_bytes)
+        );
+        for runtime_reserve in [serde_json::json!(33554432), serde_json::Value::Null] {
+            let mut edited = serde_json::to_value(current_host_binding()).unwrap();
+            edited["runtime"]["controller_reserve_bytes"] = runtime_reserve.clone();
+            let edited: HostServiceBinding = serde_json::from_value(edited).unwrap();
+            let error = require_one_reserve(&edited).unwrap_err().to_string();
+            assert!(
+                error.starts_with("host_service_reserve_mismatch"),
+                "{runtime_reserve}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_schema_five_binding_is_refused_typed_with_its_cure() {
+        // Schema 5 embedded a runtime binding without the controller reserve.
         let mut stale = serde_json::to_value(current_host_binding()).unwrap();
-        stale["schema_version"] = 4.into();
-        let object = stale.as_object_mut().unwrap();
-        object.remove("controller_reserve_bytes");
-        object.remove("controller_oom_score_adj");
+        stale["schema_version"] = 5.into();
+        stale["runtime"]["schema_version"] = 2.into();
+        stale["runtime"]
+            .as_object_mut()
+            .unwrap()
+            .remove("controller_reserve_bytes");
         let raw = serde_json::to_vec(&stale).unwrap();
         let app = Path::new("/home/op/.local/share/ryeos");
         let error = require_current_binding_schema(&raw, app)
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("host_service_binding_stale"), "{error}");
-        assert!(error.contains("schema 4"), "{error}");
+        assert!(error.contains("schema 5"), "{error}");
         for step in [
             "`ryeos stop --app-root /home/op/.local/share/ryeos`",
             "`ryeos node host retire --confirm --app-root /home/op/.local/share/ryeos`",

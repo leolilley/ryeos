@@ -435,6 +435,7 @@ async fn dispatch_project_threads(
 
 #[tokio::test]
 async fn compiled_project_sources_query_only_the_canonical_session_project() {
+    ryeos_engine::skip_without_live_bundles!();
     // The work source reads the signed attention config, so the engine needs
     // the installed bundles.
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
@@ -678,6 +679,7 @@ async fn field_runs_with_an_item_ref_lists_only_the_session_project() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn compiled_browser_dispatch_keeps_equivalent_paths_and_live_projects_isolated() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let first = projects.path().join("first");
@@ -807,6 +809,7 @@ fn write_project_file(root: &std::path::Path, relative: &str, content: &str) {
 
 #[test]
 fn seat_admission_reads_the_retained_project_after_its_path_is_swapped() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
@@ -873,6 +876,7 @@ fn seat_admission_reads_the_retained_project_after_its_path_is_swapped() {
 /// unsigned: the refusal is decided before any signature is read.
 #[tokio::test]
 async fn project_file_shadowing_a_bound_view_leaves_that_view_unavailable_with_its_reason() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
@@ -936,6 +940,7 @@ async fn project_file_shadowing_a_bound_view_leaves_that_view_unavailable_with_i
 /// so the file cannot become the seat's recorded root either.
 #[tokio::test]
 async fn project_config_at_the_shell_presentation_ref_is_never_read() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let plain = projects.path().join("plain");
@@ -1035,6 +1040,7 @@ async fn project_config_at_the_shell_presentation_ref_is_never_read() {
 /// names the project file and the bundle that ships the Surface.
 #[tokio::test]
 async fn project_file_shadowing_a_shipped_surface_fails_the_open_with_the_named_refusal() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
@@ -1091,6 +1097,7 @@ async fn project_file_shadowing_a_shipped_surface_fails_the_open_with_the_named_
 /// before the list changed would, is stale and must be minted again.
 #[tokio::test]
 async fn binding_compiled_under_another_project_authoring_list_is_stale() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let (session_id, _context, _producer, coordinate) =
         test_state::live_shipped_presentation(&state).await;
@@ -1156,6 +1163,7 @@ async fn binding_compiled_under_another_project_authoring_list_is_stale() {
 /// alone gives a seat root whose ceiling is `ui.read` and nothing else.
 #[test]
 fn a_seat_root_admitted_as_its_key_is_capped_at_the_session_scopes() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let operator = test_state::local_operator_context(&state, vec!["*".into()]);
     assert!(operator.scopes.iter().any(|scope| scope == "*"));
