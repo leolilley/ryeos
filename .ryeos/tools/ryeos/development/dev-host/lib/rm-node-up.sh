@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T23:32:39Z:37d31f5212b8b800a5ee456c1611cdc55c57053ee635230882863b475b31cea3:iMv68etYEOKCWbjBtgng9A1u4dG4X1EJGyKRQwLBjA8CHV5VzuGPP0Z2If3BGiGUkpiCjrHzlPPWhIBYM8PEAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:00:19Z:26c2b2c2d4daa130bd2240f2f3deed3059d9e4e0f01898b91381bd1d26bb8ed4:+jiMtGL3Yd65oV/JVoqG3zs3yuAp3SmLqmbQZZSUpfMm6z+R6rZR1tZ6JXG+xm2hb2DOILVy2DU4YnDvG2ipBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -111,6 +111,13 @@ if [[ -n $registry ]]; then
     private_file "rm-node-up: --registry" "$registry" || exit 2
     # Refused before init: the operator key could not be recorded afterwards.
     registry_fingerprints "$registry" >/dev/null || { echo "rm-node-up: the key registry $registry is unusable" >&2; exit 4; }
+    # The thread-held keys never sit in any node's state: not under an
+    # operator's own node, and not inside the roadmap node root.
+    refuse_operator_root "$operator_keys_dir" || exit 3
+    keys_real="$(realpath -m -- "$operator_keys_dir")" root_real="$(realpath -m -- "$node_root")"
+    if [[ $keys_real == "$root_real" || $keys_real == "$root_real"/* ]]; then
+        echo "rm-node-up: --operator-keys-dir $operator_keys_dir lies inside the node root $node_root" >&2; exit 3
+    fi
 fi
 fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
 [[ -z ${RM_NODE_FETCH:-} ]] || private_file "rm-node-up: RM_NODE_FETCH" "$fetch" || exit 2

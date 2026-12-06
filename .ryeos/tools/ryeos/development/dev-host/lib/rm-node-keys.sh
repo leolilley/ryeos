@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T02:19:19Z:0d1292699b123d02c219fbc30404697b10b8ec6baf16e129225fba6a815b98f6:My1x18tXFYpuJh4vqPHERP3FlZvSIBvbJdoYuHqPvjv8RXS8ggfZaRupptAtlc4tVFsrUXG2xFKyF3ykFFccCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:00:19Z:520a7b11190b835cb3e7ee7a1d2f81df2374a15794c0a14ec9921ee8ac42c00e:MqK2jNzr4RjXtZMU0njHvhOL1cWMKYZ9S7fXXuFZUf2ZoLonMAfNZdd79bFen+Ss+CNSl0G9doL52UY05O2TAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: creating a key admits it to nothing.
@@ -37,8 +37,9 @@ if [[ ! -e $key && ! -L $key ]]; then
     # an interrupted run never leaves a partial or replaced key.
     tmp="$(mktemp "$dir/.$role.XXXXXX")"
     trap 'rm -f -- "$tmp"' EXIT
-    openssl genpkey -algorithm ed25519 -out "$tmp"
-    chmod 600 "$tmp"
+    # mktemp creates the file 0600, and the key is written under umask 077, so
+    # no moment exists where the private key is readable by anyone else.
+    (umask 077 && openssl genpkey -algorithm ed25519 -out "$tmp")
     if ln -- "$tmp" "$key" 2>/dev/null; then created=yes; fi
 fi
 [[ -f $key && ! -L $key && -O $key ]] || fail 3 "$key is not a regular file you own"

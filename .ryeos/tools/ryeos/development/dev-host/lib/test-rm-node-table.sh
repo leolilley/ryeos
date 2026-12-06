@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T23:32:39Z:329a6525403f37695aa7e764f48880216076574b7583fff21f51d3f83eba44bc:xfo0SBz5pLRlTbYBE6lZPJ804Kbmz+pWYTYsR+4jgmU3VLTXYqzBnl8/VKj0sNoVheRLdDTkuSv8SseaVbWIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:00:19Z:7c43c9a4b6d56fc73e33b798fb280887052780d44081ed85ae1da44a9f97d87e:4DCb+Ubnt0I3wuijFpgEUwcDwfEgOAFHlXLLsHBiyXsBW5mCp2mOhPBNjnNiiwdWgnduPEcMexBZE0IhGyYDDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -100,6 +100,14 @@ refused "up with operator keys but no registry" --registry "${up[@]}" --node-roo
 refused "up with a registry but no operator keys" --operator-keys-dir "${up[@]}" --node-root "$r" --node-table "$t" --registry "$t"
 refused "up with a group-writable registry" --registry "${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys" --registry "$gw"
 [[ -z "$(ls -A "$keys")" ]] || { echo "FAIL a refused rm-node-up created an operator key"; fail=1; }
+# The keys directory may not lie inside the node root or an operator's own node state.
+inside="$r/keys-inside"; mkdir -m 0700 "$inside"
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$inside" --registry "$t" 2>&1 >/dev/null)" || rc=$?
+check "up with operator keys inside the node root exit" "$rc" 3
+[[ $err == *"inside the node root"* ]] || { echo "FAIL keys inside the node root: $err"; fail=1; }
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$HOME/.local/share/ryeos/keys" --registry "$t" 2>&1 >/dev/null)" || rc=$?
+check "up with operator keys under an operator's node exit" "$rc" 3
+[[ -z "$(ls -A "$inside")" ]] || { echo "FAIL a refused rm-node-up created a key inside the node root"; fail=1; }
 gr="$w/group-root"; mkdir -m 0775 "$gr"; chmod 0775 "$gr"
 refused "up with a group-writable root" --node-root "${up[@]}" --node-root "$gr" --node-table "$t"
 refused "down with a group-writable root" --node-root "${down[@]}" --node-root "$gr" --node-table "$t"
