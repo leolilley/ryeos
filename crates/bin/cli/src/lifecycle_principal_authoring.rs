@@ -179,6 +179,7 @@ fn kind_name(kind: PrincipalEventKind) -> &'static str {
         PrincipalEventKind::RetireKey => "retire_key",
         PrincipalEventKind::RevokeKey => "revoke_key",
         PrincipalEventKind::Vouch => "vouch",
+        PrincipalEventKind::Unknown => "unknown",
     }
 }
 
@@ -284,6 +285,12 @@ fn check_event(
             return Err(refusal(
                 "principal_event_kind_unsupported",
                 "vouch events are not authored by these verbs",
+            ));
+        }
+        PrincipalEventKind::Unknown => {
+            return Err(refusal(
+                "principal_event_kind_unsupported",
+                "an event of a kind this build does not know is not authored by these verbs",
             ));
         }
     }
@@ -622,7 +629,17 @@ fn write_public_file(path: &Path, bytes: &[u8]) -> Result<()> {
 
 fn read_record(path: &Path) -> Result<PrincipalRecord> {
     let bytes = crate::offline_apply::read_input(path, "principal record", RECORD_MAX_BYTES)?;
-    let (record, _) = ryeos_node::offline_operation::handlers::parse_principal_record(&bytes)?;
+    parse_record(&bytes)
+}
+
+/// Parse a principal record and verify its own chain and signatures. The
+/// verbs read no node, so the node-side owner checks happen at the pin.
+fn parse_record(bytes: &[u8]) -> Result<PrincipalRecord> {
+    let record: PrincipalRecord = serde_json::from_slice(bytes)
+        .map_err(|error| anyhow!("principal record is not a valid record: {error}"))?;
+    record
+        .verify()
+        .map_err(|error| anyhow!("principal record does not verify: {error}"))?;
     Ok(record)
 }
 
@@ -989,7 +1006,7 @@ mod tests {
         let error = signer_only.verify().unwrap_err();
         assert_eq!(error.code(), "principal_record_bad_signature");
         let bytes = serde_json::to_vec(&signer_only).unwrap();
-        assert!(ryeos_node::offline_operation::handlers::parse_principal_record(&bytes).is_err());
+        assert!(parse_record(&bytes).is_err());
 
         // The subject's signature alone: the signer's is replaced by the subject's.
         let mut subject_only = extended.clone();
@@ -1000,7 +1017,7 @@ mod tests {
             "principal_record_bad_signature"
         );
         let bytes = serde_json::to_vec(&subject_only).unwrap();
-        assert!(ryeos_node::offline_operation::handlers::parse_principal_record(&bytes).is_err());
+        assert!(parse_record(&bytes).is_err());
 
         // `complete` refuses a request whose subject signature is not the new key's.
         let request = make_add_key_request(&record, &new, root.fingerprint(), &console()).unwrap();
