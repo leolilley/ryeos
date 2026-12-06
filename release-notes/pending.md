@@ -168,6 +168,13 @@ The admitted launch capsule is schema 43: a direct item's closure keeps the reco
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
+### version crates/daemon/ryeos-node/src/accounting_reset.rs::RECORD_SCHEMA
+`ryeos node reset accounting-ledger` writes an append-only, operator-signed `accounting.resets` record (schema `ryeos/accounting-reset/v1`) in the node's runtime state before it removes the ledger: the old schema, the ledger file's sha256, the financial anchor's last valid record (or "anchor unreadable"), the time and the operator's fingerprint. `ryeos node doctor` names the latest reset.
+Detector: none: a new record that only the reset verb writes and doctor reads; no earlier build wrote or reads it, so no node holds one to refuse or migrate (the ledger it clears is the ACCOUNTING_SCHEMA_VERSION entry below, which carries D8).
+
+Operator steps:
+- None. Keep the file: it is the node's record of what each reset discarded.
+
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
 The thread snapshot is schema 16: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled (schema 15), and the run's turn metrics: the daemon's own elapsed time, paused time, step count and compaction count, shown by `threads/get` as `thread.turn_metrics`. Snapshots without them are refused, not read.
 
@@ -523,18 +530,21 @@ Operator steps:
 
 ### bundle-resign graph
 
+The graph bundle gains `graph:ryeos/onboarding/walkthrough`, the first steps of a new node with no model: what the node is, your key, adding a provider and a worker, and running something, each fixed text with one next step. It reads the node's status, public key, installed worker items and threads, calls no model provider and reads no secret. Run it with `ryeos execute graph:ryeos/onboarding/walkthrough`.
+
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-signed graph runtime declares the recording depth it provides for the runtime protocol (`recording_depths`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
 
 ### bundle-resign core
 
-The core bundle is re-signed by five changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by six changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
 - Signing moved fully into the CLI: the `bundle.sign` service and the two tool items `ryeos/core/sign` and `ryeos/core/bundle/sign` are removed from core, so no daemon or tool path signs with the operator key any more. `ryeos sign <ref>` signs project and user items with the key the CLI selects, and `ryeos bundle sign` signs a bundle source tree; both are local CLI handlers (the core command item `bundle-sign` stays and now dispatches to the local `bundle_sign` handler). Anything that called the removed service or tool items (for example `ryeos execute tool:ryeos/core/sign`) should call `ryeos sign` or `ryeos bundle sign` instead. No step for nodes.
 - Item listing (U-6): core gains the read service `service:items/list` (`services/items/list.yaml`, schema `ryeos.read.items.list/v1`) and the core services knowledge item is re-signed to describe it. See `version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA`.
 - Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
+- Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node that has no tool authored as a `.json` file. A tool authored as `<name>.json` needs the step in `kind-schema core/tool`.
