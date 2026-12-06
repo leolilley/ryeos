@@ -12978,7 +12978,14 @@ mod frame_refusal_tests {
     }
 
     fn cost() -> ryeos_runtime::envelope::RuntimeCost {
-        BudgetTracker::new(usd_set("1")).cost()
+        BudgetTracker::new(
+            ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_runtime::envelope::UsdNanos::parse_canonical("1").unwrap(),
+            )
+            .unwrap(),
+        )
+        .cost()
     }
 
     async fn run(refuse: Option<Value>) -> (Option<anyhow::Result<RuntimeResult>>, Arc<Recorder>) {
