@@ -69,13 +69,21 @@ Nothing in a newer release reaches an existing node by itself: at start the node
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the four refusals (old bundles, substrate identity, host binding, runtime epoch) appear one at a time.
 
+## Node status exit
+
+`ryeos node status` now exits non-zero in two states, each with a stable `code` in `--json`: an uninitialized node (`node_not_initialized`) and a daemon that could not start (`daemon_start_failed`). Every other state, a stopped or starting node included, still exits zero. A script that treated every exit as success reads the code instead. Existing nodes need no step.
+
 ## Host requirements
 
-The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shipped binary needs, which the release build now checks both ways. The kernel floor is unchanged at Linux 6.9 and is usually the one that binds: Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc and still need a newer kernel. Existing nodes need no step.
+The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shipped binary needs, which the release build now checks both ways. The kernel floor is unchanged at Linux 6.9 and is usually the one that binds. Tested and promised: Debian 13+, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void; any other host that meets both floors runs without that promise. Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc and still need a newer kernel. Existing nodes need no step.
 
 ## Signing refusal
 
 Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
+
+## Setup steps
+
+A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
 
 ## Cuts
 
@@ -163,6 +171,13 @@ The admitted launch capsule is schema 43: a direct item's closure keeps the reco
 
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
+
+### version crates/daemon/ryeos-node/src/accounting_reset.rs::RECORD_SCHEMA
+`ryeos node reset accounting-ledger` writes an append-only, operator-signed `accounting.resets` record (schema `ryeos/accounting-reset/v1`) in the node's runtime state before it removes the ledger: the old schema, the ledger file's sha256, the financial anchor's last valid record (or "anchor unreadable"), the time and the operator's fingerprint. `ryeos node doctor` names the latest reset.
+Detector: none: a new record that only the reset verb writes and doctor reads; no earlier build wrote or reads it, so no node holds one to refuse or migrate (the ledger it clears is the ACCOUNTING_SCHEMA_VERSION entry below, which carries D8).
+
+Operator steps:
+- None. Keep the file: it is the node's record of what each reset discarded.
 
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
 The thread snapshot is schema 16: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled (schema 15), and the run's turn metrics: the daemon's own elapsed time, paused time, step count and compaction count, shown by `threads/get` as `thread.turn_metrics`. Snapshots without them are refused, not read.
@@ -362,6 +377,13 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
 
+### node-policy section mod.rs
+
+A node-policy section can now state what its absence means. A section that declares a typed value for a generation carrying no body for it compiles to that value; every other section is still mandatory, and a generation without it is still refused. In this release only `self_enrolment` declares one: its absence means self-enrolment is off.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": no existing section changes meaning, and a generation written before this release keeps loading without a `self_enrolment` section.
+
 ### node-policy section native_capacity.rs
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
@@ -434,6 +456,22 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
 
+### node-policy section self_enrolment.rs
+
+A new node-policy section, `self_enrolment`, lets the operator allow keys owned by named principals (a pinned principal record or a succession lineage) to enrol themselves on the node. The node then writes an expiring grant for the key that carries exactly the section's scopes, bounded by the owner's member class ceiling. The section refuses, by name, a scope with a wildcard, a service classed `operator_only` or declaring `issues_authority`, an authority-bearing offline operation, an unknown service or operation, a scope the operator's own grant does not cover, or a launch capability on a hosted-class node. It checks the scopes when the node loads the policy and again at every issue. An enrolled key is never judged as the operator, even when the operator's own principal owns it. A member's class follows the member's principal, so a key the member rotates in after admission is held to the same ceiling.
+
+Operator steps:
+- None for a node that does not want self-enrolment: a generation without the section, or with an empty `principals` list, keeps it off.
+- To turn it on, add a signed `self_enrolment` section naming the principals, scopes and grant lifetime, and replace the policy generation. A refused scope names itself and the reason; remove it or change its service's class.
+- Admitted-member records now carry the member's principal. Members admitted on a pre-release build of this feature are re-admitted; no shipped release wrote these records.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/self_enrolment.rs::CURRENT_SCHEMA
+
+The `self_enrolment` node-policy section's schema starts at 1. See `node-policy section self_enrolment.rs`.
+
+Operator steps:
+- None beyond that entry.
+
 ### node-policy section thread_attachments.rs
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
@@ -496,18 +534,21 @@ Operator steps:
 
 ### bundle-resign graph
 
+The graph bundle gains `graph:ryeos/onboarding/walkthrough`, the first steps of a new node with no model: what the node is, your key, adding a provider and a worker, and running something, each fixed text with one next step. It reads the node's status, public key, installed worker items and threads, calls no model provider and reads no secret. Run it with `ryeos execute graph:ryeos/onboarding/walkthrough`.
+
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-signed graph runtime declares the recording depth it provides for the runtime protocol (`recording_depths`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
 
 ### bundle-resign core
 
-The core bundle is re-signed by five changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by six changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
 - Signing moved fully into the CLI: the `bundle.sign` service and the two tool items `ryeos/core/sign` and `ryeos/core/bundle/sign` are removed from core, so no daemon or tool path signs with the operator key any more. `ryeos sign <ref>` signs project and user items with the key the CLI selects, and `ryeos bundle sign` signs a bundle source tree; both are local CLI handlers (the core command item `bundle-sign` stays and now dispatches to the local `bundle_sign` handler). Anything that called the removed service or tool items (for example `ryeos execute tool:ryeos/core/sign`) should call `ryeos sign` or `ryeos bundle sign` instead. No step for nodes.
 - Item listing (U-6): core gains the read service `service:items/list` (`services/items/list.yaml`, schema `ryeos.read.items.list/v1`) and the core services knowledge item is re-signed to describe it. See `version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA`.
 - Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
+- Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node that has no tool authored as a `.json` file. A tool authored as `<name>.json` needs the step in `kind-schema core/tool`.

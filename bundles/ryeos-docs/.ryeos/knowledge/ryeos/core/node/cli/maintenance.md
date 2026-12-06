@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:83295af6787a7e78dd480918fae54f01e7a30129d91898672d4f6aed1eec7f2a:sWe1GxTOM4YyQP2lFXN+Z8rqLfYNP2NtQxanmzQS/dJdzE7FtBuSU9M65/jO8UgEA5MqDmkWDhrlc5lG0vr9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T08:42:59Z:e144f1881ac18e2ce43a044533e1f0430026b24acb792da2487d96e0c2339b8a:RLZlBqr4zrxNzK2yyeZ6iCyxTO8OGkBuYaLCO1s69wHzKYj7/yh5HT62jfiTlYQGE2OjRn4ckhtwiU2HhlEBDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, maintenance, reset, capacity]
@@ -125,6 +125,60 @@ ryeos node reset policy-generation --node-profile <name> --host-class <class> --
 
 Each reset names one authority/schema epoch. None is a storage-reclamation
 shortcut, and none broadens into another reset scope implicitly.
+
+### `ryeos node reset accounting-ledger`
+
+```bash
+ryeos node reset accounting-ledger --confirm [--json] [--app-root <dir>]
+```
+
+The one cure for an accounting ledger whose stored format is older than the
+build. Opening such a ledger is refused with the typed
+`ledger_version_unsupported`, carrying `stored`, `expected` and `cure`; for an
+older ledger the cure is this command. The node must be stopped (a live node
+holds the ledger's process lock and the reset refuses `ledger_in_use`).
+
+The reset is a format-cut cure and never a spend wipe. It runs only when the
+stored schema is older than the build's: a ledger at the build's version is
+refused `ledger_reset_refused_current_version`, a newer one
+`ledger_reset_refused_newer_version` (there is no downgrade tool). It is one
+step from any earlier version, never chained.
+
+`--confirm` is required, and it acknowledges that the old ledger is not read:
+its unsettled reservations and spend, and members' per-period usage, are lost.
+Copy `accounting.sqlite3` elsewhere first if you want to keep it. A copy put
+back after the reset is an older version and is refused when the ledger opens;
+it cannot be used to restore spend history.
+
+The authority is your operator key. The command reads the ledger's stored
+schema and the file's sha256, and signs both into the request. Under its
+locks the node reads both again and refuses `ledger_changed_since_consent`,
+naming the field, when either differs. A ledger with a non-empty write-ahead
+log is refused `ledger_wal_not_checkpointed` before its header is read, because
+the header may be stale. The refusal carries a `cure`: with the node stopped,
+apply the log to the file with SQLite's own checkpoint,
+`sqlite3 <runtime state dir>/accounting.sqlite3 'PRAGMA wal_checkpoint(TRUNCATE);'`
+(it decodes no row and empties the log), then run the reset again.
+
+Every refusal of the verb is typed: `accounting_reset_confirm_required` (no
+`--confirm`), `accounting_reset_operator_required` (no operator-signed request),
+`accounting_reset_consent_invalid` (with the `field`), and the ledger codes
+above. A newer ledger that a build cannot open is refused
+`ledger_version_unsupported` with no reset cure: run a newer build.
+
+Before anything is removed, the node appends a record to `accounting.resets`
+in runtime state, outside the ledger, signed by the node under your signed
+request: the old schema, the ledger file's sha256, the anchor's last valid
+record (site, ledger epoch, high water, chain digest) or `anchor unreadable`,
+the time, your key's fingerprint, `held: not read (schema N)` and
+`credential_binding_key: kept`. The record is only ever extended. If the
+write fails, nothing is removed. Then the ledger, its `-wal` and `-shm`, the
+`accounting.initialized` marker and the `accounting.financial-anchor` are
+removed together; the anchor is never removed alone. The credential binding
+key stays. The next start creates a fresh ledger. The command prints the old
+schema, the files removed, the old anchor's last record and the record's
+path; `ryeos node doctor` names the latest reset in its `accounting_ledger`
+row.
 
 A `policy-generation` reset on a node whose policy generation no longer loads
 takes `--substrate-image-digest` from you. The refusal prints the identity the

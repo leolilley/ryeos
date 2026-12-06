@@ -614,11 +614,11 @@ RUN test -n "$VERSION" && \
       | gzip -n -9 > "/node-out/${name}.tar.gz" && \
     (cd /node-out && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
 
-# The archive is published for plain hosts, so prove it on the oldest base it
-# claims: a stock image at the node's glibc floor (the same base the node runs
-# on in the packaging stages) with none of the build's development libraries.
-# The packaged binaries must start there (the runtime shared libraries a fresh
-# host has), or the release fails here instead of shipping an archive that
+# The archive is published for plain hosts. The glibc floor is checked by
+# symbol version before this stage; here the packaged binaries must start in a
+# stock image (the same base the node runs on in the packaging stages) with none
+# of the build's development libraries, only the runtime shared libraries a
+# fresh host has, or the release fails here instead of shipping an archive that
 # cannot run.
 FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS node-binaries-verify
 ARG VERSION

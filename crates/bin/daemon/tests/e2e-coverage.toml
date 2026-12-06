@@ -255,6 +255,9 @@ paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
 
+[tests.node_status_exit_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+
 [tests.published_directive_caller_e2e]
 covers = ["ryeos-accounting", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-executor/src/execution/limits.rs", "crates/daemon/ryeos-app/src/runtime_capability_admission.rs"]
@@ -331,6 +334,10 @@ paths = ["crates/daemon/ryeos-app/src/offline_native.rs", "crates/daemon/ryeos-a
 
 [tests.goal_judge_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
+
+[tests.walkthrough_e2e]
+covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
+paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]
 
 [tests.graph_fail_node_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
@@ -648,6 +655,11 @@ paths = ["crates/daemon/ryeos-app/src/scheduler_boundary.rs"]
 covers = ["ryeos-api", "ryeos-directive-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/secret_floor.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs", "crates/engine/ryeos-executor/src/executor.rs", "crates/engine/ryeos-runtime/src/workload_client.rs"]
 
+[tests.self_enrolment_e2e]
+covers = ["ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-api/src/handlers/self_enrol.rs", "crates/daemon/ryeos-api/src/routes/invokers/self_certified_invocation.rs"]
+authority = true
+
 [tests.service_data_e2e]
 covers = ["ryeos-client-base", "ryeos-core-tools", "ryeos-knowledge-runtime", "ryeos-timeline", "ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/handlers/**"]
@@ -736,6 +748,10 @@ paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto
 covers = ["ryeos-api", "ryeos-client-base", "ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto/**", "crates/kernel/lillux/src/signature.rs"]
 
+[tests.ui_operator_seat_e2e]
+covers = ["ryeos-ui", "ryeos-app"]
+paths = ["crates/daemon/ryeos-ui/src/browser_session.rs", "crates/daemon/ryeos-ui/src/seat_auth.rs", "crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs", "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", "crates/daemon/ryeos-app/src/operator_authority.rs"]
+
 [tests.vault_name_ceiling_e2e]
 covers = ["ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
@@ -743,6 +759,10 @@ paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/
 [tests.vault_provider_narrow_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
+
+[tests.worker_session_on_pushed_head_e2e]
+covers = ["lillux", "ryeos-claude-code-adapter", "ryeos-executor", "ryeos-session-exec", "ryeos-structured-session", "ryeos-vault"]
+paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/project_owner.rs", "crates/state/ryeos-state/src/refs.rs", "crates/state/ryeos-state/src/state_db.rs"]
 
 [full_ci.crash]
 reason = "the crash qualification build compiles the crash-qualification cut points and runs the crash phases"
@@ -788,6 +808,7 @@ paths = [
     "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
     "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
