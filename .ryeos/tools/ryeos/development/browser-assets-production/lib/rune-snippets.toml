@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-23T22:42:26Z:bc02746041850ce14bf107aa171bff74a0d96bf42d6448cede2d5a01686c040a:b5+PFOzpy3XzTCDA7AufEOskX6l7fSoWKkfomU7j1etfCQ9/WXZ2byHK2IKDxu8EkR0S940FtJ5eWkhKbSl/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:53:05Z:d4ea567c0154dbc9ba842bf8ee8f9a2058b061b766e4a3ca4ca5119ad8fa885f:78GDGONHsQZy+F0437CBcoqlHGa6a9dnSfk4vf5KRja/dvqOQAjVa2KAvc568ta+HpewHUJS8yd6BKLEQY0DCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The JavaScript snippet modules the pinned Rune renderer links, as {crate, path}: `crate` is
 # the Rune package name and `path` is relative to that package's root. Rune is several
 # packages, and each can declare snippets. This is the one declared list: build-rune-web.sh
@@ -9,12 +9,20 @@
 # generate_asset_registry.py requires the registry to carry exactly these. A Rune pin bump
 # that adds or drops a snippet changes this list and nothing else by hand.
 
-# Snippet modules Rune packages declare that this renderer does not link; none today.
-unlinked = []
+# Snippet modules Rune packages declare that this renderer does not link: spell checking and
+# the dev-state bridge are not called, so wasm-bindgen emits nothing for them.
+unlinked = [
+  { crate = "rune", path = "src/platform/web/dev_state.js" },
+  { crate = "rune-spell", path = "src/web.js" },
+]
 
 [[snippets]]
 crate = "rune"
 path = "src/platform/web/bridge.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/cpu_canvas.js"
 
 [[snippets]]
 crate = "rune"
@@ -31,10 +39,6 @@ path = "src/platform/web/platform.js"
 [[snippets]]
 crate = "rune-image"
 path = "src/from_url.js"
-
-[[snippets]]
-crate = "rune-spell"
-path = "src/web.js"
 
 [[snippets]]
 crate = "rune-text"
