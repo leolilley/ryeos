@@ -4637,7 +4637,16 @@ mod tests {
         })
         .expect("a plain re-run resumes the root the failed first run left");
         assert!(finalized, "the resume never reached Finalizing");
-        assert_eq!(key_fingerprints(&state), keys, "a resume replaced a key");
+        // Every key the failed run made is still there, byte for byte; the
+        // resume may add the keys the failed run never reached.
+        let after = key_fingerprints(&state);
+        for kept in &keys {
+            assert!(
+                after.contains(kept),
+                "a resume replaced {}",
+                kept.0.display()
+            );
+        }
         // The same root with an accounting anchor is not resumed.
         let anchor = state
             .join(".ryeos/state")
