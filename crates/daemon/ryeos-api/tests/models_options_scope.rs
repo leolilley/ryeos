@@ -647,7 +647,15 @@ fn an_untrusted_binding_is_listed_disabled_and_a_rebind_to_it_is_refused() {
     };
     // The options read shows the binding, disabled, with its own reason.
     let read = ask(&state, &ctx, json!({"thread_id": "T-op"}), &fake).unwrap();
-    let big = choice(&read, "model-big");
+    // An untrusted binding resolves to nothing, so its row is found by its
+    // opaque option id, not by a model name.
+    let big_id = option_id("directive:test/models/big");
+    let big = read["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["option_id"] == big_id)
+        .unwrap_or_else(|| panic!("no untrusted choice: {read}"));
     assert_eq!(big["enabled"], false);
     assert_eq!(big["reason"], "binding_untrusted");
     // The binding's trust does not change another choice.

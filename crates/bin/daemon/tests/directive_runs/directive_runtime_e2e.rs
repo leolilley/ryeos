@@ -2212,8 +2212,10 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
                 Ok(())
             },
         )?;
-        // The member may run directives and continue its own threads, and
-        // holds no operator authority: it is not a pinned operator signer.
+        // The member may run directives and continue its own threads. It
+        // holds the operator-vault capability the execution environment
+        // requires of any launch (as the vault-ceiling e2e's members do) but
+        // no operator authority: it is not a pinned operator signer.
         common::fast_fixture::write_authorized_key_with_scopes(
             state_path,
             &member_for_plant,
@@ -2221,6 +2223,7 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
             &[
                 "ryeos.execute.*",
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+                "ryeos.use.vault.operator",
             ],
         )?;
         Ok(())
