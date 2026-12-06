@@ -428,6 +428,7 @@ mod tests {
             presentation: Default::default(),
             scroll: false,
             sequence: None,
+            step: None,
         }
     }
 

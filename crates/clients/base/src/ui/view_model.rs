@@ -409,6 +409,12 @@ pub struct RyeosViewSetVm {
     /// Authored step identifier of this set, when it is part of a sequence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<String>,
+    /// Where this set stands in its sequence, when it is a step. Its
+    /// `entry_token` is the semantic step-entry event: it changes exactly when
+    /// the active step changes, never on a redraw or a re-select of the same
+    /// step, so a renderer can tell a step just entered from a redraw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<RyeosStepVm>,
 }
 
 /// The projection of a view instance's active input buffer, sourced from the
@@ -508,6 +514,10 @@ pub struct RyeosStepVm {
     pub total: usize,
     pub can_back: bool,
     pub can_forward: bool,
+    /// The step-entry event: the active step set's identity. Renderers draw
+    /// entry with the reduced-motion form (an instant change, no frames);
+    /// the entrance grammar reads this same token when it lands (U-32).
+    pub entry_token: u64,
 }
 
 impl RyeosStepVm {
@@ -535,6 +545,7 @@ pub fn step_of(
         total: steps.len(),
         can_back: index > 0,
         can_forward: index + 1 < steps.len(),
+        entry_token: active.id.0,
     })
 }
 
@@ -1600,6 +1611,9 @@ fn view_set_vm(core: &RyeosCore) -> Option<RyeosViewSetVm> {
         presentation: view_set.presentation,
         scroll: view_set.scroll,
         sequence: view_set.sequence.clone(),
+        step: core
+            .active_surface_view_sets()
+            .and_then(|sets| step_of(sets, view_set)),
         lens_trail: core
             .focused_view_instance_key()
             .and_then(|instance| core.retained_lens_frames.get(&instance))
@@ -5755,6 +5769,24 @@ mod tests {
             None,
             "a set with no sequence is no step"
         );
+    }
+
+    #[test]
+    fn the_step_entry_token_changes_only_when_the_active_step_changes() {
+        let sets = step_sets();
+        let entered = step_of(&sets, &sets[0]).unwrap().entry_token;
+        // A redraw builds the step again from the same state.
+        assert_eq!(step_of(&sets, &sets[0]).unwrap().entry_token, entered);
+        // Re-selecting the step that is already active leaves it active.
+        let reselected = sets
+            .iter()
+            .find(|set| set.id == sets[0].id)
+            .expect("the active step");
+        assert_eq!(step_of(&sets, reselected).unwrap().entry_token, entered);
+        // Moving to the next step is a new entry.
+        let next = step_neighbour(&sets, &sets[0], true).unwrap();
+        let next = sets.iter().find(|set| set.id == next).unwrap();
+        assert_ne!(step_of(&sets, next).unwrap().entry_token, entered);
     }
 
     #[test]
