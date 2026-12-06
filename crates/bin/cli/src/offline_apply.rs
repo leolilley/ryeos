@@ -88,6 +88,10 @@ impl CliHost {
         // offline operation applies to the node's own files, so the key it is
         // signed with must be the node's operator key, not another client key.
         crate::client_key::require_operator_key(app_root)?;
+        // Every local offline operation (policy apply, trust pin and retire,
+        // resets and the rest) changes a stopped node's files, so none runs
+        // between the steps of an upgrade apply by another process.
+        ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(app_root)?;
         let key_path = crate::transport::signing::client_signing_key_path(app_root)?;
         let operator = lillux::crypto::load_signing_key(&key_path)
             .with_context(|| format!("load the operator key {}", key_path.display()))?;
