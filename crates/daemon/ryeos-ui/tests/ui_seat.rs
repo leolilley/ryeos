@@ -189,6 +189,7 @@ async fn route(
 
 #[tokio::test]
 async fn a_live_browser_session_receives_its_principal_tier_through_the_real_route() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
     let state = Arc::new(state);
@@ -368,6 +369,7 @@ async fn transition_request(
 
 #[tokio::test]
 async fn producer_observation_is_exact_read_only_and_does_not_infer_liveness() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::{CLOSE_DESCRIPTOR, OPEN_DESCRIPTOR};
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -531,6 +533,7 @@ async fn producer_observation_is_exact_read_only_and_does_not_infer_liveness() {
 
 #[tokio::test]
 async fn prepare_is_idempotent_without_claiming_or_stealing_a_producer() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::OPEN_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -616,6 +619,7 @@ async fn prepare_is_idempotent_without_claiming_or_stealing_a_producer() {
 
 #[tokio::test]
 async fn legacy_and_forged_control_intents_do_not_claim_a_producer() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::OPEN_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -696,6 +700,7 @@ async fn legacy_and_forged_control_intents_do_not_claim_a_producer() {
 
 #[tokio::test]
 async fn append_receipts_survive_takeover_and_close_without_granting_old_producer() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::*;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -930,6 +935,7 @@ async fn append_receipts_survive_takeover_and_close_without_granting_old_produce
 
 #[tokio::test]
 async fn relinquish_resume_and_touch_are_exact_producer_fenced() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::*;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -1028,6 +1034,7 @@ async fn relinquish_resume_and_touch_are_exact_producer_fenced() {
 
 #[tokio::test]
 async fn exact_append_retry_survives_a_later_unreceipted_signed_tip() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR;
 
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
@@ -1077,6 +1084,7 @@ async fn exact_append_retry_survives_a_later_unreceipted_signed_tip() {
 
 #[tokio::test]
 async fn prepare_rejects_stale_attachment_policy() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let mut context = session_context(&state, None);
     let stale = "99".repeat(32);
@@ -1106,6 +1114,7 @@ async fn prepare_rejects_stale_attachment_policy() {
 /// refuses the binding as stale.
 #[tokio::test]
 async fn prepare_refuses_an_item_edited_in_place_although_composes_are_cached() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::OPEN_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -1213,6 +1222,7 @@ fn assert_stale_binding_refusal(refused: &anyhow::Error) {
 /// claim of an unchanged seat still works.
 #[tokio::test]
 async fn claim_refuses_a_seat_whose_admission_no_longer_holds() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::OPEN_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
@@ -1259,6 +1269,7 @@ async fn claim_refuses_a_seat_whose_admission_no_longer_holds() {
 /// same seat is a new claim and is refused as stale.
 #[tokio::test]
 async fn a_committed_claim_is_replayed_after_the_admission_stops_holding() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::OPEN_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
@@ -1311,6 +1322,7 @@ async fn a_committed_claim_is_replayed_after_the_admission_stops_holding() {
 /// prepared legitimately.
 #[tokio::test]
 async fn claim_succeeds_after_a_project_file_appears_at_the_shell_config_ref() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::OPEN_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
@@ -1360,6 +1372,7 @@ async fn claim_succeeds_after_a_project_file_appears_at_the_shell_config_ref() {
 
 #[tokio::test]
 async fn forged_presentation_operation_records_do_not_change_the_seat() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -1512,6 +1525,7 @@ fn pair_transfer(
 
 #[tokio::test]
 async fn session_current_folds_a_transfer_bearing_seat_through_its_completed_paired_cut() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -1582,6 +1596,7 @@ async fn session_current_folds_a_transfer_bearing_seat_through_its_completed_pai
 
 #[tokio::test]
 async fn session_current_refuses_a_transfer_naming_a_seat_the_session_does_not_hold() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -1619,6 +1634,7 @@ async fn session_current_refuses_a_transfer_naming_a_seat_the_session_does_not_h
 
 #[tokio::test]
 async fn session_current_refuses_a_transfer_whose_witness_is_stale() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -1651,6 +1667,7 @@ async fn session_current_refuses_a_transfer_whose_witness_is_stale() {
 
 #[tokio::test]
 async fn a_transfer_bearing_seat_appends_and_relinquishes_through_its_paired_cut() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::{APPEND_DESCRIPTOR, CLOSE_DESCRIPTOR};
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
@@ -1850,6 +1867,7 @@ fn prepare_pair_directly(
 
 #[tokio::test]
 async fn signed_transfer_preparation_does_not_consume_a_producer_sequence() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR;
 
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
@@ -2027,6 +2045,7 @@ async fn history_frames_until_fence_or_eof(
 
 #[tokio::test]
 async fn signed_fixed_anchor_history_completes_for_current_seat() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
     let state = Arc::new(state);
@@ -2052,6 +2071,7 @@ async fn signed_fixed_anchor_history_completes_for_current_seat() {
 
 #[tokio::test]
 async fn fixed_anchor_stream_rechecks_attachment_and_tip_before_completion() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR;
     use tokio_stream::StreamExt;
 
@@ -2136,6 +2156,7 @@ async fn fixed_anchor_stream_rechecks_attachment_and_tip_before_completion() {
 
 #[tokio::test]
 async fn signed_orphan_producer_event_does_not_complete_fixed_anchor_history() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
     let state = Arc::new(state);
@@ -2174,6 +2195,7 @@ async fn signed_orphan_producer_event_does_not_complete_fixed_anchor_history() {
 
 #[tokio::test]
 async fn a_transfer_bearing_seat_streams_its_proof_frames_before_completing() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -2356,6 +2378,7 @@ async fn two_seats(
 
 #[tokio::test]
 async fn transfer_requests_refuse_unheld_seats_old_selectors_and_a_single_seat() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -2438,6 +2461,7 @@ async fn transfer_requests_refuse_unheld_seats_old_selectors_and_a_single_seat()
 
 #[tokio::test]
 async fn a_move_without_its_receipted_freeze_and_a_copy_with_one_are_both_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -2506,6 +2530,7 @@ async fn a_move_without_its_receipted_freeze_and_a_copy_with_one_are_both_refuse
 
 #[tokio::test]
 async fn an_export_that_snapshots_nothing_is_refused_before_any_write() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -2548,6 +2573,7 @@ async fn an_export_that_snapshots_nothing_is_refused_before_any_write() {
 
 #[tokio::test]
 async fn a_prepared_pair_is_read_through_its_cut_by_every_seat_service() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     install_transfer_composition();
     let session = activate(&state);
@@ -2626,6 +2652,7 @@ async fn a_prepared_pair_is_read_through_its_cut_by_every_seat_service() {
 
 #[tokio::test]
 async fn retained_surface_close_repairs_a_lost_projection_without_revoking_root_or_seat() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::{APPEND_DESCRIPTOR, OPEN_DESCRIPTOR, TOUCH_DESCRIPTOR};
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (session_id, context, original, coordinate) =
@@ -2799,6 +2826,7 @@ async fn retained_surface_close_repairs_a_lost_projection_without_revoking_root_
 
 #[tokio::test]
 async fn an_executable_admission_the_signed_binding_does_not_declare_is_refused_by_the_validator() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);
@@ -2895,6 +2923,7 @@ async fn an_executable_admission_the_signed_binding_does_not_declare_is_refused_
 
 #[tokio::test]
 async fn thread_inspection_facets_cross_a_fixed_anchor_page_boundary() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (session_id, ctx, producer, _) =
         test_state::live_presentation_with_surface(&state, "surface:ryeos/ui/assistant-observe")
@@ -2974,6 +3003,7 @@ async fn thread_inspection_facets_cross_a_fixed_anchor_page_boundary() {
 
 #[tokio::test]
 async fn thread_inspection_does_not_publish_a_partial_facet_map_at_page_budget() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (session_id, ctx, producer, _) =
         test_state::live_presentation_with_surface(&state, "surface:ryeos/ui/assistant-observe")
@@ -3051,6 +3081,7 @@ async fn thread_inspection_does_not_publish_a_partial_facet_map_at_page_budget()
 /// is written.
 #[tokio::test]
 async fn a_seat_is_launched_by_its_sessions_key_and_held_by_that_session_alone() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_ui::handlers::ui_seat::*;
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let session = activate(&state);

@@ -8770,6 +8770,12 @@ fn runtime_operator_schema_epoch(conn: &Connection, path: &Path) -> Result<u32> 
     let application_id: i32 = conn
         .query_row("PRAGMA application_id", [], |row| row.get(0))
         .context("read runtime database application_id")?;
+    decode_runtime_operator_schema_epoch(application_id, path)
+}
+
+/// The operator-schema epoch a runtime database's `application_id` encodes;
+/// an id this store does not own is refused.
+fn decode_runtime_operator_schema_epoch(application_id: i32, path: &Path) -> Result<u32> {
     let encoded = u32::try_from(application_id).map_err(|_| {
         anyhow!(
             "runtime database application_id is {application_id}; refusing to classify or reset unowned store {}",
@@ -8790,6 +8796,50 @@ fn runtime_operator_schema_epoch(conn: &Connection, path: &Path) -> Result<u32> 
         );
     }
     Ok(epoch)
+}
+
+/// Where a SQLite database header holds `PRAGMA application_id`.
+const SQLITE_HEADER_APPLICATION_ID_OFFSET: usize = 68;
+
+/// The operator-schema epoch stamped on the runtime database at `path`, read
+/// from the file header without opening the database: `None` when the file
+/// does not exist. It changes nothing and takes no lock, so it is for a
+/// stopped node. A write-ahead log with committed frames not yet folded into
+/// the file could shadow the header page; the stamp changes only in a schema
+/// reset, which a stopped node has folded in.
+pub fn stored_runtime_operator_schema_epoch(path: &Path) -> Result<Option<u32>> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        bail!(
+            "runtime database path {} has no parent or name",
+            path.display()
+        );
+    };
+    let Some(directory) = lillux::PinnedDirectory::open(parent)
+        .with_context(|| format!("open runtime database directory {}", parent.display()))?
+    else {
+        return Ok(None);
+    };
+    let Some(file) = directory
+        .open_pinned_regular(name, false)
+        .with_context(|| format!("open runtime database {}", path.display()))?
+    else {
+        return Ok(None);
+    };
+    let header = file
+        .read_prefix(SQLITE_HEADER_APPLICATION_ID_OFFSET + 4)
+        .with_context(|| format!("read runtime database header {}", path.display()))?;
+    let Some(field) = header.get(SQLITE_HEADER_APPLICATION_ID_OFFSET..) else {
+        bail!(
+            "runtime database {} is shorter than a database header",
+            path.display()
+        );
+    };
+    let application_id = i32::from_be_bytes(
+        field
+            .try_into()
+            .map_err(|_| anyhow!("runtime database {} header is truncated", path.display()))?,
+    );
+    decode_runtime_operator_schema_epoch(application_id, path).map(Some)
 }
 
 fn incompatible_runtime_operator_schema(stored: u32) -> anyhow::Error {
@@ -22660,6 +22710,28 @@ impl RuntimeDb {
     /// The caller has reaped the creator and validated its complete result and
     /// transferred view before publishing Ready. Clearing its control-process
     /// identity here must never be used as evidence that reaping occurred.
+    /// Move a workspace no launch ever claimed from `constructing` to
+    /// `orphaned`. One statement, so a launch claim and this release cannot
+    /// both succeed. Returns false when the workspace is claimed or elsewhere
+    /// in its life.
+    pub fn orphan_unclaimed_construction(&self, workspace_id: &str) -> Result<bool> {
+        self.conn.with_sql(|conn| {
+            let changed = conn.execute(
+                "UPDATE execution_workspace
+                    SET state=?2, updated_at_ms=?3
+                  WHERE workspace_id=?1 AND thread_id IS NULL AND launch_owner IS NULL
+                    AND state=?4",
+                params![
+                    workspace_id,
+                    WorkspaceState::Orphaned.as_str(),
+                    lillux::time::timestamp_millis(),
+                    WorkspaceState::Constructing.as_str()
+                ],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     pub fn bind_workspace(&self, binding: WorkspaceBinding<'_>) -> Result<()> {
         self.conn.with_sql(|conn| {
             let WorkspaceBinding {
