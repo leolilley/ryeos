@@ -217,39 +217,51 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
     let (harness, fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await?;
     let operator = format!("fp:{}", fixture.user_fp());
 
-    // The operator's own seat.
+    // The operator's own seat. Every leg is dispatched before any is judged,
+    // so a refusal shows next to what the other legs answered.
     let own = open_node_seat(&harness, None).await?;
-    for view in [
-        "view:ryeos/node/workers/sessions",
-        "view:ryeos/node/credential-profiles",
-        "view:ryeos/node/secrets",
+    let mut answers = Vec::new();
+    for (what, (coordinate, payload)) in [
+        ("asks", asks()),
+        ("decline", decline()),
+        (
+            "sessions",
+            source("view:ryeos/node/workers/sessions", json!({})),
+        ),
+        (
+            "credential profiles",
+            source("view:ryeos/node/credential-profiles", json!({})),
+        ),
+        ("secrets", source("view:ryeos/node/secrets", json!({}))),
     ] {
-        let (coordinate, payload) = source(view, json!({}));
         let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
-        assert_eq!(status, StatusCode::OK, "{view}: {answer}");
-        assert!(
-            !answer.to_string().contains(&planted),
-            "{view}: a vault value reached an answer"
-        );
-        if view == "view:ryeos/node/secrets" {
-            assert!(
-                answer.to_string().contains(SECRET_NAME),
-                "the operator's secrets list names the planted secret: {answer}"
-            );
-        }
+        answers.push((what, status, answer));
     }
-    for (what, (coordinate, payload)) in [("asks", asks()), ("decline", decline())] {
-        let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
-        assert_eq!(status, StatusCode::NOT_FOUND, "own seat {what}: {answer}");
-        assert!(
-            answer.to_string().contains("not_found"),
-            "the operator's own seat is past the operator check for {what}: {answer}"
-        );
+    let all = answers
+        .iter()
+        .map(|(what, status, answer)| format!("{what}: {status} {answer}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (what, status, answer) in &answers {
         assert!(
             !answer.to_string().contains(&planted),
             "{what}: a vault value reached an answer"
         );
+        match *what {
+            "asks" | "decline" => {
+                assert_eq!(*status, StatusCode::NOT_FOUND, "own seat {what}:\n{all}");
+                assert!(
+                    answer.to_string().contains("not_found"),
+                    "the operator's own seat is past the operator check for {what}:\n{all}"
+                );
+            }
+            _ => assert_eq!(*status, StatusCode::OK, "own seat {what}:\n{all}"),
+        }
     }
+    assert!(
+        answers[4].2.to_string().contains(SECRET_NAME),
+        "the operator's secrets list names the planted secret:\n{all}"
+    );
 
     // The same key's hosted-lane seat is answered as a non-operator.
     let hosted = open_node_seat(&harness, Some(operator)).await?;
