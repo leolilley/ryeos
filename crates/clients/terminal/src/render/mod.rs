@@ -1242,7 +1242,10 @@ max_seat_append_bytes:64*1024,
             };
             let order = [
                 at("Project · 01 / 05"),
-                at("ryeos"),
+                lines
+                    .iter()
+                    .position(|line| line.trim() == "ryeos")
+                    .unwrap_or_else(|| panic!("{width}x{height}: no title line in\n{page}")),
                 at("next · local and 1 remote"),
                 at("3 Running  ·  — Spend today (W-65)"),
                 at("▸ [Enter] Enter"),
@@ -1257,7 +1260,7 @@ max_seat_append_bytes:64*1024,
                     "{width}x{height}: no border: {line:?}"
                 );
                 assert!(
-                    display_width(line) <= width as usize,
+                    display_width(line) <= width,
                     "{width}x{height}: a line fits: {line:?}"
                 );
             }
