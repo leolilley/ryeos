@@ -186,12 +186,14 @@ fn named_fingerprint(named: &str) -> Result<String, ResignError> {
 /// `PUBLISHER_TRUST.toml` must hash its key to its fingerprint, and that
 /// fingerprint must be one of `publishers` or `official`; every named
 /// publisher must be the publisher of at least one root. Reads only the trust
-/// files.
+/// files, each once: the checked documents are returned and are the only trust
+/// the signing step is built from, so a file swapped after the check is never
+/// read.
 fn bind_registry_publishers(
     registry_roots: &[PathBuf],
     publishers: &[String],
     official: &str,
-) -> Result<(), ResignError> {
+) -> Result<Vec<BoundRegistryRoot>, ResignError> {
     if registry_roots.is_empty() {
         return Err(ResignError::RegistryRootRequired);
     }
@@ -210,6 +212,7 @@ fn bind_registry_publishers(
         })
         .collect::<Result<Vec<String>, ResignError>>()?;
     let mut found_fingerprints: Vec<String> = Vec::new();
+    let mut bound: Vec<BoundRegistryRoot> = Vec::with_capacity(registry_roots.len());
     for root in registry_roots {
         let unreadable = |detail: String| ResignError::RegistryTrustUnreadable {
             root: root.clone(),
@@ -241,6 +244,10 @@ fn bind_registry_publishers(
             });
         }
         found_fingerprints.push(computed);
+        bound.push(BoundRegistryRoot {
+            root: root.clone(),
+            doc,
+        });
     }
     if let Some(unmatched) = named
         .iter()
@@ -250,7 +257,14 @@ fn bind_registry_publishers(
             named: unmatched.clone(),
         });
     }
-    Ok(())
+    Ok(bound)
+}
+
+/// A registry root whose `PUBLISHER_TRUST.toml` passed the publisher binding,
+/// with the document exactly as it was checked.
+struct BoundRegistryRoot {
+    root: PathBuf,
+    doc: ryeos_engine::trust::PublisherTrustDoc,
 }
 
 /// Load the replacement key from its explicit path and check it is the key the
@@ -306,27 +320,15 @@ fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
     Ok(())
 }
 
-/// Dependency trust from the registry roots alone: each root's own
-/// `PUBLISHER_TRUST.toml` at the bundle root (where the publish pipeline writes
-/// it), which the caller vouches for by naming the root.
-/// No node registry, ledger or pin is read.
-fn registry_trust(registry_roots: &[PathBuf]) -> Result<TrustStore, ResignError> {
-    if registry_roots.is_empty() {
+/// Dependency trust from the registry roots alone: the `PUBLISHER_TRUST.toml`
+/// each root carries at its bundle root, as the publisher binding checked it.
+/// Nothing is read again here. No node registry, ledger or pin is read.
+fn registry_trust(bound: &[BoundRegistryRoot]) -> Result<TrustStore, ResignError> {
+    let Some(first) = bound.first() else {
         return Err(ResignError::RegistryRootRequired);
-    }
+    };
     let mut entries: Vec<TrustedSignerEntry> = Vec::new();
-    for root in registry_roots {
-        let unreadable = |detail: String| ResignError::RegistryTrustUnreadable {
-            root: root.clone(),
-            detail,
-        };
-        let path = root.join("PUBLISHER_TRUST.toml");
-        let bytes = lillux::read_regular_file_bounded_no_follow(&path, 16 * 1024)
-            .map_err(|error| unreadable(format!("{}: {error:#}", path.display())))?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_| unreadable(format!("{} is not UTF-8", path.display())))?;
-        let doc = ryeos_engine::trust::PublisherTrustDoc::parse(&text)
-            .map_err(|error| unreadable(format!("{error}")))?;
+    for BoundRegistryRoot { doc, .. } in bound {
         if entries
             .iter()
             .any(|entry| entry.fingerprint == doc.fingerprint)
@@ -334,9 +336,9 @@ fn registry_trust(registry_roots: &[PathBuf]) -> Result<TrustStore, ResignError>
             continue;
         }
         entries.push(TrustedSignerEntry {
-            fingerprint: doc.fingerprint,
-            public_key: doc.public_key,
-            label: doc.owner,
+            fingerprint: doc.fingerprint.clone(),
+            public_key: doc.public_key.clone(),
+            label: doc.owner.clone(),
             scope: SignerScope::everywhere(),
             endorsements: None,
             retired: None,
@@ -344,7 +346,7 @@ fn registry_trust(registry_roots: &[PathBuf]) -> Result<TrustStore, ResignError>
     }
     TrustStore::from_signer_entries(&entries).map_err(|error| {
         ResignError::RegistryTrustUnreadable {
-            root: registry_roots[0].clone(),
+            root: first.root.clone(),
             detail: format!("{error}"),
         }
     })
@@ -359,14 +361,14 @@ pub(crate) fn resign(
     key_path: &Path,
     named: &str,
 ) -> Result<ResignOutcome, ResignError> {
-    bind_registry_publishers(
+    let bound = bind_registry_publishers(
         &registry_roots,
         registry_publishers,
         ryeos_node::init::OFFICIAL_PUBLISHER_FP,
     )?;
     refuse_node_state_source(source)?;
     let key = load_named_key(key_path, named)?;
-    let base_trust = registry_trust(&registry_roots)?;
+    let base_trust = registry_trust(&bound)?;
     let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
     // With registry roots named the signer never looks at an app root, so the
     // source stands in for it.
@@ -868,10 +870,19 @@ printf '%s\n' "$response"
             error.code(),
             "bundle_resign_registry_publisher_matches_no_root"
         );
-        bind_registry_publishers(&[root], &[publisher], &"0".repeat(64)).unwrap();
+        let invalid = bind_registry_publishers(
+            std::slice::from_ref(&root),
+            &["fp:not-a-fingerprint".to_owned()],
+            &"0".repeat(64),
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code(), "bundle_resign_registry_publisher_invalid");
 
-        let invalid = bind_registry_publishers(&[], &[], &"0".repeat(64)).unwrap_err();
-        assert_eq!(invalid.code(), "bundle_resign_registry_root_required");
+        let bound = bind_registry_publishers(&[root], &[publisher], &"0".repeat(64)).unwrap();
+        assert_eq!(bound.len(), 1);
+
+        let no_root = bind_registry_publishers(&[], &[], &"0".repeat(64)).unwrap_err();
+        assert_eq!(no_root.code(), "bundle_resign_registry_root_required");
     }
 
     #[test]
