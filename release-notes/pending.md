@@ -166,7 +166,9 @@ Operator steps:
 
 The init completion record is now `ryeos/init-completion/v6`: it carries `previous_completion_digest` (null on a root), and a node that adds a bundle while running extends a chain of signed successor completions in `completion-chain/` beside the head record. A node whose head record is `ryeos/init-completion/v5` (written by `v0.6.0-rc.1`) is refused at start; v5 is never read or converted.
 
-Detector: D3b (every rc.1 node's installed bundles differ from this release's bundle tree, so `ryeos node upgrade` plans the init that rewrites the completion)
+Detector: D3b
+
+Every rc.1 node's installed bundles differ from this release's bundle tree, so `ryeos node upgrade` plans the init that rewrites the completion.
 
 Operator steps:
 1. Upgrade the node in place as "Upgrading an installed node from rc.1" says: `ryeos stop`, then its re-initialisation step (`ryeos init ... --replace-node-policy-generation`), which keeps identity, keys and state and writes a new root completion at `ryeos/init-completion/v6`. No separate step is needed for this cut.
