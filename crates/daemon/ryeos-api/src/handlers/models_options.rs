@@ -26,7 +26,7 @@ use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::ThreadStatus;
 
 /// The ref binding a model choice replaces.
-const MODEL_BINDING: &str = "model";
+pub const MODEL_BINDING: &str = "model";
 /// Kind and id prefix of the signed model binding items.
 const BINDING_KIND: &str = "directive";
 const BINDING_PREFIX: &str = "ryeos/models/";
@@ -448,6 +448,67 @@ pub fn answer(
         response["current_unavailable"] = json!(reason);
     }
     Ok(response)
+}
+
+/// The refusal of a rebind by a caller who is not the operator. The caller
+/// passes the operator judgement it already made; the refusal carries no
+/// detail of the thread or of any choice.
+pub fn require_operator_rebind(operator: bool) -> Result<(), HandlerError> {
+    if operator {
+        return Ok(());
+    }
+    Err(typed_refusal(
+        Reason::RebindOperatorOnly.code(),
+        403,
+        "only the operator may rebind a model binding",
+    ))
+}
+
+/// Whether the operator's rebind of `thread_id` to `new_ref` at the model
+/// binding names a choice the options read lists as enabled for that thread.
+/// It judges with the same rows and the same reasons the read answers with,
+/// for an operator caller. A thread with no sealed model binding, or whose
+/// runtime does not let the binding be replaced, offers nothing.
+///
+/// The refusal is `model_choice_not_offered` (409). It names the opaque option
+/// id of the refused ref, never the ref, and a `reason` when the ref is listed
+/// but disabled.
+pub fn model_choice_offered(
+    source: &dyn OptionsSource,
+    thread_id: &str,
+    new_ref: &str,
+    ctx: &HandlerContext,
+    state: &AppState,
+) -> Result<(), HandlerError> {
+    let refuse = |reason: &str| {
+        let code = "model_choice_not_offered";
+        HandlerError::Structured {
+            code: code.to_owned(),
+            status: 409,
+            body: json!({
+                "code": code,
+                "error": "the model is not one of the choices offered for this thread",
+                "retryable": false,
+                "option_id": option_id(new_ref),
+                "reason": reason,
+            }),
+        }
+    };
+    let Some(sealed) = source.sealed(thread_id)? else {
+        return Err(refuse("not_listed"));
+    };
+    if !sealed.rule.rebindable() {
+        return Err(refuse(Reason::ContinuationRebindNever.code()));
+    }
+    let routing = source.routing()?;
+    let rows = choice_rows(source, &routing, sealed.rule, true, ctx, state)?;
+    match rows.iter().find(|row| row.reference == new_ref) {
+        Some(row) => match row.reason {
+            None => Ok(()),
+            Some(reason) => Err(refuse(reason.code())),
+        },
+        None => Err(refuse("not_listed")),
+    }
 }
 
 /// The daemon's source: the engine for routing, items and runtimes, the state

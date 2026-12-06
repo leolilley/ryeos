@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:01:27Z:a93eb6f9ad6a839babca3866adb0a25888b94718910b78dd38893b73dfed22f1:DlZQK8z8OcGdkFmXNv9mvQl6pgHY1E9Vmtba8D6+RoTeqjMkqj+N0TsGLPq5Tb0sB9KGs+Gw1NHOjSNWrJdtCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T00:25:26Z:e68672e8763595cde895bd3859a6193fe89a061582283bea44c441be96b8faca:k92JYY+IUNwkhdCHKjhxx09GmlCRFCE2P6EqSQ619/gb+oL3bEppQABHIqTuL9P7QKvdtNTHcaTFuZu3yh3fAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -162,6 +162,26 @@ The provider and model names are copied from the signed routing. A routing
 that is absent or invalid is refused with `model_routing_missing` or
 `model_routing_invalid`, never answered with an empty list. A thread you do not
 own is not found. No cost or spend is returned.
+
+### Rebinding the model of a continuation
+
+A continuation that names a different model at the `model` ref binding is
+checked before any successor thread exists, and refused with a typed code:
+
+- `rebind_operator_only` (HTTP 403): the caller is not the operator. Any
+  rebind is the operator's; the refusal says nothing about the thread or the
+  choices.
+- `model_choice_not_offered` (HTTP 409): the model named is not an enabled
+  choice in the `models.options` list for that thread. The check is made over
+  the same list, with the same reasons, as that read gives the operator, so a
+  choice shown as disabled there is refused here. The refusal carries the
+  opaque `option_id` of what was named (never the reference) and a `reason`:
+  the disabled reason when the choice is listed but disabled, `not_listed`
+  when it is not listed or the thread has no sealed model binding, and
+  `continuation_rebind_never` when the runtime lets no one replace the model.
+
+A retry of a rebind that already produced its successor is answered from that
+successor and is not judged again.
 
 ## API Keys
 

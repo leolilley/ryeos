@@ -1433,16 +1433,18 @@ spend_authority:
     Ok(())
 }
 
-/// A model binding directive: nothing but an explicit model target.
+/// An installed model binding directive: nothing but an explicit model
+/// target, planted under `ryeos/models/` of a registered bundle root, which
+/// is where the offered rebind choices are listed from.
 fn plant_model_binding(
-    root: &Path,
+    bundle_root: &Path,
     name: &str,
     provider: &str,
     model: &str,
     context_window: u64,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ryeos/directives/rebind/models/{name}.md"));
+    let path = bundle_root.join(format!(".ryeos/directives/ryeos/models/rebind-{name}.md"));
     std::fs::create_dir_all(path.parent().expect("binding parent dir"))?;
     let body = format!(
         r#"---
@@ -1552,8 +1554,8 @@ async fn completed_successor(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_operator_rebind_continues_on_another_model() {
-    const FIRST: &str = "directive:rebind/models/first";
-    const SECOND: &str = "directive:rebind/models/second";
+    const FIRST: &str = "directive:ryeos/models/rebind-first";
+    const SECOND: &str = "directive:ryeos/models/rebind-second";
 
     let mock_one =
         MockProvider::start(vec![MockResponse::Text("answer from model one".into())]).await;
@@ -1583,7 +1585,58 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
                     &url_two,
                     "{env_var: ZEN_API_KEY, header_name: Authorization}",
                     &fixture.publisher,
-                )
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "first",
+                    "mockone",
+                    "model-one",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "second",
+                    "mocktwo",
+                    "model-two",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "third",
+                    "mocktwo",
+                    "model-three",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                // A bundle-space binding signed by a key this node does not trust.
+                plant_model_binding(
+                    bundle_root,
+                    "rogue",
+                    "mocktwo",
+                    "model-rogue",
+                    200_000,
+                    &SigningKey::from_bytes(&[77; 32]),
+                )?;
+                // Below the token budget a successor's conversation starts from.
+                plant_model_binding(
+                    bundle_root,
+                    "tiny",
+                    "mocktwo",
+                    "model-tiny",
+                    2_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "keyed",
+                    "mockkeyed",
+                    "model-keyed",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                Ok(())
             },
         )
     };
@@ -1602,62 +1655,6 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
     let project_path = project.path().to_str().unwrap().to_string();
     let signer = &fixture.publisher;
     plant_unmodelled_directive(project.path(), signer).expect("plant directive");
-    plant_model_binding(
-        project.path(),
-        "first",
-        "mockone",
-        "model-one",
-        200_000,
-        signer,
-    )
-    .expect("plant first binding");
-    plant_model_binding(
-        project.path(),
-        "second",
-        "mocktwo",
-        "model-two",
-        200_000,
-        signer,
-    )
-    .expect("plant second binding");
-    plant_model_binding(
-        project.path(),
-        "third",
-        "mocktwo",
-        "model-three",
-        200_000,
-        signer,
-    )
-    .expect("plant third binding");
-    // A project-space binding signed by a key this node does not trust.
-    plant_model_binding(
-        project.path(),
-        "rogue",
-        "mocktwo",
-        "model-rogue",
-        200_000,
-        &SigningKey::from_bytes(&[77; 32]),
-    )
-    .expect("plant rogue binding");
-    // Below the token budget a successor's conversation starts from.
-    plant_model_binding(
-        project.path(),
-        "tiny",
-        "mocktwo",
-        "model-tiny",
-        2_000,
-        signer,
-    )
-    .expect("plant tiny binding");
-    plant_model_binding(
-        project.path(),
-        "keyed",
-        "mockkeyed",
-        "model-keyed",
-        200_000,
-        signer,
-    )
-    .expect("plant keyed binding");
 
     // Turn one: launch on the first model binding and run to completion.
     let (status, body) = h
@@ -1695,10 +1692,14 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
     // stays continuable and no provider is contacted.
     for (rebind, expected) in [
         // The bound model's context window is below the runtime contract's
-        // signed minimum for a rebind.
+        // signed minimum for a rebind, so the choice is listed disabled.
         (
-            serde_json::json!({"model": "directive:rebind/models/tiny"}),
-            "ref_binding_rebind_fact_below_minimum",
+            serde_json::json!({"model": "directive:ryeos/models/rebind-tiny"}),
+            "model_choice_not_offered",
+        ),
+        (
+            serde_json::json!({"model": "directive:ryeos/models/rebind-tiny"}),
+            "context_window_below_carry_minimum",
         ),
         // The admitted runtime contract declares no such rebindable binding.
         (
@@ -1707,7 +1708,7 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         ),
         // The new provider's credential is missing on this node.
         (
-            serde_json::json!({"model": "directive:rebind/models/keyed"}),
+            serde_json::json!({"model": "directive:ryeos/models/rebind-keyed"}),
             "ZEN_API_KEY",
         ),
     ] {
@@ -1734,13 +1735,14 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
             "a refused rebind {rebind} must not create a successor"
         );
     }
-    // A project-space binding whose signer is not trusted is refused.
+    // An installed binding whose signer is not trusted does not resolve, so
+    // it is not an enabled choice.
     let (status, body) = rebind_input(
         &h,
         &project_path,
         &first_id,
         "continue",
-        Some(serde_json::json!({"model": "directive:rebind/models/rogue"})),
+        Some(serde_json::json!({"model": "directive:ryeos/models/rebind-rogue"})),
     )
     .await;
     assert_ne!(
@@ -1748,20 +1750,29 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         reqwest::StatusCode::OK,
         "a binding signed by an untrusted key must be refused: {body:#}"
     );
+    assert!(
+        format!("{body}").contains("model_choice_not_offered"),
+        "an untrusted binding is not an offered choice: {body:#}"
+    );
     assert!(successors_of(&h, &first_id).await.is_empty());
-    // A binding that does not resolve is refused as well.
+    // A binding that is not installed is not an offered choice.
     let (status, body) = rebind_input(
         &h,
         &project_path,
         &first_id,
         "continue",
-        Some(serde_json::json!({"model": "directive:rebind/models/absent"})),
+        Some(serde_json::json!({"model": "directive:ryeos/models/rebind-absent"})),
     )
     .await;
     assert_ne!(
         status,
         reqwest::StatusCode::OK,
         "an unresolvable binding must be refused: {body:#}"
+    );
+    assert!(
+        format!("{body}").contains("model_choice_not_offered")
+            && format!("{body}").contains("not_listed"),
+        "an uninstalled binding is not listed: {body:#}"
     );
     assert!(successors_of(&h, &first_id).await.is_empty());
     assert_eq!(mock_one.captured_bodies().await.len(), 1);
@@ -1956,7 +1967,7 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         &project_path,
         &first_id,
         "continue on the second model",
-        Some(serde_json::json!({"model": "directive:rebind/models/third"})),
+        Some(serde_json::json!({"model": "directive:ryeos/models/rebind-third"})),
     )
     .await;
     assert_eq!(
@@ -2099,8 +2110,8 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
 /// that input is validated, reported as not applied, and not kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
-    const FIRST: &str = "directive:rebind/models/first";
-    const SECOND: &str = "directive:rebind/models/second";
+    const FIRST: &str = "directive:ryeos/models/rebind-first";
+    const SECOND: &str = "directive:ryeos/models/rebind-second";
 
     let mock = MockProvider::start_blocked(vec![
         MockResponse::Text("held answer".into()),
@@ -2115,7 +2126,24 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
             "fixture-rebind-running-model-config",
             fixture,
             |bundle_root| {
-                plant_rebind_provider(bundle_root, "mockone", &url, "{}", &fixture.publisher)
+                plant_rebind_provider(bundle_root, "mockone", &url, "{}", &fixture.publisher)?;
+                plant_model_binding(
+                    bundle_root,
+                    "first",
+                    "mockone",
+                    "model-one",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "second",
+                    "mockone",
+                    "model-two",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                Ok(())
             },
         )
     };
@@ -2133,24 +2161,6 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
     let project_path = project.path().to_str().unwrap().to_string();
     let signer = &fixture.publisher;
     plant_unmodelled_directive(project.path(), signer).expect("plant directive");
-    plant_model_binding(
-        project.path(),
-        "first",
-        "mockone",
-        "model-one",
-        200_000,
-        signer,
-    )
-    .expect("plant first binding");
-    plant_model_binding(
-        project.path(),
-        "second",
-        "mockone",
-        "model-two",
-        200_000,
-        signer,
-    )
-    .expect("plant second binding");
 
     // The launch waits for the thread to finish; the provider holds its
     // answer, so the thread stays running while input is sent to it.

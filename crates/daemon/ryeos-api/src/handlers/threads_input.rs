@@ -961,7 +961,12 @@ pub async fn handle(
         &rebind,
     )
     .map_err(build_and_launch_error)?;
+    // A rebind is the operator's, whatever it names. This is judged first so a
+    // caller who is not the operator learns nothing of any choice.
     if !rebind_changes.is_empty() {
+        super::models_options::require_operator_rebind(
+            ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
+        )?;
         authorize_execution_refs(&prior_resume.item_ref, &rebind_changes, &ctx, &state)?;
     }
 
@@ -1026,6 +1031,19 @@ pub async fn handle(
             }),
             rebind_report(&rebind, RebindOutcome::Conflict),
         ));
+    }
+
+    // A model rebind names one of the choices the options read lists as
+    // enabled for this thread. A retry already answered above is not judged
+    // again, so a later edit of the choices cannot undo it.
+    if let Some(new_ref) = rebind_changes.get(super::models_options::MODEL_BINDING) {
+        super::models_options::model_choice_offered(
+            &super::models_options::EngineSource { state: &state },
+            &previous.thread_id,
+            new_ref,
+            &ctx,
+            &state,
+        )?;
     }
 
     // The successor preparer restores the predecessor's sealed admitted

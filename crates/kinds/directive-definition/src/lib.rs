@@ -2823,6 +2823,35 @@ pub fn resolve_unknown_outcome_policy(
     Ok(Some(policy))
 }
 
+/// The provider, model and context window a launch resolves a `model` block to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelTarget {
+    pub provider_id: String,
+    pub model_name: String,
+    pub context_window: u64,
+}
+
+/// Resolve a `model` block against a routing config value exactly as a launch
+/// does (the same function launch preparation calls), for a reader that must
+/// agree with it. `routing` is the parsed routing configuration, or `None`
+/// when the node has none.
+pub fn resolve_model_target(
+    model: &ModelSpec,
+    routing: Option<&Value>,
+) -> std::result::Result<ModelTarget, DirectivePreparationError> {
+    let item = routing.map(|value| VerifiedConfigItem {
+        value: value.clone(),
+        value_digest: "0".repeat(64),
+        contributors: Vec::new(),
+    });
+    let target = resolve_target(model, item.as_ref())?;
+    Ok(ModelTarget {
+        provider_id: target.provider_id,
+        model_name: target.model_name,
+        context_window: target.context_window,
+    })
+}
+
 fn resolve_target(
     model: &ModelSpec,
     routing: Option<&VerifiedConfigItem>,

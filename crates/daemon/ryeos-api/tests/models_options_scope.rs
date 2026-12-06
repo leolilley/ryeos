@@ -8,7 +8,10 @@ use ryeos_api::test_support as test_state;
 use std::collections::BTreeMap;
 
 use ryeos_api::handler_context::HandlerContext;
-use ryeos_api::handlers::models_options::{OptionsSource, RebindRule, Routing, Sealed, answer};
+use ryeos_api::handlers::models_options::{
+    OptionsSource, RebindRule, Routing, Sealed, answer, model_choice_offered, option_id,
+    require_operator_rebind,
+};
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::NewThreadRecord;
@@ -456,4 +459,141 @@ fn the_handler_names_no_provider_in_code() {
             "the handler holds the literal provider id {id:?}"
         );
     }
+}
+
+fn refusal(error: HandlerError) -> (String, u16, Value) {
+    match error {
+        HandlerError::Structured { code, status, body } => (code, status, body),
+        other => panic!("expected a structured refusal, got {other:?}"),
+    }
+}
+
+fn offered(
+    state: &AppState,
+    ctx: &HandlerContext,
+    fake: &Fake,
+    thread_id: &str,
+    new_ref: &str,
+) -> Result<(), HandlerError> {
+    model_choice_offered(fake, thread_id, new_ref, ctx, state)
+}
+
+#[test]
+fn a_member_rebind_is_refused_rebind_operator_only() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let judged =
+        ryeos_app::operator_authority::disclosure_class_for(&state, &member(MEMBER)).is_operator();
+    assert!(!judged);
+    let (code, status, body) = refusal(require_operator_rebind(judged).unwrap_err());
+    assert_eq!(code, "rebind_operator_only");
+    assert_eq!(status, 403);
+    assert!(!body.to_string().contains("directive:"));
+}
+
+#[test]
+fn an_operator_rebind_to_an_offered_choice_is_allowed() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    let judged = ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator();
+    assert!(judged);
+    require_operator_rebind(judged).unwrap();
+    offered(
+        &state,
+        &ctx,
+        &Fake::new(),
+        "T-op",
+        "directive:test/models/big",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_ref_the_options_do_not_list_is_not_offered() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    let unlisted = "directive:test/models/elsewhere";
+    let (code, status, body) =
+        refusal(offered(&state, &ctx, &Fake::new(), "T-op", unlisted).unwrap_err());
+    assert_eq!(code, "model_choice_not_offered");
+    assert_eq!(status, 409);
+    assert_eq!(body["reason"], "not_listed");
+    assert_eq!(body["option_id"], option_id(unlisted));
+    assert!(!body.to_string().contains(unlisted));
+}
+
+#[test]
+fn a_listed_but_disabled_choice_is_refused_with_its_reason() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    for (reference, reason) in [
+        (
+            "directive:test/models/small",
+            "context_window_below_carry_minimum",
+        ),
+        ("directive:test/models/ghost", "model_tier_not_found"),
+    ] {
+        let (code, status, body) =
+            refusal(offered(&state, &ctx, &Fake::new(), "T-op", reference).unwrap_err());
+        assert_eq!(code, "model_choice_not_offered");
+        assert_eq!(status, 409);
+        assert_eq!(body["reason"], reason);
+    }
+}
+
+#[test]
+fn a_choice_the_caller_may_not_execute_is_not_offered() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = HandlerContext::new_with_authority(
+        operator_id(&state),
+        vec![CAP.to_owned()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    );
+    let (code, _, body) = refusal(
+        offered(
+            &state,
+            &ctx,
+            &Fake::new(),
+            "T-op",
+            "directive:test/models/big",
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(code, "model_choice_not_offered");
+    assert_eq!(body["reason"], "not_executable_by_caller");
+}
+
+#[test]
+fn a_runtime_signed_never_offers_no_model_choice() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    let fake = Fake {
+        rule: RebindRule {
+            rebind: ContinuationRebind::Never,
+            carry_minimum: None,
+        },
+    };
+    let (code, _, body) =
+        refusal(offered(&state, &ctx, &fake, "T-op", "directive:test/models/big").unwrap_err());
+    assert_eq!(code, "model_choice_not_offered");
+    assert_eq!(body["reason"], "continuation_rebind_never");
+}
+
+#[test]
+fn a_thread_with_no_sealed_launch_offers_no_model_choice() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    let (code, _, body) = refusal(
+        offered(
+            &state,
+            &ctx,
+            &Fake::new(),
+            "T-bare",
+            "directive:test/models/big",
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(code, "model_choice_not_offered");
+    assert_eq!(body["reason"], "not_listed");
 }
