@@ -112,7 +112,7 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
         );
     }
     let host_service_ready = journal.contains(Phase::HostServiceReady)
-        || ryeos_node::supervision::NodeHostService::discover_app_root(&options.init.app_root)?
+        || ryeos_node::supervision::InstalledService::discover_app_root(&options.init.app_root)?
             .is_some();
     let needs_host_service =
         !host_service_ready && ryeos_node::init_needs_host_service(&options.init)?;
@@ -373,7 +373,7 @@ async fn run_core_initialization(
                     detail = progress.detail;
                 }
             }
-            event = ui.events.next() => {
+            event = ui.next_event() => {
                 match event? {
                     Event::Key(key) if key.is_control('c') || key.key == Key::Escape => {
                         cancelled.store(true, Ordering::Release);

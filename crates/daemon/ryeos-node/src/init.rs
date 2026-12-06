@@ -2805,7 +2805,7 @@ pub fn preflight_host_service_adapter(
 /// options alone, before anything is written. A run with no node profile
 /// needs none.
 pub fn init_needs_host_service(opts: &InitOptions) -> Result<bool> {
-    let Some((name, profile)) = selected_init_profile(opts)? else {
+    let Some((_, profile)) = selected_init_profile(opts)? else {
         return Ok(false);
     };
     profile_needs_host_service(&profile)
