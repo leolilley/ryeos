@@ -8155,6 +8155,16 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     // A half-applied upgrade leaves the node between its steps: no start.
     let config = ryeos_node::NodeConfig::load_local(args.app_root.clone())?;
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root)?;
+    // The upgrade check below opens the node key; the unlock is installed at
+    // that first open (a descriptor source is left for the daemon).
+    if args.platform_unlock_fd.is_none() {
+        let _ = lillux::crypto::key_file::register_unlock_provider(
+            ryeos_node::platform_unlock::lazy_start_unlock_provider(
+                config.app_root.clone(),
+                args.platform_unlock_file.clone(),
+            ),
+        );
+    }
     // Operator-signed requests queued for start apply first: one of them may
     // be the cure for what the check below would find.
     apply_offline_operations_before_start(args.app_root.clone(), console);
