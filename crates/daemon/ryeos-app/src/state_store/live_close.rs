@@ -2272,7 +2272,10 @@ fn advance_close(
         return Err(retain(error, custody));
     }
     let custody = match custody {
-        StoreCloseCustody::Shared(shared) => match Arc::try_unwrap(shared) {
+        StoreCloseCustody::Shared(shared) => match {
+            shared.drain_workspace_releases();
+            Arc::try_unwrap(shared)
+        } {
             Ok(store) => StoreCloseCustody::Store(store),
             Err(shared) => {
                 return Err(retain(
