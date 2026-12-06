@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:00:47Z:bfd1f537be9fcf9b377f8e74df5f49e7129c7e0569e2ec413f4ca4ea94f89094:1W3FyLE/2N/WsVV2hkct4pHwpnIMOWj4Z7uj2yDOHgZhSAQNQSn3z2nRjM+Poxk3EvcpC4fugPyzpnOrcQb7Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:01:45Z:d50afc7d1d0afa8e8f7170641c6d289323a7794da935e4445e18976cda433b20:P6OL9b6JvUfR+A+TK+f7CiEO9ON0kgvK252AIGgafPIRYyEVvX0tbYfeG2ShTBLVPy6pUo7Oj63VOUW9tmMZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -103,10 +103,13 @@ refused "up with a group-writable registry" --registry "${up[@]}" --node-root "$
 # The keys directory may not lie inside the node root or an operator's own node state.
 registry="$w/registry.md"
 printf '| Role | Fingerprint | Admitting node track |\n|---|---|---|\n' > "$registry"; chmod 0600 "$registry"
-inside="$r/keys-inside"; mkdir -m 0700 "$inside"
+inside="$r/keys-inside"; mkdir -m 0700 "$inside" "$inside/app"
 rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$inside" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
-check "up with operator keys inside the node root exit" "$rc" 3
-[[ $err == *"inside the node root"* ]] || { echo "FAIL keys inside the node root: $err"; fail=1; }
+check "up with operator keys inside a node track exit" "$rc" 3
+[[ $err == *"inside the node track"* ]] || { echo "FAIL keys inside a node track: $err"; fail=1; }
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$r" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
+check "up with operator keys as the node root exit" "$rc" 3
+rmdir "$inside/app"
 rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$HOME/.local/share/ryeos/keys" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
 check "up with operator keys under an operator's node exit" "$rc" 3
 [[ $err == *"operator's own node state"* ]] || { echo "FAIL keys under an operator's node: $err"; fail=1; }

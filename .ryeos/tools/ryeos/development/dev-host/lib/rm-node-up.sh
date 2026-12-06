@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:00:19Z:26c2b2c2d4daa130bd2240f2f3deed3059d9e4e0f01898b91381bd1d26bb8ed4:+jiMtGL3Yd65oV/JVoqG3zs3yuAp3SmLqmbQZZSUpfMm6z+R6rZR1tZ6JXG+xm2hb2DOILVy2DU4YnDvG2ipBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:01:45Z:d9056c54f8c0493e67494166ba60e7d45a97861fb1f22d2de3b9e2c1d8881288:UmY+wnrnG1/9jPRbm47H4Zk0YSP+kZcX+zsctgsIcAWL7VSqFGNS0CcuAZeiOT3cpw9WGvBQJJD/F0cJIOSuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -112,11 +112,19 @@ if [[ -n $registry ]]; then
     # Refused before init: the operator key could not be recorded afterwards.
     registry_fingerprints "$registry" >/dev/null || { echo "rm-node-up: the key registry $registry is unusable" >&2; exit 4; }
     # The thread-held keys never sit in any node's state: not under an
-    # operator's own node, and not inside the roadmap node root.
+    # operator's own node, not the node root itself, and not inside a track's
+    # folder (one with an app root or a lifecycle log, or a row in the table).
     refuse_operator_root "$operator_keys_dir" || exit 3
     keys_real="$(realpath -m -- "$operator_keys_dir")" root_real="$(realpath -m -- "$node_root")"
-    if [[ $keys_real == "$root_real" || $keys_real == "$root_real"/* ]]; then
-        echo "rm-node-up: --operator-keys-dir $operator_keys_dir lies inside the node root $node_root" >&2; exit 3
+    if [[ $keys_real == "$root_real" ]]; then
+        echo "rm-node-up: --operator-keys-dir $operator_keys_dir is the node root itself" >&2; exit 3
+    fi
+    if [[ $keys_real == "$root_real"/* ]]; then
+        keys_track=${keys_real#"$root_real"/}; keys_track=${keys_track%%/*}
+        if [[ -e $root_real/$keys_track/app || -e $root_real/$keys_track/lifecycle.log ]] \
+            || node_table_cell "$node_table" "$keys_track" "Throwaway" >/dev/null 2>&1; then
+            echo "rm-node-up: --operator-keys-dir $operator_keys_dir lies inside the node track $keys_track" >&2; exit 3
+        fi
     fi
 fi
 fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
