@@ -1960,12 +1960,16 @@ async fn execute_projectless_service_act(
         Some(scope) => local_handler_context.with_task_scope(scope),
         None => local_handler_context,
     };
+    // Explicit projectless authority is admitted only with no project
+    // context, as the HTTP service route runs it.
+    let mut exec_ctx = prepared.exec_ctx.clone();
+    exec_ctx.plan_ctx.project_context = ryeos_engine::contracts::ProjectContext::None;
     let result = ryeos_executor::executor::execute_service_verified(
         verified,
         item_ref,
         params,
         ryeos_executor::executor::ExecutionMode::Live,
-        &prepared.exec_ctx,
+        &exec_ctx,
         state,
         ryeos_executor::executor::ServiceRecordingContext {
             authority_source:

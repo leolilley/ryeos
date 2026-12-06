@@ -309,7 +309,12 @@ async fn the_operators_projectless_decline_reaches_the_resolver_without_live_pro
         "a projectless service act needs no live-project write: {status} {answer}\n{}",
         harness.stderr_tail(40)
     );
-    assert_eq!(status, StatusCode::NOT_FOUND, "decline: {answer}");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "decline: {answer}\n{}",
+        harness.stderr_tail(40)
+    );
     assert!(
         answer.to_string().contains("not_found"),
         "the Decline reached the resolver: {answer}"
