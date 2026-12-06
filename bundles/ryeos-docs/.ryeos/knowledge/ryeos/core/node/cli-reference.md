@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:12:51Z:85d27ea00a26545bef2c76ef2eed85cec318676d2085baa63b44d81376a8a2c4:mVk5y7S0WSzu+xqEZLdC7DzH+S2/W7jV3eMjarTXgZhcTY4nL5Vm/tRu3Pe3v8scDySLbE1UGHuXCNFpaB6PAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T18:15:12Z:dee00d4af1bc42bf5510492662a598afe38b3360a8b16afc3ce8ee48cfbbf62c:VL7OzUrOPfYRbEMmClq3vUWGAkgZ9nksc7Pmkn3rMuhfThle3vX0XkH75EafbiJkGrmrgHe8o36FIYO8JH+ADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -95,16 +95,22 @@ is the one in the table above (1 for a local refusal).
 ```
 
 `code` is a stable snake_case name a program can branch on. It is the
-refusal's own code when the failure has one (for example
+refusal's own code when the failure is a typed refusal (for example
 `bundle_resign_registry_root_required`, `client_key_unreadable`,
-`trust_node_identity_unavailable`, `init_host_check_refused`). Otherwise it is
-one of the CLI's own `cli_*` codes: `cli_config_invalid`, `cli_node_unavailable`,
-`cli_daemon_request_failed`, `cli_transport_failed`, `cli_io_failed`,
-`cli_node_not_initialized`, `cli_node_not_running`, `cli_node_starting`,
-`cli_node_unresponsive`, `cli_project_resolution_failed`,
-`cli_project_required`, and `cli_internal` for a local failure that names no
-cause of its own. `details` appears only when the source refusal carried typed
-fields. `message` is the same text as stderr's.
+`trust_node_identity_unavailable`, `policy_source_unreadable`,
+`upgrade_node_not_initialized`); a code is never read out of message text.
+Otherwise it is one of the CLI's own `cli_*` codes: `cli_config_invalid`,
+`cli_node_unavailable`, `cli_daemon_request_failed`, `cli_transport_failed`,
+`cli_signing_key_failed`, `cli_io_failed`, `cli_node_not_initialized`,
+`cli_node_not_running`, `cli_node_starting`, `cli_node_unresponsive`,
+`cli_project_resolution_failed`, `cli_project_required`, `cli_reported`, and
+`cli_internal` for a local failure that names no cause of its own. `details`
+appears only when the source refusal carried typed fields. `message` is the
+same text as stderr's.
+
+A command that fails with `cli_reported` has already printed its own complete
+result or diagnostic, so it writes no error object. `--json` is read as a flag
+only before any `--`.
 
 ## Command families
 

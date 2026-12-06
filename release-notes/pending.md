@@ -4,15 +4,7 @@ Notes for the next release. At release this file's content moves to
 `release-notes/v<version>.md` and this file starts again from this header.
 
 The release workflow (publish-ryeosd, job `qualify`) refuses a release while
-any cut since the last release has no entry under `## CLI errors under `--json`
-
-A failing command run with `--json` now writes `{"error": {"code", "message"}}`
-(plus `details` when the source refusal had typed fields) as the whole of
-stdout; stderr keeps the text and the exit status is unchanged. Programs that
-parsed the text for a refusal can read `code` instead. The codes are listed in
-the CLI reference under "Failures with `--json`".
-
-## Cuts` here, in the
+any cut since the last release has no entry under `## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
 
@@ -101,6 +93,17 @@ Signing an item whose content starts with a signing-domain line (for example `ry
 ## Setup steps
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
+
+## CLI errors under `--json`
+
+A failing command run with `--json` now writes `{"error": {"code", "message"}}`
+(plus `details` when the source refusal had typed fields) as the whole of
+stdout; stderr keeps the text and the exit status is unchanged. Programs that
+parsed the text for a refusal can read `code` instead. Typed refusals keep
+their own codes; every other failure has one of the CLI's `cli_*` codes. A
+command that already printed its own result or diagnostic (`cli_reported`)
+writes no error object. The codes are listed in the CLI reference under
+"Failures with `--json`".
 
 ## Cuts
 

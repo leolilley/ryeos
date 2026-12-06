@@ -12,6 +12,9 @@ fn run(home: &Path, args: &[&str]) -> Output {
     Command::new(ryeos_binary())
         .args(args)
         .env_clear()
+        // Every run names the app root through the environment as well as
+        // `--app-root`, so nothing falls back to a default one.
+        .env("RYEOS_APP_ROOT", home.join("app"))
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)
         .env("RYEOS_TTY", "never")
@@ -55,13 +58,8 @@ fn home() -> tempfile::TempDir {
 }
 
 #[test]
-fn bundle_resign_reports_the_typed_refusal_code() {
+fn bundle_resign_reports_its_typed_refusal_code() {
     let home = home();
-    let key = home.path().join("key");
-    std::fs::write(&key, "not a key").unwrap();
-    // A key readable by others is refused with the transport's own code.
-    std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
-    let fingerprint = "a".repeat(64);
     let output = run(
         home.path(),
         &[
@@ -70,47 +68,31 @@ fn bundle_resign_reports_the_typed_refusal_code() {
             "--source",
             home.path().to_str().unwrap(),
             "--signing-key",
-            key.to_str().unwrap(),
+            home.path().join("key").to_str().unwrap(),
             "--fingerprint",
-            &fingerprint,
+            "not-hex",
             "--json",
         ],
     );
     let value = error_object(&output);
-    assert_eq!(value["error"]["code"], "client_key_unreadable");
+    assert_eq!(
+        value["error"]["code"],
+        "bundle_resign_registry_root_required"
+    );
 }
 
 #[test]
-fn node_upgrade_failure_is_one_error_object_on_stdout() {
+fn node_upgrade_reports_its_typed_refusal_code() {
     let home = home();
     let app = home.path().join("app");
+    let source = home.path().join("source");
+    std::fs::create_dir(&source).unwrap();
     let output = run(
         home.path(),
         &[
             "node",
             "upgrade",
-            "--app-root",
-            app.to_str().unwrap(),
-            "--json",
-        ],
-    );
-    // Whatever refuses first on this host, the failure is the whole of stdout
-    // and carries a code and the text stderr carries.
-    error_object(&output);
-}
-
-#[test]
-fn node_policy_apply_reports_a_coded_object_and_cli_internal_for_an_uncoded_refusal() {
-    let home = home();
-    let source = home.path().join("policy.yaml");
-    std::fs::write(&source, "a: 1\n").unwrap();
-    let app = home.path().join("app");
-    let output = run(
-        home.path(),
-        &[
-            "node",
-            "policy-apply",
-            "external_content",
+            "--source",
             source.to_str().unwrap(),
             "--app-root",
             app.to_str().unwrap(),
@@ -118,8 +100,36 @@ fn node_policy_apply_reports_a_coded_object_and_cli_internal_for_an_uncoded_refu
         ],
     );
     let value = error_object(&output);
-    // This refusal has no typed source yet, so it takes the catch-all.
-    assert_eq!(value["error"]["code"], "cli_internal");
+    assert_eq!(value["error"]["code"], "upgrade_node_not_initialized");
+}
+
+#[test]
+fn a_registry_refusal_keeps_the_trust_codes_own_code() {
+    let home = home();
+    let output = run(home.path(), &["bundle", "list", "--json"]);
+    let value = error_object(&output);
+    assert_eq!(value["error"]["code"], "trust_node_identity_unavailable");
+}
+
+#[test]
+fn node_policy_apply_reports_its_unreadable_source_code() {
+    let home = home();
+    let app = home.path().join("app");
+    let missing = home.path().join("missing-policy.yaml");
+    let output = run(
+        home.path(),
+        &[
+            "node",
+            "policy-apply",
+            "external_content",
+            missing.to_str().unwrap(),
+            "--app-root",
+            app.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let value = error_object(&output);
+    assert_eq!(value["error"]["code"], "policy_source_unreadable");
 }
 
 #[test]

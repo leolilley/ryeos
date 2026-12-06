@@ -115,17 +115,6 @@ impl CodedRefusal {
         })
     }
 
-    /// Read the `code: text` form this codebase's typed refusals render as.
-    /// Returns nothing when the text does not begin with a valid code.
-    pub fn from_prefixed(text: &str) -> Option<Self> {
-        let (code, rest) = text.split_once(": ")?;
-        // A bare word ("error", "warning") is a label, not a code.
-        if rest.is_empty() || !code.contains('_') {
-            return None;
-        }
-        Self::new(code, text, None).ok()
-    }
-
     pub fn code(&self) -> &str {
         &self.code
     }
@@ -165,11 +154,12 @@ pub enum NodeUnready {
 }
 
 impl CliError {
-    /// Classify a local failure from the error chain it came from. A layer that
-    /// carries its own refusal keeps that code; one whose text begins with the
-    /// `code: text` form the typed refusals render as is read the same way,
-    /// outermost layer first. The message is `context` (when given) followed
-    /// by the whole chain, so the text is what it always was.
+    /// Classify a local failure from the error chain it came from. A layer
+    /// that is a typed refusal keeps its own code: a [`CodedRefusal`], the
+    /// bundle-resign refusals, the trust registry's, or the transport's
+    /// unusable client key. Nothing is read out of message text, so rewording
+    /// a message never changes a code. The message is `context` (when given)
+    /// followed by the whole chain, so the text is what it always was.
     pub fn from_local_chain(
         context: Option<&str>,
         error: &(dyn std::error::Error + 'static),
@@ -181,14 +171,17 @@ impl CliError {
         };
         let mut layer: Option<&(dyn std::error::Error + 'static)> = Some(error);
         while let Some(current) = layer {
-            if let Some(carried) = current.downcast_ref::<CodedRefusal>() {
-                return Self::Refused(CodedRefusal {
-                    message,
-                    ..carried.clone()
-                });
-            }
-            if let Some(found) = CodedRefusal::from_prefixed(&current.to_string()) {
-                return Self::Refused(CodedRefusal { message, ..found });
+            if let Some(code) = typed_code_of(current) {
+                let details = current
+                    .downcast_ref::<CodedRefusal>()
+                    .and_then(|carried| carried.details.clone());
+                return match CodedRefusal::new(code, message.clone(), details) {
+                    Ok(refusal) => Self::Refused(refusal),
+                    // A typed source whose code is not a valid public code
+                    // is a defect in that source, not a reason to lose the
+                    // failure.
+                    Err(_) => Self::Local { detail: message },
+                };
             }
             layer = current.source();
         }
@@ -280,13 +273,51 @@ impl CliError {
     }
 }
 
+/// The code a typed refusal layer carries, when it is one.
+fn typed_code_of(layer: &(dyn std::error::Error + 'static)) -> Option<String> {
+    if let Some(carried) = layer.downcast_ref::<CodedRefusal>() {
+        return Some(carried.code.clone());
+    }
+    if let Some(resign) = layer.downcast_ref::<crate::lifecycle_bundle_resign::ResignError>() {
+        return Some(resign.code().to_owned());
+    }
+    if let Some(trust) = layer.downcast_ref::<ryeos_engine::trust::TrustError>() {
+        return Some(trust.code().to_owned());
+    }
+    if let Some(transport) = layer.downcast_ref::<CliTransportError>() {
+        return transport_refusal_code(transport).map(str::to_owned);
+    }
+    None
+}
+
+/// The transport failures that are refusals with a code of their own. Every
+/// variant is named, so a new one fails to compile until it is decided.
+fn transport_refusal_code(error: &CliTransportError) -> Option<&'static str> {
+    match error {
+        CliTransportError::ClientKeyUnreadable { .. } => Some("client_key_unreadable"),
+        CliTransportError::DaemonJsonMissing { .. }
+        | CliTransportError::DaemonJsonMalformed { .. }
+        | CliTransportError::Unreachable { .. }
+        | CliTransportError::HttpError { .. }
+        | CliTransportError::BodyDecode { .. }
+        | CliTransportError::SigningKeyMissing { .. }
+        | CliTransportError::SigningKeyUnloadable { .. }
+        | CliTransportError::AudienceDiscoveryFailed { .. } => None,
+    }
+}
+
 fn transport_code(error: &CliTransportError) -> &'static str {
     match error {
         CliTransportError::DaemonJsonMissing { .. } | CliTransportError::Unreachable { .. } => {
             "cli_node_unavailable"
         }
         CliTransportError::HttpError { .. } => "cli_daemon_request_failed",
-        _ => "cli_transport_failed",
+        CliTransportError::DaemonJsonMalformed { .. } => "cli_config_invalid",
+        CliTransportError::BodyDecode { .. } => "cli_transport_failed",
+        CliTransportError::SigningKeyMissing { .. }
+        | CliTransportError::SigningKeyUnloadable { .. }
+        | CliTransportError::ClientKeyUnreadable { .. } => "cli_signing_key_failed",
+        CliTransportError::AudienceDiscoveryFailed { .. } => "cli_transport_failed",
     }
 }
 
@@ -300,28 +331,28 @@ mod tests {
         for bad in ["", "Init", "a b", "a__b", "a_", "1a", "cli_internal", "a-b"] {
             assert!(CodedRefusal::new(bad, "m", None).is_err(), "{bad}");
         }
-        assert_eq!(
-            CodedRefusal::from_prefixed("bundle_resign_failed: no key")
-                .unwrap()
-                .code(),
-            "bundle_resign_failed"
-        );
-        assert!(CodedRefusal::from_prefixed("Not a code: text").is_none());
-        assert!(CodedRefusal::from_prefixed("no colon here").is_none());
     }
 
     #[test]
-    fn a_code_survives_the_context_lines_above_it() {
-        let cause = anyhow::anyhow!("trust_node_identity_unavailable: node identity unreadable");
-        let wrapped = cause
-            .context("load trust store for verified node config")
-            .context("load verified node config");
-        let error = CliError::from_local_chain(None, wrapped.as_ref(), format!("{wrapped:#}"));
-        assert_eq!(error.code(), "trust_node_identity_unavailable");
+    fn a_typed_refusal_keeps_its_code_under_context_lines_and_text_alone_codes_nothing() {
+        let typed =
+            anyhow::Error::new(crate::lifecycle_bundle_resign::ResignError::RegistryRootRequired)
+                .context("resign the bundle")
+                .context("load verified node config");
+        let error = CliError::from_local_chain(None, typed.as_ref(), format!("{typed:#}"));
+        assert_eq!(error.code(), "bundle_resign_registry_root_required");
         assert!(error.to_string().starts_with("load verified node config:"));
-        let plain = anyhow::anyhow!("error: something broke");
-        let error = CliError::from_local_chain(None, plain.as_ref(), format!("{plain:#}"));
+        // Message text that merely looks like a code is not one.
+        let lookalike = anyhow::anyhow!("trust_node_identity_unavailable: only words");
+        let error = CliError::from_local_chain(None, lookalike.as_ref(), format!("{lookalike:#}"));
         assert_eq!(error.code(), "cli_internal");
+        // An explicit carrier survives the same wrapping, details included.
+        let carried =
+            CodedRefusal::new("x_refused", "m", Some(serde_json::json!({"k": 1}))).unwrap();
+        let wrapped = anyhow::Error::new(carried).context("outer");
+        let error = CliError::from_local_chain(None, wrapped.as_ref(), format!("{wrapped:#}"));
+        assert_eq!(error.code(), "x_refused");
+        assert_eq!(error.json_error()["error"]["details"]["k"], 1);
     }
 
     /// Every variant answers with a code that is valid and, unless the

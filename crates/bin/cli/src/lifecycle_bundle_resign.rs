@@ -102,7 +102,6 @@ pub(crate) enum ResignError {
 
 impl ResignError {
     /// The stable code at the head of the message.
-    #[cfg(test)]
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::RegistryRootRequired => "bundle_resign_registry_root_required",

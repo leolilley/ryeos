@@ -877,11 +877,14 @@ fn rest_with_global_no_project(rest: &[String], no_project: bool) -> Vec<String>
 /// Whether the command line asks for the structured `--json` output, so a
 /// failure is rendered as the whole of stdout.
 pub fn json_output_requested(rest: &[String]) -> bool {
-    rest.iter().any(|token| {
-        token
-            .strip_prefix("--json")
-            .is_some_and(|tail| tail.is_empty() || tail == "=true")
-    })
+    // Tokens after `--` are values, never flags.
+    rest.iter()
+        .take_while(|token| token.as_str() != "--")
+        .any(|token| {
+            token
+                .strip_prefix("--json")
+                .is_some_and(|tail| tail.is_empty() || tail == "=true")
+        })
 }
 
 pub fn forces_plain_output(rest: &[String]) -> bool {
