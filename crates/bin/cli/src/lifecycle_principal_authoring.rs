@@ -509,9 +509,13 @@ fn complete_add_key(
             "the subject signature is not a signature",
         )
     })?;
-    let digest = body.digest()?;
-    if lillux::crypto::verify_ed25519(&subject_key, digest.as_bytes(), &subject_signature).is_err()
-    {
+    // The subject signed the bytes the wallet frames for this event: the bare
+    // hex digest of `"<domain>\n" + <body>`, the text the record's verifier
+    // checks every signature over.
+    let (domain, payload) = body.signing_domain_and_payload()?;
+    let signed = ryeos_client_transport::wallet::domains::frame(domain, &payload)
+        .map_err(|error| refusal("principal_event_request_malformed", error))?;
+    if lillux::crypto::verify_ed25519(&subject_key, &signed, &subject_signature).is_err() {
         return Err(refusal(
             "principal_event_request_tampered",
             "the subject signature does not cover this event; the request was changed after the \
