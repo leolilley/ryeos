@@ -5699,6 +5699,77 @@ mod tests {
         assert_eq!(rows[1].glyph, None);
     }
 
+    fn step_sets() -> Vec<crate::view_set::ViewSet> {
+        let presentation = crate::ids::PresentationId::try_new("step-fixture").unwrap();
+        let surface = crate::ids::SurfaceInstanceId::try_new("step-surface").unwrap();
+        // Three steps of one sequence with an unrelated set between them: the
+        // Surface's list order is the step order, and other sets are skipped.
+        [
+            ("welcome", Some("onboarding")),
+            ("other", None),
+            ("key", Some("onboarding")),
+            ("node", Some("onboarding")),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, sequence))| {
+            let mut seed = json!({"schema": 2, "id": id, "title": id, "root": {
+                "type": "group", "views": ["view:test/step"], "active": 0
+            }});
+            if let Some(sequence) = sequence {
+                seed["sequence"] = json!(sequence);
+            }
+            let spec: crate::surface::view_sets::ViewSetSeedSpec =
+                serde_json::from_value(seed).unwrap();
+            let mut set = spec
+                .instantiate(
+                    &crate::surface::TilingSpec::default(),
+                    &presentation,
+                    &surface,
+                )
+                .unwrap();
+            set.id = crate::ids::ViewSetId::new(index as u64 + 1);
+            set
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_step_knows_its_place_in_its_sequence() {
+        let sets = step_sets();
+        let first = step_of(&sets, &sets[0]).expect("welcome is a step");
+        assert_eq!((first.index, first.total), (0, 3));
+        assert!(!first.can_back && first.can_forward);
+        assert_eq!(first.position(), "01 / 03");
+        let last = step_of(&sets, &sets[3]).expect("node is a step");
+        assert_eq!(
+            (last.index, last.total, last.position().as_str()),
+            (2, 3, "03 / 03")
+        );
+        assert!(last.can_back && !last.can_forward);
+        assert_eq!(
+            step_of(&sets, &sets[1]),
+            None,
+            "a set with no sequence is no step"
+        );
+    }
+
+    #[test]
+    fn stepping_moves_within_the_sequence_and_stops_at_its_ends() {
+        let sets = step_sets();
+        let id = |index: usize| Some(sets[index].id);
+        assert_eq!(
+            step_neighbour(&sets, &sets[0], true),
+            id(2),
+            "the unrelated set is skipped"
+        );
+        assert_eq!(step_neighbour(&sets, &sets[2], true), id(3));
+        assert_eq!(step_neighbour(&sets, &sets[2], false), id(0));
+        assert_eq!(step_neighbour(&sets, &sets[0], false), None);
+        assert_eq!(step_neighbour(&sets, &sets[3], true), None);
+        assert_eq!(step_neighbour(&sets, &sets[1], true), None);
+    }
+
     #[test]
     fn authored_supplement_projects_static_material_without_creating_actions() {
         let core = session_with_views(
