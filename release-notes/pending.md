@@ -257,12 +257,12 @@ Operator steps:
 
 The documentation bundle is re-signed for this release's documentation changes. Among them, the trust commands page describes the new `ryeos bundle resign` command. It re-signs every item of a bundle source tree under a replacement publisher key and rebuilds the bundle's manifest, for a publisher that is rotating its key.
 - The key is taken only from an explicit absolute `--signing-key` path, and `--fingerprint` must name that key; a mismatch is refused before anything is written.
-- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs that root's parser binaries as you, as child processes that can read what you can, the new signing key included, so name only roots you trust.
+- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs the named roots' signed parsers as you. Each root's publisher must be named with `--registry-publisher fp:<hex>` (repeatable); the official publisher's root needs none. A root whose publisher is not named is refused `bundle_resign_registry_publisher_unbound`, a named publisher that is the publisher of no root `bundle_resign_registry_publisher_matches_no_root`, and a trust file whose key does not hash to its fingerprint `bundle_resign_registry_publisher_key_mismatch`, all before the signing key is loaded or any parser starts.
 - A source that is, holds or sits inside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
 
 Detector: D3b
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": documentation only. Publishers rotating a key use `ryeos bundle resign`; nothing changes for nodes.
+- None beyond "Upgrading an installed node from rc.1": documentation only; nothing changes for nodes. A publisher rotating a key with `ryeos bundle resign` adds `--registry-publisher fp:<hex>` for the publisher of each `--registry-root` other than the official one.
 
 ### bundle-resign scheduling
 Detector: D3b
