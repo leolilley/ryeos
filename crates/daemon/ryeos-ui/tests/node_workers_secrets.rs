@@ -69,9 +69,13 @@ fn answer_code(answer: &anyhow::Result<Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Replace the test vault with a sealed one holding one random value per run.
+/// Replace the test vault with a sealed one holding one random value per run,
+/// under the node's default name ceilings with the node operator's own
+/// principal as the operator (the test state's ceilings name a placeholder).
 /// Returns its name and value.
 fn plant_secret(state: &mut ryeos_app::state::AppState) -> (&'static str, String) {
+    let operator = test_state::operator_launch_context(state).fingerprint;
+    state.vault_ceilings = Arc::new(ryeos_app::vault::VaultCeilings::operator_only(operator));
     state.vault = Arc::new(ryeos_app::vault::SealedEnvelopeVault::new(
         state
             .config
