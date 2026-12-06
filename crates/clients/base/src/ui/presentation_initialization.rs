@@ -203,7 +203,7 @@ mod tests {
         );
     }
 
-    fn core(value: &UiPresentationInitialization) -> super::super::model::RyeOsCore {
+    fn core(value: &UiPresentationInitialization) -> super::super::model::RyeosCore {
         let session = super::super::model::BrowserSession {
             ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
             session_id: "session".into(),
@@ -221,7 +221,7 @@ mod tests {
             user_principal_id: None,
             events_url: None,
         };
-        super::super::model::RyeOsCore::new(session, PRESENTATION, Default::default(), 0)
+        super::super::model::RyeosCore::new(session, PRESENTATION, Default::default(), 0)
     }
 
     #[test]
@@ -458,7 +458,7 @@ impl UiPresentationInitialization {
     }
 }
 
-impl super::model::RyeOsCore {
+impl super::model::RyeosCore {
     /// Check retained testimony against authenticated membership before any
     /// adapter enables effects. Neither testimony nor its descriptors admits
     /// an attachment absent from that current membership.
