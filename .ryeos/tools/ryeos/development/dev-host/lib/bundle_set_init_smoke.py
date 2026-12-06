@@ -52,8 +52,9 @@ def free_port() -> int:
 
 
 def init_command(ryeos: Path, app_root: Path, source: Path, profile: str, host_class: str,
-                 trust_file: Path, port: int, socket_path: Path) -> list[str]:
+                 trust_file: Path, port: int, socket_path: Path, unlock_file: Path) -> list[str]:
     return [str(ryeos), "init", "--json", "--app-root", str(app_root), "--source", str(source),
+            "--platform-unlock-file", str(unlock_file),
             "--node-profile", profile, "--host-class", host_class, "--trust-file", str(trust_file),
             "--bind", f"127.0.0.1:{port}", "--uds-path", str(socket_path),
             "--substrate-image-digest", UNBOUND_SUBSTRATE, "--substrate-protocol", "1"]
@@ -69,7 +70,8 @@ def ready(port: int) -> bool:
 
 def start_and_stop(ryeos: Path, app_root: Path, port: int, timeout: int, logs: Path) -> tuple[bool, str]:
     with open(logs / "start.log", "w") as log:
-        started = subprocess.run([str(ryeos), "start", "--app-root", str(app_root)],
+        started = subprocess.run([str(ryeos), "start", "--app-root", str(app_root),
+                                "--platform-unlock-file", str(logs / "platform-unlock")],
                                  stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  timeout=timeout)
     came_up = False
@@ -111,7 +113,13 @@ def smoke(worktree: Path, ryeos: Path, source: Path, profile: str, host_class: s
 
 def _init_and_check(ryeos, root, app_root, port, source, profile, host_class, trust_file,
                     init_timeout, ready_timeout, start, expected, result) -> dict:
-    argv = init_command(ryeos, app_root, source, profile, host_class, trust_file, port, root / "node.sock")
+    # The platform unlock source: a random secret in a 0600 file beside, never
+    # inside, the app root.
+    unlock_file = root / "platform-unlock"
+    unlock_file.write_text(os.urandom(48).hex())
+    unlock_file.chmod(0o600)
+    argv = init_command(ryeos, app_root, source, profile, host_class, trust_file, port, root / "node.sock",
+                        unlock_file)
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=init_timeout,
                               stdin=subprocess.DEVNULL, env={**os.environ, "TMPDIR": str(root)})

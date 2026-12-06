@@ -19,7 +19,7 @@ use crate::lifecycle_commands::parse_or_render_help;
 #[command(
     name = "ryeos key import",
     about = "Turn a plain private-key file into a key file, keeping the key",
-    long_about = "Reads a plain private key (a PEM, or a vault key line) and writes it as a ryeos key file with the slots named by --slot, in place unless --out is given. The fingerprint and principal id are unchanged. A `password` slot reads the password from the file named by --password-file (its first line). A `supplied_secret` slot uses the 64 hex digits in --secret-file when given, otherwise makes a random 256-bit secret and prints it once; keep it where the node can supply it. Run with the node stopped. A copy of the plain key that lay in a backup or a snapshot is not touched: rotate the key where it matters.",
+    long_about = "Reads a plain private key (a PEM, or a vault key line) and writes it as a ryeos key file with the slots named by --slot, in place unless --out is given. The fingerprint and principal id are unchanged. A `password` slot reads the password from the file named by --password-file (its first line). A `supplied_secret` slot is the platform-held class: --secret-file names the platform unlock source (an absolute path to a regular file you own, mode exactly 0600, holding at least 32 bytes), the same file the node is given with --platform-unlock-file; without it a random secret is made and printed once. Keep the secret in the platform's secret store: it is not part of a credential backup. Run with the node stopped. A copy of the plain key that lay in a backup or a snapshot is not touched: rotate the key where it matters.",
     no_binary_name = true
 )]
 struct ImportArgs {
@@ -39,7 +39,8 @@ struct ImportArgs {
     #[arg(long)]
     password_file: Option<PathBuf>,
 
-    /// A file holding 64 hex digits for a `supplied_secret` slot.
+    /// The platform unlock source file for a `supplied_secret` slot: an
+    /// absolute path to a 0600 file you own holding at least 32 bytes.
     #[arg(long)]
     secret_file: Option<PathBuf>,
 
@@ -78,26 +79,28 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
             }
             "supplied_secret" => match &args.secret_file {
                 Some(path) => {
-                    let text = zeroize::Zeroizing::new(
-                        std::fs::read_to_string(path)
-                            .with_context(|| format!("read {}", path.display()))?,
-                    );
-                    let hex = text.trim();
-                    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        bail!("{} must hold exactly 64 hex digits", path.display());
-                    }
-                    let mut secret = [0u8; 32];
-                    for (index, pair) in hex.as_bytes().chunks(2).enumerate() {
-                        secret[index] = u8::from_str_radix(std::str::from_utf8(pair)?, 16)?;
-                    }
-                    slots.push(SlotSpec::supplied_secret(secret));
+                    // The same source a node's platform unlock reads: an
+                    // absolute 0600 file you own holding at least 32 bytes.
+                    let absolute = std::path::absolute(path)
+                        .with_context(|| format!("resolve {}", path.display()))?;
+                    let secret = lillux::crypto::platform_unlock::read_source(
+                        &lillux::crypto::platform_unlock::PlatformUnlockSource::File(absolute),
+                        &[],
+                    )
+                    .with_context(|| format!("read the secret file {}", path.display()))?;
+                    slots.push(SlotSpec::supplied_secret(*secret.supplied_secret()));
                 }
                 None => {
-                    let secret = lillux::crypto::generate_random_bytes::<32>();
-                    generated_secret = Some(zeroize::Zeroizing::new(
-                        secret.iter().map(|byte| format!("{byte:02x}")).collect(),
-                    ));
-                    slots.push(SlotSpec::supplied_secret(secret));
+                    let random = lillux::crypto::generate_random_bytes::<32>();
+                    let text: zeroize::Zeroizing<String> = zeroize::Zeroizing::new(
+                        random.iter().map(|byte| format!("{byte:02x}")).collect(),
+                    );
+                    let secret = lillux::crypto::platform_unlock::PlatformSecret::from_content(
+                        zeroize::Zeroizing::new(text.as_bytes().to_vec()),
+                    )
+                    .with_context(|| "make the supplied secret")?;
+                    slots.push(SlotSpec::supplied_secret(*secret.supplied_secret()));
+                    generated_secret = Some(text);
                 }
             },
             other => bail!("`{other}` is not a slot kind; use `password` or `supplied_secret`"),

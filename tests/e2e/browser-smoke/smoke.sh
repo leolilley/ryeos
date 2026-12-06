@@ -31,6 +31,11 @@ done
 
 WORK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ryeos-browser-smoke.XXXXXX")"
 export RYEOS_APP_ROOT="$WORK_ROOT/app"
+# The platform unlock source: a random secret in a 0600 file beside, never
+# inside, the app root. Init seals every key under it and the daemon opens them
+# with it (a host service records its path at setup; a direct start is given it).
+UNLOCK_FILE="$WORK_ROOT/platform-unlock"
+(umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$UNLOCK_FILE")
 SHOTS="${SHOTS:-$WORK_ROOT/shots}"
 
 # A directly spawned daemon has no host-backed process-scope delegation, so the
@@ -49,7 +54,8 @@ host_service_setup() {
   ryeos_term_info "provisioning the host service association"
   timeout 120 ryeos node host setup --confirm \
     --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" \
-    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ"
+    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ" \
+    --platform-unlock-file "$UNLOCK_FILE"
 }
 
 host_service_retire() {
@@ -84,7 +90,7 @@ smoke_exit() {
 trap 'smoke_exit "$?"' EXIT
 
 ryeos_term_info "initializing isolated node"
-init_args=(init --non-interactive --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
+init_args=(init --non-interactive --platform-unlock-file "$UNLOCK_FILE" --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
 # A fresh node binds to an explicit substrate identity. This isolated node runs
 # the installed binaries directly, so name the installed ryeos executable.
 substrate_digest="$(sha256sum -- "$(command -v ryeos)")"
@@ -98,7 +104,9 @@ if [[ -n "$TRUST_FILE" ]]; then
 fi
 timeout "$INIT_TIMEOUT" ryeos "${init_args[@]}"
 host_service_setup
-timeout 60 ryeos start
+start_args=(start)
+[[ "$HOST_SERVICE" == "1" ]] || start_args+=(--platform-unlock-file "$UNLOCK_FILE")
+timeout 60 ryeos "${start_args[@]}"
 
 deadline=$((SECONDS + READY_TIMEOUT))
 until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do

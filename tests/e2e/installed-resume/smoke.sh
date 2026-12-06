@@ -33,6 +33,11 @@ if [[ -z "$APP_ROOT" ]]; then
   APP_ROOT="$WORK_ROOT/app"
 fi
 export RYEOS_APP_ROOT="$APP_ROOT"
+# The platform unlock source: a random secret in a 0600 file beside, never
+# inside, the app root. Init seals every key under it; a host service records
+# its path at setup and a direct start is given it.
+UNLOCK_FILE="$WORK_ROOT/platform-unlock"
+(umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$UNLOCK_FILE")
 
 # A directly spawned daemon has no host-backed process-scope delegation, so the
 # standard profile refuses to start it. On a disposable CI VM the operator
@@ -50,7 +55,8 @@ host_service_setup() {
   ryeos_term_info "provisioning the host service association"
   timeout 120 ryeos node host setup --confirm \
     --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" \
-    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ"
+    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ" \
+    --platform-unlock-file "$UNLOCK_FILE"
 }
 
 host_service_retire() {
@@ -353,7 +359,9 @@ PY
 ryeos_term_info "initializing isolated node"
 # The profile and host class an installed package's post-install message
 # names: the standard profile on a host the operator runs.
-init_args=(init --non-interactive --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
+init_args=(init --non-interactive --platform-unlock-file "$UNLOCK_FILE" --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
+START_UNLOCK=()
+[[ "$HOST_SERVICE" == "1" ]] || START_UNLOCK=(--platform-unlock-file "$UNLOCK_FILE")
 # A fresh node binds to an explicit substrate identity. This isolated node runs
 # the installed binaries directly, so name the installed ryeos executable.
 substrate_digest="$(sha256sum -- "$(command -v ryeos)")"
@@ -390,7 +398,7 @@ bounded_for "$INIT_TIMEOUT" ryeos "${init_args[@]}"
 host_service_setup
 ryeos_term_info "signing resumable fixture"
 bounded ryeos --project "$PROJECT_ROOT" sign tool:smoke/resume_runtime tool:smoke/resume graph:smoke/resume
-bounded ryeos start
+bounded ryeos start ${START_UNLOCK[@]+"${START_UNLOCK[@]}"}
 wait_ready
 held_port_starts
 
@@ -414,7 +422,7 @@ wait_checkpoint_ready "$THREAD_ID"
 ryeos_term_update "restarting active thread" "$THREAD_ID"
 ryeos_term_suspend
 bounded ryeos stop
-bounded ryeos start
+bounded ryeos start ${START_UNLOCK[@]+"${START_UNLOCK[@]}"}
 wait_ready
 ryeos_term_end success VERIFY "daemon restarted"
 ryeos_term_begin VERIFY "checking resumed thread"

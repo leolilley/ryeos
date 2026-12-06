@@ -477,6 +477,11 @@ build_ryeos_daemon_args() {
   if [[ "${RYEOS_SUBSTRATE_IMAGE:-}" =~ @sha256:[0-9a-f]{64}$ ]]; then
     DAEMON_ARGS+=(--image-seed-root /opt/ryeos --substrate-image-digest "${RYEOS_SUBSTRATE_IMAGE##*@}")
   fi
+  # The node's key files open under the platform unlock source; the daemon is
+  # told its path, never its content.
+  if [[ -n "${RYEOS_PLATFORM_UNLOCK_FILE:-}" ]]; then
+    DAEMON_ARGS+=(--platform-unlock-file "$RYEOS_PLATFORM_UNLOCK_FILE")
+  fi
 }
 
 # Build the lifecycle argument vector without knowing any distribution or
@@ -509,6 +514,13 @@ build_ryeos_init_args() {
     echo "[entrypoint] RYEOS_SUBSTRATE_PROTOCOL must be a nonzero integer" >&2
     return 1
   }
+  # Every key init generates is sealed under the platform unlock source the
+  # platform mounts from its secret store. Only its path is named here; the
+  # secret never goes in the environment or on a command line.
+  [[ "${RYEOS_PLATFORM_UNLOCK_FILE:-}" = /* ]] || {
+    echo "[entrypoint] refusing to start: RYEOS_PLATFORM_UNLOCK_FILE is unset or not an absolute path. Mount the file the platform's secret store provides (at least 32 random bytes, mode 0600, owned by the node account, outside /data) and set RYEOS_PLATFORM_UNLOCK_FILE to its path." >&2
+    return 1
+  }
   local -a profile_args=(--node-profile "$RYEOS_INIT_NODE_PROFILE")
   INIT_ARGS=(
     init
@@ -518,6 +530,8 @@ build_ryeos_init_args() {
     --bind "$bind"
     --substrate-image-digest "${RYEOS_SUBSTRATE_IMAGE##*@}"
     --substrate-protocol "$RYEOS_SUBSTRATE_PROTOCOL"
+    --platform-unlock-file "$RYEOS_PLATFORM_UNLOCK_FILE"
+    --platform-unlock-kind platform
   )
   warn_on_changed_host_class "$app_root"
   # An absent generation is published from the image seed exactly once. A

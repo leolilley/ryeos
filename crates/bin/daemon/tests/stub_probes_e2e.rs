@@ -317,9 +317,19 @@ async fn probe_node_start() {
         Some(cli) => {
             let app_root = tempfile::tempdir().expect("init root");
             let home = tempfile::tempdir().expect("init home");
+            let unlock = home.path().join("platform-unlock");
+            std::fs::write(&unlock, [b'u'; 48]).expect("write the platform unlock source");
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&unlock, std::fs::Permissions::from_mode(0o600))
+                    .expect("restrict the platform unlock source");
+            }
             let t = Instant::now();
             let out = std::process::Command::new(cli)
                 .arg("init")
+                .arg("--non-interactive")
+                .arg("--platform-unlock-file")
+                .arg(&unlock)
                 .arg("--app-root")
                 .arg(app_root.path())
                 .arg("--source")

@@ -427,6 +427,10 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
 
+[tests.platform_unlock_init_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/platform_unlock.rs", "crates/kernel/lillux/src/crypto/platform_unlock.rs"]
+
 [tests.init_card_pty_e2e]
 covers = ["ryeos-cli"]
 paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]

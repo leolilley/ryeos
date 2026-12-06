@@ -406,6 +406,9 @@ fi
     [[ "$(container_bind)" == '[::]:18081' ]]
     unset PORT
 
+    # The platform unlock source the platform mounts from its secret store.
+    unlock_file=/run/secrets/ryeos-unlock
+    RYEOS_PLATFORM_UNLOCK_FILE="$unlock_file"
     # Image metadata is mandatory even when a persisted generation exists.
     unset RYEOS_INIT_NODE_PROFILE
     unset RYEOS_RESET_NODE_POLICY_GENERATION
@@ -436,7 +439,15 @@ fi
         exit 1
     fi
     RYEOS_SUBSTRATE_PROTOCOL=1
-    substrate_args="--substrate-image-digest sha256:$(printf '1%.0s' {1..64}) --substrate-protocol 1"
+    substrate_args="--substrate-image-digest sha256:$(printf '1%.0s' {1..64}) --substrate-protocol 1 --platform-unlock-file $unlock_file --platform-unlock-kind platform"
+    # Without the platform's unlock file init is refused, naming the variable.
+    unset RYEOS_PLATFORM_UNLOCK_FILE
+    if unlock_refusal="$(build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' 2>&1 >/dev/null)"; then
+        echo "entrypoint initialized without a platform unlock file" >&2
+        exit 1
+    fi
+    grep -Fq 'RYEOS_PLATFORM_UNLOCK_FILE is unset' <<<"$unlock_refusal"
+    RYEOS_PLATFORM_UNLOCK_FILE="$unlock_file"
     rm -rf "$policy_test_root/.ryeos"
     # The profile is never passed without a declared host class.
     unset RYEOS_INIT_HOST_CLASS
@@ -658,11 +669,11 @@ fi
     # The image seed reaches the daemon as flags when the image pins its
     # substrate by digest, and never otherwise.
     build_ryeos_daemon_args /data/app
-    [[ "${DAEMON_ARGS[*]}" == "--app-root /data/app --image-seed-root /opt/ryeos --substrate-image-digest sha256:$(printf '1%.0s' {1..64})" ]]
+    [[ "${DAEMON_ARGS[*]}" == "--app-root /data/app --image-seed-root /opt/ryeos --substrate-image-digest sha256:$(printf '1%.0s' {1..64}) --platform-unlock-file $unlock_file" ]]
     saved_substrate_image="$RYEOS_SUBSTRATE_IMAGE"
     unset RYEOS_SUBSTRATE_IMAGE
     build_ryeos_daemon_args /data/app
-    [[ "${DAEMON_ARGS[*]}" == "--app-root /data/app" ]]
+    [[ "${DAEMON_ARGS[*]}" == "--app-root /data/app --platform-unlock-file $unlock_file" ]]
     RYEOS_SUBSTRATE_IMAGE="$saved_substrate_image"
     RYEOS_HOST_RUNTIME_BINDING=/run/ryeos/host-runtime.json
     build_ryeos_daemon_args /data/app

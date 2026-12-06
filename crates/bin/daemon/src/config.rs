@@ -64,6 +64,22 @@ pub struct Cli {
     #[arg(long, requires = "bundle_publisher_bind")]
     pub bundle_publisher_bearer_file: Option<PathBuf>,
 
+    /// A file the platform's secret store provides, holding the secret the
+    /// node's key files are sealed under: an absolute path to a regular file
+    /// owned by the daemon's user, mode exactly 0600, outside the app root.
+    /// Without a source, key files sealed under one stay locked
+    /// (`key_file_locked`); the daemon never waits for one or prompts. The
+    /// environment may name a path with `RYEOS_PLATFORM_UNLOCK_FILE`, never
+    /// the secret. The source is not part of a credential backup.
+    #[arg(long, conflicts_with = "platform_unlock_fd")]
+    pub platform_unlock_file: Option<PathBuf>,
+
+    /// An inherited descriptor (3 or above) holding that secret; it is read
+    /// once and closed. The environment may name it with
+    /// `RYEOS_PLATFORM_UNLOCK_FD`.
+    #[arg(long)]
+    pub platform_unlock_fd: Option<i32>,
+
     /// Test-only selection paired with a Lillux-owned inherited channel.
     #[cfg(feature = "handoff-test-support")]
     #[arg(long, hide = true)]
@@ -151,6 +167,11 @@ pub enum DaemonCommand {
         /// `--node-resources-json`.
         #[arg(long)]
         bundle_publisher_json: Option<String>,
+        /// The platform unlock file the supervised daemon is launched with
+        /// (`--platform-unlock-file`). Host setup passes it after
+        /// `--bundle-publisher-json` when given. Only its path is recorded.
+        #[arg(long)]
+        platform_unlock_file: Option<PathBuf>,
     },
     /// Root-only retirement of native host services. With `--app-root`, the
     /// service of that node, which must be stopped; with `--orphaned`, every

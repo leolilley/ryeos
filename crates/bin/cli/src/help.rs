@@ -1184,6 +1184,14 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             ),
             ("--json", "Emit the structured non-interactive report"),
             (
+                "--platform-unlock-file <PATH>",
+                "Non-interactive init: file holding the platform unlock secret (absolute, mode 0600, outside the app root, 32+ bytes); every key is sealed under it. Not backed up",
+            ),
+            (
+                "--platform-unlock-fd <N>",
+                "Non-interactive init: inherited descriptor (3+) holding that secret; read once and closed",
+            ),
+            (
                 "--source <DIR>",
                 "Bundle source directory (default: <prefix>/share/ryeos beside the running binary)",
             ),

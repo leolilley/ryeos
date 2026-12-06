@@ -26,6 +26,11 @@ pub struct StartReport {
 pub struct StartEndpointConfiguration {
     pub bind: Option<SocketAddr>,
     pub uds_path: Option<PathBuf>,
+    /// The platform unlock source a directly spawned daemon opens the node's
+    /// key files with. It is forwarded as a path or a fresh sealed
+    /// descriptor, never through the environment, and is not an endpoint: it
+    /// is never persisted.
+    pub platform_unlock: Option<lillux::crypto::platform_unlock::PlatformUnlockSource>,
 }
 
 pub async fn start(env: &LocalLifecycleEnv, timeout: Duration) -> Result<StartReport> {
@@ -178,6 +183,19 @@ pub async fn start_with_endpoint_configuration(
     ) {
         bail!("node is uninitialized or its live control socket is unusable; refusing launch");
     }
+    match (&service, &endpoints.platform_unlock) {
+        (Some(_), Some(lillux::crypto::platform_unlock::PlatformUnlockSource::Fd(_))) => bail!(
+            "platform_unlock_fd_refused_for_supervised_service: a supervised service restarts \
+             without this process, so a descriptor cannot be handed to it; record a file with \
+             `ryeos node host setup --platform-unlock-file <path>`"
+        ),
+        (Some(_), Some(_)) => bail!(
+            "platform_unlock_source_not_forwardable: a supervised service starts the daemon \
+             with the platform unlock file its host association records; change it with \
+             `ryeos node host setup --platform-unlock-file <path>`, not with `ryeos start`"
+        ),
+        _ => {}
+    }
     // Establish intent under the lifecycle gate even for an already-running
     // daemon. A readiness observation must not bypass a concurrent stop's Down.
     if let Some(service) = &service {
@@ -209,6 +227,21 @@ pub async fn start_with_endpoint_configuration(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr_log));
+        // The source named for this start, or else the file path init recorded
+        // beside the node identity: a start needs no flag or variable.
+        let unlock = match &endpoints.platform_unlock {
+            Some(source) => Some(source.clone()),
+            None => crate::platform_unlock::recorded_source(&config.app_root)?.map(|record| {
+                lillux::crypto::platform_unlock::PlatformUnlockSource::File(record.path)
+            }),
+        };
+        if let Some(source) = &unlock {
+            crate::platform_unlock::forward_to_daemon(
+                source,
+                &config.app_root,
+                command.as_std_mut(),
+            )?;
+        }
         // A test-built CLI hands the unlock it adopted on to the daemon; any
         // other build does nothing here.
         lillux::crypto::forward_test_unlock_to_command(command.as_std_mut());
