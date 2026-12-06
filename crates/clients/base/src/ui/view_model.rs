@@ -556,7 +556,7 @@ pub fn step_neighbour(
     } else {
         index.checked_sub(1)?
     };
-    steps.get(target).map(|set| set.id.clone())
+    steps.get(target).map(|set| set.id)
 }
 
 /// Static authored material alongside a view's projected records. Nothing
