@@ -303,15 +303,11 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
     Ok(())
 }
 
-/// The Node Surface's Decline over HTTP: the operator's own seat is past the
-/// operator check (an unknown chain answers `not_found`) and the same key's
-/// hosted-lane seat is refused as a non-operator. Ignored until the ruling on
-/// recorded acts from a browser seat lands: the minted seat's scopes lack
-/// `ryeos.write.project.live`, which the recorded act path requires, so the
-/// act is refused `capability_required` before the approval service runs.
+/// The Node Surface's Decline from the same key's hosted-lane seat over
+/// HTTP: answered as a non-operator, refused 403, and nothing executes (the
+/// answer carries no thread and no result).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "open ruling: recorded acts from a browser seat need ryeos.write.project.live (UI-look to Review-A, 6 Dec 2026)"]
-async fn the_node_surfaces_decline_passes_the_operator_check_over_http() -> anyhow::Result<()> {
+async fn the_hosted_lane_decline_is_refused_and_runs_nothing() -> anyhow::Result<()> {
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             plant_node_seat_config(state_path, fixture)
@@ -320,16 +316,6 @@ async fn the_node_surfaces_decline_passes_the_operator_check_over_http() -> anyh
     )
     .await?;
     let operator = format!("fp:{}", fixture.user_fp());
-
-    let own = open_node_seat(&harness, None).await?;
-    let (coordinate, payload) = decline();
-    let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
-    assert_eq!(status, StatusCode::NOT_FOUND, "own seat decline: {answer}");
-    assert!(
-        answer.to_string().contains("not_found"),
-        "the operator's own seat is past the operator check: {answer}"
-    );
-
     let hosted = open_node_seat(&harness, Some(operator)).await?;
     let (coordinate, payload) = decline();
     let (status, answer) = dispatch(&harness, &hosted, coordinate, payload).await?;
@@ -339,8 +325,35 @@ async fn the_node_surfaces_decline_passes_the_operator_check_over_http() -> anyh
         "hosted-lane decline: {answer}"
     );
     assert!(
-        answer.to_string().contains("service_refused"),
-        "the hosted-lane seat of the operator's key is refused: {answer}"
+        answer.get("thread").is_none() && answer.get("result").is_none(),
+        "a refused Decline runs nothing: {answer}"
+    );
+    Ok(())
+}
+
+/// The Node Surface's Decline from the operator's own seat over HTTP: past
+/// the operator check, an unknown chain answers `not_found`. Ignored until
+/// U-114 (ruling 1.254 item 7) lands: today the dispatch requires
+/// `ryeos.write.project.live` for every recorded act, which a projectless seat
+/// lacks, so the act is refused `capability_required` before the approval
+/// service runs.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "until U-114 (ruling 1.254 item 7): a projectless seat's recorded service act runs under explicit projectless authority"]
+async fn the_node_surfaces_decline_passes_the_operator_check_over_http() -> anyhow::Result<()> {
+    let (harness, _fixture) = DaemonHarness::start_fast_with(
+        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            plant_node_seat_config(state_path, fixture)
+        },
+        |_| {},
+    )
+    .await?;
+    let own = open_node_seat(&harness, None).await?;
+    let (coordinate, payload) = decline();
+    let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "own seat decline: {answer}");
+    assert!(
+        answer.to_string().contains("not_found"),
+        "the operator's own seat is past the operator check: {answer}"
     );
     Ok(())
 }

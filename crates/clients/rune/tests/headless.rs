@@ -1334,25 +1334,75 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
     }
 }
 
+/// The tile instance keys whose view is `title`, walking the layout.
+fn tiles_titled(vm: &RyeosViewModel, title: &str) -> Vec<String> {
+    fn walk(node: &Value, title: &str, found: &mut Vec<String>) {
+        match node {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("tile")
+                    && map.get("title").and_then(Value::as_str) == Some(title)
+                    && let Some(key) = map.get("instance_key").and_then(Value::as_str)
+                {
+                    found.push(key.to_owned());
+                }
+                map.values().for_each(|child| walk(child, title, found));
+            }
+            Value::Array(items) => items.iter().for_each(|child| walk(child, title, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(&serde_json::to_value(vm).unwrap(), title, &mut found);
+    found
+}
+
 #[test]
 fn the_node_surface_shows_its_workers_and_secrets_tabs_and_names_what_is_not_shown_yet() {
-    let rt = shell("node-workers", (1600.0, 1000.0));
-    let vm = model(&rt);
-    let titles: Vec<&str> = vm
-        .presentation
-        .chrome
-        .top_bar
-        .tabs
-        .iter()
-        .map(|tab| tab.title.as_str())
-        .collect();
-    assert_eq!(titles, ["Workers", "Secrets"]);
-    // The line naming what the node does not report yet is static view data:
-    // it is drawn with no source behind it.
-    let drawn = format!("{vm:?}");
-    assert!(drawn.contains("NOT SHOWN YET"), "the not-yet line is drawn");
-    assert!(
-        drawn.contains("arrive with W-70"),
-        "it names the producer row"
-    );
+    use ryeos_client_base::ui::source_key::RyeosSourceInstanceKey;
+    for scene in ["node-workers", "node-secrets"] {
+        let rt = shell(scene, (1600.0, 1000.0));
+        let vm = model(&rt);
+        let titles: Vec<&str> = vm
+            .presentation
+            .chrome
+            .top_bar
+            .tabs
+            .iter()
+            .map(|tab| tab.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Workers", "Secrets"], "{scene}");
+        // The line naming what the node does not report yet is static view
+        // data: it names each producer row.
+        let drawn = format!("{vm:?}");
+        assert!(
+            drawn.contains("NOT SHOWN YET"),
+            "{scene}: the not-yet line is drawn"
+        );
+        for producer in ["IH-107", "W-70", "W-69"] {
+            assert!(drawn.contains(producer), "{scene}: it names {producer}");
+        }
+        // And it is drawn with no source behind it: the view declares none,
+        // and the core holds no source, request or fetch for its tile.
+        let core = presentation::core(scene).expect("the scene's core");
+        let tiles = tiles_titled(&vm, "Not shown yet");
+        assert!(!tiles.is_empty(), "{scene}: the not-yet tile is mounted");
+        for tile in tiles {
+            let held: Vec<&String> = core
+                .data
+                .sources
+                .keys()
+                .chain(core.data.source_epoch.keys())
+                .chain(core.data.source_stored_epoch.keys())
+                .chain(core.data.source_errors.keys())
+                .filter(|key| {
+                    RyeosSourceInstanceKey::decode(key)
+                        .is_some_and(|source| source.view_instance.as_str() == tile)
+                })
+                .collect();
+            assert!(
+                held.is_empty(),
+                "{scene}: the not-yet view issued no source request: {held:?}"
+            );
+        }
+    }
 }
