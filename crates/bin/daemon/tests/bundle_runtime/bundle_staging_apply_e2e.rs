@@ -584,6 +584,42 @@ async fn apply_now_stops_and_starts_the_node_and_prints_the_applied_receipt() {
         !stage_dir(&b, &digest).exists(),
         "the stage was not removed"
     );
+    // The node the command started serves the bundle.
+    let listed = listing(&b).await;
+    assert!(is_installed(&listed, BUNDLE), "{listed:#}");
+
+    let stopped = ryeos_text(&b, &["stop"]);
+    assert!(stopped.status.success(), "{}", printed(&stopped));
+}
+
+/// A node that is already stopped is only started: `apply --now` has nothing
+/// to stop, starts the node, and prints the applied receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_now_on_a_stopped_node_only_starts_it() {
+    let (_a, b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let stopped = ryeos_text(&b, &["stop"]);
+    assert!(stopped.status.success(), "{}", printed(&stopped));
+
+    let out = ryeos_text(
+        &b,
+        &[
+            "node",
+            "bundle-staging",
+            "apply",
+            "--name",
+            BUNDLE,
+            "--digest",
+            &digest,
+            "--now",
+        ],
+    );
+    let text = printed(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.lines().any(|line| line.trim() == "applied"), "{text}");
+    let result = only_apply_receipt(&b);
+    assert_eq!(result["outcome"], "applied", "{result:#}");
+    let listed = listing(&b).await;
+    assert!(is_installed(&listed, BUNDLE), "{listed:#}");
 
     let stopped = ryeos_text(&b, &["stop"]);
     assert!(stopped.status.success(), "{}", printed(&stopped));

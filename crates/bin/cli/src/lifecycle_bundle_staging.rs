@@ -88,6 +88,11 @@ pub async fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    if args.now {
+        // Before anything is queued or stopped: a start that would refuse
+        // must not follow a stop.
+        crate::lifecycle_commands::refuse_start_if_blocked(args.app_root.clone(), console).await?;
+    }
     let installed = installed_bundle_names(&app_root)?;
     let arguments = BundleApplyStagedArguments {
         name: args.name.clone(),
@@ -168,13 +173,9 @@ async fn apply_now(
         "--timeout-secs".to_owned(),
         wait_secs.to_string(),
     ];
-    crate::lifecycle_commands::run_stop_command(&stop_argv, console)
-        .await
-        .with_context(|| {
-            format!(
-                "the node did not stop within {wait_secs}s and is left as it was; the request {request_digest} stays queued and applies at the node's next start"
-            )
-        })?;
+    if let Err(error) = crate::lifecycle_commands::run_stop_command(&stop_argv, console).await {
+        return Err(stop_failure(error, wait_secs, request_digest));
+    }
     let start_argv = ["--app-root".to_owned(), root];
     crate::lifecycle_commands::run_start_command(&start_argv, console)
         .await
@@ -241,6 +242,21 @@ async fn apply_now(
     }
 }
 
+/// The failure of the stop that `--now` runs. A stop that timed out asked the
+/// node to stop (a supervised node stays down until `ryeos start`) and may
+/// still be shutting down; any other failure is shown as the stop gave it.
+/// The request stays queued either way.
+fn stop_failure(error: anyhow::Error, wait_secs: u64, request_digest: &str) -> anyhow::Error {
+    if format!("{error:#}").contains(ryeos_node::stop::GRACEFUL_STOP_TIMEOUT) {
+        return error.context(format!(
+            "the node was asked to stop and had not stopped after {wait_secs}s; it may still be shutting down, and a supervised node stays down until `ryeos start` (check `ryeos status`); the request {request_digest} stays queued and applies at the node's next start"
+        ));
+    }
+    error.context(format!(
+        "the request {request_digest} stays queued and applies at the node's next start"
+    ))
+}
+
 /// What a node's status report says about one request.
 #[derive(Debug, PartialEq, Eq)]
 enum RequestOutcome {
@@ -277,7 +293,7 @@ fn request_outcome(report: &Value, request_digest: &str) -> RequestOutcome {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        let outcome = text("outcome").unwrap_or_else(|| "applied".to_owned());
+        let outcome = text("outcome").unwrap_or_else(|| "unknown".to_owned());
         let code = text("code");
         return RequestOutcome::Receipt {
             refused: code.is_some() || outcome != "applied",
@@ -578,6 +594,40 @@ mod tests {
         assert!(parse(&["--wait-secs", "30"]).is_err());
         assert!(parse(&["--now", "--wait-secs", "0"]).is_err());
         assert!(parse(&["--now", "--wait-secs", "601"]).is_err());
+    }
+
+    #[test]
+    fn a_stop_that_timed_out_says_the_node_was_asked_to_stop_and_other_failures_keep_their_own_text()
+     {
+        let timed_out = anyhow::anyhow!(
+            "{}; try: ryeos stop --force",
+            ryeos_node::stop::GRACEFUL_STOP_TIMEOUT
+        );
+        let text = format!("{:#}", stop_failure(timed_out, 30, "req1"));
+        assert!(
+            text.contains("asked to stop and had not stopped after 30s"),
+            "{text}"
+        );
+        assert!(text.contains("ryeos status"), "{text}");
+        assert!(text.contains("req1 stays queued"), "{text}");
+        assert!(!text.contains("left as it was"), "{text}");
+
+        let other = anyhow::anyhow!("stale daemon metadata: gone");
+        let text = format!("{:#}", stop_failure(other, 30, "req1"));
+        assert!(text.contains("stale daemon metadata: gone"), "{text}");
+        assert!(!text.contains("had not stopped"), "{text}");
+        assert!(text.contains("req1 stays queued"), "{text}");
+    }
+
+    #[test]
+    fn a_receipt_with_neither_outcome_nor_code_is_not_reported_applied() {
+        let report = json!({
+            "receipts": [{ "request_digest": "x", "recorded_at": "t" }],
+        });
+        match request_outcome(&report, "x") {
+            RequestOutcome::Receipt { refused, .. } => assert!(refused),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
