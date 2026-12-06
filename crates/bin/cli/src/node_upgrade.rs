@@ -147,7 +147,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
-    /// `principal record` or `calibration platform evidence`.
+    /// `principal record`, `calibration platform evidence` or `remote pin`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2138,6 +2138,7 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
+    found.extend(remote_pins::detect_remote_pins(app_root)?);
     Ok(found)
 }
 
@@ -3269,6 +3270,8 @@ pub async fn run_node_upgrade_command(
     }
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
+
+mod remote_pins;
 
 #[cfg(test)]
 mod tests {

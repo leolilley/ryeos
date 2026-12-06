@@ -2664,7 +2664,7 @@ mod tests {
                 ),
                 signing_key: format!("ed25519:{public}"),
                 site_id: SITE_A.to_owned(),
-                vault_fingerprint: "vault".to_owned(),
+                vault_fingerprint: "sha256:vault".to_owned(),
                 ingest_ignore: None,
                 project_bindings: Default::default(),
             },

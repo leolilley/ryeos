@@ -186,6 +186,14 @@ pub fn tagged_vault_fingerprint(bare_hex: &str) -> String {
     format!("{VAULT_FINGERPRINT_TAG}{bare_hex}")
 }
 
+/// Whether a stored or wire vault fingerprint is written `sha256:<hex>`:
+/// the tag and at least one character after it.
+pub fn is_tagged_vault_fingerprint(value: &str) -> bool {
+    value
+        .strip_prefix(VAULT_FINGERPRINT_TAG)
+        .is_some_and(|rest| !rest.is_empty())
+}
+
 /// Whether two wire vault fingerprints are the same value. Both sides are
 /// the tagged form; a bare value never equals a tagged one, so a peer that
 /// still answers bare is a mismatch, not a second accepted shape.
@@ -220,11 +228,7 @@ impl RemoteDescriptor {
                 descriptor.version
             )));
         }
-        if descriptor
-            .vault_fingerprint
-            .strip_prefix(VAULT_FINGERPRINT_TAG)
-            .is_none_or(str::is_empty)
-        {
+        if !is_tagged_vault_fingerprint(&descriptor.vault_fingerprint) {
             return Err(RemoteDescriptorError::Malformed(
                 "vault_fingerprint must be written sha256:<hex>".to_owned(),
             ));
