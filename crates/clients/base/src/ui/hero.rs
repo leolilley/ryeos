@@ -222,6 +222,29 @@ pub struct RyeosHeroProvenanceVm {
     pub text: String,
 }
 
+impl RyeosHeroProvenanceVm {
+    /// The provenance line every renderer draws: `signed by <signer>` and the
+    /// authored parts, the signer named by the node's label or, without one,
+    /// the first eight characters of its fingerprint.
+    pub fn line(&self) -> String {
+        let signer = self.signer_name.clone().unwrap_or_else(|| {
+            self.signer_fingerprint
+                .trim_start_matches("fp:")
+                .chars()
+                .take(SHORT_FINGERPRINT_CHARS)
+                .collect()
+        });
+        if self.text.is_empty() {
+            format!("signed by {signer}")
+        } else {
+            format!("signed by {signer}{HERO_PART_SEPARATOR}{}", self.text)
+        }
+    }
+}
+
+/// How much of a fingerprint names a signer with no label.
+pub const SHORT_FINGERPRINT_CHARS: usize = 8;
+
 /// A hero as drawn by every renderer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RyeosHeroVm {

@@ -59,15 +59,7 @@ pub fn hero_lines(hero: &RyeosHeroVm) -> Vec<String> {
         lines.push(hero.quiet.clone());
     }
     if let Some(provenance) = &hero.provenance {
-        let signer = provenance
-            .signer_name
-            .clone()
-            .unwrap_or_else(|| short_fingerprint(&provenance.signer_fingerprint));
-        lines.push(if provenance.text.is_empty() {
-            format!("signed by {signer}")
-        } else {
-            format!("signed by {signer} · {}", provenance.text)
-        });
+        lines.push(provenance.line());
     }
     lines
 }
@@ -78,11 +70,6 @@ fn key_word(key: &str) -> String {
         "esc" => "Esc".to_string(),
         other => other.to_string(),
     }
-}
-
-fn short_fingerprint(fingerprint: &str) -> String {
-    let bare = fingerprint.strip_prefix("fp:").unwrap_or(fingerprint);
-    bare.chars().take(8).collect()
 }
 
 #[cfg(test)]

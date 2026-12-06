@@ -595,6 +595,9 @@ pub struct HeroTable {
     pub line_to_numerals: f32,
     pub numerals_to_actions: f32,
     pub actions_to_quiet: f32,
+    pub quiet_to_provenance: f32,
+    /// The ink of an action's key chip, as a share of the action's ink.
+    pub key_ink: f32,
 }
 
 /// The field view's graph metrics.
@@ -1047,6 +1050,8 @@ pub const LAYOUT: LayoutTable = LayoutTable {
             line_to_numerals: 34.0,
             numerals_to_actions: 30.0,
             actions_to_quiet: 18.0,
+            quiet_to_provenance: 6.0,
+            key_ink: 0.6,
         },
     },
     cells: CellTable {

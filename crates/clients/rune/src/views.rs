@@ -739,7 +739,7 @@ fn hero_view(
                 button = button.child(
                     text(key_glyph(key))
                         .font(theme::ui(h.small))
-                        .color(ink.alpha(0.6)),
+                        .color(ink.alpha(h.key_ink)),
                 );
             }
             if action.enabled {
@@ -776,19 +776,7 @@ fn hero_view(
         );
     }
     if let Some(provenance) = &hero.provenance {
-        let signer = provenance.signer_name.clone().unwrap_or_else(|| {
-            provenance
-                .signer_fingerprint
-                .trim_start_matches("fp:")
-                .chars()
-                .take(8)
-                .collect()
-        });
-        let line = if provenance.text.is_empty() {
-            format!("signed by {signer}")
-        } else {
-            format!("signed by {signer} · {}", provenance.text)
-        };
+        let line = provenance.line();
         block = block.child(
             text(line)
                 .font(theme::ui(h.small))
@@ -797,7 +785,7 @@ fn hero_view(
                 .mt(if hero.quiet.is_empty() {
                     h.actions_to_quiet
                 } else {
-                    6.0
+                    h.quiet_to_provenance
                 }),
         );
     }
