@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-23T21:25:55Z:0ba0df29ced7af3af5aebd6efec4c39bd47aace1d76b0ffeae7ef7a7991ebc7e:qlL8IybLdOLCTzRcEb2OpSCa/CR/J5WZ8GWog4reFadF1VjzNBU8LoJhZm8yQTKF79/5EOY47Z3jWWdp6FAYAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:b71a10d57e99f00e4667bebd924b9979dce7da64cfe6ebe715312715ffaab50c:e1DFoVKHhar31Ezk6GnNk9K3Qq/dOI+lGo0Zy4d8qdxvio5tHEZRzCxyWPYX1cZ7TdGhR1QoizPSQHE3cAulDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/theme"
 version: "1.0.0"
 # A project file may not take the ref of a theme an installed bundle
@@ -9,6 +9,14 @@ location:
 effective_trust:
   include_references: false
 resolution: []
+# How a listing names an item of this kind: its authored `title`, read only
+# from an item the reader judges trusted; otherwise the leaf of its bare id.
+display_name:
+  authored: [title]
+  heading: false
+  heading_scan_bytes: 65536
+  max_chars: 120
+
 formats:
   - extensions: [".yaml", ".yml"]
     parser: parser:ryeos/core/yaml/yaml

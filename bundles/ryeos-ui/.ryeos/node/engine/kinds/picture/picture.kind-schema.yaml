@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:30Z:3e8f018d62c2254509c8a666af02c009621e19f8f901fc6cbe0b96d5bf3c10ca:ru2v6Nf1DmdEzHbbsw/6A6ptpCWVbmpPIewC1rBjSzzo7kUUhkIwVyVqz8iYFIZnIeHeHrFasaTHd8loJ4AFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:d7fb34212abcaf4ff9f484f7236574b34067451f8c513bbd59f082936fadc753:aq3t7m0NAqTVFf/agmqjn7cw41WbWN1pOFXwNQTv0T714UJO7u4uPpg9vxPoNu3pSiaLnJKhY/Y0LwVJzCnsAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/picture"
 # A standing endorsement may name this kind (a picture is a content record: nothing in one runs or invokes).
 # Kinds that run or invoke are endorsed one change at a time.
@@ -12,6 +12,14 @@ location:
 effective_trust:
   include_references: false
 resolution: []
+# How a listing names an item of this kind: its authored `title`, read only
+# from an item the reader judges trusted; otherwise the leaf of its bare id.
+display_name:
+  authored: [title]
+  heading: false
+  heading_scan_bytes: 65536
+  max_chars: 120
+
 formats:
   - extensions: [".yaml", ".yml"]
     parser: parser:ryeos/core/yaml/yaml

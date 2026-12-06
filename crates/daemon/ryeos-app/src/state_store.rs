@@ -100,6 +100,7 @@ use process_attachment::*;
 mod worker_handoff;
 mod workspaces;
 use worker_handoff::*;
+pub use workspaces::remove_exact_workspace_root_if_present;
 mod remote_adoption;
 pub use remote_adoption::*;
 mod thread_create;
@@ -470,6 +471,10 @@ pub struct StateStore {
     /// StateStore mutex (never a mutex probe followed by permit acquisition).
     write_barrier: WriteBarrier,
     process_attachment_admission_open: AtomicBool,
+    /// Which request may release each workspace it constructed and no launch
+    /// has claimed. Held in memory only: a holder cannot outlive this process,
+    /// and a restart leaves the row to the startup reconcile.
+    workspace_release_tokens: Mutex<workspaces::WorkspaceReleaseTokens>,
     external_guest_owner_reports: Mutex<
         std::collections::BTreeMap<
             String,
@@ -510,6 +515,10 @@ pub struct StateStore {
     /// proves current ownership and gives cancellation/shutdown one exact task
     /// control instead of terminalizing a row while its handler keeps running.
     active_in_process_handlers: Mutex<HashMap<String, InProcessHandlerControl>>,
+    /// The one instant a test pins for terminal settlement, so a thread's
+    /// elapsed time is exact arithmetic. Production reads the clock.
+    #[cfg(test)]
+    settle_clock_override: Mutex<Option<String>>,
 }
 
 /// Enforces the global mutation order for every StateStore write: the

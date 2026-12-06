@@ -18,7 +18,7 @@ use ryeos_client_base::ui::presentation_initialization::{
     UiPresentationInitializationRecord,
 };
 use ryeos_client_base::ui::{
-    BrowserSession, BrowserViewport, RyeOsCore, RyeOsEffect, UiBindingAttachment,
+    BrowserSession, BrowserViewport, RyeosCore, RyeosEffect, UiBindingAttachment,
     UiBindingAttachmentCoordinate, UiPresentationMembership, UiPresentationProducer,
     UiSeatControlPredecessor, UiSeatControlRequest, UiSeatProducerClaim,
 };
@@ -596,7 +596,7 @@ pub fn start_with(
     runtime: &mut ClientRuntime<FakePlatform>,
     session: &BrowserSession,
     mode: SeatStart,
-) -> Result<(RyeOsCore, Vec<RyeOsEffect>), RuntimeError> {
+) -> Result<(RyeosCore, Vec<RyeosEffect>), RuntimeError> {
     platform.sim().run(runtime.start(
         session.clone(),
         BrowserViewport::default(),
@@ -609,7 +609,7 @@ pub fn start_fresh(
     platform: &Rc<FakePlatform>,
     runtime: &mut ClientRuntime<FakePlatform>,
     world: &FreshWorld,
-) -> Result<(RyeOsCore, Vec<RyeOsEffect>), RuntimeError> {
+) -> Result<(RyeosCore, Vec<RyeosEffect>), RuntimeError> {
     start_with(platform, runtime, &world.before, SeatStart::Fresh)
 }
 
@@ -619,7 +619,7 @@ pub struct Started {
     pub platform: Rc<FakePlatform>,
     pub world: FreshWorld,
     pub runtime: ClientRuntime<FakePlatform>,
-    pub core: RyeOsCore,
+    pub core: RyeosCore,
     pub live: ChunkQueue,
     pub producer: UiPresentationProducer,
 }

@@ -293,6 +293,18 @@ pub fn current_fingerprint(app_root: &Path, key: RotatedKey) -> Result<Option<St
 /// stopped node.
 pub fn prepare_rotation(app_root: &Path, key: RotatedKey) -> Result<PreparedRotation> {
     let root = RuntimeRoot::new(app_root.to_path_buf());
+    if key == RotatedKey::Operator
+        && lillux::read_optional_regular_file_bounded_no_follow(&key.key_path(&root), 64 * 1024)?
+            .is_none()
+        && ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root).is_ok()
+    {
+        anyhow::bail!(
+            "operator_rotation_off_volume_key: this node's operator key is held off the node \
+             (supplied at init); rotating it on one node would split an operator key that may \
+             drive other nodes. A fleet key is rotated across its nodes, which is not built yet; \
+             until then, answer a compromised key by re-initialising each node under a new key"
+        );
+    }
     let old = load_current(key, &root)?;
     let old_fingerprint = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
     let view = crate::trust_registry::load_view(app_root)?;

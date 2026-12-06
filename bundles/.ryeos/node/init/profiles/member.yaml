@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:23:27Z:a6751c9fc61330f2a2a723f5e0e07faa99b46f85307d2335ce72a61f5914842a:njlVaw+rhmexaQWf70jiW1xkvCiHRzb6ewJrSoS2BMYeTFlkLQ8kg8p24lOgymR2tErFd2lVYt7ZVAPaOfTlAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:29:51Z:17a7899d199062b4b5df3bcde7f67b9da9982183827ddb393156ac45d6016ddb:uK7bB+tJkXOXe2wQdTx/Outlrhplj3Rsw+F4qUyj6OEcczZan9ndYI0j5kWprM5oATNTiriM59ZDTwfQ9oxcDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -363,7 +363,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 11
+      version: 12
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. This profile declares
@@ -393,7 +393,7 @@ policies:
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
       # the old one's jobs dead. A node that is pid 1 proves this itself.
-      enclosure_inits: [catatonit, dumb-init, tini]
+      enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
       filesystem:
         live_project:
           mode: fixed_parents
@@ -605,6 +605,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -669,7 +670,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

@@ -3,6 +3,7 @@
 /// Owner token carried by the secure temporaries this crate publishes.
 pub(crate) const NODE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("node");
 
+pub mod accounting_reset;
 pub mod apply_authority;
 pub mod bundle_set_apply;
 pub mod bundle_set_update;
@@ -48,8 +49,9 @@ pub use init::{
     InitAuthority, InitCompletionReport, InitOperatorCeremony, InitOperatorProfile, InitOptions,
     InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner, ProspectiveInitCompletion,
     ProspectiveInitCompletionInput, SubstrateIdentity, SubstrateImageReplacement,
-    load_recorded_substrate_identity, load_substrate_identity_for_policy_reset,
-    load_trusted_init_node_profile, load_verified_substrate_identity, name_policy_generation_cure,
+    SuppliedOperatorKey, load_recorded_substrate_identity,
+    load_substrate_identity_for_policy_reset, load_trusted_init_node_profile,
+    load_verified_substrate_identity, name_policy_generation_cure,
     preflight_existing_policy_generation, preflight_host_service_adapter,
     prepare_bundle_set_init_completion, prepare_prospective_init_completion,
     prospective_replacement_policy_digest, run_init, run_init_under_lock,

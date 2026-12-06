@@ -602,12 +602,15 @@ fn sign_items(
 /// before the `project` parameter and the ledger head is the operator's alone.
 ///
 /// The operator cannot endorse a project it does not own, so the second row is
-/// recorded by key B itself: B is pinned as an operator-role signer in the
-/// registry (it speaks for its own principal) but is not the node's
-/// configured operator, so it is admitted only as an ordinary local client.
+/// recorded by key B itself. An endorser is an Operator-role signer and so the
+/// operator: B is pinned as one so it can record. The non-operator reader is
+/// key C, linked to B's owner but not a signer: it speaks for the project
+/// owner B's endorsement names, so it reads only the rows of projects that
+/// owner holds.
 #[tokio::test(flavor = "multi_thread")]
-async fn endorsement_list_shows_a_non_operator_only_the_projects_it_owns() {
+async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_owners_projects() {
     let key_b = SigningKey::from_bytes(&[181_u8; 32]);
+    let key_c = SigningKey::from_bytes(&[182_u8; 32]);
     let (h, fixture) = DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -626,12 +629,33 @@ async fn endorsement_list_shows_a_non_operator_only_the_projects_it_owns() {
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );
+            authorize_local_client(
+                state_path,
+                fixture,
+                &key_c,
+                &["ryeos.execute.service.endorsements/list"],
+            )?;
+            // C joins B's owner by a link B signs; C is not a signer.
+            let b_owner = ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(&compute_fingerprint(&key_b.verifying_key()))
+                .expect("B owns a principal")
+                .principal
+                .to_string();
+            ryeos_engine::trust::pin_link_for_tests(
+                state_path,
+                &fixture.node,
+                &key_b,
+                &key_c,
+                &b_owner,
+                3600,
+            )
+            .map_err(|error| anyhow::anyhow!("pin C's link to B's owner: {error}"))?;
             Ok(())
         },
         |_| {},
     )
     .await
-    .expect("start daemon with a second admitted key");
+    .expect("start daemon with an endorser and a linked reader");
     let operator_project = project_identity(&fixture.user);
     let b_project = project_named(&key_b, "b-project");
     assert_ne!(operator_project.owner(), b_project.owner());
@@ -679,17 +703,17 @@ async fn endorsement_list_shows_a_non_operator_only_the_projects_it_owns() {
     assert_eq!(projects, expected, "{all:#}");
     assert!(all["result"]["ledger_head"].is_string(), "{all:#}");
 
-    // B sees only its own row, and no ledger head.
-    let list_as_b = |params: Value| {
-        let (h, fixture, key_b) = (&h, &fixture, &key_b);
+    // C, linked to B's owner, sees only B's row, and no ledger head.
+    let list_as_c = |params: Value| {
+        let (h, fixture, key_c) = (&h, &fixture, &key_c);
         async move {
             let (status, body) =
-                service_as(h, fixture, key_b, "service:endorsements/list", params).await;
+                service_as(h, fixture, key_c, "service:endorsements/list", params).await;
             assert_eq!(status, 200, "{body:#}");
             body
         }
     };
-    let own = list_as_b(json!({})).await;
+    let own = list_as_c(json!({})).await;
     let rows = own["result"]["endorsements"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{own:#}");
     assert_eq!(rows[0]["endorsement_digest"], json!(b_digest), "{own:#}");
@@ -697,7 +721,7 @@ async fn endorsement_list_shows_a_non_operator_only_the_projects_it_owns() {
     assert_eq!(project, b_project.to_string(), "{own:#}");
     assert!(
         !own.to_string().contains(&operator_project.to_string()),
-        "another owner's project reached B: {own:#}"
+        "another owner's project reached C: {own:#}"
     );
     let (owner, name) = project.split_once('/').expect("owner/name");
     assert_eq!(name, "b-project", "{own:#}");
@@ -713,9 +737,9 @@ async fn endorsement_list_shows_a_non_operator_only_the_projects_it_owns() {
     assert!(own["result"].get("ledger_head").is_none(), "{own:#}");
 
     // A project B does not own answers exactly as one that exists nowhere.
-    let operators = list_as_b(json!({ "project": operator_project.to_string() })).await;
+    let operators = list_as_c(json!({ "project": operator_project.to_string() })).await;
     let nowhere =
-        list_as_b(json!({ "project": project_named(&key_b, "nowhere").to_string() })).await;
+        list_as_c(json!({ "project": project_named(&key_b, "nowhere").to_string() })).await;
     assert_eq!(
         serde_json::to_vec(&operators["result"]).unwrap(),
         serde_json::to_vec(&nowhere["result"]).unwrap(),
@@ -729,8 +753,8 @@ async fn endorsement_list_shows_a_non_operator_only_the_projects_it_owns() {
         "{operators:#}"
     );
 
-    // B asking for its own project gets that one row.
-    let mine = list_as_b(json!({ "project": b_project.to_string() })).await;
+    // C asking for B's project gets that one row.
+    let mine = list_as_c(json!({ "project": b_project.to_string() })).await;
     let rows = mine["result"]["endorsements"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{mine:#}");
     assert_eq!(rows[0]["endorsement_digest"], json!(b_digest), "{mine:#}");

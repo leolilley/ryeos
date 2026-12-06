@@ -1,5 +1,7 @@
 name: Publish RyeOS substrate image
 
+# Outputs are official: built from the substrate-v* tag push through the release
+# environment (dry runs use the dev key and never name the environment).
 # Temporary GitHub adapter for the same Docker target a RyeOS development node
 # can invoke directly. Normal bundle publication must not call this workflow.
 on:
@@ -39,7 +41,7 @@ jobs:
   publish:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    # A real publish waits for the release environment's required reviewer.
+    # The job names environment: release for its secrets; no reviewer or approval.
     environment: release
     steps:
       # A dispatch publishes nothing: a real release comes only from the tag

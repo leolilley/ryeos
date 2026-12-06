@@ -3,7 +3,7 @@
 //! under the non-strict Ed25519 rules is told apart by its code.
 
 use lillux::crypto::key::{KeyParseError, MalformedKey, VerifyError};
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
 
 /// Why a signature was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,8 +61,11 @@ pub(crate) fn verify_ed25519_base64(
 /// How a tagged key was refused, for the site to word.
 #[derive(Debug)]
 pub(crate) enum KeyRefusal {
-    /// No tag, an unknown tag, or an algorithm the role does not admit.
-    NotAdmitted(String),
+    /// No `<algorithm>:` tag, or a tag naming no supported algorithm.
+    Untagged(String),
+    /// The role's row in Lillux's key-role table does not admit the key's
+    /// algorithm. Carried typed so the caller answers with its code.
+    NotAdmitted(lillux::crypto::key::KeyNotAdmitted),
     /// Not standard base64.
     Base64,
     /// The wrong length for its algorithm.
@@ -71,11 +74,24 @@ pub(crate) enum KeyRefusal {
     Invalid(String),
 }
 
-/// A tagged key admitted for `role`, Ed25519 only.
-pub(crate) fn tagged_ed25519(text: &str, role: &str) -> Result<PublicKey, KeyRefusal> {
+/// The structured refusal for a key the role does not admit: the caller's
+/// code is `key_algorithm_not_admitted_for_role`.
+pub(crate) fn not_admitted_refusal(
+    field: &str,
+    refusal: &lillux::crypto::key::KeyNotAdmitted,
+) -> ryeos_app::handler_error::HandlerError {
+    ryeos_app::handler_error::typed_refusal(
+        refusal.code(),
+        400,
+        format!("{field} is refused: {refusal}"),
+    )
+}
+
+/// A tagged key admitted for `role`, a row of Lillux's key-role table.
+pub(crate) fn role_key(text: &str, role: &str) -> Result<PublicKey, KeyRefusal> {
     let key = PublicKey::parse(text).map_err(|error| match &error {
         KeyParseError::MissingTag | KeyParseError::UnknownAlgorithm { .. } => {
-            KeyRefusal::NotAdmitted(format!("{}: {error}", error.code()))
+            KeyRefusal::Untagged(format!("{}: {error}", error.code()))
         }
         KeyParseError::Malformed {
             reason: MalformedKey::Base64,
@@ -87,8 +103,7 @@ pub(crate) fn tagged_ed25519(text: &str, role: &str) -> Result<PublicKey, KeyRef
         } => KeyRefusal::Length,
         _ => KeyRefusal::Invalid(format!("{}: {error}", error.code())),
     })?;
-    key.require(&[KeyAlgorithm::Ed25519], role)
-        .map_err(|error| KeyRefusal::NotAdmitted(format!("{}: {error}", error.code())))?;
+    lillux::crypto::require_role(&key, role).map_err(KeyRefusal::NotAdmitted)?;
     Ok(key)
 }
 
@@ -111,12 +126,24 @@ mod tests {
             "p256:{}",
             base64::engine::general_purpose::STANDARD.encode(bytes)
         );
-        match tagged_ed25519(&text, "authorized key") {
-            Err(KeyRefusal::NotAdmitted(detail)) => assert!(
-                detail.starts_with("key_algorithm_not_admitted_for_role"),
-                "{detail}"
-            ),
-            other => panic!("unexpected {other:?}"),
+        for role in [
+            lillux::crypto::role::AUTHORIZED_KEY,
+            lillux::crypto::role::ADMITTED_MEMBER,
+            lillux::crypto::role::REMOTE_NODE,
+        ] {
+            let typed = match role_key(&text, role) {
+                Err(KeyRefusal::NotAdmitted(typed)) => typed,
+                other => panic!("unexpected {other:?}"),
+            };
+            assert_eq!(typed.code(), "key_algorithm_not_admitted_for_role");
+            assert_eq!(typed.role, role);
+            match not_admitted_refusal("public_key", &typed) {
+                ryeos_app::handler_error::HandlerError::Structured { code, status, .. } => {
+                    assert_eq!(code, "key_algorithm_not_admitted_for_role");
+                    assert_eq!(status, 400);
+                }
+                other => panic!("unexpected {other:?}"),
+            }
         }
     }
 

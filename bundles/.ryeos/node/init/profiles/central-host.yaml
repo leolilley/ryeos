@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:23:27Z:94fe64e79b902deaef09b52840ea81344a6ad78208ca624592a0591d3f97ac69:chj8WSOkUZLfWn8nJ/oWe0Np0vtmFlDcS8UTfUrNSyKhbwHpCoI55/UPJD2ljDNZ8IaXjTIteb/6BszYPrTXBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:29:51Z:9c0951fd9a3eee5b671579866ffcdcb0e140104257f8fed04808c00a7cdf30bb:VO0+qyktr6aHHE2SS636QCWyS3qxpdpQbJnfFc660XAuqL6opgsEYtUBxnpWnUq+ouavatQn0/UYkTcU6FYtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -331,7 +331,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 11
+      version: 12
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -380,7 +380,7 @@ policies:
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
       # the old one's jobs dead. A node that is pid 1 proves this itself.
-      enclosure_inits: [catatonit, dumb-init, tini]
+      enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
       filesystem:
         live_project:
           mode: fixed_parents
@@ -587,6 +587,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -651,7 +652,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
