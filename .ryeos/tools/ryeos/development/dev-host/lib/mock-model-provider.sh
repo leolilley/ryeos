@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T03:23:32Z:256521a33b2966063cd0f7539182ae023b2da083cdf62a873f9d711b4ad15e7e:+SByRLYXRI2ScLlrqcp5Oad+KCRJaUuNGxOLvCtHltc4guddSW1m6Udm2Lqwa/RE7MtIXSfenNXe9jZvIwuUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T10:48:28Z:178e096bec53f2b486313f11fee1a29722ade7ec72b0ceadadd16b25c5667810:LbEfDexPWWkZR26/1yys3B109s+q0leDOSCKy+S9wsfMKWE/iM900ZInVDgNwCZq29iMDdUzQqSm56nWMTUHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -154,8 +154,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: mock-tariff-2026-12
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: mock-2026-12
         input_per_million: "1"
         output_per_million: "2"

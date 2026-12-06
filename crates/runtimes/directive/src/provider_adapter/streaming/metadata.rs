@@ -3,7 +3,7 @@ use serde_json::Value;
 use crate::provider_adapter::http::{ProviderUsageSource, TokenUsage};
 #[cfg(test)]
 use ryeos_directive_definition::{
-    ReportedCostUnit, StreamMetadataConfig, StreamPaths, StreamUsageConfig, StreamingMode,
+    StreamMetadataConfig, StreamPaths, StreamUsageConfig, StreamingMode,
 };
 use ryeos_directive_definition::{StreamingConfig, UsageAggregation};
 
@@ -554,7 +554,7 @@ mod tests {
                     cache_write_tokens_path: None,
                     cache_partition_of_input: false,
                     reported_cost_path: Some("cost".into()),
-                    reported_cost_unit: Some(ReportedCostUnit::Usd),
+                    reported_cost_unit: Some("usd".to_string()),
                     cost_details_path: Some("cost_details".into()),
                     is_byok_path: Some("is_byok".into()),
                     reasoning_included_in_output: true,

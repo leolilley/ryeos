@@ -13,6 +13,12 @@ use std::io::Read;
 
 use anyhow::{Context, Result, bail};
 
+/// The schema versions of the spend tariff and the provider charge-cap
+/// documents an operator's provider config carries, re-exported so the
+/// stopped-node upgrade check reads the same constants the config load
+/// enforces without a second dependency on the accounting crate.
+pub use ryeos_accounting::{PROVIDER_CHARGE_CAP_SCHEMA_VERSION, SPEND_TARIFF_SCHEMA_VERSION};
+
 /// The one command that cures an older ledger.
 pub const ACCOUNTING_LEDGER_RESET_CURE: &str = "ryeos node reset accounting-ledger";
 
