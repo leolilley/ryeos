@@ -370,8 +370,8 @@ impl OwnerGrant<'_> {
                 target.identity.canonical_ref
             ));
         }
-        if !caller_has_all(self.caller_scopes, &target.required_caps) {
-            return Some("caller lacks target capabilities".to_string());
+        if let Some(refusal) = capability_refusal(self.caller_scopes, &target.required_caps) {
+            return Some(refusal);
         }
         self.seat_read_refusal(target)
     }
@@ -386,8 +386,8 @@ impl OwnerGrant<'_> {
                 target.identity.canonical_ref
             ));
         }
-        if !caller_has_all(self.caller_scopes, &target.required_caps) {
-            return Some("caller lacks target capabilities".to_string());
+        if let Some(refusal) = capability_refusal(self.caller_scopes, &target.required_caps) {
+            return Some(refusal);
         }
         // A read-only target reached through an affordance or route is the
         // same read, so it passes the same policy.
@@ -1343,11 +1343,33 @@ fn compile_affordances(
     Ok(())
 }
 
-fn caller_has_all(caller_scopes: &[String], required: &[String]) -> bool {
-    required.iter().all(|required| {
-        caller_scopes
-            .iter()
-            .any(|granted| ryeos_state::capability::grant_matches(granted, required))
+/// The code an attenuation carries when the session lacks a capability the
+/// target's signed item declares. The dispatch answers a call to that
+/// coordinate with the same code and the capability named.
+pub const REFUSAL_CAPABILITY_REQUIRED: &str = "capability_required";
+
+/// The capabilities `required` names that `caller_scopes` does not grant.
+pub fn missing_capabilities(caller_scopes: &[String], required: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|required| {
+            !caller_scopes
+                .iter()
+                .any(|granted| ryeos_state::capability::grant_matches(granted, required))
+        })
+        .cloned()
+        .collect()
+}
+
+/// `capability_required: the session lacks <caps>` when a declared capability
+/// is not granted, naming each one; `None` when all are.
+fn capability_refusal(caller_scopes: &[String], required: &[String]) -> Option<String> {
+    let missing = missing_capabilities(caller_scopes, required);
+    (!missing.is_empty()).then(|| {
+        format!(
+            "{REFUSAL_CAPABILITY_REQUIRED}: the session lacks {}",
+            missing.join(", ")
+        )
     })
 }
 
@@ -2793,7 +2815,7 @@ mod tests {
         assert!(!outside_caller.binding.affordances.contains_key(VIEW_REF));
         assert_eq!(
             attenuation(&outside_caller, "affordance:view:test/input:run"),
-            Some("caller lacks target capabilities")
+            Some("capability_required: the session lacks cap.write")
         );
         assert!(outside_caller.binding.sources[VIEW_REF].contains_key("default"));
 

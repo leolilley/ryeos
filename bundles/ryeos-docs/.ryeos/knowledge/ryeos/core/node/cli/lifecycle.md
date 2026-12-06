@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T10:30:26Z:cf029606977bcdd1ffd4845ec17b1c6f54b0f1b0ee7bb827aea6a1c28d733764:cGrX9oqtX3qqhDwFe0UVhBSMX2CueOk/J1Y4kBHVH0fAeIjJLobCxXNeOFAP/D/Zwjd62PpCuP9PKU93u/aYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:13:05Z:74b8a69ec4913a88f806e54dd78f35bc1d30f2a6da72e48b91e28f7e05e42fad:R9JOYx6pHRzlvGyO/7lshZ+Oh5tqkYpMk8olreQ1V3cwaeO3Ttlkkv+IQ3AqGOopMxp0lqtDvYMyT63fb8uGCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -93,9 +93,19 @@ the same persisted configuration.
 ryeos stop [--force] [--app-root <dir>]
 ```
 
-Connects to a configured live UDS, captures the kernel-authenticated peer with
-`SO_PEERCRED` and `SO_PEERPIDFD`, verifies the peer names `ryeosd`, and sends
-`SIGTERM` through that pidfd. The default graceful wait is 10 seconds.
+Connects to a configured live UDS and captures the kernel-authenticated peer
+with a pidfd (`SO_PEERPIDFD`; on a kernel before 6.5, `pidfd_open` on the
+`SO_PEERCRED` pid fenced by a process start-time check). The daemon clears its
+dumpable flag at start, so stop cannot read its executable from `/proc`.
+Instead stop sends a fresh random 32-byte challenge and the daemon answers
+with its node-key signature over the challenge, its pid, stop's own pid and
+uid, the node fingerprint and the SHA-256 of its own executable. Stop verifies
+that signature against the node's public identity and requires the pid to be
+the pinned one, then sends `SIGTERM` through the pidfd. A daemon that holds no
+usable node key answers unsigned (`unproven-locked`); stop accepts that only
+when the pinned process's boot, pid and start time equal those the daemon
+recorded in its lifecycle marker, and reports `identity=unproven-locked`.
+The default graceful wait is 10 seconds.
 `--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
 waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
 RPC response.
@@ -164,6 +174,8 @@ A host set up by an earlier release records an earlier host association. `ryeos 
 1. `ryeos stop --app-root <app>`
 2. `ryeos node host retire --confirm --app-root <app>`
 3. `ryeos node host setup --confirm --app-root <app>` with all four values.
+
+Before it does anything else, `ryeos start` runs the same read-only check as `ryeos node upgrade --app-root <app> --dry-run`. A node whose plan would change it (host association, bundles, policy generation, substrate identity or runtime epoch) or holds a blocker is refused with `node_upgrade_required`, naming the first finding; the cure is that dry run, so the stale-association refusal above is normally reached through it first. A restart inhibition alone is not an upgrade. The two comparisons with the new bundle tree (installed bundles against the shipped ones, and the node profile's shipped content against the digest `ryeos init` records beside the policy generation in `.ryeos/node/policy-profile-identity.json`, signed by the node key) run in the dry run and in `ryeos node doctor`, never in this start check: a node whose bundles or policy are older than the new tree but still valid starts as it is.
 
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit

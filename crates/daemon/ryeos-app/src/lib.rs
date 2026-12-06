@@ -8,6 +8,7 @@ pub(crate) const APP_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::ne
 
 pub mod accounting_anchor;
 pub mod accounting_db;
+pub mod accounting_version;
 pub mod admission_events;
 pub mod admitted_program_trust;
 pub mod app_state_tasks;
@@ -28,6 +29,7 @@ pub mod command_service;
 pub mod credential_backup;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
+pub mod edit_counts;
 pub mod effective_program_preparation;
 pub mod enclosure_proof;
 pub mod engine_cache;
@@ -116,6 +118,7 @@ pub mod recovery_nudge;
 pub mod remote_consumer_launch;
 pub mod resolution_cache;
 mod retained_bundle_evidence;
+pub mod retained_operator_owners;
 pub mod retention_exclusion;
 pub mod route_diagnostics;
 pub mod route_handler_principal;
@@ -137,6 +140,7 @@ pub mod seat_authority;
 pub mod secret_floor;
 mod selected_invocation_bookkeeping;
 pub mod stale_publication_report;
+pub mod stranded_job_scopes_report;
 pub use selected_invocation_bookkeeping::{
     SelectedBorrowReturn, SelectedBorrowTicket, SelectedGeneration, SelectedTicket,
 };
@@ -152,6 +156,7 @@ pub mod temp_dir_guard;
 pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;
+pub mod turn_metrics;
 pub mod vault;
 pub mod worker_handoff;
 pub mod write_barrier;

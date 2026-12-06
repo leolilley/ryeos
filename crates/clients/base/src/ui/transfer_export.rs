@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::ids::{RyeOsViewInstanceKey, UiViewMountOwner, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, UiViewMountOwner, ViewSetId};
 use crate::surface::view_sets::{ViewSetSeedSpec, validate_seeds};
 use crate::view_set::ViewLocalState;
 
@@ -15,7 +15,7 @@ use super::attachment::SelectionAttachment;
 use super::binding::UiBindingAttachmentCoordinate;
 use super::composition_lens::RetainedLensFrame;
 use super::composition_operation::UiCompositionRouteAssignment;
-use super::model::{InputBufferKey, RyeOsInputState};
+use super::model::{InputBufferKey, RyeosInputState};
 
 pub const UI_TRANSFER_EXPORT_SCHEMA: u32 = 2;
 
@@ -76,7 +76,7 @@ pub struct UiTransferSetExport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiTransferMountExport {
-    pub source_instance: RyeOsViewInstanceKey,
+    pub source_instance: RyeosViewInstanceKey,
     pub view_ref: String,
     /// Exact source mount owner; destination admission must replace it.
     pub binding: UiBindingAttachmentCoordinate,
@@ -111,7 +111,7 @@ impl UiTransferMountExport {
 #[serde(deny_unknown_fields)]
 pub struct UiTransferDraftExport {
     pub key: InputBufferKey,
-    pub state: RyeOsInputState,
+    pub state: RyeosInputState,
 }
 
 impl UiTransferExport {
@@ -380,7 +380,7 @@ impl UiTransferExport {
 fn validate_sets(
     mode: UiTransferExportMode,
     sets: &[UiTransferSetExport],
-    instances: &mut BTreeSet<RyeOsViewInstanceKey>,
+    instances: &mut BTreeSet<RyeosViewInstanceKey>,
     draft_keys: &mut BTreeSet<InputBufferKey>,
 ) -> Result<(), String> {
     let mut handles = BTreeSet::new();
@@ -453,7 +453,7 @@ fn validate_sets(
 fn validate_mount(
     mode: UiTransferExportMode,
     mount: &UiTransferMountExport,
-    instances: &mut BTreeSet<RyeOsViewInstanceKey>,
+    instances: &mut BTreeSet<RyeosViewInstanceKey>,
     draft_keys: &mut BTreeSet<InputBufferKey>,
 ) -> Result<(), String> {
     if !instances.insert(mount.source_instance.clone())
@@ -625,7 +625,7 @@ fn portable_copy_subject_matches(
 
 pub(crate) fn pending_request_affects_export(
     request: &super::composition_operation::UiCompositionRequest,
-    instances: &BTreeSet<RyeOsViewInstanceKey>,
+    instances: &BTreeSet<RyeosViewInstanceKey>,
     set_ids: &BTreeSet<ViewSetId>,
     export: &UiTransferExport,
 ) -> bool {
@@ -748,9 +748,9 @@ fn snapshot_route(
 }
 
 fn validate_incoming_followers<'a>(
-    subjects: impl IntoIterator<Item = (&'a RyeOsViewInstanceKey, &'a SelectionAttachment)>,
+    subjects: impl IntoIterator<Item = (&'a RyeosViewInstanceKey, &'a SelectionAttachment)>,
     exported_sets: &BTreeSet<ViewSetId>,
-    exported_instances: &BTreeSet<RyeOsViewInstanceKey>,
+    exported_instances: &BTreeSet<RyeosViewInstanceKey>,
 ) -> Result<(), String> {
     for (instance, subject) in subjects {
         if let SelectionAttachment::FollowViewSet { view_set_id } = subject
@@ -883,7 +883,7 @@ mod tests {
         let presentation = PresentationId::try_new("source-presentation").unwrap();
         let surface = SurfaceInstanceId::try_new("source-surface").unwrap();
         let source_instance =
-            RyeOsViewInstanceKey::surface_tile(&presentation, &surface, TileId::new(7));
+            RyeosViewInstanceKey::surface_tile(&presentation, &surface, TileId::new(7));
         UiTransferExport {
             schema: UI_TRANSFER_EXPORT_SCHEMA,
             mode,
@@ -1193,7 +1193,7 @@ mod tests {
                 "line",
                 &mount.binding,
             ),
-            state: RyeOsInputState {
+            state: RyeosInputState {
                 text: "retained draft".into(),
                 cursor: "retained draft".len(),
                 filter_field: 0,
@@ -1221,7 +1221,7 @@ mod tests {
     fn hidden_lens_followers_cannot_be_left_outside_the_export() {
         let exported = export(UiTransferExportMode::Move);
         let source = exported.mounts()[0].source_instance.clone();
-        let other = RyeOsViewInstanceKey::surface_tile(
+        let other = RyeosViewInstanceKey::surface_tile(
             &PresentationId::try_new("source-presentation").unwrap(),
             &SurfaceInstanceId::try_new("source-surface").unwrap(),
             TileId::new(9),

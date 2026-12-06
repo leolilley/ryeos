@@ -1,11 +1,11 @@
-use super::effect::{RyeOsEffect, RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind};
-use super::model::RyeOsCore;
-use super::view_model::RyeOsTone;
+use super::effect::{RyeosEffect, RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind};
+use super::model::RyeosCore;
+use super::view_model::RyeosTone;
 
 const INPUT_QUEUE_NOTICE_PREFIX: &str = "Queued behind active thread";
 
-impl RyeOsCore {
-    pub(crate) fn apply_effect_result(&mut self, result: RyeOsEffectResult) -> Vec<RyeOsEffect> {
+impl RyeosCore {
+    pub(crate) fn apply_effect_result(&mut self, result: RyeosEffectResult) -> Vec<RyeosEffect> {
         if self.presentation_operations.replay_blocked {
             // Contradictory authoritative replay requires a fresh validated
             // bootstrap. Late platform results cannot mutate the fenced core.
@@ -16,16 +16,16 @@ impl RyeOsCore {
         };
         if matches!(
             &expected,
-            RyeOsEffectKind::ObserveTransferDestination { .. }
+            RyeosEffectKind::ObserveTransferDestination { .. }
         ) {
             return self.apply_transfer_destination_observation(expected, result);
         }
         if matches!(
             &expected,
-            RyeOsEffectKind::PrepareTransfer { .. } | RyeOsEffectKind::ContactTransfer { .. }
+            RyeosEffectKind::PrepareTransfer { .. } | RyeosEffectKind::ContactTransfer { .. }
         ) {
             let contact = match &expected {
-                RyeOsEffectKind::ContactTransfer { request, .. } => Some((
+                RyeosEffectKind::ContactTransfer { request, .. } => Some((
                     request.transfer().operation_id.clone(),
                     request.action_name().to_owned(),
                 )),
@@ -34,26 +34,26 @@ impl RyeOsCore {
             // Even an accepted transport response cannot release a MOVE or
             // materialize a destination. Only authenticated paired replay may
             // change that ownership. Preserve uncertainty without blind retry.
-            if result.kind != RyeOsEffectResultKind::BindingInvoked {
+            if result.kind != RyeosEffectResultKind::BindingInvoked {
                 self.record_effect_failure(
                     result.id,
-                    super::effect::RyeOsUiError::outcome_unknown(
+                    super::effect::RyeosUiError::outcome_unknown(
                         "mismatched_effect_result",
                         "Transfer contact returned a mismatched platform result; observe the retained outcome.",
                     ),
                 );
                 self.notice(
                     "Transfer outcome requires authenticated observation.",
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
             } else if !result.ok {
                 let error = result.error.unwrap_or_else(|| {
-                        super::effect::RyeOsUiError::outcome_unknown(
+                        super::effect::RyeosUiError::outcome_unknown(
                             "transfer_contact_unknown",
                             "Transfer contact failed without outcome evidence; observe the retained outcome.",
                         )
                     }).normalized();
-                if error.outcome == super::effect::RyeOsEffectOutcome::Refused
+                if error.outcome == super::effect::RyeosEffectOutcome::Refused
                     && let Some(contact) = contact
                 {
                     self.refused_transfer_contacts.insert(contact);
@@ -61,15 +61,15 @@ impl RyeOsCore {
                 self.record_effect_failure(result.id, error);
                 self.notice(
                     "Transfer outcome requires authenticated observation.",
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
             }
             return Vec::new();
         }
-        let expected = if let RyeOsEffectKind::InvokePresentationOperation { operation } = expected
+        let expected = if let RyeosEffectKind::InvokePresentationOperation { operation } = expected
         {
             if result.ok {
-                if result.kind == RyeOsEffectResultKind::BindingInvoked {
+                if result.kind == RyeosEffectResultKind::BindingInvoked {
                     self.retain_presentation_completion(
                         &operation,
                         result.data.unwrap_or(serde_json::Value::Null),
@@ -77,14 +77,14 @@ impl RyeOsCore {
                 } else {
                     self.record_effect_failure(
                         result.id,
-                        super::effect::RyeOsUiError::outcome_unknown(
+                        super::effect::RyeosUiError::outcome_unknown(
                             "mismatched_effect_result",
                             "Presentation admission returned a mismatched result; observe the retained outcome.",
                         ),
                     );
                     self.notice(
                         "Presentation admission returned a mismatched effect result.",
-                        RyeOsTone::Danger,
+                        RyeosTone::Danger,
                     );
                 }
                 // Completion is itself write-ahead. Do not expose the new
@@ -96,7 +96,7 @@ impl RyeOsCore {
             let Some(invocation) = operation.as_invoke_binding() else {
                 self.notice(
                     "A composition operation cannot be dispatched as an executable call.",
-                    RyeOsTone::Danger,
+                    RyeosTone::Danger,
                 );
                 return Vec::new();
             };
@@ -105,26 +105,26 @@ impl RyeOsCore {
             expected
         };
         let completed_source_key = match &expected {
-            RyeOsEffectKind::FetchSource { tile_id, .. } => Some(tile_id.clone()),
+            RyeosEffectKind::FetchSource { tile_id, .. } => Some(tile_id.clone()),
             _ => None,
         };
 
         if !effect_result_kind_matches(&expected, &result.kind) {
             self.record_effect_failure(
                 result.id,
-                super::effect::RyeOsUiError::definite(
+                super::effect::RyeosUiError::definite(
                     "mismatched_effect_result",
                     "RyeOS ignored a mismatched platform effect result.",
                 ),
             );
             self.notice(
                 "RyeOS ignored a mismatched platform effect result.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return self.finish_source_effect(completed_source_key.as_deref(), Vec::new());
         }
 
-        if let RyeOsEffectKind::ReviseBindingAttachment {
+        if let RyeosEffectKind::ReviseBindingAttachment {
             binding_attachment_id,
             ..
         } = &expected
@@ -144,7 +144,7 @@ impl RyeOsCore {
         }
 
         if result.ok
-            && let RyeOsEffectKind::ReleaseBindingAttachment {
+            && let RyeosEffectKind::ReleaseBindingAttachment {
                 binding_attachment_id,
                 binding_generation,
                 binding_digest,
@@ -160,7 +160,7 @@ impl RyeOsCore {
             } else {
                 self.notice(
                     "The project-context release returned no confirmation; local state was retained.",
-                    RyeOsTone::Danger,
+                    RyeosTone::Danger,
                 );
             }
             return Vec::new();
@@ -174,7 +174,7 @@ impl RyeOsCore {
             let error = result
                 .error
                 .unwrap_or_else(|| {
-                    super::effect::RyeOsUiError::definite(
+                    super::effect::RyeosUiError::definite(
                         "platform_effect_failed",
                         "RyeOS platform effect failed",
                     )
@@ -186,7 +186,7 @@ impl RyeOsCore {
                 return self.finish_source_effect(Some(source_key), Vec::new());
             }
             self.record_effect_failure(result.id, error.clone());
-            self.notice(effect_failure_notice(&expected, &error), RyeOsTone::Danger);
+            self.notice(effect_failure_notice(&expected, &error), RyeosTone::Danger);
             // A refused, stale, or outcome-unknown mutation is never retried.
             // Re-observe subscribed sources so a concurrent settlement or
             // expired fence does not leave an actionable stale row rendered.
@@ -194,7 +194,7 @@ impl RyeOsCore {
             // a product/action branch in this reducer.
             let mut effects = matches!(
                 expected,
-                RyeOsEffectKind::InvokeBinding {
+                RyeosEffectKind::InvokeBinding {
                     intent: super::effect::InvokeIntent::Service,
                     ..
                 }
@@ -205,7 +205,7 @@ impl RyeOsCore {
             return self.finish_source_effect(completed_source_key.as_deref(), effects);
         }
 
-        if result.kind == RyeOsEffectResultKind::BindingInvoked {
+        if result.kind == RyeosEffectResultKind::BindingInvoked {
             let data = result
                 .data
                 .as_ref()
@@ -216,7 +216,7 @@ impl RyeOsCore {
             return self.finish_source_effect(completed_source_key.as_deref(), effects);
         }
 
-        if matches!(expected, RyeOsEffectKind::ReplaceSession { .. }) {
+        if matches!(expected, RyeosEffectKind::ReplaceSession { .. }) {
             // Browser navigation unloads this core and returns null. Native
             // adapters instead return the newly loaded session so the same
             // renderer-neutral state machine can replace its authority in
@@ -239,7 +239,7 @@ impl RyeOsCore {
                 self.presentation_operations.replay_blocked = true;
                 self.notice(
                     "The replacement UI session could not be loaded.",
-                    RyeOsTone::Danger,
+                    RyeosTone::Danger,
                 );
                 return Vec::new();
             };
@@ -250,7 +250,7 @@ impl RyeOsCore {
             // a delayed predecessor result can never correlate with a newly
             // emitted successor effect.
             let next_effect_id = self.next_effect_id;
-            let mut candidate = RyeOsCore::new(
+            let mut candidate = RyeosCore::new(
                 replacement.session,
                 &replacement.presentation_id,
                 viewport,
@@ -268,7 +268,7 @@ impl RyeOsCore {
                 self.presentation_operations.replay_blocked = true;
                 self.notice(
                     format!("Replacement initialization refused: {error}"),
-                    RyeOsTone::Danger,
+                    RyeosTone::Danger,
                 );
                 return Vec::new();
             }
@@ -280,7 +280,7 @@ impl RyeOsCore {
                         self.presentation_operations.replay_blocked = true;
                         self.notice(
                             format!("Replacement retained history refused: {error}"),
-                            RyeOsTone::Danger,
+                            RyeosTone::Danger,
                         );
                         return Vec::new();
                     }
@@ -290,7 +290,7 @@ impl RyeOsCore {
                 self.presentation_operations.replay_blocked = true;
                 self.notice(
                     format!("Replacement initialization refused: {error}"),
-                    RyeOsTone::Danger,
+                    RyeosTone::Danger,
                 );
                 return Vec::new();
             }
@@ -301,8 +301,8 @@ impl RyeOsCore {
             return effects;
         }
 
-        if matches!(expected, RyeOsEffectKind::CopyToClipboard { .. }) {
-            self.notice("Copied to the clipboard.", RyeOsTone::Good);
+        if matches!(expected, RyeosEffectKind::CopyToClipboard { .. }) {
+            self.notice("Copied to the clipboard.", RyeosTone::Good);
         }
         let Some(data) = result.data else {
             self.bump_generation();
@@ -316,8 +316,8 @@ impl RyeOsCore {
 
     /// Refresh only the invoking signed view's mounted sources. This is an
     /// observation after settlement/refusal, never a mutation retry.
-    fn refresh_after_invocation(&mut self, expected: &RyeOsEffectKind) -> Vec<RyeOsEffect> {
-        let RyeOsEffectKind::InvokeBinding {
+    fn refresh_after_invocation(&mut self, expected: &RyeosEffectKind) -> Vec<RyeosEffect> {
+        let RyeosEffectKind::InvokeBinding {
             request,
             invocation_origin: Some(invocation_origin),
             ..
@@ -349,19 +349,19 @@ impl RyeOsCore {
         self.emit_fetch_source_for_instance(invocation_origin.clone(), view_ref)
     }
 
-    fn effect_binding_is_still_live(&self, expected: &RyeOsEffectKind) -> bool {
+    fn effect_binding_is_still_live(&self, expected: &RyeosEffectKind) -> bool {
         let (request, origin, surface_channel) = match expected {
-            RyeOsEffectKind::FetchSource {
+            RyeosEffectKind::FetchSource {
                 tile_id, request, ..
             } => {
-                let decoded = crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id);
+                let decoded = crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id);
                 (
                     request,
                     decoded.map(|key| key.view_instance),
-                    crate::ui::source_key::RyeOsSurfaceSourceKey::decode(tile_id),
+                    crate::ui::source_key::RyeosSurfaceSourceKey::decode(tile_id),
                 )
             }
-            RyeOsEffectKind::InvokeBinding {
+            RyeosEffectKind::InvokeBinding {
                 request,
                 invocation_origin,
                 input_origin,
@@ -430,8 +430,8 @@ impl RyeOsCore {
     fn finish_source_effect(
         &mut self,
         completed_source_key: Option<&str>,
-        mut effects: Vec<RyeOsEffect>,
-    ) -> Vec<RyeOsEffect> {
+        mut effects: Vec<RyeosEffect>,
+    ) -> Vec<RyeosEffect> {
         if let Some(effect) = completed_source_key
             .and_then(|source_key| self.release_deferred_source_fetch(source_key))
         {
@@ -440,7 +440,7 @@ impl RyeOsCore {
         effects
     }
 
-    fn record_effect_failure(&mut self, result_id: u64, error: super::effect::RyeOsUiError) {
+    fn record_effect_failure(&mut self, result_id: u64, error: super::effect::RyeosUiError) {
         const MAX_RETAINED_EFFECT_FAILURES: usize = 32;
         self.ui.effect_failures.insert(result_id, error);
         while self.ui.effect_failures.len() > MAX_RETAINED_EFFECT_FAILURES {
@@ -455,7 +455,7 @@ impl RyeOsCore {
         &mut self,
         source_key: &str,
         result_id: u64,
-        error: &super::effect::RyeOsUiError,
+        error: &super::effect::RyeosUiError,
     ) -> bool {
         let floor = self.data.source_floor.get(source_key).copied().unwrap_or(0);
         let newest = self.data.source_epoch.get(source_key).copied().unwrap_or(0);
@@ -477,12 +477,12 @@ impl RyeOsCore {
     /// never through the source parse-and-store path.
     pub(crate) fn apply_invocation_result(
         &mut self,
-        expected: &RyeOsEffectKind,
-        kind: RyeOsEffectResultKind,
+        expected: &RyeosEffectKind,
+        kind: RyeosEffectResultKind,
         data: serde_json::Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         match kind {
-            RyeOsEffectResultKind::BindingInvoked => {
+            RyeosEffectResultKind::BindingInvoked => {
                 // Typed submit result: { thread_id?, delivery, notice?, execution? }.
                 let outcome: super::dto::LaunchOutcome =
                     serde_json::from_value(data.clone()).unwrap_or_default();
@@ -497,10 +497,10 @@ impl RyeOsCore {
     /// seat route onto the produced thread.
     fn apply_launch_outcome(
         &mut self,
-        expected: &RyeOsEffectKind,
+        expected: &RyeosEffectKind,
         outcome: super::dto::LaunchOutcome,
         data: &serde_json::Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         // A `Service`-intent invoke (row management like cancel) is NOT a launch:
         // the emit site declared its intent, so the result never sniffs the ref.
         // Reading its result as a launch outcome would clear the focused filter
@@ -509,7 +509,7 @@ impl RyeOsCore {
         // comes from the affordance's `notice:` template (rendered against the
         // outcome), falling back to the generic success notice.
         let service_notice = match expected {
-            RyeOsEffectKind::InvokeBinding {
+            RyeosEffectKind::InvokeBinding {
                 intent: super::effect::InvokeIntent::Service,
                 success_notice,
                 ..
@@ -519,7 +519,7 @@ impl RyeOsCore {
         if data.get("ui_transition").is_some() {
             self.notice(
                 "An unacknowledged presentation transition cannot change composition.",
-                RyeOsTone::Danger,
+                RyeosTone::Danger,
             );
             return Vec::new();
         }
@@ -530,7 +530,7 @@ impl RyeOsCore {
                 Some(template) => render_result_notice(template, data),
                 None => effect_success_notice(expected, data),
             };
-            self.notice(notice, RyeOsTone::Good);
+            self.notice(notice, RyeosTone::Good);
             // A service success may have changed principal-level state (the
             // stored theme preference), so sources that refresh on `service`
             // read again alongside the thread lists.
@@ -545,7 +545,7 @@ impl RyeOsCore {
             // existing id; either way nothing new was created.)
             self.notice(
                 outcome.notice.unwrap_or_else(|| REFUSED_NOTICE.to_string()),
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -555,7 +555,7 @@ impl RyeOsCore {
             // new thread, so no ratchet and no "launched" copy. Clear
             // the buffer and keep the route where it is; the live tail
             // shows the folded turn.
-            if let RyeOsEffectKind::InvokeBinding {
+            if let RyeosEffectKind::InvokeBinding {
                 input_origin: Some(origin),
                 ..
             } = expected
@@ -578,7 +578,7 @@ impl RyeOsCore {
             }
             return self.effects_for_hint("thread");
         }
-        if let RyeOsEffectKind::InvokeBinding {
+        if let RyeosEffectKind::InvokeBinding {
             input_origin: Some(origin),
             ..
         } = expected
@@ -586,7 +586,7 @@ impl RyeOsCore {
             self.clear_addressed_input(origin);
         }
         let Some(thread_id) = outcome.thread_id.clone() else {
-            self.notice(effect_success_notice(expected, data), RyeOsTone::Good);
+            self.notice(effect_success_notice(expected, data), RyeosTone::Good);
             self.bump_generation();
             return Vec::new();
         };
@@ -595,7 +595,7 @@ impl RyeOsCore {
         // continues the chain. A stale result (route changed
         // since issue) may notice but never retargets.
         let route_metadata = match expected {
-            RyeOsEffectKind::InvokeBinding {
+            RyeosEffectKind::InvokeBinding {
                 input_origin,
                 route_seq,
                 ratchet_on_thread_id,
@@ -614,9 +614,9 @@ impl RyeOsCore {
                 outcome.execution,
             );
         }
-        self.notice(format!("Thread {thread_id} launched."), RyeOsTone::Good);
+        self.notice(format!("Thread {thread_id} launched."), RyeosTone::Good);
         let mut effects = Vec::new();
-        if let RyeOsEffectKind::InvokeBinding {
+        if let RyeosEffectKind::InvokeBinding {
             input_origin: Some(origin),
             ..
         } = expected
@@ -633,7 +633,7 @@ impl RyeOsCore {
     /// route moved since submit) notices and leaves the route untouched.
     fn try_ratchet_route(
         &mut self,
-        origin: &super::model::RyeOsInputAddress,
+        origin: &super::model::RyeosInputAddress,
         route_seq: Option<u64>,
         ratchet_on_thread_id: bool,
         thread_id: &str,
@@ -642,14 +642,14 @@ impl RyeOsCore {
         if self.route_write_fenced_by_composition(&origin.buffer.view_instance_key) {
             self.notice(
                 "View transition is settling; not retargeting its previous input route.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return false;
         }
         if !self.input_address_is_live(origin) {
             self.notice(
                 "Input context changed since submit; not retargeting.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return false;
         }
@@ -669,7 +669,7 @@ impl RyeOsCore {
         if self.route_seq_for_instance(&origin.buffer.view_instance_key) != route_seq {
             self.notice(
                 "Route changed since submit; not retargeting.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return false;
         }
@@ -702,15 +702,15 @@ impl RyeOsCore {
     /// and fold it into `data`, honoring per-tile freshness/scope guards.
     fn apply_source_result(
         &mut self,
-        expected: &RyeOsEffectKind,
-        kind: RyeOsEffectResultKind,
+        expected: &RyeosEffectKind,
+        kind: RyeosEffectResultKind,
         result_id: u64,
         data: serde_json::Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let mut raw_followup = Vec::new();
         match kind {
-            RyeOsEffectResultKind::SourceData => {
-                if let RyeOsEffectKind::FetchSource {
+            RyeosEffectResultKind::SourceData => {
+                if let RyeosEffectKind::FetchSource {
                     tile_id, request, ..
                 } = expected
                 {
@@ -759,7 +759,7 @@ impl RyeOsCore {
                         if !asked_for_it {
                             self.data.source_errors.insert(
                                 tile_id.clone(),
-                                crate::ui::effect::RyeOsUiError::definite(
+                                crate::ui::effect::RyeosUiError::definite(
                                     "unexpected_not_modified",
                                     "The source reported no change to a request that did not ask for it"
                                         .to_owned(),
@@ -773,7 +773,7 @@ impl RyeOsCore {
                         } else {
                             self.data.source_errors.insert(
                                 tile_id.clone(),
-                                crate::ui::effect::RyeOsUiError::definite(
+                                crate::ui::effect::RyeosUiError::definite(
                                     "not_modified_without_rows",
                                     "The source reported no change but this view holds no rows to keep"
                                         .to_owned(),
@@ -848,11 +848,11 @@ impl RyeOsCore {
                     self.bump_generation();
                 }
             }
-            RyeOsEffectResultKind::BindingInvoked => {
+            RyeosEffectResultKind::BindingInvoked => {
                 unreachable!("command results are handled before optional data extraction")
             }
-            RyeOsEffectResultKind::BrowserOnly => {}
-            RyeOsEffectResultKind::TransferDestinationObserved => {
+            RyeosEffectResultKind::BrowserOnly => {}
+            RyeosEffectResultKind::TransferDestinationObserved => {
                 unreachable!("destination observation is handled before generic data")
             }
         }
@@ -901,7 +901,7 @@ impl RyeOsCore {
         if role != Some("attention") {
             return None;
         }
-        crate::ui::dto::RyeOsAttentionDto::from_response(data).err()
+        crate::ui::dto::RyeosAttentionDto::from_response(data).err()
     }
 
     /// An attention response this client cannot read: nothing of it is stored,
@@ -916,7 +916,7 @@ impl RyeOsCore {
             .insert(source_key.to_string(), result_id);
         self.data.source_errors.insert(
             source_key.to_string(),
-            crate::ui::effect::RyeOsUiError::definite("attention_contract_mismatch", message),
+            crate::ui::effect::RyeosUiError::definite("attention_contract_mismatch", message),
         );
     }
 
@@ -1018,7 +1018,7 @@ impl RyeOsCore {
             // The queue is the principal's, not a project's, so any admitted
             // Surface may report it.
             Some("attention") => {
-                if let Ok(value) = crate::ui::dto::RyeOsAttentionDto::from_response(data) {
+                if let Ok(value) = crate::ui::dto::RyeosAttentionDto::from_response(data) {
                     self.data.attention = Some(value);
                     self.rebuild_overlay_rows();
                 }
@@ -1060,7 +1060,7 @@ impl RyeOsCore {
             }
             Some("coverage_wording") => {
                 self.data.coverage_wording =
-                    crate::ui::dto::RyeOsCoverageWordingDto::from_response(data).ok();
+                    crate::ui::dto::RyeosCoverageWordingDto::from_response(data).ok();
             }
             // File reads remain under their exact source-instance key in
             // `data.sources`. A global projection would let two mounted views
@@ -1071,6 +1071,7 @@ impl RyeOsCore {
     }
 }
 
+<<<<<<< HEAD
 /// The view to switch to for an `onboarding_step` response: the unfinished
 /// marker's step, unless it is already shown. No marker, or a completed one,
 /// switches nothing.
@@ -1087,15 +1088,18 @@ fn onboarding_step_to_show(data: &serde_json::Value, shown: Option<&str>) -> Opt
 }
 
 impl RyeOsCore {
+=======
+impl RyeosCore {
+>>>>>>> origin/next
     fn apply_transfer_destination_observation(
         &mut self,
-        expected: RyeOsEffectKind,
-        result: RyeOsEffectResult,
-    ) -> Vec<RyeOsEffect> {
+        expected: RyeosEffectKind,
+        result: RyeosEffectResult,
+    ) -> Vec<RyeosEffect> {
         use ryeos_ui_presentation_contract::transfer::{
             TRANSFER_SCHEMA, TransferIdentity, TransferPhase, TransferRecord, TransferSeat,
         };
-        let RyeOsEffectKind::ObserveTransferDestination {
+        let RyeosEffectKind::ObserveTransferDestination {
             destination_presentation_id,
             destination_thread_id,
             destination_chain_root_id,
@@ -1112,7 +1116,7 @@ impl RyeOsCore {
             unreachable!("called for typed destination observation")
         };
         let prepared = (|| -> Result<_, String> {
-            if !result.ok || result.kind != RyeOsEffectResultKind::TransferDestinationObserved {
+            if !result.ok || result.kind != RyeosEffectResultKind::TransferDestinationObserved {
                 return Err("transfer destination observation was not authenticated".into());
             }
             let payload: super::effect::UiTransferDestinationObservationResult =
@@ -1266,12 +1270,12 @@ impl RyeOsCore {
             Err(reason) => {
                 self.record_effect_failure(
                     result.id,
-                    super::effect::RyeOsUiError::definite(
+                    super::effect::RyeosUiError::definite(
                         "transfer_destination_observation_refused",
                         reason.clone(),
                     ),
                 );
-                self.notice(reason, RyeOsTone::Warn);
+                self.notice(reason, RyeosTone::Warn);
                 Vec::new()
             }
         }
@@ -1280,7 +1284,7 @@ impl RyeOsCore {
 
 struct SubmittedDeliveryNotice {
     message: String,
-    tone: RyeOsTone,
+    tone: RyeosTone,
     queued: bool,
 }
 
@@ -1292,7 +1296,7 @@ fn submitted_delivery_notice(
     if let Some(pending) = pending.filter(|pending| *pending > 0) {
         return SubmittedDeliveryNotice {
             message: format_staged_input_notice(pending),
-            tone: RyeOsTone::Accent,
+            tone: RyeosTone::Accent,
             queued: true,
         };
     }
@@ -1306,9 +1310,9 @@ fn submitted_delivery_notice(
                 notice
             },
             tone: if queued {
-                RyeOsTone::Accent
+                RyeosTone::Accent
             } else {
-                RyeOsTone::Warn
+                RyeosTone::Warn
             },
             queued,
         };
@@ -1319,7 +1323,7 @@ fn submitted_delivery_notice(
             Some(id) => format!("Input delivered to {id}."),
             None => "Input delivered.".to_string(),
         },
-        tone: RyeOsTone::Good,
+        tone: RyeosTone::Good,
         queued: false,
     }
 }
@@ -1332,16 +1336,16 @@ fn format_staged_input_notice(pending: u64) -> String {
 /// Fallback notice when a refused delivery carries no reason from the daemon.
 const REFUSED_NOTICE: &str = "Delivery refused.";
 
-fn effect_success_notice(expected: &RyeOsEffectKind, _data: &serde_json::Value) -> String {
+fn effect_success_notice(expected: &RyeosEffectKind, _data: &serde_json::Value) -> String {
     match expected {
-        RyeOsEffectKind::InvokeBinding { .. } => "Invocation completed.".to_string(),
+        RyeosEffectKind::InvokeBinding { .. } => "Invocation completed.".to_string(),
         _ => "RyeOS command completed.".to_string(),
     }
 }
 
 fn effect_failure_notice(
-    expected: &RyeOsEffectKind,
-    error: &super::effect::RyeOsUiError,
+    expected: &RyeosEffectKind,
+    error: &super::effect::RyeosUiError,
 ) -> String {
     let reason = if let Some(remediation) = error.remediation.as_deref() {
         format!("{} — {remediation}", error.message)
@@ -1349,7 +1353,7 @@ fn effect_failure_notice(
         error.message.clone()
     };
     match expected {
-        RyeOsEffectKind::InvokeBinding { .. } => {
+        RyeosEffectKind::InvokeBinding { .. } => {
             format!("Invocation failed: {reason}")
         }
         _ => reason,
@@ -1389,42 +1393,42 @@ fn json_field_text(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
     })
 }
 
-fn effect_result_kind_matches(expected: &RyeOsEffectKind, actual: &RyeOsEffectResultKind) -> bool {
+fn effect_result_kind_matches(expected: &RyeosEffectKind, actual: &RyeosEffectResultKind) -> bool {
     matches!(
         (expected, actual),
         (
-            RyeOsEffectKind::FetchSource { .. },
-            RyeOsEffectResultKind::SourceData
+            RyeosEffectKind::FetchSource { .. },
+            RyeosEffectResultKind::SourceData
         ) | (
-            RyeOsEffectKind::ObserveTransferDestination { .. },
-            RyeOsEffectResultKind::TransferDestinationObserved
+            RyeosEffectKind::ObserveTransferDestination { .. },
+            RyeosEffectResultKind::TransferDestinationObserved
         ) | (
-            RyeOsEffectKind::InvokeBinding { .. },
-            RyeOsEffectResultKind::BindingInvoked
+            RyeosEffectKind::InvokeBinding { .. },
+            RyeosEffectResultKind::BindingInvoked
         ) | (
-            RyeOsEffectKind::SetLocationHash { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::SetLocationHash { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::CopyToClipboard { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::CopyToClipboard { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::OpenNewPresentationDocument { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::OpenNewPresentationDocument { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::ShowPreparedPresentationDocument { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::ShowPreparedPresentationDocument { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::OpenUrl { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::OpenUrl { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::ReplaceSession { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::ReplaceSession { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::ReleaseBindingAttachment { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::ReleaseBindingAttachment { .. },
+            RyeosEffectResultKind::BrowserOnly
         ) | (
-            RyeOsEffectKind::ReviseBindingAttachment { .. },
-            RyeOsEffectResultKind::BrowserOnly
+            RyeosEffectKind::ReviseBindingAttachment { .. },
+            RyeosEffectResultKind::BrowserOnly
         )
     )
 }
@@ -1474,7 +1478,7 @@ mod tests {
     use super::*;
     use crate::ui::reducer::test_support::*;
 
-    fn input_core() -> RyeOsCore {
+    fn input_core() -> RyeosCore {
         let mut core = core(session_with_surface(serde_json::json!({
             "name":"Input result fixture", "tiles":["view:ryeos/input"],
             "input":{"invoke":{"type":"service","ref":"service:threads/input"}},
@@ -1489,7 +1493,7 @@ mod tests {
         core
     }
 
-    fn source_core(view_ref: &str, binding: serde_json::Value) -> RyeOsCore {
+    fn source_core(view_ref: &str, binding: serde_json::Value) -> RyeosCore {
         let core = core(session_with_surface(serde_json::json!({
             "name":"Source fixture", "tiles":[view_ref], "views":{view_ref:binding}
         })));
@@ -1497,8 +1501,8 @@ mod tests {
         core
     }
 
-    fn test_instance() -> crate::ids::RyeOsViewInstanceKey {
-        crate::ids::RyeOsViewInstanceKey::surface_tile(
+    fn test_instance() -> crate::ids::RyeosViewInstanceKey {
+        crate::ids::RyeosViewInstanceKey::surface_tile(
             &crate::ids::PresentationId::try_new(FIXTURE_PRESENTATION_ID).unwrap(),
             &crate::ids::SurfaceInstanceId::try_new("00000000-0000-4000-8000-000000000001")
                 .unwrap(),
@@ -1507,11 +1511,11 @@ mod tests {
     }
 
     fn test_source_key() -> String {
-        crate::ui::source_key::RyeOsSourceInstanceKey::named(test_instance(), "default").encode()
+        crate::ui::source_key::RyeosSourceInstanceKey::named(test_instance(), "default").encode()
     }
 
-    fn test_fetch_source(tile_id: String) -> RyeOsEffectKind {
-        RyeOsEffectKind::FetchSource {
+    fn test_fetch_source(tile_id: String) -> RyeosEffectKind {
+        RyeosEffectKind::FetchSource {
             tile_id,
             request: crate::ui::binding::UiBindingRequest {
                 binding_attachment_id: "fixture-attachment".to_string(),
@@ -1570,7 +1574,7 @@ mod tests {
             .unwrap()
             .instance_key
             .clone();
-        let invocation = core.emit(RyeOsEffectKind::InvokeBinding {
+        let invocation = core.emit(RyeosEffectKind::InvokeBinding {
             request: crate::ui::binding::UiBindingRequest {
                 binding_attachment_id: "fixture-attachment".into(),
                 binding_generation: 1,
@@ -1597,24 +1601,24 @@ mod tests {
         core.switch_view_set_tab(1);
         settle_pending_prefix(&mut core, &producer);
 
-        let followups = core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        let followups = core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: invocation.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({"updated":true})),
                 error: None,
             },
         });
         let origin_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(origin, "default").encode();
+            crate::ui::source_key::RyeosSourceInstanceKey::named(origin, "default").encode();
         let unrelated_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(unrelated, "default").encode();
+            crate::ui::source_key::RyeosSourceInstanceKey::named(unrelated, "default").encode();
         assert!(followups.iter().any(|effect| matches!(
-            &effect.kind, RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == &origin_key
+            &effect.kind, RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == &origin_key
         )));
         assert!(!followups.iter().any(|effect| matches!(
-            &effect.kind, RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == &unrelated_key
+            &effect.kind, RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == &unrelated_key
         )));
     }
 
@@ -1641,7 +1645,7 @@ mod tests {
             .find(|effect| {
                 matches!(
                     &effect.kind,
-                    RyeOsEffectKind::FetchSource { request, .. }
+                    RyeosEffectKind::FetchSource { request, .. }
                         if matches!(
                             &request.coordinate,
                             crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -1650,11 +1654,11 @@ mod tests {
                 )
             })
             .expect("surface source fetch");
-        let effects = core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        let effects = core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(serde_json::json!({"version": 1, "projects": []})),
                 error: None,
             },
@@ -1690,13 +1694,13 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let attention_fetch = |effects: &[RyeOsEffect]| {
+        let attention_fetch = |effects: &[RyeosEffect]| {
             effects
                 .iter()
                 .find(|effect| {
                     matches!(
                         &effect.kind,
-                        RyeOsEffectKind::FetchSource { request, .. }
+                        RyeosEffectKind::FetchSource { request, .. }
                             if matches!(
                                 &request.coordinate,
                                 crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -1708,11 +1712,11 @@ mod tests {
         };
         let id = attention_fetch(&core.initial_effects()).expect("surface source fetch");
         assert!(core.data.attention.is_none());
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(serde_json::json!({
                     "schema_version": "ryeos.ui.attention.v3",
                     "attention": [],
@@ -1750,13 +1754,13 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let attention_fetch = |effects: &[RyeOsEffect]| {
+        let attention_fetch = |effects: &[RyeosEffect]| {
             effects
                 .iter()
                 .find(|effect| {
                     matches!(
                         &effect.kind,
-                        RyeOsEffectKind::FetchSource { request, .. }
+                        RyeosEffectKind::FetchSource { request, .. }
                             if matches!(
                                 &request.coordinate,
                                 crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -1775,11 +1779,11 @@ mod tests {
             if let Some(version) = version {
                 data["schema_version"] = version.into();
             }
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(data),
                     error: None,
                 },
@@ -1811,11 +1815,11 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let fetch = |effects: &[RyeOsEffect]| {
+        let fetch = |effects: &[RyeosEffect]| {
             effects
                 .iter()
                 .find_map(|effect| match &effect.kind {
-                    RyeOsEffectKind::FetchSource { request, .. }
+                    RyeosEffectKind::FetchSource { request, .. }
                         if matches!(
                             &request.coordinate,
                             crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -1835,19 +1839,19 @@ mod tests {
                 "rows": [{"id": "one"}],
             })
         };
-        let store = |core: &mut RyeOsCore, data: serde_json::Value| {
+        let store = |core: &mut RyeosCore, data: serde_json::Value| {
             let id = fetch(&core.initial_effects());
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(data),
                     error: None,
                 },
             });
         };
-        let stored = |core: &RyeOsCore| {
+        let stored = |core: &RyeosCore| {
             core.data
                 .sources
                 .values()
@@ -1900,11 +1904,11 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let fetch = |core: &mut RyeOsCore| {
+        let fetch = |core: &mut RyeosCore| {
             core.initial_effects()
                 .into_iter()
                 .find_map(|effect| match &effect.kind {
-                    RyeOsEffectKind::FetchSource { request, .. }
+                    RyeosEffectKind::FetchSource { request, .. }
                         if matches!(
                             &request.coordinate,
                             crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -1926,19 +1930,19 @@ mod tests {
                 })
                 .expect("surface source fetch")
         };
-        let answer = |core: &mut RyeOsCore, id: u64, data: serde_json::Value| {
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+        let answer = |core: &mut RyeosCore, id: u64, data: serde_json::Value| {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(data),
                     error: None,
                 },
             });
         };
         let not_modified = serde_json::json!({"not_modified": true, "revision": "rev1:a"});
-        let refused = |core: &RyeOsCore| {
+        let refused = |core: &RyeosCore| {
             core.data
                 .source_errors
                 .values()
@@ -1999,13 +2003,13 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let wording_fetch = |effects: &[RyeOsEffect]| {
+        let wording_fetch = |effects: &[RyeosEffect]| {
             effects
                 .iter()
                 .find(|effect| {
                     matches!(
                         &effect.kind,
-                        RyeOsEffectKind::FetchSource { request, .. }
+                        RyeosEffectKind::FetchSource { request, .. }
                             if matches!(
                                 &request.coordinate,
                                 crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -2015,12 +2019,12 @@ mod tests {
                 })
                 .map(|effect| effect.id)
         };
-        let send = |core: &mut RyeOsCore, id: u64, data: serde_json::Value| {
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+        let send = |core: &mut RyeosCore, id: u64, data: serde_json::Value| {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(data),
                     error: None,
                 },
@@ -2144,13 +2148,13 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let preference_fetch = |effects: &[RyeOsEffect]| {
+        let preference_fetch = |effects: &[RyeosEffect]| {
             effects
                 .iter()
                 .find(|effect| {
                     matches!(
                         &effect.kind,
-                        RyeOsEffectKind::FetchSource { request, .. }
+                        RyeosEffectKind::FetchSource { request, .. }
                             if matches!(
                                 &request.coordinate,
                                 crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -2160,18 +2164,18 @@ mod tests {
                 })
                 .map(|effect| effect.id)
         };
-        let send = |core: &mut RyeOsCore, id: u64, data: serde_json::Value| {
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+        let send = |core: &mut RyeosCore, id: u64, data: serde_json::Value| {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(data),
                     error: None,
                 },
             });
         };
-        let theme_id = |core: &RyeOsCore| {
+        let theme_id = |core: &RyeosCore| {
             crate::ui::view_model::build_view_model(core)
                 .presentation
                 .theme
@@ -2288,7 +2292,7 @@ mod tests {
         }))
         .unwrap();
         let mut core = core(session);
-        let segments = |core: &RyeOsCore| {
+        let segments = |core: &RyeosCore| {
             crate::ui::view_model::build_view_model(core)
                 .presentation
                 .chrome
@@ -2298,13 +2302,13 @@ mod tests {
                 .map(|segment| (segment.id, segment.value))
                 .collect::<Vec<_>>()
         };
-        let fetch = |effects: &[RyeOsEffect]| {
+        let fetch = |effects: &[RyeosEffect]| {
             effects
                 .iter()
                 .find(|effect| {
                     matches!(
                         &effect.kind,
-                        RyeOsEffectKind::FetchSource { request, .. }
+                        RyeosEffectKind::FetchSource { request, .. }
                             if matches!(
                                 &request.coordinate,
                                 crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -2321,13 +2325,13 @@ mod tests {
             "a queue not yet read shows nothing"
         );
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id,
                 ok: false,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: None,
-                error: Some(crate::ui::effect::RyeOsUiError::definite(
+                error: Some(crate::ui::effect::RyeosUiError::definite(
                     "service_refused",
                     "refused",
                 )),
@@ -2344,11 +2348,11 @@ mod tests {
 
         // The next answer replaces the state.
         let id = fetch(&core.initial_effects());
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(serde_json::json!({
                     "schema_version": "ryeos.ui.attention.v3",
                     "attention": [],
@@ -2388,7 +2392,7 @@ mod tests {
         admitted.subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
             local_id: "project-2".into(),
         };
-        let invocation = core.emit(RyeOsEffectKind::InvokeBinding {
+        let invocation = core.emit(RyeosEffectKind::InvokeBinding {
             request: crate::ui::binding::UiBindingRequest {
                 binding_attachment_id: source_attachment.binding_attachment_id,
                 binding_generation: source_attachment.binding_generation,
@@ -2413,11 +2417,11 @@ mod tests {
             route_seq: None,
             ratchet_on_thread_id: false,
         });
-        let effects = core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        let effects = core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: invocation.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({
                     "ui_transition": {
                         "kind": "open_surface",
@@ -2447,7 +2451,7 @@ mod tests {
         assert!(effects.is_empty());
     }
 
-    fn particular_response(core: &RyeOsCore) -> serde_json::Value {
+    fn particular_response(core: &RyeosCore) -> serde_json::Value {
         let origin = core
             .active_view_set()
             .unwrap()
@@ -2495,7 +2499,7 @@ mod tests {
     }
 
     fn acknowledged_particular_history(
-        core: &RyeOsCore,
+        core: &RyeosCore,
         mut response: serde_json::Value,
     ) -> Vec<crate::ui::seat::SeatEvent> {
         use crate::ui::admission_operation::*;
@@ -2572,7 +2576,7 @@ mod tests {
     }
 
     fn fold_particular(
-        core: &RyeOsCore,
+        core: &RyeosCore,
         response: serde_json::Value,
     ) -> Result<crate::ui::composition_replay::UiCompositionReplay, String> {
         let history = acknowledged_particular_history(core, response);
@@ -2657,7 +2661,7 @@ mod tests {
 
     #[test]
     fn stale_source_response_is_dropped_by_the_freshness_guard() {
-        use crate::ui::effect::{RyeOsEffectResult, RyeOsEffectResultKind};
+        use crate::ui::effect::{RyeosEffectResult, RyeosEffectResultKind};
         let mut core = source_core(
             "view:test/source",
             serde_json::json!({"widget":"rows", "sources":{"default":{"ref":"service:test/source","params":{}}}}),
@@ -2671,12 +2675,12 @@ mod tests {
         // build_fetch_source would record the newest request; simulate that.
         core.data.source_epoch.insert(key.clone(), newer.id);
 
-        let deliver = |core: &mut RyeOsCore, id: u64, tag: &str| {
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+        let deliver = |core: &mut RyeosCore, id: u64, tag: &str| {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(serde_json::json!({ "tag": tag })),
                     error: None,
                 },
@@ -2696,19 +2700,19 @@ mod tests {
     }
 
     /// Deliver a `SourceData` result carrying `{ "tag": <tag> }`.
-    fn deliver(core: &mut RyeOsCore, id: u64, tag: &str) {
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+    fn deliver(core: &mut RyeosCore, id: u64, tag: &str) {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(serde_json::json!({ "tag": tag })),
                 error: None,
             },
         });
     }
 
-    fn window_core() -> RyeOsCore {
+    fn window_core() -> RyeosCore {
         source_core(
             "view:test/window",
             serde_json::json!({"widget":"timeline", "sources":{"default":{
@@ -2720,12 +2724,12 @@ mod tests {
         )
     }
 
-    fn fetch(core: &mut RyeOsCore) -> (u64, serde_json::Value) {
+    fn fetch(core: &mut RyeosCore) -> (u64, serde_json::Value) {
         let effect = core
             .emit_fetch_source_for_instance(test_instance(), "view:test/window")
             .pop()
             .expect("fetch emitted");
-        let RyeOsEffectKind::FetchSource { request, .. } = &effect.kind else {
+        let RyeosEffectKind::FetchSource { request, .. } = &effect.kind else {
             panic!("not a source fetch");
         };
         let crate::ui::binding::UiBindingPayload::SourceParameters { params } = &request.payload
@@ -2737,28 +2741,28 @@ mod tests {
 
     /// Deliver a timeline response of the contract version this client speaks.
     fn deliver_window(
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         id: u64,
         mut data: serde_json::Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         data["timeline_contract"] = crate::ui::timeline::TIMELINE_CONTRACT_VERSION.into();
         deliver_raw(core, id, data)
     }
 
     /// Deliver a response exactly as given.
-    fn deliver_raw(core: &mut RyeOsCore, id: u64, data: serde_json::Value) -> Vec<RyeOsEffect> {
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+    fn deliver_raw(core: &mut RyeosCore, id: u64, data: serde_json::Value) -> Vec<RyeosEffect> {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(data),
                 error: None,
             },
         })
     }
 
-    fn item_ids(core: &RyeOsCore) -> Vec<String> {
+    fn item_ids(core: &RyeosCore) -> Vec<String> {
         core.data.sources[&test_source_key()]["items"]
             .as_array()
             .unwrap()
@@ -2859,7 +2863,7 @@ mod tests {
         assert!(
             effects
                 .iter()
-                .any(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. })),
+                .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. })),
             "a whole-window refetch is issued"
         );
         assert_eq!(
@@ -2893,7 +2897,7 @@ mod tests {
         let refetch = effects
             .iter()
             .find_map(|effect| match &effect.kind {
-                RyeOsEffectKind::FetchSource { request, .. } => Some((effect.id, request)),
+                RyeosEffectKind::FetchSource { request, .. } => Some((effect.id, request)),
                 _ => None,
             })
             .expect("a whole-window refetch is issued");
@@ -2954,11 +2958,11 @@ mod tests {
             .pop()
             .expect("fetch emitted");
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: failed.id,
                 ok: false,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: None,
                 error: Some("daemon rejected source".into()),
             },
@@ -3002,11 +3006,11 @@ mod tests {
             .pop()
             .expect("newer fetch emitted");
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: older.id,
                 ok: false,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: None,
                 error: Some("stale failure".into()),
             },
@@ -3031,7 +3035,7 @@ mod tests {
         );
         let instance_key = test_instance();
         let key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "default")
                 .encode();
         let pre_write = core
             .emit_fetch_source_for_instance(instance_key, "view:test/detail")
@@ -3068,9 +3072,9 @@ mod tests {
             }),
         );
         let instance_key = test_instance();
-        let k0 = crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "a")
+        let k0 = crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "a")
             .encode();
-        let k1 = crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "b")
+        let k1 = crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "b")
             .encode();
         core.data
             .sources
@@ -3112,9 +3116,9 @@ mod tests {
             }),
         );
         let instance_key = test_instance();
-        let k0 = crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "a")
+        let k0 = crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "a")
             .encode();
-        let k1 = crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "b").encode();
+        let k1 = crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key, "b").encode();
         core.data
             .sources
             .insert(k0.clone(), serde_json::json!({ "stale": "A" }));
@@ -3138,17 +3142,17 @@ mod tests {
         seed_service_route(&mut core); // targeting input → ratchet would be eligible
         set_focused_input(&mut core, "go");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
         // Daemon refuses (e.g. non-continuation target / duplicate conflict).
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({
                     "thread_id": serde_json::Value::Null,
                     "delivery": "refused",
@@ -3177,16 +3181,16 @@ mod tests {
         // Turn 1: starts the conversation. root == head == T-1.
         set_focused_input(&mut core, "hello");
         let e1 = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: e1.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({ "thread_id": "T-1", "delivery": "launched" })),
                 error: None,
             },
@@ -3198,16 +3202,16 @@ mod tests {
         // Turn 2: a follow-up braids onto T-1 → new head T-2, same root.
         set_focused_input(&mut core, "and again");
         let e2 = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: e2.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({ "thread_id": "T-2", "delivery": "launched" })),
                 error: None,
             },
@@ -3225,8 +3229,8 @@ mod tests {
         seed_service_route(&mut core);
         set_focused_input(&mut core, "first");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
@@ -3240,11 +3244,11 @@ mod tests {
             }),
         );
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({
                     "thread_id": "T-stale",
                     "delivery": "launched"
@@ -3263,17 +3267,17 @@ mod tests {
         seed_service_route(&mut core);
         set_focused_input(&mut core, "hold on");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
 
-        let followups = core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        let followups = core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({
                     "delivery": "refused",
                     "notice": "Thread is live; delivery refused."
@@ -3302,14 +3306,14 @@ mod tests {
             core.emit_fetch_source_for_instance(test_instance(), "view:ryeos/items/space");
         let fetch_items = effects
             .iter()
-            .find(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+            .find(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
             .expect("open bound view should fetch its source");
 
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: fetch_items.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BrowserOnly,
+                kind: RyeosEffectResultKind::BrowserOnly,
                 data: Some(serde_json::json!({
                     "schema_version": "ryeos.test",
                     "session": { "session_id": "session-1", "root_ref": "config:ryeos/test/presentation", "read_only": true },
@@ -3330,25 +3334,25 @@ mod tests {
     /// returning the resulting seat route. `mutate` runs between submit and
     /// delivery (e.g. to move the route so the result is stale).
     fn launch_and_deliver(
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         text: &str,
         data: serde_json::Value,
-        mutate: impl FnOnce(&mut RyeOsCore),
+        mutate: impl FnOnce(&mut RyeosCore),
     ) {
         seed_service_route(core);
         set_focused_input(core, text);
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
         mutate(core);
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(data),
                 error: None,
             },
@@ -3384,7 +3388,7 @@ mod tests {
                 .notices
                 .iter()
                 .any(|n| n.message.contains("Input context changed since submit")
-                    && n.tone == RyeOsTone::Warn),
+                    && n.tone == RyeosTone::Warn),
             "a changed thread invalidates the exact input address before the sequence guard"
         );
     }
@@ -3438,16 +3442,16 @@ mod tests {
         // Second turn braids onto T-1: new head, same root.
         set_focused_input(&mut core, "again");
         let effect = core
-            .dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SubmitInput,
+            .dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SubmitInput,
             })
             .pop()
             .expect("submit effect");
-        core.dispatch(RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        core.dispatch(RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::BindingInvoked,
+                kind: RyeosEffectResultKind::BindingInvoked,
                 data: Some(serde_json::json!({ "thread_id": "T-2", "delivery": "launched" })),
                 error: None,
             },
@@ -3510,7 +3514,7 @@ mod tests {
                 .notices
                 .iter()
                 .any(|n| n.message.contains("interrupt degraded to steer")
-                    && n.tone == RyeOsTone::Warn),
+                    && n.tone == RyeosTone::Warn),
             "a degraded submitted delivery surfaces its notice as a warning"
         );
     }
@@ -3552,6 +3556,6 @@ mod tests {
             queue_notices[0].message,
             "Queued behind active thread · 2 staged inputs."
         );
-        assert_eq!(queue_notices[0].tone, RyeOsTone::Accent);
+        assert_eq!(queue_notices[0].tone, RyeosTone::Accent);
     }
 }

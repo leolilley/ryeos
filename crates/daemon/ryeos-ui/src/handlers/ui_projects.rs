@@ -120,7 +120,7 @@ pub struct ProjectEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct RyeOsConfigFile {
+pub struct RyeosConfigFile {
     pub version: u32,
     pub theme: String,
     pub landing_view: String,
@@ -141,7 +141,7 @@ pub struct RyeOsConfigFile {
     pub onboarding: Option<OnboardingMarker>,
 }
 
-impl Default for RyeOsConfigFile {
+impl Default for RyeosConfigFile {
     fn default() -> Self {
         Self {
             version: RYEOS_UI_CONFIG_VERSION,
@@ -621,7 +621,7 @@ pub async fn handle_particular_surface_resume(
 }
 
 fn require_particular_surface_revisions(
-    config: &RyeOsConfigFile,
+    config: &RyeosConfigFile,
     req: &ResumeParticularSurfaceRequest,
 ) -> Result<()> {
     if config.particular_surface_library_revision != req.expected_revision {
@@ -1703,7 +1703,7 @@ pub(super) async fn update_onboarding(
     Ok(marker)
 }
 
-fn apply_config_update(config: &mut RyeOsConfigFile, req: UpdateConfigRequest) -> Result<()> {
+fn apply_config_update(config: &mut RyeosConfigFile, req: UpdateConfigRequest) -> Result<()> {
     // Validate the complete proposed file before replacing any library. This
     // includes references to particular sets updated in the same transaction,
     // and checked revision increments across independent namespaces.
@@ -1714,7 +1714,7 @@ fn apply_config_update(config: &mut RyeOsConfigFile, req: UpdateConfigRequest) -
 }
 
 fn apply_config_update_staged(
-    config: &mut RyeOsConfigFile,
+    config: &mut RyeosConfigFile,
     req: UpdateConfigRequest,
 ) -> Result<()> {
     if let Some(landing_view) = req.landing_view.as_deref() {
@@ -1815,22 +1815,22 @@ fn canonical_project_root(root: &str, app_root: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-trait RyeOsPrincipalStoreExt {
+trait RyeosPrincipalStoreExt {
     fn load_projects(&self) -> Result<ProjectsFile>;
-    fn load_ui_config(&self) -> Result<RyeOsConfigFile>;
+    fn load_ui_config(&self) -> Result<RyeosConfigFile>;
     fn load_recent(&self) -> Result<RecentFile>;
 }
 
-impl RyeOsPrincipalStoreExt for PrincipalStore {
+impl RyeosPrincipalStoreExt for PrincipalStore {
     fn load_projects(&self) -> Result<ProjectsFile> {
         let projects: ProjectsFile = self.load_yaml(&self.paths().projects_config())?;
         ensure_version("projects.yaml", projects.version, PROJECTS_VERSION)?;
         Ok(projects)
     }
 
-    fn load_ui_config(&self) -> Result<RyeOsConfigFile> {
+    fn load_ui_config(&self) -> Result<RyeosConfigFile> {
         let path = self.paths().ryeos_config();
-        let mut config: RyeOsConfigFile = self.load_yaml(&path)?;
+        let mut config: RyeosConfigFile = self.load_yaml(&path)?;
         // A stored theme that is not `system` or a theme ref (the earlier
         // palette ids, `light` and `dark`) must not take every config read
         // and update down with it. It reads as `system`, and the next config
@@ -1855,20 +1855,20 @@ impl RyeOsPrincipalStoreExt for PrincipalStore {
     }
 }
 
-trait LockedRyeOsPrincipalStoreExt {
+trait LockedRyeosPrincipalStoreExt {
     fn write_projects(&self, projects: &ProjectsFile) -> Result<()>;
-    fn write_ui_config(&self, config: &RyeOsConfigFile) -> Result<()>;
+    fn write_ui_config(&self, config: &RyeosConfigFile) -> Result<()>;
     fn write_recent(&self, recent: &RecentFile) -> Result<()>;
     fn touch_recent_project(&self, local_id: &str) -> Result<RecentFile>;
 }
 
-impl LockedRyeOsPrincipalStoreExt for LockedPrincipalStore {
+impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
     fn write_projects(&self, projects: &ProjectsFile) -> Result<()> {
         ensure_version("projects.yaml", projects.version, PROJECTS_VERSION)?;
         self.write_yaml(&self.paths().projects_config(), projects)
     }
 
-    fn write_ui_config(&self, config: &RyeOsConfigFile) -> Result<()> {
+    fn write_ui_config(&self, config: &RyeosConfigFile) -> Result<()> {
         validate_ui_config(config)?;
         self.write_yaml(&self.paths().ryeos_config(), config)
     }
@@ -1966,7 +1966,7 @@ fn ensure_version(label: &str, found: u32, expected: u32) -> Result<()> {
     Ok(())
 }
 
-fn validate_ui_config(config: &RyeOsConfigFile) -> Result<()> {
+fn validate_ui_config(config: &RyeosConfigFile) -> Result<()> {
     ensure_version("ryeos-ui.yaml", config.version, RYEOS_UI_CONFIG_VERSION)?;
     if !ryeos_client_base::theme_preference::is_preference_shape(&config.theme) {
         return Err(HandlerError::BadRequest(format!(
@@ -1981,7 +1981,7 @@ fn validate_ui_config(config: &RyeOsConfigFile) -> Result<()> {
         .map_err(HandlerError::BadRequest)?;
     validate_surface_libraries(config)
 }
-fn validate_surface_libraries(config: &RyeOsConfigFile) -> Result<()> {
+fn validate_surface_libraries(config: &RyeosConfigFile) -> Result<()> {
     ryeos_client_base::surface::saved_surfaces::validate_saved_surface_libraries(
         &config.reusable_surfaces,
         &config.particular_surfaces,
@@ -2127,6 +2127,15 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
     left == right
 }
 
+/// Registering a project root writes the owner's project registry at a path
+/// the caller names, so every alias of projects/add declares live-project
+/// write beside its own execute capability (ruling 1.254 item 7). The signed
+/// items carry the same pair; a test pins them equal.
+const PROJECTS_ADD_CAPS: &[&str] = &[
+    "ryeos.execute.service.projects/add",
+    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
+];
+
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
         descriptor!($name, $service_ref, $endpoint, $handler, &[]);
@@ -2155,7 +2164,7 @@ descriptor!(
     "service:projects/add",
     "projects.add",
     handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    PROJECTS_ADD_CAPS
 );
 descriptor!(
     PROJECTS_FORGET_DESCRIPTOR,
@@ -2187,7 +2196,7 @@ descriptor!(
     "service:ui/projects/add",
     "ui.projects.add",
     handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    PROJECTS_ADD_CAPS
 );
 descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2212,7 +2221,7 @@ descriptor!(
     "service:ui/ryeos-ui/projects/add",
     "ui.ryeos.projects.add",
     handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    PROJECTS_ADD_CAPS
 );
 descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2344,9 +2353,19 @@ mod tests {
             ),
         ] {
             let cap = format!("ryeos.execute.service.{operation}");
+            // Registering a project root also declares live-project write
+            // (ruling 1.254 item 7).
+            let expected: Vec<&str> = if operation == "projects/add" {
+                vec![
+                    cap.as_str(),
+                    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
+                ]
+            } else {
+                vec![cap.as_str()]
+            };
             assert_eq!(
                 descriptor.required_caps,
-                &[cap.as_str()],
+                expected.as_slice(),
                 "{}",
                 descriptor.service_ref
             );
@@ -2565,7 +2584,7 @@ mod tests {
 
     #[test]
     fn ui_config_defaults_to_empty_revisioned_view_set_library() {
-        let config = RyeOsConfigFile::default();
+        let config = RyeosConfigFile::default();
         assert_eq!(config.version, 6);
         assert_eq!(config.view_set_library_revision, 0);
         assert!(config.saved_view_sets.is_empty());
@@ -2607,7 +2626,7 @@ mod tests {
 
     #[test]
     fn view_set_library_update_is_revision_fenced() {
-        let mut config = RyeOsConfigFile::default();
+        let mut config = RyeosConfigFile::default();
         apply_config_update(&mut config, saved_view_set_update(0)).unwrap();
         assert_eq!(config.view_set_library_revision, 1);
         assert_eq!(config.saved_view_sets.len(), 1);
@@ -2652,7 +2671,7 @@ mod tests {
 
     #[test]
     fn particular_view_set_library_has_independent_revision_fence() {
-        let mut config = RyeOsConfigFile::default();
+        let mut config = RyeosConfigFile::default();
         apply_config_update(&mut config, particular_view_set_update(0)).unwrap();
         assert_eq!(config.particular_view_set_library_revision, 1);
         assert_eq!(config.particular_view_sets.len(), 1);
@@ -2689,7 +2708,7 @@ mod tests {
 
     #[test]
     fn saved_surface_libraries_have_separate_ids_and_atomic_revision_fences() {
-        let mut config = RyeOsConfigFile::default();
+        let mut config = RyeosConfigFile::default();
         apply_config_update(&mut config, reusable_surface_update(0)).unwrap();
         apply_config_update(&mut config, particular_view_set_update(0)).unwrap();
         apply_config_update(
@@ -2715,7 +2734,7 @@ mod tests {
 
     #[test]
     fn particular_surface_resume_rejects_tab_only_library_advance() {
-        let mut config = RyeOsConfigFile::default();
+        let mut config = RyeosConfigFile::default();
         apply_config_update(&mut config, particular_view_set_update(0)).unwrap();
         apply_config_update(
             &mut config,
@@ -2755,7 +2774,7 @@ mod tests {
 
     #[test]
     fn final_config_references_are_checked_without_partial_mutation() {
-        let mut config = RyeOsConfigFile::default();
+        let mut config = RyeosConfigFile::default();
         let before = config.clone();
         assert!(apply_config_update(&mut config, particular_surface_update(0, "missing")).is_err());
         assert_eq!(config, before);
@@ -2788,10 +2807,10 @@ mod tests {
             .tab_origins
             .insert("review".into(), record.origin.clone());
         record.active_view_set_id = "review".into();
-        let mut config = RyeOsConfigFile::default();
+        let mut config = RyeosConfigFile::default();
         apply_config_update(&mut config, update).unwrap();
         let encoded = serde_json::to_value(&config).unwrap();
-        let decoded: RyeOsConfigFile = serde_json::from_value(encoded).unwrap();
+        let decoded: RyeosConfigFile = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded, config);
         assert_eq!(decoded.reusable_surfaces[0].view_sets[0].id, "development");
         assert_eq!(decoded.reusable_surfaces[0].active_view_set_id, "review");
@@ -2813,16 +2832,16 @@ mod tests {
             }))
             .is_err()
         );
-        let mut predecessor = serde_json::to_value(RyeOsConfigFile::default()).unwrap();
+        let mut predecessor = serde_json::to_value(RyeosConfigFile::default()).unwrap();
         predecessor["version"] = json!(5);
         assert!(validate_ui_config(&serde_json::from_value(predecessor).unwrap()).is_err());
     }
 
     #[test]
     fn revision_exhaustion_and_tab_bounds_leave_all_libraries_unchanged() {
-        let mut config = RyeOsConfigFile {
+        let mut config = RyeosConfigFile {
             particular_surface_library_revision: u64::MAX,
-            ..RyeOsConfigFile::default()
+            ..RyeosConfigFile::default()
         };
         let before = config.clone();
         let mut combined = reusable_surface_update(0);

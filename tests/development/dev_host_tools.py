@@ -257,7 +257,11 @@ class InitSmoke(Scratch):
         return executable(self.tmp / "ryeos", f"""
             import json, sys
             args = sys.argv[1:]
+            if args[:2] == ["node", "substrate-digest"]:
+                print("ab" * 32)
+                sys.exit(0)
             assert args[0] == "init" and "--node-profile" in args, args
+            assert args[args.index("--substrate-image-digest") + 1] == "ab" * 32, args
             print(json.dumps({{"bundles_installed": {list(bundles)!r}}}))
         """)
 
@@ -277,7 +281,14 @@ class InitSmoke(Scratch):
         self.assertTrue(Path(result["kept"]).is_dir())
 
     def test_reports_init_refusal(self):
-        ryeos = executable(self.tmp / "ryeos", "import sys\nsys.stderr.write('kind schema refused')\nsys.exit(3)\n")
+        ryeos = executable(self.tmp / "ryeos", """
+            import sys
+            if sys.argv[1:3] == ["node", "substrate-digest"]:
+                print("ab" * 32)
+                sys.exit(0)
+            sys.stderr.write('kind schema refused')
+            sys.exit(3)
+        """)
         result = SMOKE.smoke(ROOT, ryeos, ROOT / "bundles", "core", "local",
                              ROOT / ".dev-keys/PUBLISHER_DEV_TRUST.toml", self.tmp, 30, 30, False, False)
         self.assertFalse(result["ok"])

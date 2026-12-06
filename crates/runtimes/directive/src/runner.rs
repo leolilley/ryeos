@@ -10954,7 +10954,7 @@ mod tests {
             maximum: usd("0.5"),
             certificate: ryeos_accounting::SpendBoundCertificate::ProviderEnforcedChargeCap {
                 request_cap_contract_digest: digest_of("cap"),
-                currency: ryeos_accounting::Currency::Usd,
+                unit: "usd".to_string(),
             },
         };
         authority.reconciliation = reconciliation;
@@ -10981,7 +10981,7 @@ mod tests {
         ChargeReconciliationAuthority::DeterministicTariff {
             tariff: ryeos_accounting::SpendTariffDocument {
                 schema_version: ryeos_accounting::SPEND_TARIFF_SCHEMA_VERSION,
-                currency: ryeos_accounting::Currency::Usd,
+                unit: "usd".to_string(),
                 pricing_generation: "gen-1".to_string(),
                 input_per_million: Some(ryeos_accounting::UsdNanos::parse_canonical("3").unwrap()),
                 output_per_million: Some(

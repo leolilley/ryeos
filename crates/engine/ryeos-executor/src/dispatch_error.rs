@@ -565,7 +565,7 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.http_status(),
             _ => {}
         }
-        if source_owner_trust_refusal(self).is_some() {
+        if source_owner_trust_refusal(self).is_some() || signer_standing_refusal(self).is_some() {
             return StatusCode::FORBIDDEN;
         }
         if native_headroom_refusal(self).is_some() {
@@ -696,6 +696,9 @@ impl DispatchError {
         if let Some(refused) = refused_reference_large_object(self) {
             return refused.code.as_str();
         }
+        if let Some(refusal) = signer_standing_refusal(self) {
+            return refusal.code();
+        }
         if let Some(refusal) = source_owner_trust_refusal(self) {
             return if refusal.unsigned {
                 "effective_trust_unsigned"
@@ -800,6 +803,42 @@ fn source_owner_trust_refusal(
         }),
         _ => None,
     }
+}
+
+/// The error behind any number of shared (cached) wrappers, which a cause
+/// chain does not descend into.
+fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::EngineError {
+    let mut error = error;
+    while let ryeos_engine::error::EngineError::Shared(inner) = error {
+        error = inner;
+    }
+    error
+}
+
+/// A launch item signed by a key the node revoked or retired is refused by the
+/// trust registry deep inside verification; it travels as an internal error's
+/// cause and is still a launch-policy refusal that keeps the registry's code.
+fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust::TrustError> {
+    use ryeos_engine::trust::TrustError;
+    let DispatchError::Internal(error) = error else {
+        return None;
+    };
+    error.chain().find_map(|cause| {
+        let trust = match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
+            Some(engine) => match unshared(engine) {
+                ryeos_engine::error::EngineError::Trust(trust) => trust,
+                _ => return None,
+            },
+            None => cause.downcast_ref::<TrustError>()?,
+        };
+        matches!(
+            trust,
+            TrustError::SignerRevoked { .. }
+                | TrustError::SignerRetired { .. }
+                | TrustError::SignerRetiredUnheld { .. }
+        )
+        .then_some(trust)
+    })
 }
 
 /// A launch whose content needs a large object that scrub quarantined is an
@@ -1289,6 +1328,43 @@ mod tests {
         ));
         assert_eq!(unpinned.code(), "effective_trust_refused");
         let other = DispatchError::Internal(anyhow::anyhow!("disk full"));
+        assert_eq!(other.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_revoked_or_retired_signer_is_a_typed_launch_policy_refusal() {
+        use ryeos_engine::error::EngineError;
+        use ryeos_engine::trust::TrustError;
+        let revoked = DispatchError::Internal(
+            anyhow::Error::new(EngineError::Trust(TrustError::SignerRevoked {
+                fingerprint: "ab".repeat(32),
+                label: "former author".to_owned(),
+            }))
+            .context("verify the launch root"),
+        );
+        assert_eq!(revoked.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(revoked.code(), "trust_signer_revoked");
+        let shared = DispatchError::Internal(anyhow::Error::new(EngineError::Shared(
+            std::sync::Arc::new(EngineError::Trust(TrustError::SignerRevoked {
+                fingerprint: "ef".repeat(32),
+                label: "former author".to_owned(),
+            })),
+        )));
+        assert_eq!(shared.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(shared.code(), "trust_signer_revoked");
+        let retired = DispatchError::Internal(anyhow::Error::new(TrustError::SignerRetired {
+            fingerprint: "cd".repeat(32),
+            label: "former author".to_owned(),
+            path: "directives/x.md".to_owned(),
+        }));
+        assert_eq!(retired.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(retired.code(), "trust_signer_retired");
+        let other = DispatchError::Internal(anyhow::Error::new(EngineError::Trust(
+            TrustError::Unreadable {
+                path: "x".into(),
+                reason: "io".to_owned(),
+            },
+        )));
         assert_eq!(other.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 

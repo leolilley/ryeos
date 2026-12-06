@@ -407,6 +407,19 @@ pub fn admit_key_into_class(
         ryeos_node_runtime::identity::sign_node_toml(&body, &state.identity),
     )
     .expect("claimed token record");
+    ryeos_node_runtime::admission_token::record_admitted_member(
+        &state.config.app_root,
+        &state.identity,
+        &fp,
+        class,
+        &state
+            .engine
+            .trust_store
+            .owner_for(&fp)
+            .map(|owner| owner.principal.to_string())
+            .expect("the admitted key's principal"),
+    )
+    .expect("admitted-member record");
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
@@ -427,4 +440,74 @@ pub fn admit_key_into_class(
     } else {
         format!("fp:{fp}")
     }
+}
+
+/// Pin a key link adding `added` to the owner the node's operator key acts
+/// for, valid for `lifetime_secs`, and install it on the node's trust store.
+/// Returns the added key's principal id (`fp:` form). The key resolves to the
+/// operator's owner but holds no operator standing of its own.
+pub fn link_key_into_operator_owner(
+    state: &mut AppState,
+    key: &lillux::crypto::SigningKey,
+    lifetime_secs: u64,
+) -> String {
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("load operator");
+    let engine = Arc::make_mut(&mut state.engine);
+    engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
+    let owner = engine
+        .trust_store
+        .owner_for(&operator.principal_id())
+        .expect("operator owner")
+        .principal
+        .to_string();
+    let link = ryeos_engine::trust::pin_link_for_tests(
+        &state.config.app_root,
+        state.identity.signing_key(),
+        operator.signing_key(),
+        key,
+        &owner,
+        lifetime_secs,
+    )
+    .expect("pin link");
+    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
+    format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    )
+}
+
+/// Add `key` to the node's signer registry as an `Operator`-role signer with
+/// `status`. Returns the key's principal id (`fp:` form). Install signers
+/// before [`link_key_into_operator_owner`]: a link is pinned onto the store as
+/// it then stands.
+pub fn add_operator_role_signer(
+    state: &mut AppState,
+    key: &lillux::crypto::SigningKey,
+    status: ryeos_engine::trust::SignerStatus,
+) -> String {
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &key.verifying_key(),
+        "operator-test-signer",
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        status,
+    );
+    record.event = "e".repeat(64);
+    let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    records.push(record);
+    let store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .expect("trust store")
+            .with_succession_chain(&[]);
+    Arc::make_mut(&mut state.engine).trust_store = store;
+    format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    )
 }

@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use lillux::crypto::VerifyingKey;
 
+mod acting_operator;
 mod bundle_lane;
 mod endorsement;
 mod holdings;
@@ -40,6 +41,7 @@ mod principal_record;
 mod publication;
 mod publication_index;
 mod registry;
+pub use acting_operator::*;
 pub use bundle_lane::*;
 pub use endorsement::*;
 pub use holdings::*;
@@ -124,10 +126,17 @@ impl PublisherTrustDoc {
     /// Parse a `PUBLISHER_TRUST.toml` from text. Validates that the
     /// fingerprint matches the public key bytes.
     pub fn parse(text: &str) -> Result<Self, EngineError> {
-        let doc: PublisherTrustDoc = toml::from_str(text)
-            .map_err(|e| EngineError::Internal(format!("invalid PUBLISHER_TRUST.toml: {e}")))?;
+        let doc = Self::parse_unchecked(text)?;
         doc.validate()?;
         Ok(doc)
+    }
+
+    /// Parse a `PUBLISHER_TRUST.toml` without checking that the fingerprint
+    /// matches the public key; the caller must call [`Self::validate`] or
+    /// compare the fingerprint itself before trusting the document.
+    pub fn parse_unchecked(text: &str) -> Result<Self, EngineError> {
+        toml::from_str(text)
+            .map_err(|e| EngineError::Internal(format!("invalid PUBLISHER_TRUST.toml: {e}")))
     }
 
     /// Validate that the fingerprint matches the public key.
@@ -1101,6 +1110,31 @@ impl TrustStore {
     /// Look up a signer's verifying key. Revoked signers are absent.
     pub fn get(&self, fingerprint: &str) -> Option<&TrustedSigner> {
         self.signers.get(fingerprint)
+    }
+
+    /// This store with one more registry record, every other part of it kept
+    /// (signer entries and their scopes included). A record that is not
+    /// revoked is trusted as a signer too, as [`TrustStore::from_registry`]
+    /// does. For tests whose store is built from signer entries and that need
+    /// a role-bearing record beside them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_registry_record_for_tests(&self, record: SignerRecord) -> Self {
+        let mut store = self.clone();
+        if record.status != SignerStatus::Revoked {
+            let verifying_key = record
+                .verifying_key()
+                .expect("a test registry record carries a valid key");
+            store.signers.insert(
+                record.fingerprint.clone(),
+                TrustedSigner {
+                    fingerprint: record.fingerprint.clone(),
+                    verifying_key,
+                    label: Some(record.label.clone()),
+                },
+            );
+        }
+        store.records.insert(record.fingerprint.clone(), record);
+        store
     }
 
     /// The registry record for a signer in any status. The node root has none.

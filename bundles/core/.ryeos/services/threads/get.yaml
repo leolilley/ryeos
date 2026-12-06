@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:099434db829485a9ec07ab115fc3fe91e24a46f44d4f9274ea82573663f25996:iVvliXxEO/rHMRsJXHss3Abcra9wKkX6XZV4WMQkZMmwxAef12/UPadQ3Lrom80/k8/iHgc7S6LuK64wwxcLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T07:48:25Z:a19159242cde8a1e79d1c5b12de52dd104b1c555306604ca4cad427e63e586d4:plvsR55a9Xvstaxj1ZJOY4hbSTyNWWhrBtWnvd3DAaW21O6624/LODH3N8KKaDgqCLwBSaXOaJnSWSpJIYFWBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -38,6 +38,9 @@ disclosure:
     - "/thread/follow/child_terminal_status"
     - "/thread/project_authority/base_snapshot_hash"
     - "/thread/admitted_launch_capsule_hash"
+    - "/thread/turn_metrics/*"
+    - "/edit_counts/*"
+    - "/edit_counts_unavailable"
     - "/result/outcome_code"
     - "/result_digest"
     - "/artifacts/*/artifact_id"

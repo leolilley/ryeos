@@ -56,6 +56,7 @@ pub mod external_content_products;
 pub mod external_content_rebind;
 pub mod external_content_release;
 pub mod external_content_scrub;
+pub mod external_content_stranded;
 pub mod external_content_unregister;
 pub mod external_execution_candidate_program;
 pub mod external_execution_channel;
@@ -68,6 +69,7 @@ pub mod federation_capabilities;
 pub mod federation_heads_list;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
+pub mod grants_list;
 pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
@@ -80,6 +82,7 @@ pub mod launch_status;
 pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
+pub mod models_options;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -157,6 +160,7 @@ pub mod scheduler_register;
 pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
+pub mod self_enrol;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
@@ -181,6 +185,7 @@ pub mod trace_branch;
 pub mod trace_inspect;
 pub mod trust_list;
 pub mod usage_summary;
+pub mod usage_window;
 pub mod vault_delete;
 pub mod vault_list;
 pub mod vault_set;
@@ -249,6 +254,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
+    usage_window::DESCRIPTOR,
+    models_options::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,
@@ -289,6 +296,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     external_content_rebind::REBIND_DESCRIPTOR,
     external_content_release::DESCRIPTOR,
     external_content_scrub::DESCRIPTOR,
+    external_content_stranded::DESCRIPTOR,
     external_content_unregister::DESCRIPTOR,
     external_execution_candidate_program::DESCRIPTOR,
     external_execution_product_program::DESCRIPTOR,
@@ -381,8 +389,11 @@ pub const ALL: &[ServiceDescriptor] = &[
     rebuild::VERIFY_DESCRIPTOR,
     rebuild::REBUILD_DESCRIPTOR,
     authorize_key::DESCRIPTOR,
+    grants_list::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
+    self_enrol::DESCRIPTOR,
+    self_enrol::RENEW_DESCRIPTOR,
     endorsements::RECORD,
     endorsements::REVOKE,
     endorsements::LIST,

@@ -1647,14 +1647,17 @@ fn prepare_runtime_launch_inputs(
             ));
         }
         let resolution = resolve_binding_closure(request, name, &canonical)?;
-        validate_prepared_item(
-            PreparedItemRole::Binding(name),
+        // A binding is judged like the primary: the classes the runtime
+        // declares for it, widened only by what node launch_trust policy
+        // admits for the binding's own kind.
+        binding_item_admitted(
+            &request.engine.kinds,
+            request.node_policy.map(|policy| &**policy),
+            name,
             &resolution.root.resolved_ref,
             resolution.root.source_space,
             resolution.effective_trust_class,
-            &declaration.allowed_kinds,
-            &declaration.allowed_spaces,
-            &declaration.allowed_trust,
+            declaration,
         )?;
         binding_records.insert(
             name.clone(),
@@ -3706,15 +3709,16 @@ fn validate_financial_authority(
                 &authority,
                 MAX_FINANCIAL_AUTHORITY_BYTES,
             )?;
-            ryeos_accounting::admit_financial_authority(authority)
-                .map_err(|error| {
+            let admitted =
+                ryeos_accounting::admit_financial_authority(authority).map_err(|error| {
                     preparation_error(
                         "financial_authority_invalid",
                         format!("financial authority failed strict admission: {error}"),
                         LaunchPrepareErrorClass::Internal,
                     )
-                })
-                .map(Some)
+                })?;
+            require_ledger_units(&admitted)?;
+            Ok(Some(admitted))
         }
         (declared, produced) => Err(preparation_error(
             "financial_authority_mismatch",
@@ -3729,6 +3733,62 @@ fn validate_financial_authority(
             LaunchPrepareErrorClass::Internal,
         )),
     }
+}
+
+/// Refuse, before any provider contact, a sealed financial authority that
+/// states money in a unit the daemon's ledger cannot hold, or in more than one
+/// unit inside the one execution. The refusal keeps its typed code and fields.
+fn require_ledger_units(
+    admitted: &ryeos_accounting::AdmittedFinancialAuthority,
+) -> Result<(), DispatchError> {
+    let decoded: ryeos_accounting::ProviderAccountingAuthority =
+        serde_json::from_value(admitted.authority.clone()).map_err(|error| {
+            preparation_error(
+                "financial_authority_invalid",
+                format!("admitted financial authority does not decode: {error}"),
+                LaunchPrepareErrorClass::Internal,
+            )
+        })?;
+    ryeos_app::accounting_db::require_provider_authority_units_budgeted(&decoded)
+        .map_err(unit_refusal_error)
+}
+
+fn unit_refusal_error(error: anyhow::Error) -> DispatchError {
+    let string = |value: &str| LaunchDiagnosticScalarWire::String(value.to_owned());
+    if let Some(refusal) = ryeos_accounting::BudgetUnitNotBudgeted::find(&error) {
+        return DispatchError::LaunchPreparationFailed {
+            code: ryeos_accounting::BudgetUnitNotBudgeted::CODE.to_owned(),
+            message: refusal.to_string(),
+            classification: "configuration".to_owned(),
+            binding: None,
+            // Scalars only on this wire: the sorted units are comma-joined.
+            details: Box::new(BTreeMap::from([
+                ("unit_required".to_owned(), string(&refusal.unit_required)),
+                ("budget_kind".to_owned(), string(&refusal.budget_kind)),
+                (
+                    "units_budgeted".to_owned(),
+                    string(&refusal.units_budgeted.join(",")),
+                ),
+            ])),
+        };
+    }
+    if let Some(conflict) = ryeos_accounting::ExecutionUnitConflict::find(&error) {
+        return DispatchError::LaunchPreparationFailed {
+            code: ryeos_accounting::ExecutionUnitConflict::CODE.to_owned(),
+            message: conflict.to_string(),
+            classification: "configuration".to_owned(),
+            binding: None,
+            details: Box::new(BTreeMap::from([
+                ("unit_held".to_owned(), string(&conflict.unit_held)),
+                ("unit_required".to_owned(), string(&conflict.unit_required)),
+            ])),
+        };
+    }
+    preparation_error(
+        "financial_authority_invalid",
+        format!("{error:#}"),
+        LaunchPrepareErrorClass::Internal,
+    )
 }
 
 /// Validate daemon-wide syntax and size caps for a serialized secondary
@@ -3790,6 +3850,41 @@ fn valid_ref_binding_name(name: &str) -> bool {
 enum PreparedItemRole<'a> {
     Primary,
     Binding(&'a str),
+}
+
+/// Whether a launch admits `canonical_ref` at the ref binding `name` of a
+/// runtime contract: its kind, source space and trust class must satisfy
+/// `declaration`, the trust classes widened only by what node launch_trust
+/// policy admits for the binding's own kind. This is the one judgement the
+/// launch applies to every bound item, and a read that lists what could be
+/// bound asks it too, so the two cannot disagree. An `Err` is the refusal the
+/// launch would give.
+pub fn binding_item_admitted(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+    node_policy: Option<&ryeos_node_runtime::node_policy::NodePolicySnapshot>,
+    name: &str,
+    canonical_ref: &str,
+    source_space: ItemSpace,
+    trust: TrustClass,
+    declaration: &ryeos_engine::runtime_registry::RefBindingDecl,
+) -> Result<(), DispatchError> {
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(canonical_ref)
+        .map_err(|error| DispatchError::InvalidRef(canonical_ref.to_owned(), error.to_string()))?;
+    let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
+        kinds,
+        node_policy,
+        &canonical.kind,
+        &declaration.allowed_trust,
+    )?;
+    validate_prepared_item(
+        PreparedItemRole::Binding(name),
+        canonical_ref,
+        source_space,
+        trust,
+        &declaration.allowed_kinds,
+        &declaration.allowed_spaces,
+        &binding_allowed_trust,
+    )
 }
 
 fn validate_prepared_item(
@@ -4518,5 +4613,111 @@ mod recording_depth_delegation_tests {
             &[],
         )
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod financial_authority_unit_tests {
+    use super::*;
+    use ryeos_accounting::{
+        BillableDimension, ChargeReconciliationAuthority, ClosedBillableDimensionSet, HexDigest,
+        ProviderAccountingAuthority, SPEND_TARIFF_SCHEMA_VERSION, SpendBoundAuthority,
+        SpendBoundCertificate, SpendTariffDocument, UsdNanos,
+    };
+
+    fn digest_of(tag: &str) -> HexDigest {
+        HexDigest::new(lillux::sha256_hex(tag.as_bytes())).unwrap()
+    }
+
+    fn paid_authority(unit: &str) -> serde_json::Value {
+        let covered = ClosedBillableDimensionSet::new(vec![
+            BillableDimension::InputTokens,
+            BillableDimension::OutputTokens,
+        ])
+        .unwrap();
+        let tariff = SpendTariffDocument {
+            schema_version: SPEND_TARIFF_SCHEMA_VERSION,
+            unit: unit.to_string(),
+            pricing_generation: "gen-1".to_string(),
+            input_per_million: Some(UsdNanos::parse_canonical("2").unwrap()),
+            output_per_million: Some(UsdNanos::parse_canonical("10").unwrap()),
+            reasoning_per_million: None,
+            cache_read_per_million: None,
+            cache_miss_per_million: None,
+            cache_write_per_million: None,
+            per_request: None,
+            covered_dimensions: covered.clone(),
+            expires_at_ms: None,
+        };
+        let authority = ProviderAccountingAuthority {
+            authority_digest: digest_of("placeholder"),
+            config_hash: "cfg".to_string(),
+            config_value_digest: digest_of("cfg-value"),
+            billing_principal_digest: digest_of("principal"),
+            credential_authority_generation: "cred-gen-1".to_string(),
+            pricing_contract_subject_digest: digest_of("subject"),
+            provider_id: "route".to_string(),
+            model_name: "model".to_string(),
+            matched_profile: None,
+            spend_bound: SpendBoundAuthority::Paid {
+                maximum: UsdNanos::parse_canonical("0.5").unwrap(),
+                certificate: SpendBoundCertificate::DerivedWorstCaseCharge {
+                    tariff_contract_digest: tariff.digest().unwrap(),
+                    request_limit_digest: digest_of("request-limit"),
+                    covered_dimensions: covered,
+                    unit: unit.to_string(),
+                    pricing_generation: "gen-1".to_string(),
+                    expires_at_ms: None,
+                },
+            },
+            reconciliation: ChargeReconciliationAuthority::DeterministicTariff { tariff },
+        }
+        .sealed()
+        .unwrap();
+        serde_json::to_value(authority).unwrap()
+    }
+
+    #[test]
+    fn a_usd_authority_is_admitted_to_the_ledger() {
+        let admitted = ryeos_accounting::admit_financial_authority(paid_authority("usd")).unwrap();
+        require_ledger_units(&admitted).unwrap();
+    }
+
+    #[test]
+    fn a_non_usd_authority_is_refused_at_admission_with_the_typed_code() {
+        let admitted = ryeos_accounting::admit_financial_authority(paid_authority("eur")).unwrap();
+        match require_ledger_units(&admitted).unwrap_err() {
+            DispatchError::LaunchPreparationFailed {
+                code,
+                classification,
+                details,
+                ..
+            } => {
+                assert_eq!(code, "budget_unit_not_budgeted");
+                assert_eq!(classification, "configuration");
+                assert!(
+                    matches!(
+                        details.get("units_budgeted"),
+                        Some(LaunchDiagnosticScalarWire::String(value)) if value == "usd"
+                    ),
+                    "units_budgeted"
+                );
+                assert!(
+                    matches!(
+                        details.get("unit_required"),
+                        Some(LaunchDiagnosticScalarWire::String(value)) if value == "eur"
+                    ),
+                    "unit_required"
+                );
+                assert!(
+                    matches!(
+                        details.get("budget_kind"),
+                        Some(LaunchDiagnosticScalarWire::String(value)) if value == "ledger"
+                    ),
+                    "budget_kind"
+                );
+            }
+            other => panic!("expected a launch preparation refusal, got {other:?}"),
+        }
     }
 }

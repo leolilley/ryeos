@@ -899,8 +899,8 @@ impl CalibrationLaneEnvironment {
 
 /// The evidence schema the development-platform verifier emits
 /// (`development-platform.py`); calibration accepts exactly this version.
-const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
-const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
+pub const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
+pub const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
 const PLATFORM_EVIDENCE_INVALID: &str = "calibration_platform_evidence_invalid";
 
 fn qualified_platform_target(
@@ -4685,6 +4685,7 @@ mod tests {
 
     #[tokio::test]
     async fn release_source_is_refused_without_the_principals_current_pushed_head() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -4714,6 +4715,7 @@ mod tests {
 
     #[tokio::test]
     async fn operator_only_release_services_refuse_a_non_operator_key_before_acting() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let state = Arc::new(state);
         // An admitted, verified local-client key that is not the configured
@@ -4749,7 +4751,7 @@ mod tests {
                 .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
-                text.contains("local action requires the configured local operator"),
+                text.contains("operator_key_required"),
                 "{}: refused for the wrong reason: {text}",
                 descriptor.endpoint
             );
@@ -4797,6 +4799,7 @@ mod tests {
     /// graph starts.
     #[tokio::test]
     async fn the_operators_second_bootstrap_of_a_catalog_is_refused_through_the_handler() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -4858,6 +4861,7 @@ mod tests {
     #[tokio::test]
     async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator_and_writes_nothing()
      {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let records =
             ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
@@ -4897,7 +4901,7 @@ mod tests {
             .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
-            text.contains("local action requires the configured local operator"),
+            text.contains("operator_key_required"),
             "refused for the wrong reason: {text}"
         );
         assert!(
@@ -4936,6 +4940,7 @@ mod tests {
 
     #[tokio::test]
     async fn release_graph_callback_acts_for_the_launching_principal() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -4983,13 +4988,14 @@ mod tests {
             .await
             .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
-            format!("{refused:#}").contains("local action requires the configured local operator"),
+            format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
         );
     }
 
     #[tokio::test]
     async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
