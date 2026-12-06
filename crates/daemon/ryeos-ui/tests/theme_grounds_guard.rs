@@ -60,9 +60,64 @@ fn every_first_surface_has_a_ground_in_every_shipped_theme() {
     }
 }
 
+/// What is wrong with one picture ref against a pictures directory: shipped
+/// as an item, open licence (CC0), a Met source, a hero and a card rendition,
+/// and each rendition's bytes shipped and hashing to the sha256 its record
+/// names. Empty when the picture is sound.
+fn picture_problems(pictures: &std::path::Path, picture: &str) -> Vec<String> {
+    use sha2::{Digest, Sha256};
+    let Some(name) = picture.strip_prefix("picture:ryeos/") else {
+        return vec![format!("{picture} is not a shipped ryeos picture ref")];
+    };
+    let path = pictures.join("ryeos").join(format!("{name}.yaml"));
+    if !path.is_file() {
+        return vec![format!("{picture} is not shipped at {}", path.display())];
+    }
+    let doc = yaml(&path);
+    let mut problems = Vec::new();
+    if doc["licence"].as_str() != Some("cc0") {
+        problems.push(format!("{picture} is not CC0"));
+    }
+    if !doc["source_url"]
+        .as_str()
+        .is_some_and(|url| url.starts_with("https://www.metmuseum.org/art/collection/search/"))
+    {
+        problems.push(format!("{picture} names no Met source"));
+    }
+    let mut roles = BTreeSet::new();
+    for rendition in doc["renditions"].as_sequence().into_iter().flatten() {
+        if let Some(role) = rendition["role"].as_str() {
+            roles.insert(role.to_owned());
+        }
+        let Some(sha) = rendition["sha256"].as_str() else {
+            problems.push(format!("{picture}: a rendition names no sha256"));
+            continue;
+        };
+        let blob = pictures.join("blobs").join(format!("{sha}.webp"));
+        match std::fs::read(&blob) {
+            Err(_) => problems.push(format!(
+                "{picture}: the {sha} rendition's bytes are not shipped"
+            )),
+            Ok(bytes) => {
+                let actual = format!("{:x}", Sha256::digest(&bytes));
+                if actual != sha {
+                    problems.push(format!(
+                        "{picture}: the {sha} rendition's bytes hash to {actual}"
+                    ));
+                }
+            }
+        }
+    }
+    if !(roles.contains("hero") && roles.contains("card")) {
+        problems.push(format!(
+            "{picture} lacks a hero or a card rendition: {roles:?}"
+        ));
+    }
+    problems
+}
+
 /// Every picture a shipped theme names, as a Surface ground or a subject slot,
-/// is a picture item the bundle ships: open licence (CC0), a Met source, and
-/// a hero and a card rendition whose bytes are in the bundle.
+/// is a sound shipped picture (see `picture_problems`).
 #[test]
 fn every_picture_a_theme_names_is_a_shipped_cc0_met_picture() {
     let ai = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos");
@@ -83,32 +138,46 @@ fn every_picture_a_theme_names_is_a_shipped_cc0_met_picture() {
         named.len() > 3,
         "the themes name the study's pictures: {named:?}"
     );
-    for picture in &named {
-        let name = picture
-            .strip_prefix("picture:ryeos/")
-            .unwrap_or_else(|| panic!("{picture} is a shipped ryeos picture ref"));
-        let path = pictures.join("ryeos").join(format!("{name}.yaml"));
-        assert!(path.is_file(), "{picture} is shipped at {}", path.display());
-        let doc = yaml(&path);
-        assert_eq!(doc["licence"].as_str(), Some("cc0"), "{picture} is CC0");
-        assert!(
-            doc["source_url"].as_str().is_some_and(
-                |url| url.starts_with("https://www.metmuseum.org/art/collection/search/")
-            ),
-            "{picture} names its Met source"
-        );
-        let mut roles = BTreeSet::new();
-        for rendition in doc["renditions"].as_sequence().into_iter().flatten() {
-            roles.insert(rendition["role"].as_str().unwrap().to_owned());
-            let sha = rendition["sha256"].as_str().unwrap();
-            assert!(
-                pictures.join("blobs").join(format!("{sha}.webp")).is_file(),
-                "{picture}: the {sha} rendition's bytes are shipped"
-            );
-        }
-        assert!(
-            roles.contains("hero") && roles.contains("card"),
-            "{picture} has a hero and a card rendition: {roles:?}"
-        );
-    }
+    let problems: Vec<String> = named
+        .iter()
+        .flat_map(|picture| picture_problems(&pictures, picture))
+        .collect();
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// The check has teeth: a theme naming a picture the bundle does not ship
+/// fails, and so does a rendition whose bytes do not hash to its record.
+#[test]
+fn an_unshipped_picture_and_a_rendition_with_the_wrong_bytes_are_refused() {
+    let ai = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos");
+    let unshipped = picture_problems(&ai.join("pictures"), "picture:ryeos/never-shipped");
+    assert!(
+        unshipped
+            .iter()
+            .any(|problem| problem.contains("is not shipped")),
+        "{unshipped:?}"
+    );
+
+    let planted = tempfile::tempdir().unwrap();
+    let pictures = planted.path();
+    std::fs::create_dir_all(pictures.join("ryeos")).unwrap();
+    std::fs::create_dir_all(pictures.join("blobs")).unwrap();
+    let claimed = "ab".repeat(32);
+    std::fs::write(
+        pictures.join("blobs").join(format!("{claimed}.webp")),
+        b"not the bytes the record names",
+    )
+    .unwrap();
+    std::fs::write(
+        pictures.join("ryeos").join("planted.yaml"),
+        format!(
+            "licence: cc0\nsource_url: https://www.metmuseum.org/art/collection/search/1\nrenditions:\n  - role: hero\n    sha256: {claimed}\n  - role: card\n    sha256: {claimed}\n"
+        ),
+    )
+    .unwrap();
+    let wrong = picture_problems(pictures, "picture:ryeos/planted");
+    assert!(
+        wrong.iter().any(|problem| problem.contains("hash to")),
+        "{wrong:?}"
+    );
 }

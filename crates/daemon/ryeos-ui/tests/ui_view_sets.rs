@@ -106,6 +106,7 @@ fn yaml_value(path: &Path) -> Value {
 /// and only that.
 #[tokio::test]
 async fn narrowed_surfaces_refuse_no_view_source_as_outside_their_ceiling() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     for surface_ref in [
         "surface:ryeos/ui/base-observe",
@@ -181,6 +182,7 @@ async fn open_and_check_ceiling(
 /// Surface lists, all resolved, none attenuated.
 #[tokio::test]
 async fn shipped_surfaces_open_with_the_compositions_their_inline_lists_declared() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let expected_refs = BTreeMap::from([
         (
@@ -364,6 +366,7 @@ fn every_shipped_view_set_item_parses_and_matches_its_captured_declaration() {
 /// left out with a typed reason, and the Surface still opens with the rest.
 #[tokio::test]
 async fn project_authored_view_sets_are_held_to_the_trust_gate_and_the_composition_validator() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
@@ -469,6 +472,7 @@ async fn project_authored_view_sets_are_held_to_the_trust_gate_and_the_compositi
 /// composition under `view_sets` is refused when it is composed, not read.
 #[tokio::test]
 async fn a_project_surface_with_an_inline_view_set_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
@@ -531,6 +535,7 @@ fn compose_project_view_set(
 /// composition validator.
 #[test]
 fn view_set_kind_contract_accepts_a_valid_item_and_refuses_each_malformed_one() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
