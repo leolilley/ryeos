@@ -260,6 +260,9 @@ pub struct NodeInitProfile {
     pub schema: u32,
     pub exact_bundles: Vec<String>,
     pub policies: BTreeMap<String, Value>,
+    /// The node ceilings the first run proposes for host setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_service_proposal: Option<super::host_service_proposal::HostServiceProposal>,
 }
 
 impl NodeInitProfile {
@@ -271,6 +274,9 @@ impl NodeInitProfile {
             bail!("node policy set exact_bundles is empty");
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
+        if let Some(proposal) = &self.host_service_proposal {
+            proposal.validate()?;
+        }
         super::sections::membership::check_generation(&self.policies)?;
         for host_class in self.host_classes()? {
             let selected = self.for_host_class(&host_class)?;

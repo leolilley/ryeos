@@ -13,6 +13,7 @@ use anyhow::{Context as _, bail};
 use serde_json::Value;
 
 pub mod generation;
+pub mod host_service_proposal;
 pub mod sections;
 
 /// Exact source identity supplied to a registered policy compiler.
