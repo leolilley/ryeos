@@ -19,7 +19,7 @@ mod rust_source_text;
 const EXPECTED: &[(&str, usize)] = &[
     ("require_admitted_operator(", 112),
     ("require_admitted_operator_or_this_node(", 1),
-    ("disclosure_class_for(", 12),
+    ("disclosure_class_for(", 13),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
@@ -43,6 +43,12 @@ struct Caller {
 /// One row per group of caller files; every file that calls a function in
 /// `EXPECTED` is in exactly one row, and every file in a row calls one.
 const CALLERS: &[Caller] = &[
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/models_options.rs"],
+        class: "DATA",
+        unlocks: "whether the model choices of models/options are enabled or shown as rebind_operator_only: a member reads its own thread's current values and every choice disabled, the operator reads the real enabled and disabled reasons",
+        test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_sees_every_choice_disabled_as_rebind_operator_only; an_operator_sees_the_real_reasons",
+    },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/usage_window.rs"],
         class: "DATA",

@@ -22660,6 +22660,28 @@ impl RuntimeDb {
     /// The caller has reaped the creator and validated its complete result and
     /// transferred view before publishing Ready. Clearing its control-process
     /// identity here must never be used as evidence that reaping occurred.
+    /// Move a workspace no launch ever claimed from `constructing` to
+    /// `orphaned`. One statement, so a launch claim and this release cannot
+    /// both succeed. Returns false when the workspace is claimed or elsewhere
+    /// in its life.
+    pub fn orphan_unclaimed_construction(&self, workspace_id: &str) -> Result<bool> {
+        self.conn.with_sql(|conn| {
+            let changed = conn.execute(
+                "UPDATE execution_workspace
+                    SET state=?2, updated_at_ms=?3
+                  WHERE workspace_id=?1 AND thread_id IS NULL AND launch_owner IS NULL
+                    AND state=?4",
+                params![
+                    workspace_id,
+                    WorkspaceState::Orphaned.as_str(),
+                    lillux::time::timestamp_millis(),
+                    WorkspaceState::Constructing.as_str()
+                ],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     pub fn bind_workspace(&self, binding: WorkspaceBinding<'_>) -> Result<()> {
         self.conn.with_sql(|conn| {
             let WorkspaceBinding {
