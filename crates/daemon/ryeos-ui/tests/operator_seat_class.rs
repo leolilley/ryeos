@@ -95,6 +95,14 @@ fn answer_code(answer: &str) -> Option<&str> {
         .and_then(|rest| rest.split(':').next())
 }
 
+/// The scopes a seat minted through the real launch path holds for these
+/// tests: execution and item reads, and no live-project write.
+fn real_seat_scopes() -> Vec<String> {
+    ["ryeos.execute.*", "ryeos.fetch.item.*"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
 fn operator_seat_field(state: &ryeos_app::state::AppState, session_id: &str) -> bool {
     ryeos_ui::state::get_ui_state(state)
         .unwrap()
@@ -376,7 +384,11 @@ async fn a_planted_vault_value_is_absent_from_the_operators_answers() {
 #[tokio::test]
 async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
-    let operator = test_state::operator_launch_context(&state);
+    // A real seat's scopes, not "*": no ryeos.write.project.live. The Decline
+    // is a recorded service act from a projectless seat, so it runs under
+    // explicit projectless authority and needs no live-project write
+    // (ruling 1.254).
+    let operator = test_state::local_operator_context(&state, real_seat_scopes());
     let own =
         test_state::live_surface_presentation_as(&state, operator.clone(), ASSISTANT, None, None)
             .await
@@ -397,10 +409,64 @@ async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
         Some("not_found"),
         "the operator's own Decline reaches the resolver: {own_answer}"
     );
+    assert!(
+        !own_answer.contains("capability_required"),
+        "a projectless service act needs no live-project write: {own_answer}"
+    );
     let hosted_answer = decline(&state, &hosted).await;
     assert!(
         hosted_answer.contains("absent from the compiled binding")
             || answer_code(&hosted_answer) == Some("service_refused"),
         "a hosted-lane seat's Decline is refused: {hosted_answer}"
+    );
+    assert!(
+        !hosted_answer.contains("capability_required"),
+        "the hosted-lane refusal is the operator check, not a live-write error: {hosted_answer}"
+    );
+}
+
+/// A member's projectless seat reaches the Decline and is refused by the
+/// service's own operator-only class, never by a live-project write check:
+/// ruling 1.254 runs the act projectless before any service check.
+#[tokio::test]
+async fn a_members_projectless_decline_is_refused_operator_only_not_for_live_write() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
+    ryeos_api::test_support::set_membership_classes_with_surfaces(
+        &mut state,
+        &[(
+            "assistant-member",
+            &[
+                "ryeos.fetch.item.*",
+                "ryeos.execute.service.worker-executions/approvals",
+                "ryeos.execute.service.worker-executions/resolve-approval",
+            ],
+            &[ASSISTANT],
+        )],
+    );
+    let member = ryeos_api::test_support::admit_key_into_class(
+        &state,
+        &lillux::crypto::SigningKey::from_bytes(&[0x5c; 32]),
+        "assistant-member",
+        &[],
+    );
+    let seat = test_state::live_surface_presentation_as(
+        &state,
+        HandlerContext::new(member.clone(), real_seat_scopes(), true),
+        ASSISTANT,
+        Some(member),
+        None,
+    )
+    .await
+    .expect("the member's class admits the assistant Surface");
+    let state = Arc::new(state);
+    let answer = decline(&state, &seat).await;
+    assert!(
+        !answer.contains("capability_required"),
+        "a projectless service act needs no live-project write: {answer}"
+    );
+    assert!(
+        answer.contains("absent from the compiled binding")
+            || answer_code(&answer) == Some("service_refused"),
+        "a member's Decline is refused by the operator-only class: {answer}"
     );
 }

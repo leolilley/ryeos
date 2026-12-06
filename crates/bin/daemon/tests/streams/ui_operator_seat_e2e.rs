@@ -16,6 +16,7 @@
 use ryeosd::test_support as common;
 
 use common::DaemonHarness;
+use common::fast_fixture::{FastFixture, register_config_fixture_bundle};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -189,6 +190,124 @@ async fn the_operators_own_seat_passes_the_operator_check_over_http_and_its_host
     assert!(
         answer.to_string().contains("service_refused"),
         "the hosted-lane seat of the operator's key is refused: {answer}"
+    );
+    Ok(())
+}
+
+const ASSISTANT: &str = "surface:ryeos/ui/assistant";
+const ASSISTANT_SEAT_CONFIG: &str = "config:test/assistant-seat";
+
+/// A seat is opened from a shared presentation config: this one, in a
+/// publisher-signed fixture bundle, opens the assistant Surface, whose
+/// approvals view carries the Decline act (the shipped Home is observation
+/// only, so its acts compile out).
+fn plant_assistant_seat_config(
+    state_path: &std::path::Path,
+    fixture: &FastFixture,
+) -> anyhow::Result<()> {
+    register_config_fixture_bundle(
+        state_path,
+        "fixture-assistant-seat-config",
+        fixture,
+        |root| {
+            let body = format!(
+                "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Assistant seat\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: []\n    affordances: []\n  initial_surfaces:\n    - id: assistant\n      title: Assistant\n      surface: {}\n",
+                serde_json::to_string(ASSISTANT)?
+            );
+            let path = root.join(".ryeos/config/test/assistant-seat.yaml");
+            std::fs::create_dir_all(path.parent().expect("config parent"))?;
+            std::fs::write(
+                path,
+                lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
+            )?;
+            Ok(())
+        },
+    )
+}
+
+/// Mint the assistant seat with the operator's signed key (no hosted
+/// principal: the operator's own projectless seat), activate it, claim its
+/// producer, and Decline an approval of a chain that does not exist.
+async fn assistant_decline(harness: &DaemonHarness) -> anyhow::Result<(StatusCode, Value)> {
+    let (status, minted) = harness
+        .post_json(
+            "/ui/api/launch/mint",
+            json!({
+                "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
+                "root_ref": ASSISTANT_SEAT_CONFIG,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(status == StatusCode::OK, "mint: {status} {minted}");
+    let root = json!({
+        "binding_attachment_id": minted["attachment"]["binding_attachment_id"],
+        "binding_generation": minted["attachment"]["binding_generation"],
+        "binding_digest": minted["attachment"]["binding_digest"],
+    });
+    let session_id = activate_launch(minted["launch_url"].as_str().expect("launch url")).await?;
+    let producer = claim_producer(harness, &session_id, &root).await?;
+    let (status, current) = cookie_request(
+        harness,
+        reqwest::Method::GET,
+        "/ui/api/session/current",
+        &session_id,
+        None,
+    )
+    .await?;
+    anyhow::ensure!(status == StatusCode::OK, "session: {status} {current}");
+    let current = current.get("result").cloned().unwrap_or(current);
+    let assistant = current["binding_attachments"]
+        .as_array()
+        .expect("session lists its attachments")
+        .iter()
+        .find(|attachment| attachment["root_ref"] == ASSISTANT)
+        .cloned()
+        .expect("the seat opens the assistant Surface");
+    cookie_request(
+        harness,
+        reqwest::Method::POST,
+        "/ui/api/invocations/dispatch",
+        &session_id,
+        Some(json!({
+            "producer": producer,
+            "binding": {
+                "binding_attachment_id": assistant["binding_attachment_id"],
+                "binding_generation": assistant["binding_generation"],
+                "binding_digest": assistant["binding_digest"],
+                "coordinate": {"kind": "affordance", "view_ref": "view:ryeos/work/approvals", "affordance_id": "decline"},
+                "payload": {"kind": "selection", "record": {
+                    "chain_root_id": "T-no-such-chain",
+                    "approval_id": "no-such-approval",
+                    "request_digest": format!("sha256:{}", "00".repeat(32)),
+                    "option_set_digest": format!("sha256:{}", "00".repeat(32)),
+                    "state": "pending"
+                }},
+            },
+        })),
+    )
+    .await
+}
+
+/// Ruling 1.254: a recorded service act from the operator's own projectless
+/// seat runs under explicit projectless authority. The seat holds no
+/// ryeos.write.project.live, and its Decline still reaches resolve-approval:
+/// the approval does not exist, so it is answered 404 `not_found`, never 403
+/// `capability_required`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operators_projectless_decline_reaches_the_resolver_without_live_project_write()
+-> anyhow::Result<()> {
+    let (harness, _fixture) =
+        DaemonHarness::start_fast_with(plant_assistant_seat_config, |_| {}).await?;
+    let (status, answer) = assistant_decline(&harness).await?;
+    assert!(
+        !answer.to_string().contains("capability_required"),
+        "a projectless service act needs no live-project write: {status} {answer}\n{}",
+        harness.stderr_tail(40)
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "decline: {answer}");
+    assert!(
+        answer.to_string().contains("not_found"),
+        "the Decline reached the resolver: {answer}"
     );
     Ok(())
 }
