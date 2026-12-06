@@ -89,7 +89,7 @@ pub use ryeos_runtime::model_target::{
     judge_binding_effort,
 };
 use ryeos_runtime::model_target::{
-    validate_context_window, validate_model_name, validate_nonempty,
+    validate_context_window, validate_model_name, validate_nonempty, validate_provider_id,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2866,7 +2866,8 @@ pub struct ModelTarget {
 /// It shares the launch's checks, including `validate_nonempty` on the
 /// provider, `validate_model_name` on the model name and
 /// `validate_context_window` on the window, for routed tiers and explicit
-/// targets alike. These live in `ryeos_runtime::model_target`, shared with the
+/// targets alike, and then `validate_provider_id` on the resolved provider id,
+/// in the launch's own order. These live in `ryeos_runtime::model_target`, shared with the
 /// options read.
 pub fn resolve_model_target(
     model: &ModelSpec,
@@ -2878,6 +2879,7 @@ pub fn resolve_model_target(
         contributors: Vec::new(),
     });
     let target = resolve_target(model, item.as_ref())?;
+    validate_provider_id(&target.provider_id)?;
     Ok(ModelTarget {
         tier: target.tier,
         provider_id: target.provider_id,
@@ -2974,23 +2976,6 @@ fn resolve_target(
         sampling: model.sampling.clone(),
         reasoning: model.reasoning.clone(),
     })
-}
-
-fn validate_provider_id(value: &str) -> std::result::Result<(), DirectivePreparationError> {
-    if value.is_empty()
-        || value.len() > 128
-        || !value.bytes().enumerate().all(|(index, byte)| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => true,
-            b'.' | b'_' | b'-' => index != 0,
-            _ => false,
-        })
-    {
-        return Err(DirectivePreparationError::configuration(
-            "provider_id_invalid",
-            format!("provider id {value:?} is not a valid config identity segment"),
-        ));
-    }
-    Ok(())
 }
 
 fn validate_reasoning_selection(

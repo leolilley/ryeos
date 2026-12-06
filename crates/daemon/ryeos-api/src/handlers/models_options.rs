@@ -26,7 +26,7 @@ use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::model_target::{
     EffortCeilingRefusal, EffortSchemaFacts, ModelTargetRefusal, ProviderEffortInputs,
     ReasoningConfig, SamplingConfig, judge_binding_effort, parse_reasoning,
-    validate_context_window, validate_model_name, validate_nonempty,
+    validate_context_window, validate_model_name, validate_nonempty, validate_provider_id,
 };
 use ryeos_state::objects::ThreadStatus;
 
@@ -272,6 +272,7 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
             validate_nonempty("tier provider", &routed.provider)?;
             validate_model_name("tier model", &routed.model)?;
             validate_context_window(routed.context_window)?;
+            validate_provider_id(&routed.provider)?;
             Ok(Target {
                 tier: Some(tier),
                 provider: routed.provider.clone(),
@@ -286,6 +287,7 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
                 validate_nonempty("model.provider", &provider)?;
                 validate_model_name("model.name", &model)?;
                 validate_context_window(context_window)?;
+                validate_provider_id(&provider)?;
                 Ok(Target {
                     tier: None,
                     provider,

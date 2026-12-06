@@ -76,6 +76,25 @@ pub fn validate_model_name(field: &str, value: &str) -> Result<(), ModelTargetRe
     Ok(())
 }
 
+/// A provider id must be a valid config identity segment: 1-128 bytes of
+/// ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, `_` or `-`.
+pub fn validate_provider_id(value: &str) -> Result<(), ModelTargetRefusal> {
+    if value.is_empty()
+        || value.len() > 128
+        || !value.bytes().enumerate().all(|(index, byte)| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => true,
+            b'.' | b'_' | b'-' => index != 0,
+            _ => false,
+        })
+    {
+        return Err(ModelTargetRefusal {
+            code: "provider_id_invalid",
+            message: format!("provider id {value:?} is not a valid config identity segment"),
+        });
+    }
+    Ok(())
+}
+
 pub fn validate_context_window(value: u64) -> Result<(), ModelTargetRefusal> {
     if value == 0 || value > i64::MAX as u64 {
         return Err(ModelTargetRefusal {

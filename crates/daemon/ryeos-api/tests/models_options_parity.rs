@@ -70,6 +70,7 @@ fn category_of_launch_error(code: &str) -> Reason {
         }
         "model_target_invalid" => Reason::Invalid("model_target_invalid"),
         "model_context_window_invalid" => Reason::Invalid("model_context_window_invalid"),
+        "provider_id_invalid" => Reason::Invalid("provider_id_invalid"),
         other => panic!("launch refusal {other} has no counterpart in the options reasons"),
     }
 }
@@ -355,6 +356,39 @@ fn a_malformed_explicit_target_is_refused_the_same_way_by_both() {
     ] {
         assert_both_refuse(&block, &routing_value, &routing, code);
     }
+}
+
+#[test]
+fn an_invalid_provider_id_is_refused_the_same_way_by_both() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let long_id = "p".repeat(129);
+    for provider in [
+        "a b",
+        "a/b",
+        "a:b",
+        ".p",
+        "_p",
+        "-p",
+        "p\u{e9}",
+        long_id.as_str(),
+    ] {
+        let block = serde_json::json!({"provider": provider, "name": "m", "context_window": 1000});
+        assert_both_refuse(&block, &routing_value, &routing, "provider_id_invalid");
+    }
+    // Valid ids still resolve on both sides.
+    for provider in ["p", "p.q_r-s", "P9"] {
+        let block = serde_json::json!({"provider": provider, "name": "m", "context_window": 1000});
+        compare("planted-valid-provider", &block, &routing_value, &routing);
+        assert!(resolve_block(&block, &routing).is_ok());
+    }
+    // A routed tier whose provider id is invalid.
+    let routing_value = serde_json::json!({"tiers": {
+        "bad": {"provider": "a b", "model": "m", "context_window": 1000}
+    }});
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let block = serde_json::json!({"tier": "bad"});
+    assert_both_refuse(&block, &routing_value, &routing, "provider_id_invalid");
 }
 
 #[test]
