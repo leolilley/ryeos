@@ -349,6 +349,13 @@ fn every_reachable_service_is_classified_and_writers_declare_live_write() {
             "{name} is listed but no seat reaches it: drop its row"
         );
         let item = &items[*name];
+        let reason = match class {
+            Class::WritesProject(gate) | Class::Not(gate) => gate,
+        };
+        assert!(
+            !reason.trim().is_empty(),
+            "{name}'s row states the check it relies on"
+        );
         match class {
             Class::WritesProject(_) => assert!(
                 item.required_caps.iter().any(|cap| cap == LIVE_WRITE),

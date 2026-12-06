@@ -2315,9 +2315,19 @@ mod tests {
             ),
         ] {
             let cap = format!("ryeos.execute.service.{operation}");
+            // Registering a project root also declares live-project write
+            // (ruling 1.254 item 7).
+            let expected: Vec<&str> = if operation == "projects/add" {
+                vec![
+                    cap.as_str(),
+                    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
+                ]
+            } else {
+                vec![cap.as_str()]
+            };
             assert_eq!(
                 descriptor.required_caps,
-                &[cap.as_str()],
+                expected.as_slice(),
                 "{}",
                 descriptor.service_ref
             );

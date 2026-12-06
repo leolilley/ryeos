@@ -13,6 +13,12 @@ const STILL_WILDCARD: &[&str] = &[];
 
 const SERVICE_PREFIX: &str = "ryeos.execute.service.";
 
+/// The only lane entries that are not a service's execute capability: an
+/// authority capability an act's signed item declares beside its execute
+/// capability (ruling 1.254 item 7). A lane lists one exactly when its Surface
+/// binds an act that declares it.
+const NON_SERVICE_LANE_ENTRIES: &[&str] = &["ryeos.write.project.live"];
+
 /// Services a ceiling names because a service a view binds fans out through
 /// them, so the lane must carry the capability although no view names the
 /// service itself: the machines view reads `ui/ryeos-ui/node/machines`, which
@@ -114,7 +120,7 @@ fn no_surface_lane_names_the_capability_facts_service() {
 fn every_exact_ceiling_names_an_installed_service_item() {
     let services = service_items();
     for (surface, lane, pattern) in lane_patterns() {
-        if is_wildcard(&pattern) {
+        if is_wildcard(&pattern) || NON_SERVICE_LANE_ENTRIES.contains(&pattern.as_str()) {
             continue;
         }
         let name = pattern
@@ -131,7 +137,10 @@ fn every_exact_ceiling_names_an_installed_service_item() {
 fn every_service_a_surface_lists_as_an_act_has_required_caps() {
     let services = service_items();
     for (surface, lane, pattern) in lane_patterns() {
-        if lane != "affordances" || is_wildcard(&pattern) {
+        if lane != "affordances"
+            || is_wildcard(&pattern)
+            || NON_SERVICE_LANE_ENTRIES.contains(&pattern.as_str())
+        {
             continue;
         }
         let name = pattern.strip_prefix(SERVICE_PREFIX).unwrap();
@@ -186,6 +195,9 @@ fn no_ceiling_names_a_service_nothing_in_the_bundle_uses() {
     walk(&ui.join("views"), &mut used);
     walk(&ui.join("surfaces"), &mut used);
     for (surface, lane, pattern) in lane_patterns() {
+        if NON_SERVICE_LANE_ENTRIES.contains(&pattern.as_str()) {
+            continue;
+        }
         let name = pattern
             .strip_prefix(SERVICE_PREFIX)
             .unwrap_or_else(|| panic!("{surface} {lane}: `{pattern}` is not a service capability"));
@@ -314,6 +326,24 @@ fn every_root_ceiling_is_exactly_its_subtree_union() {
         }
         current
     };
+    // A non-service lane entry is reached when a reached act declares it in
+    // its signed required_caps.
+    let services = service_items();
+    let declared_by_reached = |used: &BTreeSet<String>| -> BTreeSet<String> {
+        NON_SERVICE_LANE_ENTRIES
+            .iter()
+            .filter(|entry| {
+                used.iter().any(|name| {
+                    services
+                        .get(name)
+                        .and_then(|item| item.get("required_caps"))
+                        .and_then(serde_yaml::Value::as_sequence)
+                        .is_some_and(|caps| caps.iter().any(|cap| cap.as_str() == Some(**entry)))
+                })
+            })
+            .map(|entry| (*entry).to_owned())
+            .collect()
+    };
     let mut checked = 0;
     for (name, doc) in &surfaces {
         if parent(doc).is_some() {
@@ -333,6 +363,20 @@ fn every_root_ceiling_is_exactly_its_subtree_union() {
             if member != name
                 && let Some(own) = declared(member_doc)
             {
+                // A child with its own ceiling lists a non-service entry
+                // exactly when an act its own body reaches declares it.
+                let mut own_used = BTreeSet::new();
+                reach(&body(member_doc), acts, &mut own_used);
+                let own_non_service: BTreeSet<String> = own
+                    .iter()
+                    .filter(|entry| NON_SERVICE_LANE_ENTRIES.contains(&entry.as_str()))
+                    .cloned()
+                    .collect();
+                assert_eq!(
+                    own_non_service,
+                    declared_by_reached(&own_used),
+                    "{member}: a lane lists a non-service entry exactly when an act it binds declares it"
+                );
                 used.extend(own);
                 continue;
             }
@@ -342,6 +386,10 @@ fn every_root_ceiling_is_exactly_its_subtree_union() {
         if used.contains("ui/ryeos-ui/node/machines") {
             used.extend(FAN_OUT.iter().map(|name| (*name).to_owned()));
         }
+        // An authority capability a reached act declares is on the lane too,
+        // and only then (ruling 1.254 item 7).
+        let reached_entries = declared_by_reached(&used);
+        used.extend(reached_entries);
         let unreached: Vec<_> = ceiling.difference(&used).collect();
         let unlisted: Vec<_> = used.difference(&ceiling).collect();
         assert!(
