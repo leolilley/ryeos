@@ -1105,7 +1105,7 @@ async fn e2e_indirect_directive_audit_records_subject_not_runtime() {
                 let config_root = bundle_root.join(".ryeos/config/ryeos-runtime");
                 let provider_dir = config_root.join("model-providers");
                 std::fs::create_dir_all(&provider_dir)?;
-family: chat_completions
+                let provider = r#"family: chat_completions
 capabilities: {seed: false, temperature: true}
 transport:
   kind: remote_http
