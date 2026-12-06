@@ -149,9 +149,7 @@ pub trait OptionsSource {
     /// Whether the item's signer is trusted to launch it. Listing verifies
     /// nothing, so an installed binding signed by a key this node does not
     /// trust is listed but must not be offered.
-    fn is_trusted(&self, _item_ref: &str) -> Result<bool, HandlerError> {
-        Ok(true)
-    }
+    fn is_trusted(&self, item_ref: &str) -> Result<bool, HandlerError>;
     /// The rule of the runtime that serves `kind` now.
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError>;
     /// The sealed launch of a thread; `None` when it has no managed launch.
