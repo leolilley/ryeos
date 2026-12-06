@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T13:29:22Z:c67303b5dfe4dd0e932614fa7327521b1d8c30213d103b378a8bf0782b188ffe:MOoy0hYoUwBV6WQgEeRkdfW5omOMWUVnHJku55JIFitm4gBtixflYfA3YWllR6MfpsGF3oFCiOExwhk4BP/dCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T13:59:48Z:cedeb668d6272f2427e18dd68e253a948e587e9e7a00084ac78cf08b07242ac8:uyqRuV27WnCg3HByu9AFZsXY8EGjrBBlBmplW/cU8VG/VODPJxiRyoKIheKhdmAvr6dxzknAPpE1fhKiKZi5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -100,7 +100,7 @@ printf 'daemon after: %s\n' "$after" >&2
     || fail "the daemon's pid and start time changed or could not be read ($before -> $after)"
 printf 'PASS node 1 (%s): the daemon is the same process\n' "$bind"
 
-timeout 120 "$ryeos" node doctor --app-root "$app_root" >&2 || fail "ryeos node doctor failed after the job"
+run node doctor --app-root "$app_root" >&2 || fail "ryeos node doctor failed after the job"
 printf 'PASS node 1 (%s): doctor passes\n' "$bind"
 
 run execute tool:jobmemory/echo --project "$project" >"$work/echo.out" 2>"$work/echo.err" </dev/null \
