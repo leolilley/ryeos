@@ -1,7 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::Read;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -247,22 +247,64 @@ fn checked_resolution(url: &Url) -> anyhow::Result<(Option<String>, Vec<SocketAd
 }
 
 fn is_private_ip(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(ip) => {
-            ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-                || ip.octets()[0] == 0
-        }
-        IpAddr::V6(ip) => {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.segments()[0] & 0xfe00 == 0xfc00
-                || ip.segments()[0] & 0xffc0 == 0xfe80
-        }
+    match ip {
+        IpAddr::V4(ip) => is_private_v4(ip),
+        IpAddr::V6(ip) => is_private_v6(ip),
     }
+}
+
+/// An IPv4 address a fetch must not reach: private, loopback, link-local
+/// (which holds the 169.254.169.254 metadata address), shared address space
+/// (100.64.0.0/10, where some clouds put their metadata service), the
+/// benchmarking range, reserved and multicast space, and the unspecified
+/// network.
+fn is_private_v4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_multicast()
+        || octets[0] == 0
+        || (octets[0] == 100 && octets[1] & 0xc0 == 64)
+        || (octets[0] == 198 && octets[1] & 0xfe == 18)
+        || octets[0] >= 240
+}
+
+/// An IPv6 address a fetch must not reach: loopback, unspecified, unique-local,
+/// link-local, site-local, multicast, and every form that embeds an IPv4
+/// address (mapped, compatible, NAT64 64:ff9b::/96, 6to4 2002::/16), judged by
+/// the IPv4 address it embeds.
+fn is_private_v6(ip: Ipv6Addr) -> bool {
+    let segments = ip.segments();
+    if ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || segments[0] & 0xfe00 == 0xfc00
+        || segments[0] & 0xffc0 == 0xfe80
+        || segments[0] & 0xffc0 == 0xfec0
+    {
+        return true;
+    }
+    let embedded = if let Some(v4) = ip.to_ipv4_mapped() {
+        Some(v4)
+    } else if segments[..6] == [0, 0, 0, 0, 0, 0] || segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        // IPv4-compatible (::a.b.c.d) and NAT64 (64:ff9b::/96) carry the
+        // address in the last two segments.
+        Some(embedded_v4(segments[6], segments[7]))
+    } else if segments[0] == 0x2002 {
+        Some(embedded_v4(segments[1], segments[2]))
+    } else {
+        None
+    };
+    embedded.is_some_and(is_private_v4)
+}
+
+fn embedded_v4(high: u16, low: u16) -> Ipv4Addr {
+    let [a, b] = high.to_be_bytes();
+    let [c, d] = low.to_be_bytes();
+    Ipv4Addr::new(a, b, c, d)
 }
 
 fn read_fetch_config() -> anyhow::Result<FetchConfig> {
@@ -492,6 +534,71 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
         assert!(is_private_ip("::ffff:127.0.0.1".parse().unwrap()));
         assert!(is_private_ip("::ffff:10.0.0.1".parse().unwrap()));
         assert!(is_private_ip("::ffff:192.168.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn private_ranges_are_blocked_and_public_neighbours_are_not() {
+        let blocked = [
+            "0.1.2.3",
+            "10.0.0.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.0.1",
+            "198.18.0.1",
+            "198.19.255.254",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fd00:ec2::254",
+            "fe80::1",
+            "fec0::1",
+            "ff02::1",
+            "::ffff:169.254.169.254",
+            "::169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+            "2002:a9fe:a9fe::1",
+        ];
+        for text in blocked {
+            let ip: IpAddr = text.parse().unwrap();
+            assert!(is_private_ip(ip), "{text} must be blocked");
+        }
+        let allowed = [
+            "8.8.8.8",
+            "100.63.255.255",
+            "100.128.0.1",
+            "198.17.255.255",
+            "198.20.0.1",
+            "223.255.255.255",
+            "2606:4700:4700::1111",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+            "::ffff:8.8.8.8",
+        ];
+        for text in allowed {
+            let ip: IpAddr = text.parse().unwrap();
+            assert!(!is_private_ip(ip), "{text} must be allowed");
+        }
+    }
+
+    #[test]
+    fn blocks_ipv4_embedding_url_literals() {
+        for literal in [
+            "http://[64:ff9b::a9fe:a9fe]/",
+            "http://[2002:a9fe:a9fe::1]/",
+            "http://[::169.254.169.254]/",
+        ] {
+            let url = parse_http_url(literal).unwrap();
+            let err = checked_resolution(&url).unwrap_err();
+            assert!(
+                err.to_string().contains("private or local address"),
+                "{literal}"
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T10:30:26Z:80e045a05d330182f5d251bccf77e93bae71ad3258ae90b500b15b70e9feb442:mFgLd/iYGlxpTXM9vpanIbafE9u0O/qSQxbNslHUFyK4+uki2eeoJGZvG5iG9qx9h2PVZ+roFSxZhK2b/hqLAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:15:44Z:3a4be3c1f633109d01640ebef02c256512d853109209d615864240fa6c31c9fc:tJdlYI90ZW6ASCQ78V0dnFRmJUBjfCGhgPe+RVnirrkkh5s1Y5EiicOYZRgfcsQAiSfU/mT77JB6KQGRi3nOCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -101,9 +101,15 @@ while (($#)); do
         --ryeos) ryeos_src="${2:-}"; shift 2 ;;
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
+        --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
+        --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
     esac
 done
+[[ "$node_memory_bytes" =~ ^[1-9][0-9]*$ && "$controller_reserve_bytes" =~ ^[1-9][0-9]*$ ]] \
+    || { printf 'node-up: --node-memory-bytes and --controller-reserve-bytes must be positive byte counts\n' >&2; exit 2; }
+(( controller_reserve_bytes < node_memory_bytes )) \
+    || { printf 'node-up: the controller reserve must be below the node memory\n' >&2; exit 2; }
 
 # A loopback bind only: 127.0.0.0/8 with a port, or [::1] with a port. Checked
 # before anything is installed or written.
@@ -290,11 +296,11 @@ fi
 #   --non-interactive             no onboarding prompts on a runner
 #   --app-root                    this node's own durable root
 #   --source                      the bundle tree to install from
-#   --substrate-image-digest      init requires a substrate identity; a
-#                                 throwaway node is not a deployed substrate,
-#                                 so it is given the digest of the daemon
-#                                 binary under test. It satisfies init's input
-#                                 and decides nothing afterwards
+#   --substrate-image-digest      the native substrate identity of the
+#                                 ryeosd and ryeos binaries under test, as
+#                                 `ryeos node substrate-digest` computes it;
+#                                 `ryeos start` refuses a node whose binaries
+#                                 no longer match the recorded identity
 #   --substrate-protocol          the substrate protocol version init expects
 #   --node-profile                the publisher-signed profile to initialise
 #   --host-class                  the kind of host the node runs on
@@ -302,7 +308,7 @@ fi
 #   --trust-file (when given)     the publisher trust for a dev-signed tree
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
 init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
-    --substrate-image-digest "sha256:$(sha256sum -- "$ryeosd_bin" | awk '{print $1}')"
+    --substrate-image-digest "$("$ryeos_bin" node substrate-digest --bin-dir "$bin_dir")"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T20:33:09Z:12e0f29e51838e3ca33b124b174993381dfed6f5a6db4258beeae002437a1cc3:xYS/DfycV36j0mmMfh14xjzEXVsKPspBXWhHSpgRamajkxzo32YuPN+y6wVpzjXcUPshNEv5pKEAJVNNhWQuDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:23:32Z:d5b55cf2d75b76e3daf122978ed4525923ef1aef3d46987cbd74cd1946fdbdbb:LFbgAqYW4Pq0MicNGMs1D9CcFeBcXXM11Uh35sFaO1By1pcjthmF4MuQxZFoeUmkYZeL/NYjCXjJaWsnysg0DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -9,12 +9,13 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 w="$(mktemp -d)"; trap 'rm -rf "$w"' EXIT
-mkdir -p "$w/root/t-ok" "$w/root/t-standing"
+mkdir -p "$w/root/t-ok" "$w/root/t-standing" "$w/root/t-mock"
 cat > "$w/table.md" <<'T'
-| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile |
-|---|---|---|---|---|---|---|---|---|---|
-| proof | `t-ok` | x | standard | local | 127.0.0.1:1 | no | own-history-only | yes | release |
-| standing, not a throwaway | `t-standing` | x | standard | local | 127.0.0.1:2 | no | export first | no | release |
+| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile | Mock model |
+|---|---|---|---|---|---|---|---|---|---|---|
+| proof | `t-ok` | x | standard | local | 127.0.0.1:1 | no | own-history-only | yes | release | no |
+| standing, not a throwaway | `t-standing` | x | standard | local | 127.0.0.1:2 | no | export first | no | release | no |
+| standing, mock model named | `t-mock` | x | standard | local | 127.0.0.1:3 | no | export first | no | release | yes |
 T
 chmod 600 "$w/table.md"
 echo 'steps: []' > "$w/script.yaml"
@@ -56,6 +57,9 @@ check "a second run succeeds" "$(run t-ok --bundle-only)" 0
 port2="$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['port'])" "$state")"
 [[ $port2 != "$port" ]] || { echo "FAIL: the second run reused port $port" >&2; fail=1; }
 check "a standing node is refused" "$(run t-standing --bundle-only)" 3
+[[ "$(cat "$w/err")" == *"Throwaway cell"*"Mock model cell"* ]] || { echo "FAIL: the refusal does not name both cells: $(cat "$w/err")" >&2; fail=1; }
+check "a standing node whose Mock model cell says yes is allowed" "$(run t-mock --bundle-only)" 0
+[[ -f "$w/root/t-mock/mock-provider/state.json" ]] || { echo "FAIL: the Mock model cell run wrote no state" >&2; fail=1; }
 check "an unknown track is refused" "$(run t-nope --bundle-only)" 3
 check "port 8000 is refused" "$(run t-ok --bundle-only --port 8000)" 2
 check "a bad provider id is refused" "$(run t-ok --bundle-only --name Bad_Name)" 2

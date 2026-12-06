@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T21:40:47Z:5d5bcb0b9d7ada701df3ec8af705df50a2c7405abc9ba8e5a0e4cb361fd637ea:8APBYavEEe2VyzKMgYhCNkp2okpDr7/Ny9mCoHOYjSCMxf1dHwGFcOwXFHIF69KdVZETcaZznUMmOBtvjfwUBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T01:49:02Z:892692c047b5a7c205ae34447c0e5d6ec389aa5081f6cd6ed913a2ee707af0d5:N0PgGebBgCEO6o5qrQ0Q5CASIAT+l+fgRaPmUHjEsuXvtLlBiHLu8Ao0kOTynEYyZcyZiaxn0CM7ws79bk2EAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -350,6 +350,7 @@ fingerprints. Worked examples: `crates/bin/daemon/tests/node_misc/callback_probe
 | `signature ... not in trust store` | Wrong signing key or missing trust file | Repopulate with `.dev-keys/PUBLISHER_DEV.pem`, init with `PUBLISHER_DEV_TRUST.toml` |
 | `failed to acquire state lock` | Another daemon owns state | `ryeos stop --force`, then retry |
 | `unknown variant ... expected ...` during publish/verify | New descriptor language but old binaries, or missing Rust support | Build/fix Rust first, then repopulate; do not add YAML fallbacks |
+| `PRECONDITION FAILED ... live HandlerRegistry must load` in a single-crate unit run with no built bundle bins | The test needs `bundles/{core,graph,directive}/.ryeos/bin/<triple>/` | Build the bins, or for a bundle-less container run only, run `RYEOS_TEST_SKIP_LIVE_BUNDLES=1 cargo test -p <crate> --lib -- --nocapture` so tests that begin with `skip_without_live_bundles!()` print a `SKIPPED` line and return; a run in this form prints every skipped test, and `target/ryeos-live-bundle-skips.txt` lists them after the run (delete it first); a crate run with any skip is not evidence for a review word: a review's run set always runs with the bundle bins present, and the variable is refused on CI (a repository check pins the exact lines allowed to name it in each allowlisted file, refuses any tracked `.cargo/config` `[env]` table and any CI or GITHUB_ACTIONS override, and the remote-cargo and gate inputs refuse cargo `--config`). New tests that reach the live registry must start with that macro. |
 
 ## Script intent
 

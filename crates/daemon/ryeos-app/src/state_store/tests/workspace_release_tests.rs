@@ -120,3 +120,22 @@ fn a_second_request_on_one_checkout_is_refused_and_the_launched_one_keeps_its_wo
         runtime_db::WorkspaceState::Constructing
     );
 }
+
+#[test]
+fn closing_the_store_right_after_an_unclaimed_drop_waits_for_the_release() {
+    // The release thread holds the store; close needs sole ownership, so it
+    // must wait for the thread instead of refusing with a live owner.
+    for round in 0..20 {
+        let store = test_store();
+        let executions = tempdir().unwrap();
+        let id = format!("close-race-{round}");
+        let root = constructing_workspace(&store, executions.path(), &id);
+        let guard = guard_with_release(&store, executions.path(), &id);
+
+        drop(guard);
+        drop(store); // closes; panics when a release still holds the store
+
+        // The release finished before close completed.
+        assert!(!root.exists(), "round {round}: the root was not retired");
+    }
+}
