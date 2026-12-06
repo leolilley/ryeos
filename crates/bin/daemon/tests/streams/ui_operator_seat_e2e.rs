@@ -296,8 +296,13 @@ async fn assistant_decline(harness: &DaemonHarness) -> anyhow::Result<(StatusCod
 #[tokio::test(flavor = "multi_thread")]
 async fn the_operators_projectless_decline_reaches_the_resolver_without_live_project_write()
 -> anyhow::Result<()> {
-    let (harness, _fixture) =
-        DaemonHarness::start_fast_with(plant_assistant_seat_config, |_| {}).await?;
+    let (harness, _fixture) = DaemonHarness::start_fast_with(
+        |state_path: &std::path::Path, _user: &std::path::Path, fixture: &FastFixture| {
+            plant_assistant_seat_config(state_path, fixture)
+        },
+        |_| {},
+    )
+    .await?;
     let (status, answer) = assistant_decline(&harness).await?;
     assert!(
         !answer.to_string().contains("capability_required"),
