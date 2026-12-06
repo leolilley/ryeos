@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T11:24:47Z:4fd3935ed8d3fa5e178193f5315de6dac3b88cd0aed29d0ec9e89564ea98ff41:x7XujDiDBontzEWLdN3u6rteUvEXfr5C5dTEAMkoR1wswnTxlEqa9i7QNzk8Qtv7GPxpnnWXD28dyBLvQbJ4Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T11:11:07Z:a6802601f5786234bf67c9944e0e6beb461789bfa2e0303e580f59a7a8ef0353:hR9gnuaT605li7Oa0aSczC5+CLnpuAvxmu2HRGawU/8POwkecEQbTtYnB+8bmH/7Uee96roSiPClk6tjCJdWAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "directive-runtime"
 defaults:
   # 0 means unlimited. By default RyeOS applies no hard execution limits; runaways

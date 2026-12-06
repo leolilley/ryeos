@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:31Z:ba8b560657d522792414780b2890c662d3a0fdfcaf100c1a4eb5e9760f5deaa4:zdHVVeZPgMDnSSbSuzMFvP11NsUE7pZN982DoDzATdd1g5rpzC1OtQYgG6sVMPXLNV8MG14leWYI4cTyz+zgAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T11:11:07Z:a34305ff1b248ab244651d05ce9504d461e8c2874c455c511681331d27191a29:5B6RTbqU5nUbGzeBmOmevcKK39QCdP5hCJ7zPPLoth+ot4nxyIo6JTCGFCDi5M9d0ViOVpreoAyCrm1B9HyPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [money, accounting, cost, usd, settlement, wire-contract]

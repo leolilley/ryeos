@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T01:15:38Z:11af00a62c01031495957ddb99b5e45ae70eb4d7b2355bb5515333460f7c180b:9S6H4BrTm1EBTC/4hIC4t7Ldw/DXeblqpZG/E8QurmSFWxIiQu8e2zRQAdkHvVkk3bciEMHN+O3h94SiurrZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T11:11:07Z:5a6e7dfdacc20c28197d6f42225eb45950c3936e99a00015e7ee9467fd4ca633:C4Ug9jTmHGRbMZd+l9Vo8WnR+4c0EMOk8P0BAW852tpmTOXQ7KfBRAbpQ1cYK/r+Y+E6ekjmFddszY2dMKqBBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: claude-code
 tags: [claude-code, hosted-worker, activation, runbook]

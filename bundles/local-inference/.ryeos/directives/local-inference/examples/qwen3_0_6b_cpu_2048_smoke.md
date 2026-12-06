@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-02T13:27:39Z:9ee6bb91e467e9c4a31f71dfd5ebfa3d64a6c66788943ad86ffb138953b42dd0:hTDX8bJ7YA4Pw/CYsRfSxT2Nl0azpfBCq7Z960RgXqDg9v7buHXUcJV9NgKLhwuBBFKN8uNQ99vu2P95DY9KCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T11:11:07Z:c5b0cef8656a2a70ede0ba62ff7adef665ffe761590763f7309a2ca37d5b43c9:wLebQt4v89Z0bkFQfQzMI8+YjON84d86RKZej/RlXRSISBavgsinxwz72D6lWUNANDIY8dYR9oa/mxJHHyWkAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Acceptance probe for the exact Qwen3 0.6B CPU / nproc 2048 profile."
 version: "1.0.0"

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T22:15:15Z:f06528d87fd8c1c9577b451f6e145443989006ed3dc2460009e64fa469c42a96:MnK4wOZ84GoiWM2FQWGTQx3KWSYhTsIc9JG04ux65GU8fspfsyyqjCkSrkQVmgs4FrhuV+6fcsYaR9c1GQYJDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T11:11:07Z:421e2451dc7e03e27333370abc7412adfaf3f735da6b57ff4c6cd4b3063db440:G8ymBJmljSMWF82pRRL8yYiaw2JeFLnYIvjJRVzwZqfVqpyf7ymLCiwWhF6TIceP1AgO++5gwI8V+a3II3boCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 # Offline/eval target: a local OpenAI-compatible server (vLLM, llama.cpp,

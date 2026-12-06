@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:06:26Z:727e85dd785e6b026db9f84869253e5034cafcf8f1c7ae2a0967c63826ee80dd:gzNlgMGwnLadRFzhul2rXCaOmWRwpUt3o6USoo8BLeYv5indUOffnZlh7xY0KSfJ97zYImy8oasmrDmr7optAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T11:11:08Z:ba751c66f7296a44895f1cb8d02b89e421dbcf7895eb93f77101c4d789f446ae:Q6J5gVgGpLfTYHLipyNviL6gHHZJaqLCqr32mUjSuLZLYrZtTqJ/2PXv+GCsfqRD544sSJw5+Lcm2fXDMk/KCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/standard/config

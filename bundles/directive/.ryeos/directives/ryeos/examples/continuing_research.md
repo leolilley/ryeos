@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:14:40Z:2934563e7cf56eb4650c2568f838c64d220d6137a5dce9b190814ad8d6041991:aTbToxgLzaF06TR7329Qr1OYwunAWrtSZysAKK5c4V8hsOIKUN9QfP+IQOeNxUt4ePDBRmqSHqSlk/R2mhY+Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T11:11:07Z:ab5917136f61ad2c8a21fbb81c54f5ba6697ff5e1567433ac07b115155d32cd7:qQ88tZ3KuIvNXrhF3HV0KSsx6DQFeribo5DD2wpnWf/ZKfRjTuQIVGMG+54j1Dk0ImcmYO8Zdpl43/CMQrE+BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Example long-running directive that self-continues at the context boundary and seeds the successor with a summary hook."
 version: "1.0.0"
