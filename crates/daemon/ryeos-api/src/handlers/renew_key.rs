@@ -55,14 +55,10 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     let fingerprint = req.fingerprint.trim().to_owned();
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(HandlerError::BadRequest(
-            "fingerprint must be a lowercase SHA-256 digest".into(),
-        ));
+    if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(&fingerprint, "") {
+        return Err(HandlerError::BadRequest(format!(
+            "fingerprint must be a lowercase SHA-256 digest: {reason}"
+        )));
     }
     let auth_dir = state.config.authorized_keys_dir.clone();
     // The grant is read without judging its expiry: renewing a lapsed grant is
@@ -243,6 +239,29 @@ mod tests {
         match error {
             HandlerError::Structured { code, .. } => code,
             other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        let (_guard, state, fingerprint) = lapsed_grant();
+        let error = handle(
+            request(&fingerprint.to_ascii_uppercase()),
+            context(granter(), &[SCOPE]),
+            state,
+        )
+        .await
+        .unwrap_err();
+        match error {
+            HandlerError::BadRequest(message) => {
+                assert!(message.contains("lowercase SHA-256 digest"), "{message}");
+                assert!(message.contains("64 lowercase hex"), "{message}");
+                assert!(
+                    message.contains(&format!("did you mean `{fingerprint}`?")),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a bad request, got {other:?}"),
         }
     }
 

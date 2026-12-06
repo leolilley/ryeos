@@ -311,7 +311,7 @@ pub fn admit_member_launch(
     // Only a key's fingerprint can name a grant. A route invoker's principal
     // holds no grant, so membership has nothing to judge, but a launch sealed
     // for a member must still act for a key. Any other principal is refused.
-    if !lillux::valid_hash(fingerprint) {
+    if lillux::crypto::Fingerprint::parse(fingerprint).is_err() {
         if !is_route_invoker_principal(acting_fingerprint) {
             return Err(MembershipJudgementError::Refused(
                 MembershipRefusal::PrincipalUnrecognised {

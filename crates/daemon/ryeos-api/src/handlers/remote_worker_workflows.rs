@@ -1946,8 +1946,10 @@ fn validate_operation(operation: &Operation) -> Result<()> {
     {
         bail!("remote-worker workflow target product selections differ from retained authority");
     }
-    if !lillux::valid_hash(&operation.operator_fingerprint)
-        || !lillux::valid_hash(&operation.delegation_digest)
+    if let Err(error) = lillux::crypto::Fingerprint::parse(&operation.operator_fingerprint) {
+        bail!("remote-worker workflow operator authority is invalid: {error}");
+    }
+    if !lillux::valid_hash(&operation.delegation_digest)
         || !lillux::valid_hash(&operation.admitted_start_request_digest)
         || !lillux::valid_hash(&operation.admitted_source_snapshot_hash)
         || !lillux::valid_hash(&operation.source_snapshot_hash)
@@ -1964,8 +1966,8 @@ fn validate_operation(operation: &Operation) -> Result<()> {
         .target_principal_id
         .strip_prefix("fp:")
         .context("remote-worker target principal is not canonical")?;
-    if !lillux::valid_hash(target_fingerprint) {
-        bail!("remote-worker target principal fingerprint is invalid");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(target_fingerprint) {
+        bail!("remote-worker target principal fingerprint is invalid: {error}");
     }
     let target_key = config::decode_signing_key(&operation.target_signing_key)?;
     if lillux::crypto::fingerprint(&target_key) != target_fingerprint {
@@ -4224,6 +4226,36 @@ mod tests {
         let mut operation = operation_fixture();
         operation.target_product_selections_digest = "f".repeat(64);
         assert!(validate_operation(&operation).is_err());
+    }
+
+    #[test]
+    fn an_uppercase_key_fingerprint_is_refused_while_digests_keep_their_check() {
+        let mut operation = operation_fixture();
+        operation.operator_fingerprint = "A".repeat(64);
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(error.contains("operator authority is invalid"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        let mut operation = operation_fixture();
+        let target = operation
+            .target_principal_id
+            .strip_prefix("fp:")
+            .unwrap()
+            .to_ascii_uppercase();
+        operation.target_principal_id = format!("fp:{target}");
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(
+            error.contains("principal fingerprint is invalid"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        // The digest half still refuses an uppercase digest.
+        let mut operation = operation_fixture();
+        operation.delegation_digest = "A".repeat(64);
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(error.contains("operator authority is invalid"), "{error}");
+        assert!(!error.contains("lowercase hex"), "{error}");
     }
 
     #[test]

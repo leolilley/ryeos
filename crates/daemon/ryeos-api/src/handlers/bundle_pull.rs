@@ -254,10 +254,10 @@ pub(crate) struct Pins {
 impl Pins {
     pub(crate) fn parse(node: &str, expect: &str) -> Result<Self, PullRefusal> {
         let node = node.strip_prefix("fp:").unwrap_or(node);
-        if !lillux::valid_hash(node) {
-            return Err(PullRefusal::Malformed(
-                "--node must be fp:<64 lowercase hex digits>".into(),
-            ));
+        if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(node, "fp:") {
+            return Err(PullRefusal::Malformed(format!(
+                "--node must be fp:<64 lowercase hex digits>: {reason}"
+            )));
         }
         if !lillux::valid_hash(expect) {
             return Err(PullRefusal::Malformed(
