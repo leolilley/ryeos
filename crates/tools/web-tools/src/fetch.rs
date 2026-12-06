@@ -646,7 +646,9 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
         let text = err.to_string();
         assert!(text.starts_with("fetch_proxy_unchecked"), "{text}");
         assert!(text.contains("public.example"), "{text}");
-        let fetched = fetch_url(url, Duration::from_secs(2), 1024, true, &env).unwrap_err();
+        let fetched = fetch_url(url, Duration::from_secs(2), 1024, true, &env)
+            .err()
+            .expect("a proxied fetch is refused");
         assert!(fetched.to_string().starts_with("fetch_proxy_unchecked"));
         // Nothing reached the proxy.
         assert_eq!(
