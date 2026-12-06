@@ -935,3 +935,26 @@ The core read service `service:identity/grants/list` answers on the schema `ryeo
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+### node locked start
+A node whose identity key needs unlock material the daemon does not have (a key sealed under a password, or a platform secret that was not supplied or whose file is not there yet) no longer refuses to start. It starts locked: it answers `lifecycle.status` (the startup message reads `node_locked`), `lifecycle.identity_proof` (the unsigned locked form, so `ryeos stop` still stops it) and `node.unlock` on its local control socket, refuses every other method `node_locked`, and runs and signs nothing. `ryeos node unlock` asks for the password at your terminal and sends it over that socket; the daemon admits only the node's own account or the account that owns the app root, refuses a wrong password (`node_unlock_wrong`) and waits 1 s, 2 s, 4 s and so on up to five minutes before the next try (`node_unlock_rate_limited`), and writes every attempt, never the password, to its standard error. The unlock is held in the daemon's memory only, so a restart starts locked again. The platform secret's naming variables (`RYEOS_PLATFORM_UNLOCK_FILE`, `RYEOS_PLATFORM_UNLOCK_FD`) are removed from the daemon's environment at start.
+
+Detector: none: a start behaviour; nothing is stored and no node state changes
+Operator steps:
+- None for a node whose keys are platform held with the secret supplied: it starts as before.
+- A node whose keys are sealed under a password starts locked after every restart (including a supervised host service's): run `ryeos node unlock` and type the password at your terminal.
+
+### every launch is exact
+Every program the daemon, the CLI's helpers or a sandbox launcher starts through Lillux now has every descriptor above stderr that its request does not name made close-on-exec before exec, and a kernel without `close_range` refuses the launch. Before this a descriptor left inheritable by the parent (a key file, a sealed memory file, a connected socket) could reach a spawned program unless the launch was one of the exact-inheritance ones. Launches name what they pass; nothing else crosses exec.
+
+Detector: none: a launch behaviour; nothing is stored and no node state changes
+Operator steps:
+- None: a program that relied on inheriting a descriptor its launch did not name must have its launch name it.
+
+### key classes in doctor and the capability report
+`ryeos node doctor` has a `key_classes` row and the node capability report lists `key_class:<role>` entries: the class each key role achieved (`operator_unlocked` for a password slot, `platform_held` for a supplied-secret slot with its source kind `local_file` or `platform`, `hardware_sealed` reported unavailable, `memory_only`), judged against the node's signed `key_custody` policy; a role below its need refuses the start with `key_custody_below_policy`. The operator's key is no longer under a code floor: whether it may be platform held is the operator row of `key_custody`, and the shipped profiles now accept `platform_held` for it, except the release authority's, which still requires `hardware_sealed` or `operator_unlocked`. The publisher and official publisher keys keep their code floor (never `platform_held` or `memory_only`).
+
+Detector: D4b
+Operator steps:
+- On a node initialised on this release's profiles there is nothing to do.
+- To take the operator row on an existing node, run the node's next policy generation replacement (`ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`). A node that keeps its old generation keeps the stricter operator row, which still starts when its operator key is password sealed or absent from the node's volume.

@@ -17,7 +17,11 @@
 //! - `memory_only`: the key exists only in the running process.
 //!
 //! The shipped default accepts `platform_held` for a node's own keys and
-//! never for the publisher keys, nor for the key of the official publisher.
+//! for the operator's key on every profile but the official publisher's
+//! release authority, and never for the publisher keys, nor for the key of the
+//! official publisher. Whether the operator's key may be platform held is only
+//! data in this section (the operator row of `roles`); the one thing code
+//! refuses for it is `memory_only`.
 //!
 //! The section also states, as the required `operator_recovery` field, which
 //! keys of the operator's pinned principal record may perform operator
@@ -117,13 +121,17 @@ impl KeyRole {
         KeyRole::OfficialPublisher,
     ];
 
-    /// Roles whose key is a person's or a publisher's: they never accept
-    /// platform-held or memory-only storage.
-    fn forbids_weak_storage(self) -> bool {
-        matches!(
-            self,
-            KeyRole::Publisher | KeyRole::Operator | KeyRole::OfficialPublisher
-        )
+    /// The classes no policy may accept for this role, whatever the signed
+    /// data says: a publisher's key and the official publisher's key never
+    /// accept platform-held or memory-only storage, and the operator's key
+    /// never accepts memory-only storage. Whether the operator's key may be
+    /// platform held is a choice the signed policy makes.
+    fn forbidden_classes(self) -> &'static [StorageClass] {
+        match self {
+            KeyRole::Publisher | KeyRole::OfficialPublisher => &FORBIDDEN_FOR_PUBLISHER_ROLES,
+            KeyRole::Operator => &FORBIDDEN_FOR_OPERATOR,
+            KeyRole::Identity | KeyRole::Vault | KeyRole::Authoring => &[],
+        }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -142,10 +150,13 @@ impl KeyRole {
     }
 }
 
-/// Classes no policy may accept for the publisher, operator or official
-/// publisher keys: the parse refuses them whatever the signed data says.
+/// Classes no policy may accept for a publisher's key or the official
+/// publisher's: the parse refuses them whatever the signed data says.
 const FORBIDDEN_FOR_PUBLISHER_ROLES: [StorageClass; 2] =
     [StorageClass::PlatformHeld, StorageClass::MemoryOnly];
+
+/// The class no policy may accept for the operator's key.
+const FORBIDDEN_FOR_OPERATOR: [StorageClass; 1] = [StorageClass::MemoryOnly];
 
 /// Which keys of the operator's pinned principal record may perform operator
 /// recovery. Serialized externally tagged: `"none"`,
@@ -314,10 +325,9 @@ impl KeyCustodyPolicy {
             let role = KeyRole::from_name(name)
                 .ok_or_else(|| KeyCustodyPolicyError::UnknownRole { role: name.clone() })?;
             let classes = parse_classes(name, classes)?;
-            if role.forbids_weak_storage()
-                && let Some(class) = classes
-                    .iter()
-                    .find(|class| FORBIDDEN_FOR_PUBLISHER_ROLES.contains(class))
+            if let Some(class) = classes
+                .iter()
+                .find(|class| role.forbidden_classes().contains(class))
             {
                 return Err(KeyCustodyPolicyError::ClassForbiddenForRole {
                     role: role.as_str(),
@@ -448,11 +458,18 @@ impl KeyCustodyPolicy {
         roles.chain(workloads).collect()
     }
 
-    /// The policy every shipped init profile carries: a node's own keys
-    /// (identity, vault, authoring) accept any storage but memory; the
-    /// publisher, operator and official publisher keys accept only hardware
-    /// sealing or an operator's unlock, never the platform's secret store.
-    /// Any active key of the operator's record may perform operator recovery.
+    /// The default of the shipped init profiles for a local node: a node's own
+    /// keys (identity, vault, authoring) and the operator's key accept any
+    /// storage but memory, the platform's secret store included; the
+    /// publisher and official publisher keys accept only hardware sealing or
+    /// an operator's unlock. Any active key of the operator's record may
+    /// perform operator recovery.
+    ///
+    /// Profiles state this section themselves and some differ from it:
+    /// `operator_recovery` is `none` on the hosted, member and release
+    /// authority profiles, and the release authority's operator row drops
+    /// `platform_held`. The operator row is where the local default for the
+    /// operator's key is changed: it is signed data in each profile, not code.
     pub fn as_shipped() -> Self {
         use StorageClass::{HardwareSealed, OperatorUnlocked, PlatformHeld};
         let own = vec![HardwareSealed, OperatorUnlocked, PlatformHeld];
@@ -462,9 +479,9 @@ impl KeyCustodyPolicy {
             roles: BTreeMap::from([
                 (KeyRole::Identity, own.clone()),
                 (KeyRole::Vault, own.clone()),
-                (KeyRole::Authoring, own),
+                (KeyRole::Authoring, own.clone()),
                 (KeyRole::Publisher, person.clone()),
-                (KeyRole::Operator, person.clone()),
+                (KeyRole::Operator, own),
                 (KeyRole::OfficialPublisher, person),
             ]),
             workloads: BTreeMap::new(),
@@ -701,8 +718,9 @@ mod tests {
     }
 
     #[test]
-    fn the_code_floor_refuses_weak_storage_for_publisher_operator_and_official_publisher() {
-        for role in ["publisher", "operator", "official_publisher"] {
+    fn the_code_floor_refuses_weak_storage_for_the_publisher_keys_and_memory_only_for_the_operator()
+    {
+        for role in ["publisher", "official_publisher"] {
             for class in ["platform_held", "memory_only"] {
                 let error = KeyCustodyPolicy::from_value(&with_role(
                     role,
@@ -719,6 +737,22 @@ mod tests {
                 );
             }
         }
+        // The operator's key may be platform held when the signed data says so,
+        // and never memory only.
+        assert!(
+            KeyCustodyPolicy::from_value(&with_role(
+                "operator",
+                json!(["operator_unlocked", "platform_held"])
+            ))
+            .is_ok()
+        );
+        assert!(matches!(
+            KeyCustodyPolicy::from_value(&with_role("operator", json!(["memory_only"]))),
+            Err(KeyCustodyPolicyError::ClassForbiddenForRole {
+                role: "operator",
+                class: "memory_only"
+            })
+        ));
         assert!(KeyCustodyPolicy::from_value(&shipped_body()).is_ok());
     }
 
@@ -875,11 +909,36 @@ mod tests {
     #[test]
     fn a_forbidden_class_makes_the_candidate_unparsable_and_so_wider() {
         let shipped = shipped_body();
-        for role in ["publisher", "operator", "official_publisher"] {
+        for role in ["publisher", "official_publisher"] {
             let candidate = with_role(role, json!(["hardware_sealed", "platform_held"]));
             assert!(!parses(&candidate), "{role}");
             assert!(widens(&shipped, &candidate), "{role}");
         }
+        let memory = with_role("operator", json!(["operator_unlocked", "memory_only"]));
+        assert!(!parses(&memory));
+        assert!(widens(&shipped, &memory));
+    }
+
+    #[test]
+    fn the_operator_row_is_where_the_local_default_for_the_operator_key_lives() {
+        let policy = KeyCustodyPolicy::as_shipped();
+        for class in [
+            StorageClass::HardwareSealed,
+            StorageClass::OperatorUnlocked,
+            StorageClass::PlatformHeld,
+        ] {
+            assert!(policy.judge_role(KeyRole::Operator, class).is_ok());
+        }
+        // Requiring a person's unlock is a data change, and it narrows.
+        let strict = with_role("operator", json!(["hardware_sealed", "operator_unlocked"]));
+        let strict_policy = KeyCustodyPolicy::from_value(&strict).unwrap();
+        assert!(
+            strict_policy
+                .judge_role(KeyRole::Operator, StorageClass::PlatformHeld)
+                .is_err()
+        );
+        assert!(!widens(&shipped_body(), &strict));
+        assert!(widens(&strict, &shipped_body()));
     }
 
     const FP_A: &str = "fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

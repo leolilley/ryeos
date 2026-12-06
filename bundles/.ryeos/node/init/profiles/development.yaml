@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T16:09:36Z:07c281c4e78958ef1e43cf6605d32ef9fa35475cd0a8936843da017cccbc053c:UEHOZXnoC2mqc75l8V0t3H7hUUUGDynFn4wbXHKBXgzamsmc4xzziBGhq7dBSA7hRJbNPEx1C+4HBfnopakxDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:46:32Z:48abf9f85274fe1ce63dc58c799c6292e90ef3bfefae92b2c30180b9e6c28abb:QWIJkzYu/zcI4jBblUDoWPLEDF5U77EhXNqDoHqwiE24pRgk34dEvHWR8OVqmbod/26tYMjrcb1e3qdexsvqAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -532,6 +532,7 @@ policies:
       operator:
         - hardware_sealed
         - operator_unlocked
+        - platform_held
       official_publisher:
         - hardware_sealed
         - operator_unlocked

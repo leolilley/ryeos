@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T23:58:09Z:9afb81d0cc2d6b993e7a06599ec5a4819a8bb0380501824b89c971872f1a1b68:ZMyNkEB2027KfgRJbEu0m2fuzigPXEBRu/h4tJLZTr1iD2qtqb6dg2NJkqXWT2NYrrHNhhhbW9EuR9QW/bgqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:51:15Z:16d062925785ad447cda0e506b57ca635b96ab2c692b42668c417fd3708a4571:HE2dgtdUyK5nKd5tROgyROXNCG8GaXH3c7R9wf51ZlQdg8MQPx779YVT4RZJ2kitz0meCLvpIF4Aup+E+EMyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -58,6 +58,22 @@ The `key_age` row lists the node, operator, authoring and publisher keys with
 when each entered service and its age in days. It reports age only and warns
 when the node has no active operator or authoring key (`ryeos init` creates
 both). Node key rotation is not offered.
+
+The `key_classes` row reports the protection class each key role achieved,
+read from the key files' headers (nothing is unlocked): `operator_unlocked`
+(a password slot), `platform_held` (a supplied-secret slot, with its source
+kind `local_file` or `platform`), `hardware_sealed` (reported `unavailable`:
+this build has no seal slot) and `memory_only` (no role uses it unless the row
+says so). It judges them against the node's signed `key_custody` policy and
+fails with `key_custody_below_policy` only for a role whose class is below that
+policy's need. The operator row of that policy is where the local default for
+the operator's key lives: the shipped profiles accept `platform_held` for it
+(the release authority's profile does not), and a profile that lists only
+`hardware_sealed` and `operator_unlocked` for it requires a person's unlock.
+The row also reports per-process hardening for this process and the running
+daemon: whether it is non-dumpable, `no_new_privs`, and how much memory the
+kernel has locked in RAM. Key buffers are not mlocked; root on the machine can
+read any process's memory.
 
 The `authorized_keys` row reads every node-signed grant without starting the
 node. It fails for a grant of a retired schema or class (`grant_schema_stale`,

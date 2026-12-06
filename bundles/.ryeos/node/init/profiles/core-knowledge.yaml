@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T16:09:36Z:db5d16e39b817eaa624d5a93498c54dbf9a6db3bcb5bbd9b1b15d2a7dacf2b28:96abcyp8607VB+7+RkuMR7j/0g0UkRGzb2cyKAL3SacMdWR3P8b74HyiMFDs4szePhsboCCVWhE57JjxS9zADA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:46:32Z:2c45f4d97586e8326e9b50af38fd7a68c889cf9f9b9cc8735c24355b9585f820:OnpwBWS9mlTZPAiLy6SG21JOAnLF89fe1VffbhLWWz6aulvnglhmvNS+4JTgcAOBJ+ZXzU1DJh6aOlGXehA1AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -413,6 +413,7 @@ policies:
       operator:
         - hardware_sealed
         - operator_unlocked
+        - platform_held
       official_publisher:
         - hardware_sealed
         - operator_unlocked

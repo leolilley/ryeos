@@ -1,8 +1,10 @@
 //! Every shipped init profile carries a `key_custody` policy section the node
-//! accepts, and it is the shipped default: a node's own keys accept the
-//! platform's secret store, and the official publisher key never does. A
-//! profile that loses the section or loosens a publisher role fails here
-//! rather than at a node's first start.
+//! accepts, and it is the shipped default: a node's own keys and the
+//! operator's key accept the platform's secret store, and the official
+//! publisher key never does. The release authority's profile is the one
+//! profile whose operator key must be a person's. A profile that loses the
+//! section or loosens a publisher role fails here rather than at a node's
+//! first start.
 
 use std::path::PathBuf;
 
@@ -36,7 +38,24 @@ fn every_shipped_profile_carries_the_default_key_custody_policy() {
         let policy = KeyCustodyPolicy::from_value(&body)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let mut expected = KeyCustodyPolicy::as_shipped();
-        expected.operator_recovery = match path.file_stem().unwrap().to_str().unwrap() {
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        // The local default lets the operator's key be platform held; the
+        // release authority's operator key is always a person's.
+        if stem == "release-authority" {
+            expected.roles.insert(
+                KeyRole::Operator,
+                vec![StorageClass::HardwareSealed, StorageClass::OperatorUnlocked],
+            );
+        }
+        assert_eq!(
+            policy
+                .judge_role(KeyRole::Operator, StorageClass::PlatformHeld)
+                .is_ok(),
+            stem != "release-authority",
+            "{}",
+            path.display()
+        );
+        expected.operator_recovery = match stem.as_str() {
             "hosted-node" | "hosted-controller" | "hosted-workflow" | "member"
             | "release-authority" => OperatorRecovery::Nobody,
             _ => OperatorRecovery::AnyActiveRecordKey,

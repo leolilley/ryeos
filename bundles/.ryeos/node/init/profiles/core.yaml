@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T16:09:36Z:fa4a3ccee9adc10ee28e92daa3e9762b941b53cd2496a3ec27a01c112d50b009:RhdT4eZXPZbYNz/FXtCcKqgDGSuTqtmwrPEqoKBgyCdJ7c1ILCDglzQUG0owds9Wchb8ac0ohzLLH/qjLWGBCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:46:32Z:c1255ea6c825c054694cc81b0c296a6513ee561db7da760175ff2b3e6173fbb0:4/CXW4rhxqVkpKJmPh20f1MgTy9b+ERfxWh/Jp+Sk8/6EVbtW+qXEtDh4BYRXn2jqqqv4cpaS3XA//iWICfiDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -411,6 +411,7 @@ policies:
       operator:
         - hardware_sealed
         - operator_unlocked
+        - platform_held
       official_publisher:
         - hardware_sealed
         - operator_unlocked
