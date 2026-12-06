@@ -64,8 +64,6 @@ enum StandingAuthority {
         sessions: std::sync::Arc<BrowserSessionStore>,
         session_id: String,
     },
-    #[cfg(test)]
-    AlwaysLive,
 }
 
 impl StreamStanding {
@@ -80,14 +78,6 @@ impl StreamStanding {
                 session_id: session_id.to_owned(),
             },
             interval: interval.min(STREAM_STANDING_MAX_INTERVAL),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn always_live() -> Self {
-        Self {
-            authority: StandingAuthority::AlwaysLive,
-            interval: STREAM_STANDING_MAX_INTERVAL,
         }
     }
 
@@ -108,8 +98,6 @@ impl StreamStanding {
                     "browser session ended or expired; launch a new session",
                 )),
             },
-            #[cfg(test)]
-            StandingAuthority::AlwaysLive => None,
         }
     }
 }

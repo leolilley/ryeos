@@ -136,7 +136,7 @@ pub struct UiState {
     pub art_index: Arc<crate::art::ArtIndexCache>,
     /// How long an open event stream goes between two looks at its session's
     /// standing, in milliseconds. Never above the policy's 30 second ceiling.
-    stream_standing_ms: std::sync::atomic::AtomicU64,
+    stream_standing_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Default for UiState {
@@ -155,9 +155,9 @@ impl UiState {
             field_projection_cache: Arc::new(FieldProjectionCache::default()),
             composition_checkpoints: Arc::new(CompositionCheckpointCache::default()),
             art_index: Arc::new(crate::art::ArtIndexCache::default()),
-            stream_standing_ms: std::sync::atomic::AtomicU64::new(
+            stream_standing_ms: Arc::new(std::sync::atomic::AtomicU64::new(
                 crate::seat_stream_policy::STREAM_STANDING_MAX_INTERVAL.as_millis() as u64,
-            ),
+            )),
         }
     }
 
