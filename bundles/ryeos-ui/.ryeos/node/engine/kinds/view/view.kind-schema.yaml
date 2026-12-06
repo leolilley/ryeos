@@ -1,6 +1,6 @@
-# ryeos:signed:2026-12-05T23:57:13Z:e2fe0b26a44283680972cef4cb1a82fe0e11d00db642fa9bcca437d685db7b88:t3TYIDlrHSKDNCt36EKQvZQaaz9xMvu6AKjFfTNX8ZdUvkX2Qth+T2y3ACJh3e7/F0GZw8SNfAdKeAxLZGvTCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:47:58Z:726e2683c5aa7a52443db6df411b5a766e32a1558091b57043b3bb4584d24b61:IqNHk9sdm71+2OUY99YEWhRvvd4h7xrmyK2ckVym1JKhtjmpovHDtnMhRtT/k0zDdQkQJ168//WmBaZOIEVADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
-version: "1.3.0"
+version: "1.4.0"
 # A project file may not take the ref of a view an installed bundle
 # supplies. Resolution refuses the ref, naming both files, so a project can
 # add its own views but never replace the node's.

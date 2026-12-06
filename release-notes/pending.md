@@ -608,12 +608,13 @@ Operator steps:
 
 The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
 
-The view's `widget` is also closed to the eight widgets the clients draw: `document`, `field`, `key_value`, `rows`, `sections`, `table`, `text` and `timeline`. Behaviour change: a view naming any other widget is refused when it is read, instead of reaching a renderer as a "not supported" placeholder; its Surface still opens without it, and the binding names the view as unavailable with the schema's `enum_mismatch` reason. Every shipped view uses one of the eight.
+The view's `widget` is also closed to the eight widgets the clients draw: `document`, `field`, `key_value`, `rows`, `sections`, `table`, `text` and `timeline`. Behaviour change: a view naming any other widget is refused when it is read, instead of reaching a renderer as a "not supported" placeholder; its Surface still opens without it, and the binding names the view as unavailable with the schema's `enum_mismatch` reason. Every shipped view uses one of the eight. The view kind schema's version moves from 1.3.0 to 1.4.0 for this narrowing (and for the `display_name` block above).
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
 - To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 - A view of your own whose `widget` is not one of the eight is now left out of its Surface: change it to one of the eight and re-sign it.
+- A bundle of your own whose manifest requires `view@1.3.0` exactly is now refused at install and pull as `kind_version_unsatisfiable`. Once its views use only the eight widgets, widen the requirement to `^1.3` or `1.4.0` and re-sign the manifest.
 
 ### kind-schema ryeos-ui/view_set
 
