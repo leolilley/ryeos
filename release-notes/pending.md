@@ -218,6 +218,8 @@ The documentation bundle is re-signed for this release's documentation changes. 
 - It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs the named roots' signed parsers as you. Each root's publisher must be named with `--registry-publisher fp:<hex>` (repeatable); the official publisher's root needs none. A root whose publisher is not named is refused `bundle_resign_registry_publisher_unbound`, a named publisher that is the publisher of no root `bundle_resign_registry_publisher_matches_no_root`, and a trust file whose key does not hash to its fingerprint `bundle_resign_registry_publisher_key_mismatch`, all before the signing key is loaded or any parser starts.
 - A source that is, holds or sits inside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
 
+Detector: a `ryeos bundle resign` run that names a `--registry-root` without its `--registry-publisher` is refused `bundle_resign_registry_publisher_unbound` before the signing key is loaded or any parser starts; the message names the root and the fingerprint to pass.
+
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": documentation only; nothing changes for nodes. A publisher rotating a key with `ryeos bundle resign` adds `--registry-publisher fp:<hex>` for the publisher of each `--registry-root` other than the official one.
 
