@@ -92,7 +92,7 @@ Signing an item whose content starts with a signing-domain line (for example `ry
 
 ## Web fetch
 
-The web fetch tool's private-network check now also refuses shared address space (100.64.0.0/10), the benchmarking and reserved ranges, multicast, site-local addresses and the IPv6 forms that carry an IPv4 address (NAT64, 6to4, IPv4-compatible). With private blocking on, a fetch an environment proxy (`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, minus `NO_PROXY`) would carry is refused with `fetch_proxy_unchecked` and nothing is sent; a host that can only reach the network through a proxy turns private blocking off in the operator's fetch config.
+The web fetch tool's private-network check now also refuses shared address space (100.64.0.0/10), the benchmarking and reserved ranges, multicast, site-local addresses and the IPv6 forms that carry an IPv4 address (NAT64, 6to4, IPv4-compatible). With private blocking on, a fetch an environment proxy (`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, minus `NO_PROXY`) would carry is refused with `fetch_proxy_unchecked` and nothing is sent; a host that can only reach the network through a proxy needs two steps: the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml`, and the tool call passes `block_private_networks: false`.
 
 ## Setup steps
 
