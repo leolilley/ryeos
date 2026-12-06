@@ -3402,6 +3402,105 @@ mod tests {
     }
 
     #[test]
+    fn identity_proof_is_locked_before_publication_and_signed_after() {
+        on_daemon_worker_stack(identity_proof_is_locked_before_publication_and_signed_after_body);
+    }
+
+    async fn identity_proof_is_locked_before_publication_and_signed_after_body() {
+        use ryeos_node::daemon_identity::{
+            CHALLENGE_BYTES, DaemonIdentity, IdentityProofResponse, NodePublicIdentity,
+            verify_identity_proof,
+        };
+
+        let client = lillux::current_process_credentials();
+        let tmp = TempDir::new().unwrap();
+        let state = DynamicServerState::bootstrap(bootstrap_lifecycle(&tmp)).unwrap();
+        async fn call(
+            state: &DynamicServerState,
+            params: serde_json::Value,
+            client: lillux::PeerCredentials,
+        ) -> RpcResponse {
+            routing::dispatch_dynamic_with_credentials(
+                rpc("lifecycle.identity_proof", params),
+                state,
+                None,
+                Some(client),
+                SocketSurface::Operator,
+            )
+            .await
+        }
+        let challenge = [5u8; CHALLENGE_BYTES];
+        let params =
+            json!({ "challenge": ryeos_node::daemon_identity::encode_challenge(challenge) });
+
+        // No node key yet: the answer is unsigned and says so.
+        let locked = call(&state, params.clone(), client).await;
+        assert_eq!(rpc_ok(&locked), &json!({ "state": "locked" }));
+
+        // The challenge is checked before anything else, locked or not.
+        for length in [31usize, 33] {
+            let resp = call(&state, json!({ "challenge": ryeos_node::daemon_identity::encode_challenge(vec![5u8; length]) }), client).await;
+            assert_eq!(rpc_err(&resp).code, "daemon_identity_challenge_length");
+        }
+        let extra = call(
+            &state,
+            json!({ "challenge": ryeos_node::daemon_identity::encode_challenge(challenge), "client_pid": 1 }),
+            client,
+        )
+        .await;
+        assert_eq!(rpc_err(&extra).code, "daemon_identity_params_invalid");
+
+        // Without peer credentials nothing is signed.
+        let no_credentials = routing::dispatch_dynamic_with_credentials(
+            rpc("lifecycle.identity_proof", params.clone()),
+            &state,
+            None,
+            None,
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(
+            rpc_err(&no_credentials).code,
+            "daemon_identity_proof_unavailable"
+        );
+
+        // With the application published the node key signs.
+        let (_app_tmp, app_owner, app) = setup_app_state();
+        let app = Arc::new(app);
+        let node = NodePublicIdentity {
+            fingerprint: app.identity.fingerprint().to_owned(),
+            key: *app.identity.verifying_key(),
+        };
+        let (mut barrier, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
+        barrier.arm_from_app_generation(&app).unwrap();
+        state.publish_application(barrier.publication(app).unwrap());
+        let proven = call(&state, params, client).await;
+        let response: IdentityProofResponse =
+            serde_json::from_value(rpc_ok(&proven).clone()).unwrap();
+        let IdentityProofResponse::Proven { proof, .. } = &response else {
+            panic!("expected a signed proof, got {response:?}");
+        };
+        assert_eq!(proof.client_pid, client.pid);
+        assert_eq!(proof.client_uid, client.uid);
+        assert_eq!(proof.daemon_pid, client.pid);
+        let verified = verify_identity_proof(
+            response,
+            &challenge,
+            client.pid,
+            lillux::PeerPinMechanism::PeerPidfd,
+            client,
+            &node,
+        )
+        .unwrap();
+        assert!(matches!(verified, DaemonIdentity::Proven { .. }));
+
+        drop(state);
+        assert_eq!(barrier.close(), ryeos_executor::SelectedRootClose::Closed);
+        barrier.release_closed_store_generation().unwrap();
+        app_owner.close().unwrap();
+    }
+
+    #[test]
     fn captured_application_publication_refuses_installation_after_shutdown_close() {
         let (_tmp, _app_owner, app) = setup_app_state();
         let app = Arc::new(app);
@@ -3567,6 +3666,7 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         for method in [
             "lifecycle.status",
+            "lifecycle.identity_proof",
             "system.health",
             "execute",
             "threads.create",

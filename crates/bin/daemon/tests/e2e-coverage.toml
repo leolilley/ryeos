@@ -132,6 +132,10 @@ covers = ["ryeos-bundle", "ryeos-directive-definition", "ryeos-engine", "ryeos-g
 covers = ["ryeos-bundle", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-bundle/src/installed.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
 
+[tests.completion_chain_e2e]
+covers = ["ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/init/completion_chain.rs", "crates/daemon/ryeos-node/src/init.rs"]
+
 [tests.bundle_release_bootstrap_e2e]
 covers = ["ryeos-api", "ryeos-app"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs"]
@@ -324,6 +328,11 @@ covers = ["ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 authority = true
 
+[tests.grants_list_e2e]
+covers = ["ryeos-node-runtime"]
+paths = ["bundles/core/.ryeos/services/identity/**", "crates/daemon/ryeos-api/src/handlers/grants_list.rs", "crates/daemon/ryeos-api/src/read_envelope/**", "crates/daemon/ryeos-app/src/membership_judgement.rs"]
+authority = true
+
 [tests.graph_action_completes_with_permitted_cap_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/callback_token.rs"]
@@ -405,6 +414,11 @@ paths = ["crates/daemon/ryeos-app/src/item_revised.rs", "crates/daemon/ryeos-app
 covers = []
 paths = ["bundles/core/.ryeos/services/items/list.yaml", "crates/daemon/ryeos-api/src/handler_context.rs", "crates/daemon/ryeos-api/src/handlers/items_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/item_trust.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/engine/ryeos-engine/src/item_display_name.rs", "crates/engine/ryeos-engine/src/registry/kind_registry.rs"]
 authority = true
+
+[tests.job_memory_limit_e2e]
+covers = ["lillux", "ryeos-executor"]
+paths = ["crates/daemon/ryeos-app/src/execution_resources.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+isolation = "process_scope"
 
 [tests.keyless_static_routes_e2e]
 covers = ["ryeos-ui"]
@@ -808,6 +822,7 @@ paths = [
     "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
     "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
