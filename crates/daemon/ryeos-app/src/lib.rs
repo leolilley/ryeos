@@ -8,6 +8,7 @@ pub(crate) const APP_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::ne
 
 pub mod accounting_anchor;
 pub mod accounting_db;
+pub mod accounting_version;
 pub mod admission_events;
 pub mod admitted_program_trust;
 pub mod app_state_tasks;

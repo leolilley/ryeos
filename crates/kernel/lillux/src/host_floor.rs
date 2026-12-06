@@ -10,11 +10,15 @@ use std::fmt;
 /// The Linux release a node requires.
 pub const KERNEL_FLOOR: &str = "6.9";
 
-/// The glibc version a node requires: the highest symbol version the shipped
-/// binaries need.
+/// The glibc version a node requires: the highest symbol version any shipped
+/// binary needs, which is what the release build measures (2.34, over the node
+/// binaries and every bundle executable of the bookworm build). The release
+/// build's glibc check requires this constant to equal that measurement, so it
+/// can sit neither below nor above what the binaries need. The kernel floor
+/// above is a separate requirement and is usually the one that binds.
 pub const GLIBC_FLOOR: GlibcVersion = GlibcVersion {
     major: 2,
-    minor: 39,
+    minor: 34,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -179,6 +183,20 @@ fn host_glibc() -> Option<GlibcVersion> {
     }
 }
 
+/// The running kernel's release as the kernel names it, or `None` where it
+/// does not say. Reported beside the floor; the feature probes judge.
+pub fn kernel_release() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let text = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+        Some(text.trim().to_owned()).filter(|release| !release.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Why a host is below the floor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostFloorRefused {
@@ -214,6 +232,18 @@ impl fmt::Display for HostFloorRefused {
 impl std::error::Error for HostFloorRefused {}
 
 impl HostFloorRefused {
+    /// The step that clears the refusal, as one line.
+    pub fn fix(&self) -> String {
+        match self {
+            Self::Kernel(_) => format!(
+                "boot Linux {KERNEL_FLOOR} or newer; on Ubuntu 24.04 run `sudo apt install \
+                 --install-recommends linux-generic-hwe-24.04` and reboot"
+            ),
+            Self::Glibc { .. } => format!("use a host with glibc {GLIBC_FLOOR} or newer"),
+            Self::NoGlibc => format!("use a glibc-based host with glibc {GLIBC_FLOOR} or newer"),
+        }
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::Kernel(_) => KernelFeatureMissing::CODE,
@@ -237,6 +267,45 @@ pub fn judge(facts: &HostFloorFacts) -> Result<(), HostFloorRefused> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_running_kernels_release_is_read() {
+        let release = kernel_release().expect("a Linux kernel names its release");
+        assert!(
+            release.starts_with(|c: char| c.is_ascii_digit()),
+            "{release}"
+        );
+        assert!(!release.contains('\n'));
+    }
+
+    #[test]
+    fn every_refusal_names_its_fix_on_one_line() {
+        let kernel = HostFloorRefused::Kernel(KernelFeatureMissing {
+            feature: KernelFeature::SoPeerPidfd,
+            reason: "ENOPROTOOPT".to_owned(),
+        });
+        assert!(kernel.fix().contains("boot Linux 6.9 or newer"));
+        assert!(
+            kernel
+                .fix()
+                .contains("sudo apt install --install-recommends linux-generic-hwe-24.04")
+        );
+        let old = HostFloorRefused::Glibc {
+            found: GlibcVersion {
+                major: 2,
+                minor: 31,
+            },
+        };
+        assert_eq!(old.fix(), "use a host with glibc 2.34 or newer");
+        assert_eq!(
+            HostFloorRefused::NoGlibc.fix(),
+            "use a glibc-based host with glibc 2.34 or newer"
+        );
+        for refused in [kernel, old, HostFloorRefused::NoGlibc] {
+            assert!(!refused.fix().contains('\n'), "{}", refused.fix());
+        }
+    }
+
     fn facts(glibc: Option<&str>) -> HostFloorFacts {
         HostFloorFacts {
             peer_pidfd: Ok(()),
@@ -247,21 +316,23 @@ mod tests {
 
     #[test]
     fn a_host_at_or_above_the_floor_passes() {
-        for glibc in ["2.39", "2.41", "2.43"] {
+        for glibc in ["2.34", "2.36", "2.39", "2.41", "2.43"] {
             assert_eq!(judge(&facts(Some(glibc))), Ok(()), "{glibc}");
         }
     }
 
     #[test]
     fn each_missing_floor_refuses_with_its_own_code() {
-        let mut old_kernel = facts(Some("2.39"));
+        let mut old_kernel = facts(Some("2.36"));
         old_kernel.group_signal = Err("EINVAL".into());
         let refused = judge(&old_kernel).unwrap_err();
         assert_eq!(refused.code(), "kernel_feature_missing");
         assert!(refused.to_string().contains("6.9"), "{refused}");
-        let refused = judge(&facts(Some("2.36"))).unwrap_err();
-        assert_eq!(refused.code(), "glibc_below_floor");
-        assert!(refused.to_string().contains("2.39"), "{refused}");
+        for old in ["2.33", "2.31"] {
+            let refused = judge(&facts(Some(old))).unwrap_err();
+            assert_eq!(refused.code(), "glibc_below_floor", "{old}");
+            assert!(refused.to_string().contains("2.34"), "{refused}");
+        }
         assert_eq!(judge(&facts(None)).unwrap_err().code(), "glibc_missing");
     }
 

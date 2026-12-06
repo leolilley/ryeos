@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use lillux::crypto::VerifyingKey;
 
+mod acting_operator;
 mod bundle_lane;
 mod endorsement;
 mod holdings;
@@ -40,6 +41,7 @@ mod principal_record;
 mod publication;
 mod publication_index;
 mod registry;
+pub use acting_operator::*;
 pub use bundle_lane::*;
 pub use endorsement::*;
 pub use holdings::*;
