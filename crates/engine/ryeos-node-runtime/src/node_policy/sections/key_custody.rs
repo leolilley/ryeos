@@ -757,6 +757,36 @@ mod tests {
     }
 
     #[test]
+    fn the_floor_refuses_platform_held_for_publisher_keys_whatever_the_data_allows() {
+        // A body whose data lists platform_held for the publisher and the
+        // official publisher is refused outright, not narrowed.
+        for role in ["publisher", "official_publisher"] {
+            let body = with_role(role, json!(["operator_unlocked", "platform_held"]));
+            assert!(!parses(&body), "{role}");
+            assert!(matches!(
+                KeyCustodyPolicy::from_value(&body),
+                Err(KeyCustodyPolicyError::ClassForbiddenForRole {
+                    class: "platform_held",
+                    ..
+                })
+            ));
+        }
+        // The operator's key is the only role whose platform_held is data.
+        assert!(parses(&with_role("operator", json!(["platform_held"]))));
+    }
+
+    #[test]
+    fn adding_platform_held_to_the_operator_row_is_wider() {
+        let strict = with_role("operator", json!(["hardware_sealed", "operator_unlocked"]));
+        let loose = with_role(
+            "operator",
+            json!(["hardware_sealed", "operator_unlocked", "platform_held"]),
+        );
+        assert!(widens(&strict, &loose));
+        assert!(!widens(&loose, &strict));
+    }
+
+    #[test]
     fn the_registered_parser_refuses_with_the_typed_error() {
         let context = NodePolicyContext {
             section: SECTION_NAME.to_owned(),

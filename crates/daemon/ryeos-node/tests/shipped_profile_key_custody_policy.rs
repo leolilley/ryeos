@@ -61,6 +61,19 @@ fn every_shipped_profile_carries_the_default_key_custody_policy() {
             _ => OperatorRecovery::AnyActiveRecordKey,
         };
         assert_eq!(policy, expected, "{}", path.display());
+        // Adding platform_held to the operator row is wider, so a policy
+        // apply that does it is judged as widening.
+        if stem == "release-authority" {
+            let shipped_local = KeyCustodyPolicy::as_shipped().to_value();
+            assert!(
+                ryeos_node_runtime::node_policy::sections::key_custody::widens(
+                    &body,
+                    &shipped_local
+                ),
+                "{}",
+                path.display()
+            );
+        }
         assert!(
             policy
                 .judge_role(KeyRole::OfficialPublisher, StorageClass::PlatformHeld)

@@ -319,6 +319,25 @@ pub async fn send_unlock(uds_path: &Path, password: &Zeroizing<String>) -> Resul
     .context("ryeos node unlock failed")
 }
 
+/// Whether a daemon answering on `uds_path` is locked (its startup message
+/// says so).
+pub async fn daemon_is_locked(uds_path: &Path) -> bool {
+    crate::control::call(
+        uds_path,
+        "lifecycle.status",
+        json!({}),
+        Duration::from_millis(750),
+    )
+    .await
+    .ok()
+    .and_then(|status| {
+        status["startup"]["message"]
+            .as_str()
+            .map(|message| message.starts_with(CODE_NODE_LOCKED))
+    })
+    .unwrap_or(false)
+}
+
 /// The running daemon's `system.health` answer, or `None` when no daemon
 /// answers (stopped, locked, still starting or busy).
 pub async fn daemon_health(uds_path: &Path) -> Option<Value> {

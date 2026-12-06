@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T16:51:15Z:fa099023ae83087ebaca7271312ef96f65152334f8d4ffb13cb50c1215867558:Ed6s8KgpY4gvimMtsfoqb++2ao602zhBJEFd4iP0G9kP06T6DDL08hf1czCzjIUO+2LkCbq+BYIWjnzAGoXbCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:59:28Z:46bdf1415cdfa71dc34a99c6404b4c6fa35479008983577ad4acb53e39e9b7e2:PgIKlW1ut+5jsylc2hYpJ+sa5Nh4R5DdVOvK9+nIsF9Zc1NgbTKUMCHPeVAITszChuWwdkQ7MJcLdw7CwFcQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -253,7 +253,7 @@ password is refused `node_unlock_wrong`; the next attempt waits 1 s, then 2 s,
 the password) is written to the node's standard error. A correct password
 unlocks the node, which then finishes starting.
 
-The unlock lives only in the daemon's memory. A restart starts locked again: a
+A locked daemon stays up and answers status for as long as it is locked, and never exits on its own, so a supervisor sees an active service. The unlock lives only in the daemon's memory, so the daemon relocks whenever it restarts and `ryeos node unlock` reopens it (keys sealed under a platform secret are re-read from their source at each start, so only password-only keys relock). A restart starts locked again: a
 kernel keyring cannot keep it across a restart, because a restarted daemon and
 a same-account process the daemon launched look the same to the keyring. On a
 supervised host service, the service starts locked and `ryeos node unlock`

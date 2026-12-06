@@ -4917,10 +4917,16 @@ async fn key_classes_check(
             .unwrap_or(serde_json::json!("not reported")),
         None => serde_json::json!("no running daemon answered"),
     };
+    let locked = ryeos_node::node_unlock::daemon_is_locked(uds_path).await;
     check(
         "key_classes",
         status,
         serde_json::json!({
+            "locked": if locked {
+                serde_json::json!("the node is locked: run `ryeos node unlock`; the daemon relocks whenever it restarts and `ryeos node unlock` reopens it")
+            } else {
+                serde_json::json!(false)
+            },
             "roles": report.roles,
             "hardware_sealed": report.hardware_sealed,
             "memory_only_roles": report.memory_only_roles,

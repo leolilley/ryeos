@@ -288,6 +288,23 @@ pub fn install_for_start(source: &PlatformUnlockSource, app_root: &Path) -> Resu
         .context("install the platform unlock")
 }
 
+/// The provider a command-line process registers so that the local node's
+/// platform unlock is installed at the first key-file open and never for a
+/// command that opens no key. `on_attempt` runs when the provider does. A
+/// source that cannot be installed is a warning on standard error: the open
+/// that wanted it then refuses `key_file_locked`.
+pub fn lazy_local_unlock_provider(
+    app_root: PathBuf,
+    on_attempt: impl Fn() + Send + Sync + 'static,
+) -> Box<dyn Fn() + Send + Sync> {
+    Box::new(move || {
+        on_attempt();
+        if let Err(error) = install_local_unlock_if_available(&app_root) {
+            eprintln!("{error:#}");
+        }
+    })
+}
+
 /// The result of the daemon's start-time source check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartSource {
@@ -638,6 +655,32 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stdout), "unset|unset");
+    }
+
+    #[test]
+    fn the_lazy_provider_does_nothing_until_it_is_run() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let identity =
+            ryeos_engine::roots::RuntimeRoot::new(dir.path().to_path_buf()).node_signing_key_path();
+        std::fs::create_dir_all(identity.parent().unwrap()).unwrap();
+        // A recorded source that cannot be read: running the provider is the
+        // only thing that would try it.
+        record_source(
+            dir.path(),
+            &PlatformUnlockSource::File(dir.path().join("absent")),
+            SourceKind::LocalFile,
+        )
+        .unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&attempts);
+        let provider = lazy_local_unlock_provider(dir.path().to_path_buf(), move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        provider();
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[test]

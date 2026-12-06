@@ -50,14 +50,40 @@ pub(crate) async fn wait_until_unlocked(
         config.uds_path.display()
     );
     crate::ensure_runtime_paths(config)?;
-    ryeos_app::process::remove_stale_sockets(&[&config.uds_path])?;
-    let listener = crate::bind_owner_private_listener(&config.uds_path)?;
+    let gate = Arc::new(ryeos_node::node_unlock::NodeUnlockGate::locked(
+        config.node_signing_key_path.clone(),
+        ryeos_node::node_unlock::UnlockAccounts::for_app_root(&config.app_root),
+    ));
+    serve_locked(
+        &config.uds_path,
+        config.bind.to_string(),
+        &config.app_root,
+        process_started_at,
+        gate,
+    )
+    .await
+}
+
+/// Serve the locked control socket until `gate` is unlocked or a stop
+/// arrives. There is no deadline and no failure exit while the node is
+/// locked: a supervisor sees a running service that answers its status, so it
+/// never restarts it in a loop. The only ways out are an unlock, a stop, or
+/// the control socket itself failing.
+pub(crate) async fn serve_locked(
+    uds_path: &std::path::Path,
+    bind: String,
+    app_root: &std::path::Path,
+    process_started_at: &str,
+    gate: Arc<ryeos_node::node_unlock::NodeUnlockGate>,
+) -> Result<LockedStart> {
+    ryeos_app::process::remove_stale_sockets(&[uds_path])?;
+    let listener = crate::bind_owner_private_listener(uds_path)?;
     let build = ryeos_app::build_info::get_for_version(env!("CARGO_PKG_VERSION"));
     let identity = ryeos_node::LifecycleIdentity {
         pid: std::process::id(),
-        bind: config.bind.to_string(),
-        uds_path: config.uds_path.clone(),
-        app_root: config.app_root.clone(),
+        bind,
+        uds_path: uds_path.to_path_buf(),
+        app_root: app_root.to_path_buf(),
         started_at: process_started_at.to_owned(),
         version: build.version.to_string(),
         revision: Some(build.revision.to_string()),
@@ -68,10 +94,6 @@ pub(crate) async fn wait_until_unlocked(
     let state = ryeosd::uds::server::DynamicServerState::bootstrap(
         ryeos_node::LifecycleResponse::starting(identity, startup),
     )?;
-    let gate = Arc::new(ryeos_node::node_unlock::NodeUnlockGate::locked(
-        config.node_signing_key_path.clone(),
-        ryeos_node::node_unlock::UnlockAccounts::for_app_root(&config.app_root),
-    ));
     state.install_unlock_gate(Arc::clone(&gate));
     let mut server = tokio::spawn(ryeosd::uds::server::serve_dynamic(listener, state.clone()));
     let shutdown = crate::shutdown_signal();
@@ -109,6 +131,54 @@ pub(crate) async fn wait_until_unlocked(
         server.abort();
         let _ = (&mut server).await;
     }
-    let _ = std::fs::remove_file(&config.uds_path);
+    let _ = std::fs::remove_file(uds_path);
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lillux::crypto::key_file::{self, KeyFileAlgorithm, SlotSpec};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_locked_start_keeps_running_and_answering_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("node-key.pem");
+        key_file::create_path(
+            &key,
+            KeyFileAlgorithm::Ed25519,
+            &[1u8; 32],
+            "node",
+            &[SlotSpec::password(b"correct horse")],
+        )
+        .unwrap();
+        let me = lillux::current_process_credentials();
+        let gate = Arc::new(ryeos_node::node_unlock::NodeUnlockGate::locked(
+            key,
+            ryeos_node::node_unlock::UnlockAccounts {
+                node_uid: me.uid,
+                operator_uid: None,
+            },
+        ));
+        let uds = dir.path().join("ryeosd.sock");
+        let serving = serve_locked(
+            &uds,
+            "127.0.0.1:0".to_owned(),
+            dir.path(),
+            "2026-12-07T00:00:00Z",
+            gate,
+        );
+        tokio::pin!(serving);
+        // The locked loop has no deadline: it is still pending well past the
+        // moment a supervisor would start counting, and it answers status
+        // the whole time instead of exiting.
+        for _ in 0..3 {
+            let outcome = tokio::select! {
+                result = &mut serving => Some(result.map(|_| ())),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(600)) => None,
+            };
+            assert!(outcome.is_none(), "the locked start exited: {outcome:?}");
+            assert!(ryeos_node::node_unlock::daemon_is_locked(&uds).await);
+        }
+    }
 }

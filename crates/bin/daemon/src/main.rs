@@ -467,6 +467,8 @@ struct DaemonSelectedComposition {
     // App root of a placed native host-service controller. Taken once by the
     // failure exits that must not let the supervisor restart this node.
     supervised_app_root: Option<std::path::PathBuf>,
+    /// Keys generated at start for roles whose signed need is memory only.
+    memory_only_keys: Option<ryeos_node::key_classes::MemoryOnlyKeys>,
     process_state_lock: Option<state_lock::StateLock>,
     #[cfg(target_os = "linux")]
     native_operator_lock: Option<ryeos_node::native_capacity::OperatorLockCustody>,
@@ -561,6 +563,7 @@ impl DaemonSelectedComposition {
             root,
             launch_route: None,
             supervised_app_root: None,
+            memory_only_keys: None,
             process_state_lock: None,
             #[cfg(target_os = "linux")]
             native_operator_lock: None,
@@ -4611,8 +4614,20 @@ async fn run(
                 let custody = node_policy_snapshot.require::<
                     ryeos_node_runtime::node_policy::sections::key_custody::KeyCustodyPolicy,
                 >()?;
-                let (_, achieved) = ryeos_node::key_classes::discover(&config.app_root);
+                let (mut classes, mut achieved) =
+                    ryeos_node::key_classes::discover(&config.app_root);
+                // A role the policy needs held only in memory gets a key
+                // generated now; it is never written and a restart makes a
+                // new one. No shipped profile names it.
+                let memory_only_keys =
+                    ryeos_node::key_classes::MemoryOnlyKeys::generate_for(custody);
+                ryeos_node::key_classes::apply_memory_only(
+                    &mut classes,
+                    &mut achieved,
+                    &memory_only_keys,
+                );
                 ryeos_node::key_classes::require_policy_met(custody, &achieved)?;
+                composition.memory_only_keys = Some(memory_only_keys);
             }
             let external_artifacts = engine.with_checked_bundle_generation(|_| {
                 ryeos_app::external_artifacts::resolve_external_execution_artifacts(
@@ -10017,6 +10032,7 @@ mod selected_composition_tests {
                 root: barrier,
                 launch_route: Some(lifecycle_marker::LaunchRoute::Direct),
                 supervised_app_root: None,
+                memory_only_keys: None,
                 process_state_lock: Some(lock),
                 #[cfg(target_os = "linux")]
                 native_operator_lock: None,

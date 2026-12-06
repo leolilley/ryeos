@@ -1224,7 +1224,14 @@ fn add_key_classes(view: &mut HostCapabilities, app_root: &Path) {
                     &name,
                     ProofSource::Measured,
                     HOST_PROVIDER,
-                    format!("{role}: {}{source}", entry.class),
+                    format!(
+                        "{role}: {}{source}{}",
+                        entry.class,
+                        entry
+                            .note
+                            .map(|note| format!(": {note}"))
+                            .unwrap_or_default()
+                    ),
                 );
             }
             other => view.refuse(&name, format!("{role}: {other}")),

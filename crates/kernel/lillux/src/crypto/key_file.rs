@@ -215,6 +215,31 @@ impl Unlock {
 
 static PROCESS_UNLOCK: OnceLock<Unlock> = OnceLock::new();
 
+type UnlockProvider = Box<dyn Fn() + Send + Sync>;
+static UNLOCK_PROVIDER: OnceLock<UnlockProvider> = OnceLock::new();
+static PROVIDER_ONCE: std::sync::Once = std::sync::Once::new();
+
+fn run_provider_once(once: &std::sync::Once, provider: Option<&UnlockProvider>) {
+    once.call_once(|| {
+        if let Some(provider) = provider {
+            provider();
+        }
+    });
+}
+
+/// Register the one provider that installs this process's unlock at the first
+/// key-file open (see [`process_unlock`]). The provider installs through a
+/// named unlock source; it cannot return material. Registered once per
+/// process, before any key is opened.
+pub fn register_unlock_provider(provider: UnlockProvider) -> Result<(), KeyFileError> {
+    UNLOCK_PROVIDER.set(provider).map_err(|_| {
+        KeyFileError::new(
+            "key_file_unlock_provider_already_registered",
+            "this process already has an unlock provider",
+        )
+    })
+}
+
 /// Install the unlock material every in-process key load and key creation
 /// uses. It can be installed once per process; a second install is refused
 /// `key_file_unlock_already_installed`. The material is held in `Zeroizing`
@@ -254,6 +279,12 @@ pub fn ensure_process_random_supplied_secret() {
 /// test's fixtures and the code under test share one unlock. A production
 /// build never does this.
 pub fn process_unlock() -> Unlock {
+    if PROCESS_UNLOCK.get().is_none() {
+        // The registered provider, if any, gets one chance to install the
+        // unlock, at the first read that wants it: a process that never
+        // opens a key never runs it.
+        run_provider_once(&PROVIDER_ONCE, UNLOCK_PROVIDER.get());
+    }
     #[cfg(any(test, feature = "test-support"))]
     ensure_process_random_supplied_secret();
     match PROCESS_UNLOCK.get() {
@@ -1659,5 +1690,21 @@ mod tests {
             error.to_string().contains("--platform-unlock-file"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_provider_runs_once_at_the_first_read_and_not_before() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let provider: UnlockProvider = Box::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        let once = std::sync::Once::new();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        run_provider_once(&once, Some(&provider));
+        run_provider_once(&once, Some(&provider));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

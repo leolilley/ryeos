@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T16:51:15Z:16d062925785ad447cda0e506b57ca635b96ab2c692b42668c417fd3708a4571:HE2dgtdUyK5nKd5tROgyROXNCG8GaXH3c7R9wf51ZlQdg8MQPx779YVT4RZJ2kitz0meCLvpIF4Aup+E+EMyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:59:28Z:ccbe339a80129e86f1ca2cdc963b92a76237c4d6fc276736340804c8238bed40:Ph1qbnkUdprlZ93DbGdEgSLXmWVmvSJdHOZVc1leGJh/oc2XWx/pJWqB47CXA7IfY4OlGbdfCeplnj5O1cfpDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -70,6 +70,8 @@ policy's need. The operator row of that policy is where the local default for
 the operator's key lives: the shipped profiles accept `platform_held` for it
 (the release authority's profile does not), and a profile that lists only
 `hardware_sealed` and `operator_unlocked` for it requires a person's unlock.
+When the operator's key is `platform_held` the row says so in plain words: the host platform's secret store can sign as this node's operator. When the node is locked the row says to run `ryeos node unlock`, and that the daemon relocks whenever it restarts. It also reports a role whose signed need is `memory_only` alone: its key is generated at daemon start, held only in memory and never written.
+
 The row also reports per-process hardening for this process and the running
 daemon: whether it is non-dumpable, `no_new_privs`, and how much memory the
 kernel has locked in RAM. Key buffers are not mlocked; root on the machine can

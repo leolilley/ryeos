@@ -160,7 +160,7 @@ async fn dispatch_locked(
         request.request_id,
         CODE_NODE_LOCKED,
         format!(
-            "the node is locked: {} is refused until `ryeos node unlock` has unlocked it",
+            "node_locked: the daemon restarted; run `ryeos node unlock` ({} is refused until then)",
             request.method
         ),
     )
