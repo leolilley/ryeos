@@ -25,7 +25,12 @@ fn run(home: &Path, args: &[&str]) -> Output {
 
 /// The whole of stdout is one `{"error": {...}}` object; returns it.
 fn error_object(output: &Output) -> serde_json::Value {
-    assert_eq!(output.status.code(), Some(1), "exit status kept at 1");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "exit status kept at 1; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let value: serde_json::Value =
         serde_json::from_str(stdout.trim_end()).unwrap_or_else(|e| panic!("{e}: {stdout}"));
