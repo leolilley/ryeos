@@ -2152,10 +2152,12 @@ fn detect_retired_key_links(app_root: &Path) -> Observed<Vec<StoredRecordFinding
     let directory = ryeos_engine::trust::retired_key_links_dir(app_root);
     let links = ryeos_engine::trust::retired_key_links(app_root)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
+    // The same cure daemon start and doctor give, with the daemon's code so
+    // the operator can find the doctor row that lists every file.
     let cure = format!(
-        "with the node stopped, note the keys `ryeos node doctor` lists under `{}`, add each key that should keep acting for its owner to the owner's principal record and pin it with `ryeos trust principal pin` (or give it its own grant with `ryeos authorize-client`), then remove {}",
+        "{} ({} in `ryeos node doctor` lists every file)",
+        ryeos_engine::trust::key_links_retired_cure(app_root),
         ryeos_engine::trust::KEY_LINKS_RETIRED,
-        directory.display()
     );
     use ryeos_engine::trust::RetiredKeyLinkFile;
     Ok(links
@@ -5475,6 +5477,30 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         );
         assert!(found[0].cure.contains("key_links_retired"));
         assert!(found[0].cure.contains("ryeos trust principal pin"));
+        // The caveats the daemon's refusal gives come with this finding too:
+        // no command in this release writes the record event, and a grant
+        // gives scopes but not ownership.
+        assert_eq!(
+            found[0].cure,
+            format!(
+                "{} (key_links_retired in `ryeos node doctor` lists every file)",
+                ryeos_engine::trust::key_links_retired_cure(app.path())
+            )
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("This release has no command that writes that event"),
+            "{}",
+            found[0].cure
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("a grant gives the key scopes but not its owner"),
+            "{}",
+            found[0].cure
+        );
     }
 
     #[test]

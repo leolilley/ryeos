@@ -175,6 +175,28 @@ pub fn retired_key_links(app_root: &Path) -> Result<Vec<RetiredKeyLink>, TrustEr
     Ok(found)
 }
 
+/// What the operator does about the files left in the retired links
+/// directory. Every place that reports them (daemon start, doctor and the
+/// node upgrade check) gives this same text, so none drops a caveat: no
+/// command in this release writes the record event, and a grant gives scopes
+/// but not ownership.
+pub fn key_links_retired_cure(app_root: &Path) -> String {
+    let dir = retired_key_links_dir(app_root);
+    format!(
+        "Note the keys listed. For each key that should keep acting for its owner, add it to \
+         the owner's principal record (an add_key event signed by an existing key of the \
+         owner and by that key) and, with the node stopped, pin the record with \
+         `ryeos trust principal pin`. This release has no command that writes that event; a \
+         later release before 0.6.0 adds one. Until then you may give the key its own grant \
+         with `ryeos authorize-client`: a grant gives the key scopes but not its owner, so \
+         the owner's threads and project heads do not show under the grant. Then remove {dir} \
+         and start the node.\n\
+         If you have already removed {dir}, start the node and pin the record or grant the \
+         key then.",
+        dir = dir.display(),
+    )
+}
+
 /// The `key_links_retired` refusal text for `found` (never empty): each
 /// file, then the cure. The keys are listed first so the operator can note
 /// them before anything is removed.
@@ -186,19 +208,11 @@ pub fn key_links_retired_message(app_root: &Path, found: &[RetiredKeyLink]) -> S
         .collect();
     format!(
         "{KEY_LINKS_RETIRED}: {dir} holds {count} key link file(s). Key links no longer join a \
-         key to an owner, and none of these grants anything:\n{list}\n\
-         Note the keys above. For each key that should keep acting for its owner, add it to \
-         the owner's principal record (an add_key event signed by an existing key of the \
-         owner and by that key) and, with the node stopped, pin the record with \
-         `ryeos trust principal pin`. This release has no command that writes that event; a \
-         later release before 0.6.0 adds one. Until then you may give the key its own grant \
-         with `ryeos authorize-client`: a grant gives the key scopes but not its owner, so \
-         the owner's threads and project heads do not show under the grant. Then remove {dir} and start the node.\n\
-         If you have already removed {dir}, start the node and pin the record or grant the \
-         key then.",
+         key to an owner, and none of these grants anything:\n{list}\n{cure}",
         dir = dir.display(),
         count = found.len(),
         list = listed.join("\n"),
+        cure = key_links_retired_cure(app_root),
     )
 }
 
