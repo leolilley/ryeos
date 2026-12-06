@@ -24,7 +24,7 @@ use std::path::Path;
 use ryeosd::test_support as common;
 
 use common::DaemonHarness;
-use common::fast_fixture::FastFixture;
+use common::fast_fixture::{FastFixture, register_config_fixture_bundle};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -32,6 +32,25 @@ use super::ui_operator_seat_e2e::{activate_launch, claim_producer, cookie_reques
 
 const NODE: &str = "surface:ryeos/ui/node";
 const SECRET_NAME: &str = "UI_NODE_E2E_PLANTED_KEY";
+/// A seat is opened from a shared presentation config: this one, planted in a
+/// publisher-signed fixture bundle, opens the Node Surface as its one Surface.
+const NODE_SEAT_CONFIG: &str = "config:test/node-seat";
+
+fn plant_node_seat_config(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+    register_config_fixture_bundle(state_path, "fixture-node-seat-config", fixture, |root| {
+        let body = format!(
+            "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Node seat\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: []\n    affordances: []\n  initial_surfaces:\n    - id: node\n      title: Node\n      surface: {}\n",
+            serde_json::to_string(NODE)?
+        );
+        let path = root.join(".ryeos/config/test/node-seat.yaml");
+        std::fs::create_dir_all(path.parent().expect("config parent"))?;
+        std::fs::write(
+            path,
+            lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
+        )?;
+        Ok(())
+    })
+}
 
 fn plant_sealed_vault_secrets(
     state_path: &Path,
@@ -83,7 +102,7 @@ async fn open_node_seat(
 ) -> anyhow::Result<NodeSeat> {
     let mut body = json!({
         "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
-        "root_ref": NODE,
+        "root_ref": NODE_SEAT_CONFIG,
     });
     if let Some(principal) = user_principal_id {
         body["user_principal_id"] = json!(principal);
@@ -184,6 +203,7 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
     let planted_for_plant = planted.clone();
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            plant_node_seat_config(state_path, fixture)?;
             plant_sealed_vault_secrets(
                 state_path,
                 &HashMap::from([(SECRET_NAME.to_owned(), planted_for_plant.clone())]),
