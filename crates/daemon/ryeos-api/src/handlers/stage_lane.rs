@@ -371,6 +371,7 @@ pub(crate) fn applied_lane_report(lane: &LaneInstall) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
     use lillux::crypto::SigningKey;
     use lillux::signature::compute_fingerprint;
     use ryeos_engine::trust::{
