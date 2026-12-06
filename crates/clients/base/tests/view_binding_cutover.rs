@@ -143,7 +143,11 @@ fn check_view_snapshots(actual: &BTreeMap<String, Value>) {
     for (view_ref, snapshot) in actual {
         let path = snapshot_path(view_ref);
         match fs::read_to_string(&path) {
-            Err(_) => report.push(format!("{view_ref}: no snapshot at {}", path.display())),
+            Err(_) => report.push(format!(
+                "{view_ref}: no snapshot at {}; its stable form is:\n{}",
+                path.display(),
+                stable_json(snapshot)
+            )),
             Ok(text) => {
                 let current = stable_json(snapshot);
                 if text == current {
@@ -157,7 +161,9 @@ fn check_view_snapshots(actual: &BTreeMap<String, Value>) {
                 };
                 let lines = field_diff(&parse(&text), &parse(&current));
                 if lines.is_empty() {
-                    report.push(format!("{view_ref}: snapshot file is not in stable form"));
+                    report.push(format!(
+                        "{view_ref}: snapshot file is not in stable form; its stable form is:\n{current}"
+                    ));
                 } else {
                     let mut entry = vec![format!("{view_ref}: behavior changed")];
                     entry.extend(lines);
@@ -668,8 +674,8 @@ fn every_bundled_view_resolves_and_validates_under_the_named_source_contract() {
     let files = yaml_files_below(&views_root);
     assert_eq!(
         files.len(),
-        53,
-        "authored inventory includes the Surfaces catalogue and session-details View"
+        58,
+        "authored inventory includes the Surfaces catalogue, the session-details View and the node workers, credential-profiles and secrets Views"
     );
 
     let mut raw_by_ref = BTreeMap::new();
