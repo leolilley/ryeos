@@ -132,14 +132,11 @@ const KEY_LOADERS: [&str; 7] = [
 /// The callers in the daemon's crates that load an operator or publisher key,
 /// by file and function. Every one is reached only from the command-line
 /// tool or from a tool binary, never from the daemon's start or its serving
-/// paths. A byte-for-byte copy of a sealed key file (the credential backup)
-/// is not an open and is not listed.
-const OPERATOR_OR_PUBLISHER_KEY_CALLERS: [(&str, &str); 7] = [
-    // `ryeos setup` signs the model route with the operator key.
-    (
-        "crates/daemon/ryeos-node/src/model_setup.rs",
-        "persist_default_model_route",
-    ),
+/// paths. The acting operator key loader (`load_acting_operator_key`, which
+/// `ryeos setup` signs the model route through) is the engine's own selector
+/// and is not one of the loader calls scanned here. A byte-for-byte copy of
+/// a sealed key file (the credential backup) is not an open and is not listed.
+const OPERATOR_OR_PUBLISHER_KEY_CALLERS: [(&str, &str); 6] = [
     // Init under the operator's own command creates or loads the operator key
     // (InitAuthority::OperatorProcess, the command-line tool only).
     (

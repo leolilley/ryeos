@@ -13,8 +13,8 @@ use ryeos_client_base::ui::binding::UiPresentationProducer;
 use ryeos_client_base::ui::effect::UiTransferContactRequest;
 use ryeos_client_base::ui::transfer_export::UiTransferExport;
 use ryeos_client_base::ui::{
-    BrowserViewport, RyeOsEffect, RyeOsEffectKind, RyeOsEffectOutcome, RyeOsEffectResult,
-    RyeOsEffectResultKind, UiBindingAttachmentCoordinate, UiBindingRequestBounds,
+    BrowserViewport, RyeosEffect, RyeosEffectKind, RyeosEffectOutcome, RyeosEffectResult,
+    RyeosEffectResultKind, UiBindingAttachmentCoordinate, UiBindingRequestBounds,
 };
 use ryeos_client_runtime::api::{SEAT_OPEN_PATH, SEAT_TRANSFER_PATH};
 use ryeos_client_runtime::effects::{EffectEnv, execute_effect, unsupported_adapter};
@@ -106,30 +106,30 @@ fn effect_env(
 fn run(
     platform: &Rc<FakePlatform>,
     env: &EffectEnv<FakePlatform>,
-    kind: RyeOsEffectKind,
-) -> RyeOsEffectResult {
+    kind: RyeosEffectKind,
+) -> RyeosEffectResult {
     platform
         .sim()
-        .run(execute_effect(env, &RyeOsEffect { id: 1, kind }))
+        .run(execute_effect(env, &RyeosEffect { id: 1, kind }))
 }
 
 /// A refusal made before anything was sent: not ok, a definite platform
 /// failure, and no request at all.
-fn assert_refused_locally(platform: &FakePlatform, result: &RyeOsEffectResult, what: &str) {
+fn assert_refused_locally(platform: &FakePlatform, result: &RyeosEffectResult, what: &str) {
     assert!(!result.ok, "{what}");
     assert!(result.data.is_none(), "{what}");
     let error = result.error.as_ref().expect("a failure carries its error");
     assert_eq!(error.code, "platform_effect_failed", "{what}");
-    assert_eq!(error.outcome, RyeOsEffectOutcome::Refused, "{what}");
+    assert_eq!(error.outcome, RyeosEffectOutcome::Refused, "{what}");
     assert!(
         platform.transport.calls.borrow().is_empty(),
         "{what}: nothing is sent"
     );
 }
 
-fn observe(source_producer: &UiPresentationProducer) -> RyeOsEffectKind {
+fn observe(source_producer: &UiPresentationProducer) -> RyeosEffectKind {
     let transfer = transfer();
-    RyeOsEffectKind::ObserveTransferDestination {
+    RyeosEffectKind::ObserveTransferDestination {
         destination_presentation_id: transfer.destination.presentation_id.clone(),
         destination_thread_id: transfer.destination.thread_id.clone(),
         destination_chain_root_id: transfer.destination.chain_root_id.clone(),
@@ -164,7 +164,7 @@ fn a_destination_observation_sends_only_the_seat_locator() {
     assert!(result.ok, "{result:?}");
     assert_eq!(
         result.kind,
-        RyeOsEffectResultKind::TransferDestinationObserved
+        RyeosEffectResultKind::TransferDestinationObserved
     );
     let sent = platform.transport.calls_to(SEAT_OPEN_PATH);
     assert_eq!(sent.len(), 1);
@@ -219,8 +219,8 @@ fn a_destination_observation_needs_the_exact_source_producer() {
     }
 }
 
-fn contact(request: UiTransferContactRequest) -> RyeOsEffectKind {
-    RyeOsEffectKind::ContactTransfer {
+fn contact(request: UiTransferContactRequest) -> RyeosEffectKind {
+    RyeosEffectKind::ContactTransfer {
         request,
         request_bounds: bounds(),
     }
@@ -257,7 +257,7 @@ fn a_contact_checks_the_acting_seat_by_presentation_and_thread_not_incarnation()
         let result = run(&platform, &env, contact(request.clone()));
 
         assert!(result.ok, "{}: {result:?}", request.action_name());
-        assert_eq!(result.kind, RyeOsEffectResultKind::BindingInvoked);
+        assert_eq!(result.kind, RyeosEffectResultKind::BindingInvoked);
         assert_eq!(result.data, Some(json!({"accepted": true})));
         let sent = platform.transport.calls_to(SEAT_TRANSFER_PATH);
         assert_eq!(sent.len(), 1);
@@ -325,13 +325,13 @@ fn a_contact_that_cannot_be_delivered_reports_an_unknown_outcome() {
 
     assert!(!result.ok);
     let error = result.error.expect("a failure carries its error");
-    assert_eq!(error.outcome, RyeOsEffectOutcome::Unknown);
+    assert_eq!(error.outcome, RyeosEffectOutcome::Unknown);
     assert_eq!(error.code, "invocation_outcome_unknown");
     assert_eq!(platform.transport.calls_to(SEAT_TRANSFER_PATH).len(), 1);
 }
 
-fn prepare() -> RyeOsEffectKind {
-    RyeOsEffectKind::PrepareTransfer {
+fn prepare() -> RyeosEffectKind {
+    RyeosEffectKind::PrepareTransfer {
         transfer: transfer(),
         export: export(),
         freeze: None,
@@ -359,7 +359,7 @@ fn a_preparation_needs_the_exact_source_producer_and_only_observes() {
     let result = run(&platform, &env, prepare());
 
     assert!(result.ok, "{result:?}");
-    assert_eq!(result.kind, RyeOsEffectResultKind::BindingInvoked);
+    assert_eq!(result.kind, RyeosEffectResultKind::BindingInvoked);
     assert_eq!(
         result.data,
         Some(json!({"prepared": true, "owner": "elsewhere"}))

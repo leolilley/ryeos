@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:29:53Z:1c41e3c533481f333dbb4ca2c9ae29d055724acc044b23966bb539e93d09e9ab:AvNH1Cw85gK2oN13mJRllsNLMfaE4x/N2vUcWxA4RMzVmK6e7pXCkGJqaqI88vEncycgiyD6+OWXA0vPR39sBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:37:07Z:1b904e9a04071fbc05355206abd526d955165d4363c7c16678dc62b6b129fa51:FOBNA2l9YYWXg7eLBBkx4V5SyPTpokMvIreUmUHTuo9rB8vquMH1qzNHMw3nErTJLK4spf1MgsE3ybGLUargDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -461,7 +461,11 @@ nothing on the node under `endorsements_covering_nothing`. It reads the node's e
 a body that carries the project, the endorser, the exact targets, the time, a
 nonce and that head, and submits it to the running node. The node checks the
 signature against its signer registry (the endorser must be an active
-`operator`), countersigns the document with a receipt time and stores it under
+`operator`: the configured operator key or an Active Operator-role signer; a key
+linked to the operator's identity is refused with
+`endorsement_endorser_not_operator`, and the cure is `ryeos trust pin --role
+operator <key>`, which makes that key a full operator on this node, not a
+narrower endorsing key), countersigns the document with a receipt time and stores it under
 `<state>/endorsements/`. Two endorsements signed against the same head cannot
 both apply: the second is refused with `endorsement_ledger_moved`, sign again.
 The body names its own time, and a time more than two minutes from the node's

@@ -467,6 +467,7 @@ impl StateStore {
             allow_projection_rebuild: false,
             write_barrier,
             process_attachment_admission_open: AtomicBool::new(true),
+            workspace_release_tokens: Mutex::default(),
             external_guest_owner_reports: Mutex::new(std::collections::BTreeMap::new()),
             process_attachment_admission_closed: tokio::sync::Notify::new(),
             fenced_chain_kinds: std::sync::OnceLock::new(),
@@ -477,6 +478,8 @@ impl StateStore {
             ),
             launch_task_abort_handles: Mutex::new(HashMap::new()),
             active_in_process_handlers: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            settle_clock_override: Mutex::new(None),
         })
     }
 

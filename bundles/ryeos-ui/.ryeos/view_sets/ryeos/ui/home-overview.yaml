@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-20T23:17:59Z:09206a609ed881638e849aa10604fd5afc7d91b29490dcb41b3abddd9bd3281a:o+be23KM4DZb0AAHpkzsokLjT0+UEM+d1Z9H18LeGURsGe6IaizB57tsP34GXAsq1VB27rkMqVc2ute4HrQ9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T09:59:16Z:25d53d07f4b3b40154add479c4011493e63bcb3f5b04890978d006dd7130f96f:4I6YqquwERMA+tH67vwa0aSyAhRLwxkQutouKXh89qIec0hwuYPCr3qa7oSNa8Psa0RCZl3ayuFDEaH/S/AnCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The landing set of the observation-only Home: projects and sites at the
 # left, the home overview above recent threads and work.
 schema: 2
 id: overview
 title: Overview
+# Drawn as a page: no sheets, the theme's hero ground behind (look study home.png).
+presentation: page
 root:
   type: split
   axis: horizontal

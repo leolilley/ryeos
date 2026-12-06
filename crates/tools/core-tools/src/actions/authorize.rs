@@ -95,6 +95,12 @@ impl AuthorizeClientRequest {
                 .context("public key must be 32 bytes (ed25519)")?,
         )
         .context("invalid ed25519 public key")?;
+        // The key enters the authorized-key role: judge it from the key-role
+        // table, keeping the typed refusal.
+        lillux::crypto::admit_key(
+            lillux::crypto::PublicKey::from_ed25519(public_key)?,
+            lillux::crypto::role::AUTHORIZED_KEY,
+        )?;
         let scopes: Vec<String> = self
             .scopes
             .split(',')

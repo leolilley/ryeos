@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T06:56:17Z:0ac6e72167c5b925b9f72c0b83dd6137e37f3aa93c30d56bae16dac0f7fcb8b6:3LgGaIcOBJwuiG+eV3iFnw81+IEK3ymBY6tVQYt0Zo+uMqaRlliioQbvJC33QC4T8GWPS4VcxOjQC3hqhgDWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:19:08Z:c17802ec534bd7c81afa890b4716c09f19e3fa3b7cee88d7b2605d3fbc7d3467:bsKGtyPTBgV4+mk5Lx3k/jPGe6R5QJsFmf4jA55PUP6I3BMMTxq2j+CePQLXFKS2ABdSCbHmJaJerFGkuDC/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -93,6 +93,34 @@ done
 refused "up with a relative fetch" RM_NODE_FETCH env RM_NODE_FETCH=fetch.sh "${up_base[@]}" --node-root "$r" --node-table "$t"
 refused "up with a group-writable fetch" RM_NODE_FETCH env RM_NODE_FETCH="$gw" "${up_base[@]}" --node-root "$r" --node-table "$t"
 refused "up with a fetch not yours" RM_NODE_FETCH env RM_NODE_FETCH=/bin/true "${up_base[@]}" --node-root "$r" --node-table "$t"
+# The roadmap operator key options go together, and an unusable registry is
+# refused before anything runs.
+keys="$w/keys"; mkdir -m 0700 "$keys"
+refused "up with operator keys but no registry" --registry "${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys"
+refused "up with a registry but no operator keys" --operator-keys-dir "${up[@]}" --node-root "$r" --node-table "$t" --registry "$t"
+refused "up with a group-writable registry" --registry "${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys" --registry "$gw"
+[[ -z "$(ls -A "$keys")" ]] || { echo "FAIL a refused rm-node-up created an operator key"; fail=1; }
+# The keys directory may not lie inside the node root or an operator's own node state.
+registry="$w/registry.md"
+printf '| Role | Fingerprint | Admitting node track |\n|---|---|---|\n' > "$registry"; chmod 0600 "$registry"
+# A registry that is private but malformed is refused before any key is made.
+bad_registry="$w/bad-registry.md"; printf 'not a registry table\n' > "$bad_registry"; chmod 0600 "$bad_registry"
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys" --registry "$bad_registry" 2>&1 >/dev/null)" || rc=$?
+check "up with a malformed private registry exit" "$rc" 4
+[[ $err == *"is unusable"* ]] || { echo "FAIL malformed registry: $err"; fail=1; }
+[[ -z "$(ls -A "$keys")" ]] || { echo "FAIL a malformed registry let rm-node-up create an operator key"; fail=1; }
+inside="$r/keys-inside"; mkdir -m 0700 "$inside" "$inside/app"
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$inside" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
+check "up with operator keys inside a node track exit" "$rc" 3
+[[ $err == *"inside the node track"* ]] || { echo "FAIL keys inside a node track: $err"; fail=1; }
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$r" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
+check "up with operator keys as the node root exit" "$rc" 3
+rmdir "$inside/app"
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$HOME/.local/share/ryeos/keys" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
+check "up with operator keys under an operator's node exit" "$rc" 3
+[[ $err == *"operator's own node state"* ]] || { echo "FAIL keys under an operator's node: $err"; fail=1; }
+[[ -z "$(ls -A "$inside")" ]] || { echo "FAIL a refused rm-node-up created a key inside the node root"; fail=1; }
+rmdir "$inside"
 gr="$w/group-root"; mkdir -m 0775 "$gr"; chmod 0775 "$gr"
 refused "up with a group-writable root" --node-root "${up[@]}" --node-root "$gr" --node-table "$t"
 refused "down with a group-writable root" --node-root "${down[@]}" --node-root "$gr" --node-table "$t"

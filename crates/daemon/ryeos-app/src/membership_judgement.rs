@@ -132,7 +132,8 @@ pub fn refuse_member_launch_capability(
 }
 
 /// Whether `grant` is judged by membership: issued by an admission token, not
-/// a peer node's, and not the admitted operator's by key.
+/// a peer node's, and not the operator's own key. A key linked to the operator's owner is judged
+/// by membership like any other.
 fn judged_by_membership(
     state: &AppState,
     grant: &VerifiedAuthorizedKeyGrant,
@@ -140,12 +141,48 @@ fn judged_by_membership(
 ) -> bool {
     grant.granted_by.starts_with("admission:")
         && grant.principal_class != AuthorizedKeyPrincipalClass::RemoteNode
-        && !crate::operator_authority::is_admitted_operator_key(
+        && !crate::operator_authority::is_operator_key(
             &state.config.app_root,
             &state.engine.trust_store,
             fingerprint,
-            lillux::time::unix_secs_now(),
         )
+}
+
+/// The membership class a token-admitted grant sits in and that class's scope
+/// ceiling, for a read that reports them. A grant carries no ceiling: the
+/// class comes from the node-signed retained admission token record the
+/// grant's issuer names, and the ceiling from the applied membership policy.
+/// `None` for a grant membership does not judge, or whose retained record
+/// names no class; the ceiling is `None` when the policy cannot be read or
+/// does not hold the class.
+pub fn member_class_and_ceiling(
+    state: &AppState,
+    grant: &VerifiedAuthorizedKeyGrant,
+) -> Option<(String, Option<Vec<String>>)> {
+    let bare = grant
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&grant.fingerprint);
+    if !judged_by_membership(state, grant, &format!("fp:{bare}")) {
+        return None;
+    }
+    let class_id = ryeos_node_runtime::admission_token::retained_membership_class(
+        &state.config.app_root,
+        &grant.granted_by,
+        &state.identity,
+    )
+    .ok()?;
+    let ceiling = state
+        .node_policy
+        .require::<MembershipPolicy>()
+        .ok()
+        .and_then(|policy| {
+            policy
+                .classes
+                .get(&class_id)
+                .map(|class| class.scope_ceiling.clone())
+        });
+    Some((class_id, ceiling))
 }
 
 /// The class and effective scopes of a member: the grant's scopes narrowed by

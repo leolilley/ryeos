@@ -87,6 +87,7 @@ fn the_cli_files_that_use_the_person_key_resolver_are_pinned() {
         [
             "crates/bin/cli/src/agent.rs",
             "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_bundle_resign.rs",
             "crates/bin/cli/src/lifecycle_bundle_staging.rs",
             "crates/bin/cli/src/lifecycle_commands.rs",
             "crates/bin/cli/src/lifecycle_key_link.rs",
@@ -122,6 +123,7 @@ fn the_cli_never_loads_a_person_key_directly_and_item_signing_has_a_closed_calle
         files_containing("crates/bin/cli/src", &consented),
         [
             "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_bundle_resign.rs",
             "crates/bin/cli/src/lifecycle_trust.rs",
             "crates/bin/cli/src/person_key.rs",
         ]
@@ -363,6 +365,7 @@ fn a_person_item_key_is_opened_only_through_a_consent() {
         callers_of("crates", &consented),
         [
             "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_bundle_resign.rs",
             "crates/bin/cli/src/lifecycle_trust.rs",
             "crates/kernel/lillux/src/item_signing.rs",
         ]

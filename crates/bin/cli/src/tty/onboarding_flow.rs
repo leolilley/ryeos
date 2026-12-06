@@ -43,6 +43,10 @@ pub(crate) struct OnboardingOptions {
     /// The platform unlock source the person named with flags, with its kind;
     /// without one the flow offers to create a file.
     pub platform_unlock: Option<(PlatformUnlockSource, SourceKind)>,
+    /// An operator key the person supplied with `--operator-key`. The flow
+    /// then asks no entropy contribution (the key is not generated) and seals
+    /// the key under the key password it asks for.
+    pub supplied_key: Option<ryeos_node::SuppliedOperatorKey>,
 }
 
 /// Where the offered platform unlock file goes by default: under the user's
@@ -59,7 +63,7 @@ pub(crate) fn supported_geometry() -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result<()> {
+pub(crate) async fn run(console: &Console, mut options: OnboardingOptions) -> Result<()> {
     let spec = onboarding_spec::load()?;
     let mut journal = Journal::load(&options.init.app_root)?;
     let reconciliation = journal.reconcile(&options.init.app_root)?;
@@ -97,7 +101,8 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
             options.platform_unlock.clone(),
         )
         .await?;
-        let profile = collect_operator_profile(&mut ui).await?;
+        let supplied_key = options.supplied_key.take();
+        let profile = collect_operator_profile(&mut ui, supplied_key.is_none()).await?;
         let Some(profile) = profile else {
             return cancelled(
                 ui,
@@ -106,7 +111,7 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
                 "No identity or node state was created.",
             );
         };
-        let report = run_core_initialization(&mut ui, &options.init, profile).await?;
+        let report = run_core_initialization(&mut ui, &options.init, profile, supplied_key).await?;
         let Some(report) = report else {
             journal.reconcile(&options.init.app_root)?;
             journal.save(&options.init.app_root)?;
@@ -287,7 +292,10 @@ async fn obtain_platform_unlock(
     Ok((source, SourceKind::LocalFile))
 }
 
-async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProfileInput>> {
+async fn collect_operator_profile(
+    ui: &mut FlowUi,
+    ask_entropy: bool,
+) -> Result<Option<OperatorProfileInput>> {
     let display_name = match ui
         .text_field(
             "Operator display name (optional)",
@@ -310,7 +318,10 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
         Some(value) => nonempty(value),
         None => return Ok(None),
     };
-    let contribution = match ui
+    let contribution = if !ask_entropy {
+        None
+    } else {
+        match ui
         .secret_field(
             "Optional entropy contribution",
             "Not a password or recovery phrase. It is mixed with 256 bits from the OS and never stored verbatim.",
@@ -327,6 +338,7 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
         }
         Some(_) => None,
         None => return Ok(None),
+    }
     };
     let key_password = loop {
         let Some(mut first) = ui
@@ -380,6 +392,7 @@ async fn run_core_initialization(
     ui: &mut FlowUi,
     options: &InitOptions,
     profile: OperatorProfileInput,
+    supplied_key: Option<ryeos_node::SuppliedOperatorKey>,
 ) -> Result<Option<InitReport>> {
     let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<InitProgress>();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -404,6 +417,7 @@ async fn run_core_initialization(
         profile: profile.profile,
         entropy_contribution: profile.contribution,
         operator_password: Some(Zeroizing::new(profile.key_password.as_bytes().to_vec())),
+        supplied_key,
     };
     let mut task = tokio::task::spawn_blocking(move || {
         ryeos_node::run_init_with_operator_ceremony(&options, ceremony, |progress| {

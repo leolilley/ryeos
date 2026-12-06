@@ -660,19 +660,51 @@ pub fn seal(
 // ---------------------------------------------------------------------------
 // Reading.
 
-fn refuse_plain_or_malformed(bytes: &[u8]) -> KeyFileError {
+/// Whether `bytes` start, after leading whitespace, the way a plain private
+/// key does: PEM armour or a plain vault or signing key line. Only the first
+/// bytes are looked at; no key material is parsed.
+fn starts_like_a_plain_private_key(bytes: &[u8]) -> bool {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(64)]);
     let trimmed = head.trim_start();
-    if trimmed.starts_with("-----BEGIN")
+    trimmed.starts_with("-----BEGIN")
         || trimmed.starts_with("x25519-secret:")
         || trimmed.starts_with("ed25519-secret:")
-    {
+}
+
+fn refuse_plain_or_malformed(bytes: &[u8]) -> KeyFileError {
+    if starts_like_a_plain_private_key(bytes) {
         KeyFileError::new(
             "key_file_plain_refused",
             "a plain private key is never read; turn it into a key file with `ryeos key import` while the node is stopped",
         )
     } else {
         KeyFileError::new("key_file_malformed", "not a ryeos key file")
+    }
+}
+
+/// What the bytes at a key path are, judged without parsing key material.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyPathContent {
+    /// A `ryeos/key-file/v1` file: its clear header reads.
+    KeyFile,
+    /// A plain private key (PEM armour or a plain key line): the older shape,
+    /// refused by every loader and cured by `ryeos key import`.
+    PlainPrivateKey,
+    /// Neither: damaged, or a format this build does not read. The text names
+    /// why.
+    Unreadable(String),
+}
+
+/// Classify the bytes found at a key path. A plain private key is recognised
+/// by its armour or line prefix alone and is never parsed; a key file is
+/// recognised by its clear header, which holds no secret. Nothing is unsealed.
+pub fn classify_key_path_bytes(bytes: &[u8]) -> KeyPathContent {
+    if starts_like_a_plain_private_key(bytes) {
+        return KeyPathContent::PlainPrivateKey;
+    }
+    match read_header(bytes) {
+        Ok(_) => KeyPathContent::KeyFile,
+        Err(error) => KeyPathContent::Unreadable(error.to_string()),
     }
 }
 
@@ -1532,6 +1564,43 @@ mod tests {
         assert_ne!(a["slots"][0]["wrapped"], b["slots"][0]["wrapped"]);
         assert_ne!(a["body"]["nonce"], b["body"]["nonce"]);
         assert_ne!(a["body"]["ciphertext"], b["body"]["ciphertext"]);
+    }
+
+    #[test]
+    fn a_key_path_is_classified_without_parsing_key_material() {
+        let sealed = seal(
+            KeyFileAlgorithm::Ed25519,
+            &[7u8; 32],
+            "operator",
+            &[SlotSpec::supplied_secret([1u8; 32])],
+        )
+        .unwrap();
+        assert_eq!(classify_key_path_bytes(&sealed), KeyPathContent::KeyFile);
+        for plain in [
+            &b"-----BEGIN PRIVATE KEY-----\nnot even base64 !!\n-----END PRIVATE KEY-----\n"[..],
+            b"  \n-----BEGIN PRIVATE KEY-----",
+            b"x25519-secret:AAAA",
+            b"ed25519-secret:AAAA",
+        ] {
+            assert_eq!(
+                classify_key_path_bytes(plain),
+                KeyPathContent::PlainPrivateKey
+            );
+        }
+        for damaged in [
+            &b""[..],
+            b"{",
+            b"not a key",
+            b"{\"format\":\"ryeos/key-file/v9\"}",
+        ] {
+            assert!(
+                matches!(
+                    classify_key_path_bytes(damaged),
+                    KeyPathContent::Unreadable(_)
+                ),
+                "{damaged:?}"
+            );
+        }
     }
 
     #[test]

@@ -13,7 +13,6 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use ryeos_client_transport::discovery::discover_audience;
-use ryeos_client_transport::signing::operator_signing_key_path;
 use serde::Deserialize;
 
 #[derive(Parser)]
@@ -249,7 +248,10 @@ fn discover_app_root() -> Result<PathBuf> {
 /// The operator's signer: the same wallet resolver every client uses, so the
 /// request is signed through the agent, which must hold the key.
 fn resolve_signer(app_root: &std::path::Path) -> Result<ryeos_client_transport::signing::Signer> {
-    let operator_key = operator_signing_key_path(app_root);
+    // The key `RYEOS_CLIENT_KEY` selects (never a fallback when it fails),
+    // otherwise the node's operator key.
+    let operator_key = ryeos_client_transport::signing::client_signing_key_path(app_root)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
     if !operator_key.exists() {
         bail!("no signing key found at {}", operator_key.display());
     }

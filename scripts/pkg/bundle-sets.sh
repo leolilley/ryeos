@@ -381,3 +381,107 @@ PY
     return 1
   }
 }
+
+# The glibc release the node requires, read from the Lillux constant that
+# `ryeos init` judges hosts against (`GLIBC_FLOOR` in host_floor.rs), so the
+# build check cannot drift from the floor the node enforces. Prints MAJOR.MINOR.
+# Usage: ryeos_glibc_floor <source-root>
+ryeos_glibc_floor() {
+  local file="$1/crates/kernel/lillux/src/host_floor.rs" floor
+  [[ -f "$file" ]] || { printf 'ryeos_glibc_floor: missing %s\n' "$file" >&2; return 1; }
+  floor="$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$file" | tr -d ' \n' | sed 's/.*major:\([0-9]*\),minor:\([0-9]*\),.*/\1.\2/')"
+  [[ "$floor" =~ ^[0-9]+\.[0-9]+$ ]] || {
+    printf 'ryeos_glibc_floor: could not parse GLIBC_FLOOR in %s\n' "$file" >&2
+    return 1
+  }
+  printf '%s\n' "$floor"
+}
+
+# Refuse a dynamic-symbol listing (`objdump -T` output on stdin) that names a
+# GLIBC_x.y version newer than the floor. Versions compare with `sort -V`,
+# never as strings (2.4 is older than 2.34). A listing with no versioned glibc
+# symbol passes.
+# Usage: ryeos_assert_glibc_listing <floor> <label> < listing
+ryeos_assert_glibc_listing() {
+  local floor="$1" label="$2" needed highest
+  needed="$({ grep -o 'GLIBC_[0-9][0-9.]*' || true; } | sed 's/^GLIBC_//' | sort -uV | tail -1)"
+  printf '%s needs glibc %s (floor %s)\n' "$label" "${needed:-none}" "$floor"
+  [[ -n "$needed" ]] || return 0
+  highest="$(printf '%s\n%s\n' "$needed" "$floor" | sort -V | tail -1)"
+  # Per file: at most the floor. That the highest need across every file EQUALS
+  # the floor is asserted once, over the whole release, in ryeos_assert_glibc_floor.
+  [[ "$highest" == "$floor" ]] || {
+    printf '%s needs glibc %s, newer than the node floor %s\n' "$label" "$needed" "$floor" >&2
+    return 1
+  }
+}
+
+# The one glibc floor check for a release, in both directions. It covers every
+# ELF the release ships: the named node binaries, which must each name a GLIBC
+# version, and every regular file under the bundle tree's .ryeos/bin/
+# directories whose first bytes are the ELF magic, executable or not (non-ELF
+# files, and static or musl ELF files that carry no versioned glibc symbol, are
+# skipped). Each file's need must be at most the floor, and the highest need
+# across all of them must EQUAL the floor, so the constant can sit neither
+# below nor above what the binaries need. Prints each file's need and, last,
+# the single highest need and its binary.
+# Fails closed: a floor that is not MAJOR.MINOR, objdump missing, a node binary
+# missing or naming no GLIBC version, an ELF objdump cannot read, no binary
+# naming any version, any need above the floor, or the highest need below it.
+# Usage: ryeos_assert_glibc_floor <floor> <bundle-tree> <node-binary>...
+ryeos_assert_glibc_floor() {
+  local floor="$1" tree="$2" bin needed top="" top_bin="" shipped=0 bad=0 hdr
+  local -a nodes=() files=()
+  [[ "$floor" =~ ^[0-9]+\.[0-9]+$ ]] || { printf 'glibc floor check: the floor %q is not MAJOR.MINOR\n' "$floor" >&2; return 1; }
+  shift 2
+  nodes=("$@")
+  command -v objdump >/dev/null 2>&1 || { printf 'objdump is required for the glibc floor check\n' >&2; return 1; }
+  [[ ${#nodes[@]} -gt 0 ]] || { printf 'no node binaries named for the glibc floor check\n' >&2; return 1; }
+  [[ -d "$tree" ]] || { printf 'glibc floor check: missing bundle tree %s\n' "$tree" >&2; return 1; }
+  for bin in "${nodes[@]}"; do
+    [[ -f "$bin" ]] || { printf 'glibc floor check: missing binary %s\n' "$bin" >&2; return 1; }
+  done
+  files=("${nodes[@]}")
+  while IFS= read -r -d '' bin; do files+=("$bin"); done \
+    < <(find "$tree" -path '*/.ryeos/bin/*' -type f -print0 | sort -z)
+  for bin in "${files[@]}"; do
+    if [[ "$(od -An -tx1 -N4 "$bin" 2>/dev/null | tr -d ' \n')" != 7f454c46 ]]; then
+      if [[ " ${nodes[*]} " == *" $bin "* ]]; then
+        printf '%s is not an ELF file\n' "$bin" >&2
+        return 1
+      fi
+      continue
+    fi
+    if ! needed="$(objdump -T "$bin" 2>/dev/null)"; then
+      # No readable dynamic symbol table: fine for a static or musl payload,
+      # an error for a node binary or an ELF objdump cannot read at all.
+      hdr="$(objdump -h "$bin")" || { printf 'objdump failed on %s\n' "$bin" >&2; return 1; }
+      if grep -q '\.dynsym' <<<"$hdr"; then
+        printf 'objdump failed on %s\n' "$bin" >&2
+        return 1
+      fi
+      needed=""
+    fi
+    if [[ "$needed" != *GLIBC_[0-9]* ]]; then
+      if [[ " ${nodes[*]} " == *" $bin "* ]]; then
+        printf '%s names no GLIBC version\n' "$bin" >&2
+        return 1
+      fi
+      continue
+    fi
+    ryeos_assert_glibc_listing "$floor" "${bin#/}" <<<"$needed" || bad=1
+    needed="$(grep -o 'GLIBC_[0-9][0-9.]*' <<<"$needed" | sed 's/^GLIBC_//' | sort -uV | tail -n1)"
+    shipped=$((shipped + 1))
+    if [[ -z "$top" || "$(printf '%s\n%s\n' "$needed" "$top" | sort -V | tail -n1)" == "$needed" ]]; then
+      top="$needed"
+      top_bin="$bin"
+    fi
+  done
+  ((shipped > 0)) || { printf 'glibc floor check: no shipped binary names a GLIBC version\n' >&2; return 1; }
+  printf 'highest glibc need across %s shipped ELF files: %s by %s (floor %s)\n' "$shipped" "$top" "$top_bin" "$floor"
+  ((bad == 0)) || return 1
+  [[ "$top" == "$floor" ]] || {
+    printf 'the glibc floor %s is above the highest need %s (by %s): lower GLIBC_FLOOR in crates/kernel/lillux/src/host_floor.rs to %s\n' "$floor" "$top" "$top_bin" "$top" >&2
+    return 1
+  }
+}

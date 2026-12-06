@@ -377,6 +377,51 @@ pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) ->
     }
 }
 
+/// One request waiting in a node's inbox, as the queue's own reader returns it.
+#[derive(Debug, Clone)]
+pub struct QueuedRequest {
+    /// The request file.
+    pub file: std::path::PathBuf,
+    pub request: SignedRequest,
+}
+
+/// Every request waiting in the inbox of the node at `app_root`, read through
+/// the queue's own listing, bounded read and request parse, in the inbox's
+/// order. An absent inbox holds none. An inbox with more requests than one
+/// round reads, a request that cannot be read within its bound, and a request
+/// that does not parse are errors naming the file: the queue cannot be
+/// observed.
+pub fn read_queued_requests(app_root: &Path) -> Result<Vec<QueuedRequest>> {
+    let store = Store::for_app_root(app_root);
+    let inbox = store.list_inbox()?;
+    anyhow::ensure!(
+        !inbox.overflow,
+        "the inbox holds more requests than one round reads"
+    );
+    let mut queued = Vec::new();
+    for name in inbox.requests {
+        let file = store.inbox_dir().join(format!("{name}.json"));
+        match store
+            .read_request(&name)
+            .with_context(|| format!("read {}", file.display()))?
+        {
+            Read::Missing => {}
+            Read::TooLarge => anyhow::bail!("{} exceeds the request size bound", file.display()),
+            Read::Bytes(bytes) => {
+                let request = SignedRequest::parse(&bytes)
+                    .with_context(|| format!("parse {}", file.display()))?;
+                queued.push(QueuedRequest { file, request });
+            }
+        }
+    }
+    Ok(queued)
+}
+
+/// The directory the requests queued for the node at `app_root` are written to.
+pub fn inbox_dir(app_root: &Path) -> std::path::PathBuf {
+    Store::for_app_root(app_root).inbox_dir()
+}
+
 /// The ledger tip, what waits in the inbox, the newest receipts and the
 /// refusals on record. Never input bytes.
 pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
