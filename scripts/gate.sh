@@ -94,6 +94,11 @@ for gate_arg in "$@"; do
         gate_fail "RYEOS_TEST_SKIP_LIVE_BUNDLES is for local bundle-less runs and is never valid in the gate"
         exit 2
     fi
+    if [[ "$gate_arg" == --config || "$gate_arg" == --config=* ]] \
+        || [[ "$gate_arg" == *env.* && ( "$gate_arg" == *RYEOS* || "$gate_arg" == *CI* || "$gate_arg" == *GITHUB_ACTIONS* ) ]]; then
+        gate_fail "cargo --config overrides are not accepted on CI runners ($gate_arg)"
+        exit 2
+    fi
 done
 while [[ $# -gt 0 ]]; do
     case "$1" in
