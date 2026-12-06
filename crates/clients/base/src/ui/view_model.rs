@@ -5729,6 +5729,9 @@ mod tests {
                 )
                 .unwrap();
             set.id = crate::ids::ViewSetId::new(index as u64 + 1);
+            // The test-only seed helper builds the tree; the mounted set takes
+            // its sequence from the seed as the production mount does.
+            set.sequence = sequence.map(str::to_owned);
             set
         })
         .collect()
