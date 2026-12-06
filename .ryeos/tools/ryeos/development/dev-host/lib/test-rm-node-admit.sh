@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T21:43:59Z:50eb0b6722ea770489a21088dd0b3c4681936e7658b96840303b2039fbefe4c4:1KJaF+D1P33I+amfehVc4iYRXCYfAFBXOG7MVVZekWqxFu7RxvLwJMLD0MyFu/9NhfRbB/229QyPoxN3OXZ2BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:23:32Z:e935152d6b61aa16165f944b650b8896e05a748811ea71cef06231a14b637773:RzUOmUNRgs+Go59+DG6LA3dp8urL7FBtZFX4DIi7obeMOdv7XfTzOcJxH+h8pP3RDSuzlNpid8DCWelogIR8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -28,12 +28,12 @@ fi
 F
 chmod 700 "$work/ryeos"
 cat >"$work/table.md" <<'T'
-| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile |
-|---|---|---|---|---|---|---|---|---|---|
-| test node | `alpha` | x | standard | local | 127.0.0.1:1 | yes | discard-test-members | yes | release |
-| test node, second | `beta` | x | standard | local | 127.0.0.1:2 | yes | discard-test-members | yes | release |
-| standing release node | `stand` | x | release-authority | local | 127.0.0.1:3 | yes | own-history-only | no | release |
-| standing but marked removable | `halfway` | x | standard | local | 127.0.0.1:4 | yes | discard-test-members | no | release |
+| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile | Mock model |
+|---|---|---|---|---|---|---|---|---|---|---|
+| test node | `alpha` | x | standard | local | 127.0.0.1:1 | yes | discard-test-members | yes | release | no |
+| test node, second | `beta` | x | standard | local | 127.0.0.1:2 | yes | discard-test-members | yes | release | no |
+| standing release node | `stand` | x | release-authority | local | 127.0.0.1:3 | yes | own-history-only | no | release | no |
+| standing but marked removable | `halfway` | x | standard | local | 127.0.0.1:4 | yes | discard-test-members | no | release | no |
 T
 chmod 600 "$work/table.md"
 export CALLS="$work/calls" RM_NODE_RYEOS="$work/ryeos"

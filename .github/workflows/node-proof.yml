@@ -42,6 +42,14 @@ on:
         description: Host class every node is initialised with (the profile must declare it, e.g. member declares only hosted)
         type: string
         default: local
+      node_memory_bytes:
+        description: Each node's memory envelope in bytes
+        type: string
+        default: "8589934592"
+      controller_reserve_bytes:
+        description: Memory kept for each node's daemon inside the envelope, in bytes
+        type: string
+        default: "1073741824"
       build:
         description: Cargo profile the node binaries are built with (release for proofs of a release build)
         type: choice
@@ -58,6 +66,8 @@ env:
   NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
   NODE_PROOF_BUILD: ${{ inputs.build }}
   NODE_PROOF_HOST_CLASS: ${{ inputs.host_class }}
+  NODE_PROOF_NODE_MEMORY_BYTES: ${{ inputs.node_memory_bytes }}
+  NODE_PROOF_CONTROLLER_RESERVE_BYTES: ${{ inputs.controller_reserve_bytes }}
 
 permissions:
   contents: read
@@ -173,6 +183,8 @@ jobs:
               --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
               --ryeos "$PWD/target/$NODE_PROOF_BUILD/ryeos" \
               --ryeosd "$PWD/target/$NODE_PROOF_BUILD/ryeosd" \
+              --node-memory-bytes "$NODE_PROOF_NODE_MEMORY_BYTES" \
+              --controller-reserve-bytes "$NODE_PROOF_CONTROLLER_RESERVE_BYTES" \
               --work "$root/$n")"
             read -r tag up_name up_bind up_app_root <<<"$line"
             [[ "$tag" == NODE-UP && "$up_name" == "node-$n" && "$up_bind" == "$bind" ]] || {
