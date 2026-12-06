@@ -958,3 +958,13 @@ Detector: D4b
 Operator steps:
 - On a node initialised on this release's profiles there is nothing to do.
 - To take the operator row on an existing node, run the node's next policy generation replacement (`ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`). A node that keeps its old generation keeps the stricter operator row, which still starts when its operator key is password sealed or absent from the node's volume.
+
+
+### node key password at init
+`ryeos init --node-key-password-file <path>` is a new, opt-in init option: the node's identity, authoring and vault keys are also sealed under a password, in a password slot beside their platform slot, written in the same sealing when init creates each key. The platform source still opens them, so unattended starts keep working; the password lets `ryeos node unlock` open a node started without its platform source. The file is read exactly as a platform unlock file is (absolute, regular, owned by you, mode exactly 0600, not a link, outside the app root; read once and never copied into the node; `node_key_password_file_refused` otherwise). The password must have at least 12 characters (`node_key_password_too_short`) and must not be the operator key's password (`node_key_password_reuses_operator`), both checked before any key is written; its slot uses the operator key's calibrated Argon2id parameters. An interactive init offers the same option explicitly, with no default, and asks for the password twice at the terminal. The operator key is unchanged. The key classes are unchanged (a key with a platform slot is still `platform_held`); `ryeos node doctor`'s `key_classes` row and the capability report add `person_unlock: available | absent` per role. `node.unlock` on a node whose identity key has no password slot is refused `node_unlock_no_password_slot` before any password is checked and without counting toward the wait, and such a node's locked status and refusals say to restart it with its platform source instead of naming `ryeos node unlock`.
+
+Detector: none: a new init option; no stored record changes and existing nodes are untouched
+Operator steps:
+- None for a node that does not use the option.
+- An existing node cannot gain the password slot in this release: init refuses the option on a node that already holds a daemon key (`node_key_password_existing_key`). Only a node initialised fresh with the option gets it.
+- A node key's password is as strong as the weaker of the password and the platform source: either one opens the keys. A node that loses both its platform source and this password cannot be recovered; keep the password apart from the platform source.

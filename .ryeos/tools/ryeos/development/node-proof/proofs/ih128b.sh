@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T22:33:18Z:6578af67d2170cfe19ceb56c6f290082fcd386c50efd39c85a579974aa4b8a12:QBOVxSwrcvHqFPaUOfIZ6bayFoeGNyh17FyoI44ZrMdJw0qSTXGh7oCEwatoedDsSZ938nT4Z86re+I6qFFNCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T22:49:35Z:c7b6aa1b914db847efc368b9b2d071b8748f06fe1bed377f84b3b13b0cc3c2ee:FTMdobz0TBfAqm7tj4txIpHqNlLY6Tzh0yrBFvCOB6OOjqFk9JF0DFCktu/K5PlCuK17eEkvcGiGMrybakqNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -10,21 +10,24 @@
 #   A. `ryeos node doctor` reports the class each key role achieved, read from
 #      the key files' headers (node 1, whose keys are sealed under the
 #      platform unlock source node-up generated: platform_held, and for the
-#      operator the plain words that the host platform can sign as it).
+#      operator the plain words that the host platform can sign as it), and
+#      person_unlock absent for its identity key (initialised without a node
+#      key password, so no password slot).
 #   B. A restart with the platform secret: node 1 is stopped and started
 #      again; it comes back Running and ready with no prompt and no input
 #      (stdin is /dev/null), the same classes, and a verb that needs the
 #      operator's key still works.
 #   C. A locked start and `ryeos node unlock`, on a second node this proof
-#      brings up with node-up.sh --node-key-password-file. Route chosen:
-#      node-up seals that node's identity key and vault key with TWO slots,
-#      a password and the platform unlock source (`ryeos key import`, run
-#      before init, which adopts them). No shipped init makes a password slot
-#      on the node key, so import is the shipped route to one; the platform
-#      slot lets the node's first start and every later platform restart run
-#      with no person. The locked start is then made by stopping the node and
-#      moving the platform source file away: a named source that is missing
-#      leaves the node locked. With it missing:
+#      brings up with node-up.sh --node-key-password-file, which passes
+#      `ryeos init --node-key-password-file` beside the platform unlock
+#      source: init seals the node's identity, authoring and vault keys with
+#      TWO slots in one sealing, the node key password and the platform
+#      source. The platform slot lets the node's first start and every later
+#      platform restart run with no person; doctor reports the identity key
+#      platform_held (the weaker slot decides) with person_unlock available.
+#      The locked start is then made by stopping the node and moving the
+#      platform source file away: a named source that is missing leaves the
+#      node locked. With it missing:
 #        - `ryeos node status` reports the node starting with the startup
 #          message node_locked, and a normal verb is refused: the CLI's verbs
 #          travel over the node's TCP bind, which a locked node has not
@@ -38,8 +41,12 @@
 #          reads it at the terminal, never from stdin, an argument or the
 #          environment). A wrong password is refused, and the next attempts
 #          are refused too (rate limited when they land inside the wait);
+#          each attempt is recorded in the service log (never the password);
 #          the right one unlocks the node, which becomes Running and ready,
+#          doctor still shows person_unlock available for the identity key,
 #          and a normal verb then works;
+#        - a restart with the source withheld again relocks the node (the
+#          unlock lives only in the daemon's memory);
 #        - the platform source is put back and a restart comes up ready with
 #          no prompt (both slots open the same key).
 #
@@ -51,7 +58,7 @@
 # NODE_PROOF_CONTROLLER_RESERVE_BYTES, NODE_PROOF_LOGS. Writes its transcript
 # to $NODE_PROOF_LOGS/ih128b.txt. The second node's work directory sits beside
 # node 1's, so the workflow's teardown stops and retires it. Stops with status
-# 2 without `script` (util-linux), openssl or python3.
+# 2 without `script` (util-linux) or python3.
 
 set -euo pipefail
 export LC_ALL=C
@@ -67,7 +74,6 @@ ryeos_real="${NODE_PROOF_RYEOS_BIN:?NODE_PROOF_RYEOS_BIN is not set}"
 ryeosd_real="${NODE_PROOF_RYEOSD_BIN:?NODE_PROOF_RYEOSD_BIN is not set}"
 [[ -x "$ryeos_real" && -x "$ryeosd_real" ]] || { printf 'no ryeos or ryeosd binary under test\n' >&2; exit 2; }
 command -v script >/dev/null || { printf 'util-linux `script` is not on this runner; the proof types passwords through a pty and cannot run\n' >&2; exit 2; }
-command -v openssl >/dev/null || { printf 'openssl is not on this runner\n' >&2; exit 2; }
 command -v python3 >/dev/null || { printf 'python3 is not on this runner\n' >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
@@ -207,9 +213,9 @@ verb_works() {
 }
 
 # classes OUT: `ryeos node doctor --json` for the selected node, reduced to
-# the key_classes row: one "role <name> <class> <note-or-dash>" line per key
-# role, then "policy ..." and "locked ...". "no-key-classes-row" when the
-# doctor printed none.
+# the key_classes row: one "role <name> <class> <person_unlock> <note-or-dash>"
+# line per key role, then "policy ..." and "locked ...". "no-key-classes-row"
+# when the doctor printed none.
 classes() {
     RYEOS_APP_ROOT="$N_APP" timeout 180 "$N_CLI" node doctor --json --no-bundles --app-root "$N_APP" \
         >"$work/doctor.json" 2>"$work/doctor.err" </dev/null || true
@@ -241,7 +247,7 @@ if not row:
 detail = row.get("detail") or {}
 print("row-status", row.get("status"))
 for role, info in sorted((detail.get("roles") or {}).items()):
-    print("role", role, info.get("class"), info.get("note") or "-")
+    print("role", role, info.get("class"), info.get("person_unlock") or "unreported", info.get("note") or "-")
 print("policy", json.dumps(detail.get("policy")))
 print("locked", json.dumps(detail.get("locked")))
 PY
@@ -249,6 +255,34 @@ PY
 
 # class_of OUT ROLE: the class of ROLE in a classes() file.
 class_of() { awk -v r="$2" '$1=="role" && $2==r {print $3}' "$1"; }
+
+# person_of OUT ROLE: the person_unlock of ROLE in a classes() file.
+person_of() { awk -v r="$2" '$1=="role" && $2==r {print $4}' "$1"; }
+
+# service_log OUT: the selected node's service log (its standard error):
+# the runit log for a host service, the enclosure's log for a hosted node.
+service_log() {
+    local dir
+    if [[ "$N_MODE" == hosted ]]; then
+        sudo -n cat -- "$N_WORK/node.log" >"$1" 2>/dev/null || : >"$1"
+    else
+        dir="$(state_get "$N_WORK" service_log_dir)"
+        if [[ -n "$dir" ]]; then sudo -n cat -- "$dir/current" >"$1" 2>/dev/null || : >"$1"; else : >"$1"; fi
+    fi
+}
+
+# start_withheld: start the selected node with its platform source moved
+# away, without waiting for readiness (a locked node never reaches it).
+start_withheld() {
+    if [[ "$N_MODE" == hosted ]]; then
+        "$here/../lib/node-start.sh" --work "$N_WORK" --no-wait </dev/null >&2
+    else
+        # `ryeos start` waits for readiness, which a locked node never
+        # reaches; the service stays up when the command is cut off.
+        RYEOS_APP_ROOT="$N_APP" timeout 40 "$N_BIN" start >"$work/locked-start.out" 2>&1 </dev/null || true
+        sed 's/^/    start: /' "$work/locked-start.out" | tail -n 8 >>"$transcript"
+    fi
+}
 
 # pty_run PASSWORD OUT CMD...: run CMD with a pty as its controlling terminal
 # and as its stdin, stdout and stderr (a command that draws its prompt on the
@@ -346,6 +380,11 @@ else
     else
         fail_check "A. no 'can sign as this node's operator' note on the platform held operator key"
     fi
+    if [[ "$(person_of "$work/classes1.txt" identity)" == absent ]]; then
+        pass "A. node 1 (initialised without a node key password) shows person_unlock absent for its identity key"
+    else
+        fail_check "A. node 1's identity person_unlock is '$(person_of "$work/classes1.txt" identity)', not absent"
+    fi
 fi
 
 note "B. restarting node 1 with its platform secret, no input"
@@ -379,11 +418,15 @@ fi
 
 # ---- C. a locked start, ryeos node unlock
 
-note "== node 2 (identity and vault keys: a password slot and the platform slot)"
+note "== node 2 (initialised with a node key password: identity, authoring and vault keys carry a password slot and the platform slot)"
 node2_work="$(dirname "$node1_work")/ih128b-locked"
 install -d -m 0700 "$node2_work"
-head -c 18 /dev/urandom | base64 | tr -d '/+=' >"$work/node.pw"
-head -c 18 /dev/urandom | base64 | tr -d '/+=' >"$work/wrong.pw"
+# 32 hex characters each, well above init's 12-character floor. node-up
+# copies the password into node 2's work directory as a 0600 file outside its
+# app root for init, and removes the copy once init has read it.
+( umask 077
+  head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$work/node.pw"
+  head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$work/wrong.pw" )
 chmod 600 "$work/node.pw" "$work/wrong.pw"
 node2_bind="$bind_host:7491"
 node2_args=(--name node-ih128b --bind "$node2_bind" --profile "$profile" --host-class "$host_class"
@@ -393,7 +436,7 @@ node2_args=(--name node-ih128b --bind "$node2_bind" --profile "$profile" --host-
 [[ -z "${NODE_PROOF_NODE_MEMORY_BYTES:-}" ]] || node2_args+=(--node-memory-bytes "$NODE_PROOF_NODE_MEMORY_BYTES")
 [[ -z "${NODE_PROOF_CONTROLLER_RESERVE_BYTES:-}" ]] || node2_args+=(--controller-reserve-bytes "$NODE_PROOF_CONTROLLER_RESERVE_BYTES")
 if "$here/../lib/node-up.sh" "${node2_args[@]}" >"$work/node2-up.out" 2>"$work/node2-up.err" </dev/null; then
-    pass "C. node 2 is up at $node2_bind with a password slot and the platform slot on its node and vault keys: $(tail -n 1 "$work/node2-up.out")"
+    pass "C. node 2 is up at $node2_bind, initialised with --node-key-password-file and the platform source: $(tail -n 1 "$work/node2-up.out")"
 else
     tail -n 60 "$work/node2-up.err" | sed 's/^/    /' >>"$transcript"
     fail_check "C. node 2 did not come up (node-up.sh failed; see the log)"
@@ -411,20 +454,20 @@ if [[ "$(class_of "$work/classes2.txt" identity)" == platform_held ]]; then
 else
     fail_check "C. node 2's identity key class is '$(class_of "$work/classes2.txt" identity)'"
 fi
+for role in identity authoring vault; do
+    if [[ "$(person_of "$work/classes2.txt" "$role")" == available ]]; then
+        pass "C. doctor shows person_unlock available for node 2's $role key"
+    else
+        fail_check "C. node 2's $role person_unlock is '$(person_of "$work/classes2.txt" "$role")', not available"
+    fi
+done
 
 # Stop it, withhold the platform source, start it: locked.
 "$here/../lib/node-stop.sh" --work "$node2_work" </dev/null >&2 || { fail_check "C. node 2 did not stop"; finish; }
 withheld="$N_PLATFORM.withheld"
 priv mv -- "$N_PLATFORM" "$withheld"
 note "C. the platform unlock source is moved away; starting node 2 with the secret missing"
-if [[ "$N_MODE" == hosted ]]; then
-    "$here/../lib/node-start.sh" --work "$node2_work" --no-wait </dev/null >&2 || { fail_check "C. the enclosure did not start"; finish; }
-else
-    # `ryeos start` waits for readiness, which a locked node never reaches;
-    # the service stays up when the command is cut off.
-    RYEOS_APP_ROOT="$N_APP" timeout 40 "$N_BIN" start >"$work/locked-start.out" 2>&1 </dev/null || true
-    sed 's/^/    start: /' "$work/locked-start.out" | tail -n 8 >>"$transcript"
-fi
+start_withheld || { fail_check "C. the enclosure did not start"; finish; }
 if wait_for is_locked 180; then
     doc="$(node_status)"
     note "C. node 2 status: $(status_field variant <<<"$doc"): $(status_field startup.message <<<"$doc")"
@@ -498,6 +541,20 @@ if ((rc2 != 0)) && is_locked; then
 else
     fail_check "C. second wrong password: exit $rc2 or the node unlocked"
 fi
+# Each attempt is recorded in the service log, never with the password.
+sleep 2
+service_log "$work/service.log"
+recorded="$(grep -c 'node-unlock-attempt: .*outcome=WrongPassword' "$work/service.log" || true)"
+if ((recorded >= 1)); then
+    pass "C. the service log records the wrong attempts ($recorded node-unlock-attempt WrongPassword lines)"
+else
+    fail_check "C. no node-unlock-attempt WrongPassword line in the service log"
+fi
+if grep -qF -- "$wrong" "$work/service.log" || grep -qF -- "$password" "$work/service.log"; then
+    fail_check "C. a password appears in the service log"
+else
+    pass "C. no password appears in the service log"
+fi
 # Let the wait after the wrong attempts run out (1 s, then 2 s).
 sleep 6
 pty_run "$password" "$work/unlock-right.txt" "${UNLOCK_CMD[@]}"
@@ -515,6 +572,12 @@ else
     fail_check "C. node 2 did not become ready after the unlock: $(node_status | cut -c1-300)"
     finish
 fi
+classes "$work/classes2b.txt"
+if [[ "$(person_of "$work/classes2b.txt" identity)" == available ]]; then
+    pass "C. after the unlock doctor shows person_unlock available for node 2's identity key"
+else
+    fail_check "C. after the unlock node 2's identity person_unlock is '$(person_of "$work/classes2b.txt" identity)'"
+fi
 # The unlock lives only in the daemon's memory; the CLI's own verbs need the
 # platform source back for the operator's key.
 priv mv -- "$withheld" "$N_PLATFORM"
@@ -531,8 +594,21 @@ else
     fail_check "C. the process changed across the unlock ($pid0 -> $pid2)"
 fi
 
+# The unlock lives only in the daemon's memory: a restart with the source
+# withheld again is locked again.
+"$here/../lib/node-stop.sh" --work "$node2_work" </dev/null >&2 || fail_check "C. node 2 did not stop for the relock restart"
+priv mv -- "$N_PLATFORM" "$withheld"
+start_withheld || fail_check "C. the enclosure did not start for the relock restart"
+if wait_for is_locked 180; then
+    pass "C. a restart with the platform source withheld again starts node 2 locked (node_locked)"
+else
+    note "C. last node 2 status: $(node_status | cut -c1-400)"
+    fail_check "C. node 2 did not relock on a restart with the source withheld"
+fi
+"$here/../lib/node-stop.sh" --work "$node2_work" </dev/null >&2 || fail_check "C. the relocked node 2 did not stop"
+priv mv -- "$withheld" "$N_PLATFORM"
+
 # With the secret back, a restart needs no person.
-"$here/../lib/node-stop.sh" --work "$node2_work" </dev/null >&2 || fail_check "C. node 2 did not stop for the restart"
 start_rc=0
 "$here/../lib/node-start.sh" --work "$node2_work" </dev/null >&2 || start_rc=$?
 if ((start_rc == 0)) && is_ready; then
