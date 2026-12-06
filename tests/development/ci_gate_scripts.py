@@ -2354,6 +2354,56 @@ def env_path_problems(root: Path, files: list[str], allowed: dict) -> list[str]:
     return problems
 
 
+class CargoConfigOverridesAreRefusedOnCI(unittest.TestCase):
+    """remote-cargo.yml and scripts/gate.sh refuse cargo --config and -Z in what they forward.
+
+    Cargo reads `--config KEY=VALUE` as TOML, so a quoted or escaped key can set
+    any env var (or blank CI and GITHUB_ACTIONS) without naming it literally;
+    the inputs refuse the option itself, whatever the spelling.
+    """
+
+    PLANTS = (
+        ("escaped key", ["-p", "ryeos-engine", "--lib", "--config", 'env."RYEOS_TEST_SKIP_LIVE\\u005fBUNDLES"="1"']),
+        ("forced CI", ["--config=env.CI={value=\"\",force=true}"]),
+        ("plain config", ["--config", "build.jobs=1"]),
+        ("unstable -Z", ["-Zunstable-options"]),
+        ("-Z config", ["-Z", "config-include"]),
+    )
+
+    def remote_cargo_refusal(self) -> str:
+        import yaml
+
+        doc = yaml.safe_load((TOP / ".github/workflows/remote-cargo.yml").read_text())
+        for job in doc["jobs"].values():
+            for step in job.get("steps", []):
+                run = step.get("run", "")
+                if "cargo --config and -Z overrides are not accepted" in run:
+                    return run.split('echo "rustc wrapper', 1)[0]
+        self.fail("remote-cargo.yml has no step refusing cargo --config")
+
+    def run_remote_cargo(self, args: str) -> subprocess.CompletedProcess:
+        env = {"PATH": os.environ["PATH"], "CARGO_ARGS": args, "CARGO_PREBUILD": "", "CARGO_PREBUILD_STATIC": ""}
+        return subprocess.run(["bash", "-c", self.remote_cargo_refusal()], env=env, capture_output=True, text=True)
+
+    def test_remote_cargo_refuses_each_plant(self):
+        for label, words in self.PLANTS:
+            with self.subTest(label):
+                result = self.run_remote_cargo(" ".join(words))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("not accepted on CI runners", result.stdout)
+
+    def test_remote_cargo_passes_ordinary_args(self):
+        result = self.run_remote_cargo("-p ryeos-engine --lib --all-features")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_gate_refuses_each_plant(self):
+        for label, words in self.PLANTS:
+            with self.subTest(label):
+                result = subprocess.run(["bash", str(TOP / "scripts/gate.sh"), *words], capture_output=True, text=True, cwd=TOP)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("not accepted on CI runners", result.stderr)
+
+
 class SkipLiveBundlesNeverInCI(unittest.TestCase):
     """The bundle-less unit-run skip is for local containers, never CI."""
 

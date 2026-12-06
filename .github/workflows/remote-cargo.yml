@@ -353,9 +353,9 @@ jobs:
             fi
             read -r -a words <<<"$text"
             for word in "${words[@]}"; do
-              if [[ "$word" == --config || "$word" == --config=* ]] \
+              if [[ "$word" == --config || "$word" == --config=* || "$word" == -Z* ]] \
                 || [[ "$word" == *env.* && ( "$word" == *RYEOS* || "$word" == *CI* || "$word" == *GITHUB_ACTIONS* ) ]]; then
-                echo "::error::cargo --config overrides are not accepted on CI runners ($word)"
+                echo "::error::cargo --config and -Z overrides are not accepted on CI runners ($word)"
                 exit 2
               fi
             done
