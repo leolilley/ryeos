@@ -282,6 +282,21 @@ impl LinuxSealedPrivateSourceFilesystem {
     }
 }
 
+/// Observation run inside the window in which the private source owner is
+/// temporarily dumpable for its identity-mapping writes. An error terminates
+/// the owner like any other failed transition step. Compiled only under
+/// `test-support`; production builds carry no hook.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+static DUMPABLE_WINDOW_PROBE: std::sync::OnceLock<fn() -> Result<(), String>> =
+    std::sync::OnceLock::new();
+
+/// Install the observation for the next private source entry in this
+/// process. Only the first installation takes effect.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub fn install_dumpable_window_probe(probe: fn() -> Result<(), String>) {
+    let _ = DUMPABLE_WINDOW_PROBE.set(probe);
+}
+
 /// Enter a fresh private filesystem view in a dedicated single-threaded
 /// occurrence-owner process, before importing any untrusted package bytes.
 /// The call changes the process's user and mount namespaces and hides its old
@@ -3634,6 +3649,10 @@ mod imp {
                 unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) },
                 "make private source owner dumpable for its identity mapping",
             )?;
+            #[cfg(feature = "test-support")]
+            if let Some(probe) = super::DUMPABLE_WINDOW_PROBE.get() {
+                probe()?;
+            }
             enter_mapped_user_namespace()?;
             syscall_zero(
                 unsafe { libc::unshare(libc::CLONE_NEWNS) },
@@ -10223,6 +10242,66 @@ mod imp {
                 std::io::Error::last_os_error().raw_os_error(),
                 Some(libc::EPERM)
             );
+            if std::env::var_os("LILLUX_PROBE_NESTED").is_none() {
+                // The job sees none of the host's resource-control surface:
+                // no cgroup tree, no way to mount one, and no view of the
+                // launcher's process or of any descriptor into /sys.
+                assert!(!std::path::Path::new("/sys/fs/cgroup").exists());
+                assert_eq!(
+                    unsafe {
+                        libc::mount(
+                            c"cgroup2".as_ptr(),
+                            c"/tmp".as_ptr(),
+                            c"cgroup2".as_ptr(),
+                            0,
+                            std::ptr::null(),
+                        )
+                    },
+                    -1
+                );
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(libc::EPERM)
+                );
+                for entry in std::fs::read_dir("/proc/self/fd").unwrap() {
+                    let entry = entry.unwrap();
+                    let number: i32 = entry.file_name().to_string_lossy().parse().unwrap();
+                    if number < 3 {
+                        continue;
+                    }
+                    // The directory handle this listing holds has no link
+                    // once it is read; any other descriptor must resolve.
+                    if let Ok(target) = std::fs::read_link(entry.path()) {
+                        assert!(
+                            !target.starts_with("/sys"),
+                            "descriptor {number} resolves under /sys: {target:?}"
+                        );
+                    }
+                }
+                if stage == "root" || stage == "alias-race" {
+                    let host_pid: i32 = std::env::var("LILLUX_PROBE_HOST_PID")
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    let mut visible: Vec<String> = std::fs::read_dir("/proc")
+                        .unwrap()
+                        .filter_map(|entry| {
+                            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                            name.chars()
+                                .all(|character| character.is_ascii_digit())
+                                .then_some(name)
+                        })
+                        .collect();
+                    visible.sort();
+                    assert_eq!(visible, vec!["1".to_owned()]);
+                    assert!(std::fs::File::open(format!("/proc/{host_pid}/root")).is_err());
+                    assert_eq!(unsafe { libc::kill(host_pid, 0) }, -1);
+                    assert_eq!(
+                        std::io::Error::last_os_error().raw_os_error(),
+                        Some(libc::ESRCH)
+                    );
+                }
+            }
             if stage == "root" || stage == "alias-race" {
                 assert_eq!(unsafe { libc::getpid() }, 1);
                 // The launcher is outside this fresh PID namespace: inherited
@@ -10700,6 +10779,10 @@ mod imp {
                     (
                         OsString::from("LILLUX_PROBE_HOST_LOOPBACK"),
                         OsString::from(host_loopback_address.to_string()),
+                    ),
+                    (
+                        OsString::from("LILLUX_PROBE_HOST_PID"),
+                        OsString::from(std::process::id().to_string()),
                     ),
                 ]
                 .into();

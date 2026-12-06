@@ -1650,20 +1650,14 @@ fn prepare_runtime_launch_inputs(
         // A binding is judged like the primary: the classes the runtime
         // declares for it, widened only by what node launch_trust policy
         // admits for the binding's own kind.
-        let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
+        binding_item_admitted(
             &request.engine.kinds,
             request.node_policy.map(|policy| &**policy),
-            &canonical.kind,
-            &declaration.allowed_trust,
-        )?;
-        validate_prepared_item(
-            PreparedItemRole::Binding(name),
+            name,
             &resolution.root.resolved_ref,
             resolution.root.source_space,
             resolution.effective_trust_class,
-            &declaration.allowed_kinds,
-            &declaration.allowed_spaces,
-            &binding_allowed_trust,
+            declaration,
         )?;
         binding_records.insert(
             name.clone(),
@@ -3799,6 +3793,41 @@ fn valid_ref_binding_name(name: &str) -> bool {
 enum PreparedItemRole<'a> {
     Primary,
     Binding(&'a str),
+}
+
+/// Whether a launch admits `canonical_ref` at the ref binding `name` of a
+/// runtime contract: its kind, source space and trust class must satisfy
+/// `declaration`, the trust classes widened only by what node launch_trust
+/// policy admits for the binding's own kind. This is the one judgement the
+/// launch applies to every bound item, and a read that lists what could be
+/// bound asks it too, so the two cannot disagree. An `Err` is the refusal the
+/// launch would give.
+pub fn binding_item_admitted(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+    node_policy: Option<&ryeos_node_runtime::node_policy::NodePolicySnapshot>,
+    name: &str,
+    canonical_ref: &str,
+    source_space: ItemSpace,
+    trust: TrustClass,
+    declaration: &ryeos_engine::runtime_registry::RefBindingDecl,
+) -> Result<(), DispatchError> {
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(canonical_ref)
+        .map_err(|error| DispatchError::InvalidRef(canonical_ref.to_owned(), error.to_string()))?;
+    let binding_allowed_trust = super::launch_trust_gate::binding_allowed_trust(
+        kinds,
+        node_policy,
+        &canonical.kind,
+        &declaration.allowed_trust,
+    )?;
+    validate_prepared_item(
+        PreparedItemRole::Binding(name),
+        canonical_ref,
+        source_space,
+        trust,
+        &declaration.allowed_kinds,
+        &declaration.allowed_spaces,
+        &binding_allowed_trust,
+    )
 }
 
 fn validate_prepared_item(

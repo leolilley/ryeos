@@ -1866,12 +1866,24 @@ impl DaemonHarness {
     /// for the next start.
     #[cfg(unix)]
     pub async fn stop_gracefully(&mut self) -> anyhow::Result<()> {
-        use std::os::fd::AsFd as _;
-
-        let stream = std::os::unix::net::UnixStream::connect(&self.uds_path)
+        let mut stream = lillux::LocalDuplexStream::connect(&self.uds_path)
             .with_context(|| format!("connect daemon endpoint {}", self.uds_path.display()))?;
-        let peer = lillux::local_ipc::AuthenticatedUnixPeer::capture(stream.as_fd())?;
-        peer.require_executable_name(std::ffi::OsStr::new("ryeosd"))?;
+        // The daemon is not dumpable, so its image is not readable from here:
+        // it proves its own identity under the node key over this connection.
+        let proven = ryeos_node::daemon_identity::prove_connected_daemon(
+            &mut stream,
+            &self.state_path,
+            Duration::from_secs(10),
+        )?;
+        anyhow::ensure!(
+            matches!(
+                proven.identity,
+                ryeos_node::daemon_identity::DaemonIdentity::Proven { .. }
+            ),
+            "the harness daemon could not prove its identity: {:?}",
+            proven.identity
+        );
+        let peer = proven.peer;
         drop(stream);
         peer.request_termination()
             .context("request orderly daemon stop")?;

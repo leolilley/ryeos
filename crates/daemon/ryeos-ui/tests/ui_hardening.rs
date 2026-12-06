@@ -67,6 +67,7 @@ fn mint_launch_session(
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn browser_boot_sequence_endpoints_accept_same_session() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let (ctx, attachment) = mint_session(&state, None);
     let state = Arc::new(state);
@@ -338,6 +339,7 @@ async fn files_list_truncates_large_directories() {
 
 #[tokio::test]
 async fn item_inspect_raw_is_bounded_and_lossy() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let project = tempfile::TempDir::new().unwrap();
     let tool_dir = project.path().join(".ryeos/tools/test");
@@ -374,6 +376,7 @@ async fn item_inspect_raw_is_bounded_and_lossy() {
 
 #[tokio::test]
 async fn items_list_applies_filters_and_accepts_include_shadowed() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let (ctx, attachment) = mint_session(&state, None);
     let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment).expect("the seat's reader");

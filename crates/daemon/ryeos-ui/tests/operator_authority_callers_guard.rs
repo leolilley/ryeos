@@ -19,7 +19,7 @@ mod rust_source_text;
 const EXPECTED: &[(&str, usize)] = &[
     ("require_admitted_operator(", 112),
     ("require_admitted_operator_or_this_node(", 1),
-    ("disclosure_class_for(", 14),
+    ("disclosure_class_for(", 15),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
@@ -48,6 +48,12 @@ const CALLERS: &[Caller] = &[
         class: "DATA",
         unlocks: "whether the model choices of models/options are enabled or shown as rebind_operator_only: a member reads its own thread's current values and every choice disabled, the operator reads the real enabled and disabled reasons",
         test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_sees_every_choice_disabled_as_rebind_operator_only; an_operator_sees_the_real_reasons",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/threads_input.rs"],
+        class: "ACT",
+        unlocks: "whether a continuation may rebind a ref binding of the thread (the model binding, and any other name the runtime contract allows): a caller that is not the operator is refused rebind_operator_only before any successor is prepared, the operator is held to the model choices models/options lists",
+        test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_rebind_is_refused_rebind_operator_only; an_operator_rebind_to_an_offered_choice_is_allowed",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/usage_window.rs"],

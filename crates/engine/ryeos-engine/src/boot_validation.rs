@@ -1273,6 +1273,7 @@ composed_value_contract:
 
     #[test]
     fn validate_boot_parser_ref_resolves_and_handler_checked() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/frontmatter";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1307,6 +1308,7 @@ composed_value_contract:
 
     #[test]
     fn dangling_parser_ref_emitted() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "tool:does/not/exist";
         let kinds = kinds_with_directive(parser_ref);
         let parsers = ParserRegistry::empty();
@@ -1323,6 +1325,7 @@ composed_value_contract:
 
     #[test]
     fn unknown_handler_emitted() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/x/x";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1343,6 +1346,7 @@ composed_value_contract:
 
     #[test]
     fn unknown_handler_non_handler_prefix() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/x/x";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1362,6 +1366,7 @@ composed_value_contract:
 
     #[test]
     fn handler_unusable_emitted_for_unknown_handler() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/yaml/yaml";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1384,6 +1389,7 @@ composed_value_contract:
 
     #[test]
     fn composer_for_unknown_kind_emitted() {
+        crate::skip_without_live_bundles!();
         let kinds = KindRegistry::empty();
         let parsers = ParserRegistry::empty();
         let hr = handler_registry();
@@ -1405,6 +1411,7 @@ composed_value_contract:
 
     #[test]
     fn aggregates_multiple_issues() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/yaml/yaml";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1438,6 +1445,7 @@ composed_value_contract:
 
     #[test]
     fn duplicate_parser_ref_emitted() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/frontmatter";
         let kinds = kinds_with_directive(parser_ref);
         let parsers = ParserRegistry::from_entries(vec![(
@@ -1502,6 +1510,7 @@ composed_value_contract:
 
     #[test]
     fn parser_kind_self_hosting_parser_must_resolve() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let sk = signing_key();
         let ts = trust_store(&sk);
@@ -1582,6 +1591,7 @@ composed_value_contract:
 
     #[test]
     fn contract_satisfied_no_contract_violation() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/directive";
         let kinds = kinds_with_directive_contract(
             parser_ref,
@@ -1612,6 +1622,7 @@ composed_value_contract:
 
     #[test]
     fn generic_mapping_parser_does_not_have_to_prove_required_kind_fields() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/yaml/yaml";
         let kinds = kinds_with_directive_contract(
             parser_ref,
@@ -1756,6 +1767,7 @@ composed_value_contract:
 
     #[test]
     fn aggregates_parser_contract_contradictions_without_missing_required_fields() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/directive";
         let mut required = BTreeMap::new();
         required.insert(
@@ -1851,6 +1863,7 @@ composed_value_contract:
 
     #[test]
     fn invalid_composer_config_aggregated() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let sk = signing_key();
         let ts = trust_store(&sk);
@@ -1919,6 +1932,7 @@ composed_value_contract:
 
     #[test]
     fn history_policy_rejects_partial_merge_composer_config_at_boot() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let sk = signing_key();
         let ts = trust_store(&sk);

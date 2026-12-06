@@ -288,6 +288,70 @@ pub fn install_for_start(source: &PlatformUnlockSource, app_root: &Path) -> Resu
         .context("install the platform unlock")
 }
 
+/// The provider a command-line process registers so that the local node's
+/// platform unlock is installed at the first key-file open and never for a
+/// command that opens no key. `on_attempt` runs when the provider does. A
+/// source that cannot be installed is a warning on standard error: the open
+/// that wanted it then refuses `key_file_locked`.
+pub fn lazy_local_unlock_provider(
+    app_root: PathBuf,
+    on_attempt: impl Fn() + Send + Sync + 'static,
+) -> Box<dyn Fn() + Send + Sync> {
+    Box::new(move || {
+        on_attempt();
+        if let Err(error) = install_local_unlock_if_available(&app_root) {
+            eprintln!("{error:#}");
+        }
+    })
+}
+
+/// The result of the daemon's start-time source check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartSource {
+    /// The source was read and installed as the process unlock.
+    Installed,
+    /// The named file does not exist. Nothing is installed and nothing is
+    /// guessed: the node starts locked.
+    Missing,
+}
+
+/// Install a source at daemon start, except that a named file that does not
+/// exist leaves the node locked instead of refusing the start: a platform
+/// whose secret store has not delivered the file yet is the same as no
+/// secret. Every other failure of the source is refused typed, as
+/// [`install_for_start`] does.
+pub fn install_for_start_or_stay_locked(
+    source: &PlatformUnlockSource,
+    app_root: &Path,
+) -> Result<StartSource> {
+    if let PlatformUnlockSource::File(path) = source
+        && matches!(
+            std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        )
+    {
+        return Ok(StartSource::Missing);
+    }
+    install_for_start(source, app_root).map(|()| StartSource::Installed)
+}
+
+/// Remove the variables that may name the platform unlock source from this
+/// process's environment, so no process this one spawns inherits even the
+/// name of the secret. The secret itself is never in the environment: a
+/// variable may only name a path or a descriptor number.
+///
+/// # Safety
+///
+/// The caller must be the only running thread of the process: removing an
+/// environment variable races with any concurrent read of the environment.
+pub unsafe fn remove_source_environment() {
+    // SAFETY: the caller guarantees no other thread reads the environment.
+    unsafe {
+        std::env::remove_var(FILE_ENV);
+        std::env::remove_var(FD_ENV);
+    }
+}
+
 /// Read and check a source without installing it, then arrange for a daemon
 /// spawned from `command` to receive it: a file source is named by path, a
 /// descriptor source (already consumed and closed here) travels as a fresh
@@ -550,6 +614,73 @@ mod tests {
         assert_eq!(key_protection(&app_root).source_kind, "platform");
         let notice = source_loss_notice(&PlatformUnlockSource::File(path), SourceKind::Platform);
         assert!(notice.contains("cannot be recovered") && notice.contains("/run/secrets/unlock"));
+    }
+
+    #[test]
+    fn a_missing_source_file_leaves_the_node_locked_and_installs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        let missing = dir.path().join("not-delivered");
+        assert_eq!(
+            install_for_start_or_stay_locked(&PlatformUnlockSource::File(missing), &app_root)
+                .unwrap(),
+            StartSource::Missing
+        );
+        // A file that exists but fails its checks is still a refusal, never a
+        // silent lock.
+        let loose = source_file(dir.path(), "loose", &[b'k'; 48], 0o640);
+        let message = format!(
+            "{:#}",
+            install_for_start_or_stay_locked(&PlatformUnlockSource::File(loose), &app_root)
+                .unwrap_err()
+        );
+        assert!(
+            message.starts_with("platform_unlock_source_refused: reason=mode_not_0600"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_source_names_are_gone_from_the_environment_of_a_spawned_process() {
+        // SAFETY: no other test of this crate reads or writes these two
+        // variables; the child below is the only reader that matters.
+        unsafe {
+            std::env::set_var(FILE_ENV, "/run/secrets/ryeos-unlock");
+            std::env::set_var(FD_ENV, "9");
+            remove_source_environment();
+        }
+        let output = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("printf '%s|%s' \"${RYEOS_PLATFORM_UNLOCK_FILE-unset}\" \"${RYEOS_PLATFORM_UNLOCK_FD-unset}\"")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "unset|unset");
+    }
+
+    #[test]
+    fn the_lazy_provider_does_nothing_until_it_is_run() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let identity =
+            ryeos_engine::roots::RuntimeRoot::new(dir.path().to_path_buf()).node_signing_key_path();
+        std::fs::create_dir_all(identity.parent().unwrap()).unwrap();
+        // A recorded source that cannot be read: running the provider is the
+        // only thing that would try it.
+        record_source(
+            dir.path(),
+            &PlatformUnlockSource::File(dir.path().join("absent")),
+            SourceKind::LocalFile,
+        )
+        .unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&attempts);
+        let provider = lazy_local_unlock_provider(dir.path().to_path_buf(), move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        provider();
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[test]

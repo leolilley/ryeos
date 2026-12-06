@@ -54,6 +54,7 @@ ryeos-directive-definition = { workspace = true, optional = true }
 lillux = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 ryeos-engine = { workspace = true, features = ["test-support"] }
+ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

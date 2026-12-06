@@ -12,10 +12,14 @@
 /// digest of `"<this domain>\n" + <event body JSON>`. The wallet and the
 /// engine both take the id from here.
 pub const PRINCIPAL_EVENT_DOMAIN: &str = "ryeos-principal-event-v1";
+/// The domain of a daemon's proof that it holds its node identity key,
+/// signed over a verifier's challenge.
+pub const DAEMON_IDENTITY_PROOF_DOMAIN: &str = "ryeos-daemon-identity-proof-v1";
 
 /// The closed list of registered signing domains, all distinct.
 pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-admission-claim-v3",
+    "ryeos-daemon-identity-proof-v1",
     "ryeos-endorsement-v2",
     "ryeos-forwarded-request-v1",
     "ryeos-key-link-v1",

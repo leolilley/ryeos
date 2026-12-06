@@ -11,6 +11,7 @@ pub mod reconcile;
 pub mod route_composition;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_impl;
+pub mod stranded_scopes;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod uds;

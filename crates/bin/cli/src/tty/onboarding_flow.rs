@@ -1706,6 +1706,20 @@ impl Drop for FlowUi {
     }
 }
 
+/// Ask for the node key's password at the operator's terminal: the same
+/// hidden-input field the onboarding flow uses, read from the terminal's key
+/// events and never from standard input. `None` when the person cancels.
+pub(crate) async fn read_unlock_password(
+    console: &Console,
+    title: &str,
+    help: &str,
+) -> Result<Option<Zeroizing<String>>> {
+    let mut ui = FlowUi::enter(console)?;
+    let secret = ui.secret_field(title, help, 256, false).await?;
+    ui.finish()?;
+    Ok(secret.map(|mut input| input.take_secret()))
+}
+
 fn cancelled(ui: FlowUi, console: &Console, journal: &Journal, detail: &str) -> Result<()> {
     ui.finish()?;
     let mut status = StatusBanner::new(Tone::Warn, "INITIALIZATION CANCELLED");

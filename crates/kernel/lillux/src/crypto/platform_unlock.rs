@@ -365,6 +365,39 @@ pub fn install_platform_held_unlock(secret: &PlatformSecret) -> Result<(), KeyFi
     key_file::install_process_unlock(secret.unlock())
 }
 
+/// Install the password a person typed at the operator's terminal as this
+/// process's unlock: the named installer of a locked node's unlock. The node
+/// layer checks the password against a key file first and calls this only for
+/// a password that opened it.
+pub fn install_operator_password_unlock(password: &[u8]) -> Result<(), KeyFileError> {
+    key_file::install_process_unlock(Unlock::none().with_password(password))
+}
+
+/// Whether `password` opens the key file at `path`, without installing
+/// anything. `Ok(true)` opens it, `Ok(false)` is a password no slot accepts,
+/// and any other refusal (a missing, malformed or plain file) is returned.
+pub fn password_opens_key_file(path: &Path, password: &[u8]) -> anyhow::Result<bool> {
+    let unlock = Unlock::none().with_password(password);
+    match key_file::open_path(path, &unlock) {
+        Ok(_) => Ok(true),
+        Err(error) => match key_file::refusal_code(&error) {
+            Some("key_file_no_slot_opens") => Ok(false),
+            _ => Err(error),
+        },
+    }
+}
+
+/// Whether the key file at `path` is refused for want of unlock material: no
+/// material is installed in this process and a slot would need some. A file
+/// that is missing or does not parse is `Ok(false)`: nothing waits to unlock
+/// it.
+pub fn key_file_needs_unlock(path: &Path) -> bool {
+    match key_file::open_path(path, &key_file::process_unlock()) {
+        Ok(_) => false,
+        Err(error) => key_file::refusal_code(&error) == Some("key_file_locked"),
+    }
+}
+
 /// Arrange for `command`'s child to find the secret in a fresh sealed memory
 /// file on [`FORWARDED_DESCRIPTOR`]; the child names that number as its
 /// `--platform-unlock-fd`. No environment value carries it.

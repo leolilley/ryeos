@@ -28,6 +28,7 @@ use ryeosd::{bootstrap, reconcile, uds};
 
 mod composition_native;
 mod kernel_floor;
+mod locked_start;
 #[cfg(feature = "scheduling")]
 mod maintenance_schedule;
 mod offline_host;
@@ -466,6 +467,8 @@ struct DaemonSelectedComposition {
     // App root of a placed native host-service controller. Taken once by the
     // failure exits that must not let the supervisor restart this node.
     supervised_app_root: Option<std::path::PathBuf>,
+    /// Keys generated at start for roles whose signed need is memory only.
+    memory_only_keys: Option<ryeos_node::key_classes::MemoryOnlyKeys>,
     process_state_lock: Option<state_lock::StateLock>,
     #[cfg(target_os = "linux")]
     native_operator_lock: Option<ryeos_node::native_capacity::OperatorLockCustody>,
@@ -560,6 +563,7 @@ impl DaemonSelectedComposition {
             root,
             launch_route: None,
             supervised_app_root: None,
+            memory_only_keys: None,
             process_state_lock: None,
             #[cfg(target_os = "linux")]
             native_operator_lock: None,
@@ -3937,8 +3941,21 @@ fn main() -> Result<()> {
         cli.platform_unlock_fd,
     )? {
         let app_root = Config::selected_app_root(&cli.to_sources())?;
-        ryeos_node::platform_unlock::install_for_start(&source, &app_root)?;
+        // A named file that is not there yet leaves the node locked rather
+        // than refusing the start: the locked node answers its status and
+        // waits, and runs and signs nothing.
+        if ryeos_node::platform_unlock::install_for_start_or_stay_locked(&source, &app_root)?
+            == ryeos_node::platform_unlock::StartSource::Missing
+        {
+            eprintln!("platform-unlock: the named source is missing; the node starts locked");
+        }
     }
+    // No process this one spawns may inherit even the name of the platform
+    // unlock source: the variables that may name it leave the environment
+    // now, while this process is still single-threaded.
+    // SAFETY: no async runtime, application or library thread exists yet; the
+    // runtime is built only below.
+    unsafe { ryeos_node::platform_unlock::remove_source_environment() };
     // A supervisor that started this node from a descriptor-bound image left
     // that descriptor inheritable. No worker or tool this node spawns may
     // receive it, so it becomes close-on-exec before anything is spawned.
@@ -4081,6 +4098,13 @@ async fn run(
         }
         return Ok(());
     }
+
+    // The daemon holds unlocked node keys in memory. Clear dumpability before
+    // any key is read or unlocked so no other process of this account can read
+    // its memory or attach to it. A child forked from here stays
+    // non-dumpable until it execs.
+    lillux::process_control::make_current_process_non_dumpable()
+        .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
 
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
@@ -4293,6 +4317,23 @@ async fn run(
         .as_ref()
         .context("daemon state lock is absent")?
         .ensure_protects_app_root(&config.app_root)?;
+
+    // A node whose identity key needs unlock material this process does not
+    // have starts locked, before any key is opened: it serves the lifecycle
+    // reads and `node.unlock` on the control socket and nothing else, and
+    // goes on only once `ryeos node unlock` has unlocked it.
+    match locked_start::wait_until_unlocked(&config, &process_started_at).await {
+        Ok(locked_start::LockedStart::NotLocked | locked_start::LockedStart::Unlocked) => {}
+        Ok(locked_start::LockedStart::Shutdown) => {
+            composition.record_exit("signal", None, None);
+            return Ok(());
+        }
+        Err(error) => {
+            let detail = format!("locked start: {error:#}");
+            composition.record_exit("startup_failed", Some(&detail), Some(&error));
+            return Err(error);
+        }
+    }
 
     // Bundle-set recovery must observe the old/new completion fence before
     // ordinary completion verification. The journal records both signed
@@ -4566,6 +4607,28 @@ async fn run(
                     host_runtime,
                     &provider_environment,
                 )?;
+            // What the node's keys achieved is judged against its signed
+            // key_custody policy. The node is refused only for a role whose
+            // class is below that policy's need (`key_custody_below_policy`).
+            {
+                let custody = node_policy_snapshot.require::<
+                    ryeos_node_runtime::node_policy::sections::key_custody::KeyCustodyPolicy,
+                >()?;
+                let (mut classes, mut achieved) =
+                    ryeos_node::key_classes::discover(&config.app_root);
+                // A role the policy needs held only in memory gets a key
+                // generated now; it is never written and a restart makes a
+                // new one. No shipped profile names it.
+                let memory_only_keys =
+                    ryeos_node::key_classes::MemoryOnlyKeys::generate_for(custody);
+                ryeos_node::key_classes::apply_memory_only(
+                    &mut classes,
+                    &mut achieved,
+                    &memory_only_keys,
+                );
+                ryeos_node::key_classes::require_policy_met(custody, &achieved)?;
+                composition.memory_only_keys = Some(memory_only_keys);
+            }
             let external_artifacts = engine.with_checked_bundle_generation(|_| {
                 ryeos_app::external_artifacts::resolve_external_execution_artifacts(
                     &engine.bundle_roots,
@@ -5817,6 +5880,26 @@ async fn run(
             // retry state. This turns task-side logging into an observable startup
             // classification boundary.
             ensure_recovery_targets_classified(&app_state, &recovery_thread_targets)?;
+
+            // Remove empty job scope leaves nothing owns. Best effort: a failed
+            // sweep is logged and never stops startup.
+            {
+                let sweep_state = app_state.clone();
+                let unsettled = active_reconcile.unsettled_thread_ids.len();
+                match tokio::task::spawn_blocking(move || {
+                    ryeosd::stranded_scopes::sweep(&sweep_state, unsettled)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = %format!("{error:#}"), "stranded job scope sweep failed")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "stranded job scope sweep task failed")
+                    }
+                }
+            }
 
             // Scheduler recovery can itself create/project thread state. Take the
             // readiness snapshot only after every recovered fire has crossed its durable
@@ -9949,6 +10032,7 @@ mod selected_composition_tests {
                 root: barrier,
                 launch_route: Some(lifecycle_marker::LaunchRoute::Direct),
                 supervised_app_root: None,
+                memory_only_keys: None,
                 process_state_lock: Some(lock),
                 #[cfg(target_os = "linux")]
                 native_operator_lock: None,
