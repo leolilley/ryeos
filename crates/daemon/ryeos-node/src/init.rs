@@ -895,7 +895,10 @@ fn root_holds_resume_blockers(
     }
     let ai = app_root.join(ryeos_engine::AI_DIR);
     for (name, what) in [
-        ("accounting.sqlite3", "the accounting ledger"),
+        (
+            ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME,
+            "the accounting ledger",
+        ),
         (
             ryeos_app::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME,
             "the accounting anchor",
@@ -906,7 +909,10 @@ fn root_holds_resume_blockers(
         }
     }
     if fs::symlink_metadata(ai.join("node/native-capacity")).is_ok() {
-        held.push("the capacity ledger and issuance");
+        held.push("the capacity ledger");
+    }
+    if fs::symlink_metadata(ai.join("config/onboarding/native-capacity-issuance.json")).is_ok() {
+        held.push("the capacity issuance");
     }
     if let Some(dir) = lillux::PinnedDirectory::open(&ai.join("node/bundles"))?
         && !dir.entries_no_follow()?.is_empty()
@@ -1051,7 +1057,8 @@ fn run_init_under_lock_on_storage(
     // What exists before this ceremony writes anything decides whether it may
     // mint a node's first capacity issuance.
     let prior = PriorNodeState::observe(&opts.app_root)?;
-    let resuming = classify_start(opts, authority)? == StartKind::Resume;
+    let start = classify_start(opts, authority)?;
+    let resuming = start == StartKind::Resume;
 
     // ── 1. Layout ──
     create_layout(&opts.app_root)?;
@@ -1147,7 +1154,12 @@ fn run_init_under_lock_on_storage(
         let profile = load_trusted_init_node_profile(&opts.source_dir, name, &bootstrap_trust)?;
         let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
         require_profile_storage(name, &profile, &opts.app_root, observe_storage)?;
-        require_profile_host_check(name, &profile)?;
+        // Only where this run mints the node's first keys: a re-init or a
+        // request the daemon applies runs where no probe can say anything new
+        // (the daemon is not dumpable, and its forked probe could not map ids).
+        if start != StartKind::Existing {
+            require_profile_host_check(name, &profile)?;
+        }
     }
 
     // ── 4. User key ──
@@ -4509,10 +4521,15 @@ mod tests {
         assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
     }
 
+    /// What taking the state lock itself creates before any run writes.
+    fn lock_scaffold(path: &Path) -> bool {
+        [".ryeos", ".ryeos/state", ".ryeos/state/operator.lock"]
+            .iter()
+            .any(|scaffold| path == Path::new(scaffold))
+    }
+
     fn tree_of(root: &Path) -> std::collections::BTreeSet<PathBuf> {
-        let mut paths = std::collections::BTreeSet::new();
-        rollback::walk(root, root, &mut paths).unwrap();
-        paths
+        rollback::tree_paths(root)
     }
 
     fn member_opts(state: &Path, tmp: &Path) -> InitOptions {
@@ -4567,11 +4584,11 @@ mod tests {
         assert!(text.contains("No identity or key was created"), "{text}");
         let after: Vec<_> = tree_of(&state)
             .into_iter()
-            .filter(|path| !path.starts_with(".ryeos/state") && path != Path::new(".ryeos"))
+            .filter(|path| !lock_scaffold(path))
             .collect();
         let before: Vec<_> = before
             .into_iter()
-            .filter(|path| !path.starts_with(".ryeos/state") && path != Path::new(".ryeos"))
+            .filter(|path| !lock_scaffold(path))
             .collect();
         assert_eq!(after, before, "the refused run left paths behind");
     }
@@ -4588,12 +4605,13 @@ mod tests {
             Ok(())
         })
         .expect_err("the injected failure must surface");
-        // Where the bundle binaries are not built, admission fails first; the
-        // rollback is the same either way.
-        let _ = error;
+        assert!(
+            format!("{error:#}").contains("simulated late failure"),
+            "the run failed somewhere other than the injected point: {error:#}"
+        );
         let leftover: Vec<_> = tree_of(&state)
             .into_iter()
-            .filter(|path| !path.starts_with(".ryeos/state") && path != Path::new(".ryeos"))
+            .filter(|path| !lock_scaffold(path))
             .collect();
         assert!(leftover.is_empty(), "left behind: {leftover:?}");
         assert!(
@@ -4723,13 +4741,16 @@ mod tests {
         lillux::crypto::load_signing_key(&operator_key).expect("the operator key is a real key");
         let before = tree_of(&state);
         let keys = key_fingerprints(&state);
-        run_init_on_storage(&opts, None, durable_root, |progress| {
+        let mut finalized = false;
+        let error = run_init_on_storage(&opts, None, durable_root, |progress| {
             if progress.phase == InitPhase::Finalizing {
+                finalized = true;
                 bail!("simulated late failure");
             }
             Ok(())
         })
         .expect_err("the resume fails again");
+        assert!(finalized, "the resume stopped before Finalizing: {error:#}");
         let after = tree_of(&state);
         let new_pems: Vec<_> = after
             .difference(&before)
@@ -4739,9 +4760,67 @@ mod tests {
         assert_eq!(key_fingerprints(&state), keys);
         let created: Vec<_> = after
             .difference(&before)
-            .filter(|path| !path.starts_with(".ryeos/state"))
+            .filter(|path| !lock_scaffold(path))
             .collect();
         assert!(created.is_empty(), "left behind: {created:?}");
+    }
+
+    #[test]
+    fn a_run_on_an_existing_node_never_runs_the_host_probe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, tmp.path());
+        let key_path =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        fs::write(&key_path, b"key").unwrap();
+        // A node whose own init transaction is open is an existing node.
+        let marker = init_transaction_marker_path(&state);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, b"open\n").unwrap();
+        refuse_userns();
+        let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect_err("the fixture is not a whole node");
+        allow_userns();
+        assert!(
+            !format!("{error:#}").starts_with("init_host_check_refused"),
+            "an existing node was probed: {error:#}"
+        );
+    }
+
+    #[test]
+    fn a_planted_capacity_issuance_or_ledger_blocks_a_resume_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        let key_path =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        fs::write(&key_path, b"key").unwrap();
+        for (relative, named) in [
+            (
+                ".ryeos/config/onboarding/native-capacity-issuance.json",
+                "the capacity issuance",
+            ),
+            (".ryeos/node/native-capacity/account", "the capacity ledger"),
+            (
+                &format!(
+                    ".ryeos/state/{}",
+                    ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME
+                ),
+                "the accounting ledger",
+            ),
+        ] {
+            let path = state.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"x").unwrap();
+            let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+                .expect_err("a root holding it is not resumed");
+            let text = format!("{error:#}");
+            assert!(text.starts_with("init_incomplete_root:"), "{text}");
+            assert!(text.contains(named), "{text}");
+            fs::remove_file(&path).unwrap();
+        }
     }
 
     #[test]

@@ -69,6 +69,8 @@ fn names_in(fd: libc::c_int) -> io::Result<Vec<OsString>> {
         unsafe { libc::close(dup) };
         return Err(error);
     }
+    // A duplicate shares the open file's read position; start from the top.
+    unsafe { libc::rewinddir(dir) };
     let mut names = Vec::new();
     loop {
         unsafe { *libc::__errno_location() = 0 };
@@ -215,6 +217,10 @@ mod tests {
         tree.remove(Path::new("a/link")).unwrap();
         assert!(outside.path().join("keep").exists());
         // A non-empty directory is refused; an empty one goes.
+        // Listing twice from one pinned root gives the same answer.
+        let mut again = tree.list().unwrap();
+        again.sort();
+        assert_eq!(again.len(), 3);
         assert!(tree.remove(Path::new("a/b")).is_err());
         tree.remove(Path::new("a/b/f")).unwrap();
         tree.remove(Path::new("a/b")).unwrap();
