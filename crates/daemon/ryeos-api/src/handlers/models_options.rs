@@ -25,8 +25,8 @@ use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::model_target::{
     EffortCeilingRefusal, EffortSchemaFacts, ModelTargetRefusal, ProviderEffortInputs,
-    ReasoningConfig, judge_binding_effort, parse_reasoning, validate_context_window,
-    validate_model_name, validate_nonempty,
+    ReasoningConfig, SamplingConfig, judge_binding_effort, parse_reasoning,
+    validate_context_window, validate_model_name, validate_nonempty,
 };
 use ryeos_state::objects::ThreadStatus;
 
@@ -65,7 +65,10 @@ pub struct Tier {
     pub context_window: u64,
 }
 
+/// Accepts exactly the keys the launch's `ModelSpec` accepts, with the same
+/// types; an unknown key or a malformed sampling block is refused.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ModelBlock {
     #[serde(default)]
     tier: Option<String>,
@@ -77,6 +80,10 @@ struct ModelBlock {
     context_window: Option<u64>,
     #[serde(default)]
     reasoning: Option<Value>,
+    /// Validated by the parse only; options do not show sampling.
+    #[serde(default)]
+    #[allow(dead_code)]
+    sampling: Option<SamplingConfig>,
 }
 
 /// A model as a launch resolves it.
@@ -997,6 +1004,27 @@ mod tests {
         assert_ne!(a, option_id("directive:ryeos/models/small"));
         assert!(a.starts_with("opt_") && a.len() == 20);
         assert!(!a.contains("models") && !a.contains("big"));
+    }
+
+    #[test]
+    fn the_model_block_parse_is_strict_like_the_launch() {
+        for block in [
+            json!({"tier": "big", "extra": 1}),
+            json!({"tier": "big", "sampling": {"temp": 1}}),
+            json!({"tier": "big", "sampling": {"temperature": "hot"}}),
+        ] {
+            assert_eq!(
+                resolve_block(&block, &routing()),
+                Err(Reason::Invalid("model_target_invalid")),
+                "{block}"
+            );
+        }
+        let ok = resolve_block(
+            &json!({"tier": "big", "sampling": {"temperature": 0.2, "seed": 3}}),
+            &routing(),
+        )
+        .unwrap();
+        assert_eq!(ok.model, "m-big");
     }
 
     #[test]
