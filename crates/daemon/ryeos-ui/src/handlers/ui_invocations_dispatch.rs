@@ -1967,6 +1967,11 @@ async fn execute_projectless_service_act(
     // never shadowed by a project file.
     let mut exec_ctx = prepared.exec_ctx.clone();
     exec_ctx.plan_ctx.project_context = ryeos_engine::contracts::ProjectContext::None;
+    exec_ctx.plan_ctx.logical_project = ryeos_engine::contracts::LogicalProject::Absent(
+        ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+    );
+    exec_ctx.plan_ctx.subject_resolution_authority =
+        ryeos_engine::contracts::SubjectResolutionAuthority::Projectless;
     let verified = ryeos_executor::executor::resolve_and_verify(
         &exec_ctx.engine,
         &exec_ctx.plan_ctx,
