@@ -500,6 +500,7 @@ metadata:
 
     #[test]
     fn strict_project_bundle_requires_admitted_content_and_overwrites_caller_projection() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         let declaration = json!({
             "type": "strict_signed_project_bundle",
@@ -647,6 +648,7 @@ metadata:
 
     #[test]
     fn single_spec_deep_merge_project_overrides_system() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(
             &rig.system_ai,
@@ -676,6 +678,7 @@ metadata:
 
     #[test]
     fn first_match_returns_project_version() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(&rig.system_ai, "alpha.yaml", "winner: system\n");
         write_signed_config(&rig.project_ai, "alpha.yaml", "winner: project\n");
@@ -694,6 +697,7 @@ metadata:
 
     #[test]
     fn tampered_config_file_returns_content_hash_mismatch() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         let path = write_signed_config(&rig.project_ai, "tamper.yaml", "defaults:\n  timeout: 1\n");
         // Tamper: append after signing so content_hash no longer
@@ -714,6 +718,7 @@ metadata:
 
     #[test]
     fn multi_spec_returns_path_keyed_map() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(&rig.project_ai, "a.yaml", "from: a\n");
         write_signed_config(&rig.project_ai, "sub/b.yaml", "from: b\n");
@@ -732,6 +737,7 @@ metadata:
 
     #[test]
     fn chain_root_index_zero_writes_resolved_config_param() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(&rig.project_ai, "x.yaml", "k: v\n");
 
@@ -744,6 +750,7 @@ metadata:
 
     #[test]
     fn chain_non_root_filters_to_execution_params_plus_universal_timeout() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         // Config has timeout (universal), max_steps (declared),
         // and max_concurrency (known policy field, but not in
@@ -786,6 +793,7 @@ metadata:
 
     #[test]
     fn chain_non_root_tool_override_uses_root_item_id_not_runtime_id() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(
             &rig.project_ai,
@@ -817,6 +825,7 @@ metadata:
 
     #[test]
     fn chain_non_root_injects_cancellation_policy_for_native_async() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(
             &rig.project_ai,
@@ -842,6 +851,7 @@ metadata:
 
     #[test]
     fn chain_non_root_does_not_overwrite_caller_provided_params() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         write_signed_config(
             &rig.project_ai,
@@ -869,6 +879,7 @@ metadata:
 
     #[test]
     fn unsigned_config_warns_but_does_not_fail() {
+        crate::skip_without_live_bundles!();
         let rig = build_rig();
         // Write file WITHOUT a signature header.
         let path = rig.project_ai.join("config").join("plain.yaml");

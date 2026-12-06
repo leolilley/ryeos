@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T03:05:02Z:7183c01ce686160be3b1954bc24638be09007a4592b80e9afc099f5a4d1b1b6f:ke8oywkjTwFpJosEiVdprH1g0hY724X5OlGqUf+caswIUqqzWUvbwE+7D+pvdFOKmT3HIZtwnnEadLloxEIuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:15:44Z:3a4be3c1f633109d01640ebef02c256512d853109209d615864240fa6c31c9fc:tJdlYI90ZW6ASCQ78V0dnFRmJUBjfCGhgPe+RVnirrkkh5s1Y5EiicOYZRgfcsQAiSfU/mT77JB6KQGRi3nOCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -101,9 +101,15 @@ while (($#)); do
         --ryeos) ryeos_src="${2:-}"; shift 2 ;;
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
+        --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
+        --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
     esac
 done
+[[ "$node_memory_bytes" =~ ^[1-9][0-9]*$ && "$controller_reserve_bytes" =~ ^[1-9][0-9]*$ ]] \
+    || { printf 'node-up: --node-memory-bytes and --controller-reserve-bytes must be positive byte counts\n' >&2; exit 2; }
+(( controller_reserve_bytes < node_memory_bytes )) \
+    || { printf 'node-up: the controller reserve must be below the node memory\n' >&2; exit 2; }
 
 # A loopback bind only: 127.0.0.0/8 with a port, or [::1] with a port. Checked
 # before anything is installed or written.

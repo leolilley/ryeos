@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:16:12Z:df1de5604c2d995160163808cb783a91769402e07a41f0ab273669a042e9a735:x7OCilqOGd8w+P1ajVBDtaFVEQ9OOolC3Gt69qUXd2tqkDzV/CYki1YOW15iduWjr8CHUMsFzhJIOQLfNWrLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:59:28Z:46bdf1415cdfa71dc34a99c6404b4c6fa35479008983577ad4acb53e39e9b7e2:PgIKlW1ut+5jsylc2hYpJ+sa5Nh4R5DdVOvK9+nIsF9Zc1NgbTKUMCHPeVAITszChuWwdkQ7MJcLdw7CwFcQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -93,9 +93,19 @@ the same persisted configuration.
 ryeos stop [--force] [--app-root <dir>]
 ```
 
-Connects to a configured live UDS, captures the kernel-authenticated peer with
-`SO_PEERCRED` and `SO_PEERPIDFD`, verifies the peer names `ryeosd`, and sends
-`SIGTERM` through that pidfd. The default graceful wait is 10 seconds.
+Connects to a configured live UDS and captures the kernel-authenticated peer
+with a pidfd (`SO_PEERPIDFD`; on a kernel before 6.5, `pidfd_open` on the
+`SO_PEERCRED` pid fenced by a process start-time check). The daemon clears its
+dumpable flag at start, so stop cannot read its executable from `/proc`.
+Instead stop sends a fresh random 32-byte challenge and the daemon answers
+with its node-key signature over the challenge, its pid, stop's own pid and
+uid, the node fingerprint and the SHA-256 of its own executable. Stop verifies
+that signature against the node's public identity and requires the pid to be
+the pinned one, then sends `SIGTERM` through the pidfd. A daemon that holds no
+usable node key answers unsigned (`unproven-locked`); stop accepts that only
+when the pinned process's boot, pid and start time equal those the daemon
+recorded in its lifecycle marker, and reports `identity=unproven-locked`.
+The default graceful wait is 10 seconds.
 `--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
 waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
 RPC response.
@@ -215,6 +225,41 @@ up a throwaway node with
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
 `/etc/runit/sv/ryeos-<digest>` directory and
 `/var/log/lillux-host-service/ryeos-<digest>` are gone.
+
+### `ryeos node unlock`
+
+```bash
+ryeos node unlock [--app-root <dir>]
+```
+
+A node whose identity key opens only with a password (a key imported with
+`--slot password`), or whose platform secret was not supplied or not yet
+delivered (`--platform-unlock-file` naming a file that does not exist), starts
+**locked**. The daemon is up on its local control socket and answers
+`lifecycle.status` (the startup message reads `node_locked`),
+`lifecycle.identity_proof` (the unsigned `locked` form, so `ryeos stop` still
+stops it) and `node.unlock`. Every other method, on either local socket, is
+refused `node_locked`; it signs and runs nothing, and nothing else is opened
+before the unlock.
+
+`ryeos node unlock` asks for the password at your terminal (the hidden-input
+prompt; never standard input, an argument or the environment) and sends it over
+the control socket. The daemon admits only a peer whose account is the node's
+own or the account that owns the app root (the account that initialised it),
+read from the kernel's peer credentials (`node_unlock_peer_refused`). A wrong
+password is refused `node_unlock_wrong`; the next attempt waits 1 s, then 2 s,
+4 s and so on up to five minutes (`node_unlock_rate_limited`, with
+`retry_after_ms`), and every attempt (time, account, process, outcome; never
+the password) is written to the node's standard error. A correct password
+unlocks the node, which then finishes starting.
+
+A locked daemon stays up and answers status for as long as it is locked, and never exits on its own, so a supervisor sees an active service. The unlock lives only in the daemon's memory, so the daemon relocks whenever it restarts and `ryeos node unlock` reopens it (keys sealed under a platform secret are re-read from their source at each start, so only password-only keys relock). A restart starts locked again: a
+kernel keyring cannot keep it across a restart, because a restarted daemon and
+a same-account process the daemon launched look the same to the keyring. On a
+supervised host service, the service starts locked and `ryeos node unlock`
+unlocks it. A node whose keys are sealed under a platform secret needs no
+unlock when the secret is supplied; with the secret missing it stays locked
+until it is restarted with the secret.
 
 ### `ryeos node status`
 

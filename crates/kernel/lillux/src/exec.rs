@@ -18,6 +18,8 @@ pub use duplex_deadline::{DeadlineDuplexStream, DeadlinePipeStream, DuplexReadin
 
 #[cfg(target_os = "linux")]
 mod descriptor_transfer;
+#[cfg(all(test, target_os = "linux"))]
+mod launch_descriptors_tests;
 #[cfg(target_os = "linux")]
 pub(crate) mod registered_pair;
 #[cfg(target_os = "linux")]
@@ -6898,6 +6900,12 @@ pub(crate) fn prepare_command_fork_custody_typed(
     let close_fds = guard
         .fork_child_close_fds(preserved)
         .map_err(ForkCustodyRefusal::ChildCloseSet)?;
+    // Every descriptor above stderr that the launch does not name stays
+    // closed across exec, whether or not anything registered it as
+    // fork-sensitive: a key file, a sealed memory descriptor or a connected
+    // socket the parent left inheritable never reaches a spawned program.
+    #[cfg(target_os = "linux")]
+    let exact_ranges = exact_inheritance_ranges(preserved);
     unsafe {
         command.pre_exec(move || {
             for fd in &close_fds {
@@ -6906,10 +6914,46 @@ pub(crate) fn prepare_command_fork_custody_typed(
                     return Err(std::io::Error::last_os_error());
                 }
             }
+            // A kernel without close_range refuses the launch: no target
+            // program starts with an unaccounted descriptor.
+            #[cfg(target_os = "linux")]
+            for (first, last) in &exact_ranges {
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    *first,
+                    *last,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
             Ok(())
         });
     }
     Ok(guard)
+}
+
+/// The inclusive descriptor ranges at or above 3 that a launch makes
+/// close-on-exec: everything except the descriptors it names.
+#[cfg(target_os = "linux")]
+fn exact_inheritance_ranges(preserved: &BTreeSet<i32>) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    let mut first = 3_u32;
+    for fd in preserved {
+        let Ok(fd) = u32::try_from(*fd) else {
+            continue;
+        };
+        if fd < first {
+            continue;
+        }
+        if fd > first {
+            ranges.push((first, fd - 1));
+        }
+        first = fd + 1;
+    }
+    ranges.push((first, u32::MAX));
+    ranges
 }
 
 /// Create the process under the guard's exclusive window.
@@ -10440,7 +10484,7 @@ fn lib_spawn_with_stdio(
     exact_inheritance: bool,
 ) -> Result<RunningProcess, SubprocessResult> {
     let start = Instant::now();
-    #[cfg(not(target_os = "linux"))]
+    // Every Linux launch is exact; the parameter only names the entry point.
     let _ = exact_inheritance;
     let SubprocessRequest {
         cmd,
@@ -10719,13 +10763,15 @@ fn lib_spawn_with_stdio(
                 if !inherit_stdio {
                     preserve_configured_stdio_across_exec()?;
                 }
-                if exact_inheritance
-                    && libc::syscall(
-                        libc::SYS_close_range,
-                        3_u32,
-                        u32::MAX,
-                        libc::CLOSE_RANGE_CLOEXEC,
-                    ) != 0
+                // Every launch is exact: whatever the parent left inheritable
+                // stays closed across exec unless this request names it, and
+                // a kernel without close_range refuses the launch.
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    3_u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) != 0
                 {
                     return Err(std::io::Error::last_os_error());
                 }

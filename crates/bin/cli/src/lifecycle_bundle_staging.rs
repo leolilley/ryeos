@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use ryeos_node::offline_operation::bundle_apply::{
-    BundleApplyStagedArguments, BundleApplyStagedPlanArguments, PlanStage, bundle_set_after,
-    bundle_set_after_plan, installed_bundle_names,
+    ApplyMode, BundleApplyStagedArguments, BundleApplyStagedPlanArguments, PlanStage,
+    bundle_set_after, bundle_set_after_plan, installed_bundle_names,
 };
 use ryeos_node::offline_operation::deliver::{
     Accepted, DeliveryError, accept_local, local_facts_report,
@@ -77,6 +77,7 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
     let installed = installed_bundle_names(&app_root)?;
     let arguments = BundleApplyStagedArguments {
+        mode: ApplyMode::NextStart,
         name: args.name.clone(),
         staged_digest: args.digest.clone(),
         replace: args.replace,

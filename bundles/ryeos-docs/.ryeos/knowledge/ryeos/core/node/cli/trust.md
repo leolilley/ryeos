@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:40:49Z:e237b3c8bc7348bcc1a6ad87e9ce080f4e25d2997a2e8236bd63ac7ea5366a0f:AsNoocgMoZECJa9TIO9EHvacEZxwoUUlJ5XeqLg77VLl3Ph+9/rbtnTjkhaa841+m2M9U4dTSYOeZtaxbFHgDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T18:37:37Z:e237b3c8bc7348bcc1a6ad87e9ce080f4e25d2997a2e8236bd63ac7ea5366a0f:AsNoocgMoZECJa9TIO9EHvacEZxwoUUlJ5XeqLg77VLl3Ph+9/rbtnTjkhaa841+m2M9U4dTSYOeZtaxbFHgDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]

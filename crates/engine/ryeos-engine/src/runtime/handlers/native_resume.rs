@@ -156,6 +156,7 @@ mod tests {
 
     #[test]
     fn bool_true_uses_defaults() {
+        crate::skip_without_live_bundles!();
         let overrides = run(json!(true)).unwrap();
         let spec = overrides.execution.native_resume.unwrap();
         assert_eq!(
@@ -170,6 +171,7 @@ mod tests {
 
     #[test]
     fn bool_false_is_loud_error() {
+        crate::skip_without_live_bundles!();
         let err = run(json!(false)).unwrap_err();
         match err {
             EngineError::InvalidRuntimeConfig { reason, .. } => {
@@ -181,6 +183,7 @@ mod tests {
 
     #[test]
     fn rich_form_overrides_defaults() {
+        crate::skip_without_live_bundles!();
         let overrides = run(json!({
             "checkpoint_interval_secs": 60,
             "max_auto_resume_attempts": 3
@@ -193,6 +196,7 @@ mod tests {
 
     #[test]
     fn rich_form_partial_uses_defaults_for_missing_fields() {
+        crate::skip_without_live_bundles!();
         let overrides = run(json!({"max_auto_resume_attempts": 5})).unwrap();
         let spec = overrides.execution.native_resume.unwrap();
         assert_eq!(
@@ -204,6 +208,7 @@ mod tests {
 
     #[test]
     fn rich_form_unknown_field_is_loud_error() {
+        crate::skip_without_live_bundles!();
         let err = run(json!({"surprise": 1})).unwrap_err();
         match err {
             EngineError::InvalidRuntimeConfig { reason, .. } => {
@@ -215,6 +220,7 @@ mod tests {
 
     #[test]
     fn handler_does_not_inject_env_at_compile_time() {
+        crate::skip_without_live_bundles!();
         // RYEOS_CHECKPOINT_DIR is daemon-allocated at spawn time, not
         // compile-time-derived. Verify the handler leaves env alone.
         let chain = vec![ChainIntermediate {

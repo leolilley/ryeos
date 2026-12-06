@@ -41,6 +41,12 @@ pub struct Cli {
     pub rest: Vec<String>,
 }
 
+/// `init` installs its own unlock from its flags and `start` forwards one to
+/// the daemon; every other command may open a key and gets the lazy provider.
+fn registers_lazy_unlock(rest: &[String]) -> bool {
+    !matches!(rest.first().map(String::as_str), Some("init" | "start"))
+}
+
 /// Handle every help form. Returns `None` when the invocation is not help.
 ///
 /// Help never resolves the default app root. Its command list comes from the
@@ -178,14 +184,15 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // its flags and `start` forwards one to the daemon, so neither pre-installs.
     // A source that cannot be installed is a warning here, not a refusal: a
     // command that opens a key then refuses with `key_file_locked`.
-    if !matches!(cli.rest.first().map(String::as_str), Some("init" | "start")) {
+    // The unlock is installed lazily, at the first key-file open of the
+    // command, so a command that opens no node, authoring, vault or operator
+    // key (a client-only verb) installs nothing and reads no source.
+    if registers_lazy_unlock(&cli.rest) {
         let selected =
             crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(|| app_root.clone());
-        if let Err(error) =
-            ryeos_node::platform_unlock::install_local_unlock_if_available(&selected)
-        {
-            let _ = console.warning(&crate::tty::Diagnostic::warning(format!("{error:#}")));
-        }
+        let _ = lillux::crypto::key_file::register_unlock_provider(
+            ryeos_node::platform_unlock::lazy_local_unlock_provider(selected, || {}),
+        );
     }
     if lifecycle_commands::try_dispatch(&cli.rest, console).await? {
         return Ok(());
@@ -1736,13 +1743,9 @@ fn surface_continuation_identity(payload: &mut Value) {
     }
 }
 
+/// The engine's one app-root resolution (see `ryeos_engine::roots::app_root`).
 fn discover_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 #[cfg(test)]
@@ -4427,5 +4430,42 @@ dispatch:
             "{error}"
         );
         assert!(!error.contains("[\""), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod unlock_install_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn registering_the_lazy_unlock_installs_nothing_for_a_command_that_opens_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&attempts);
+        // What the dispatcher builds: a provider that only a key-file open
+        // runs. A client-only command (a remote verb, a list) opens none, so
+        // the provider is built and never called.
+        let provider = ryeos_node::platform_unlock::lazy_local_unlock_provider(
+            dir.path().to_path_buf(),
+            move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        // A command that opens a key runs it at that first open.
+        provider();
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn init_and_start_install_their_own_unlock() {
+        assert!(!registers_lazy_unlock(&["init".to_owned()]));
+        assert!(!registers_lazy_unlock(&["start".to_owned()]));
+        assert!(registers_lazy_unlock(&[
+            "thread".to_owned(),
+            "list".to_owned()
+        ]));
     }
 }

@@ -109,6 +109,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "unlock"],
+        summary: "Unlock a locked node: type the node key's password at this terminal; the running node takes it over its local socket",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "doctor"],
         summary: "Diagnose local node startup and config",
         category: "lifecycle",
@@ -509,6 +514,12 @@ pub async fn try_dispatch(
         }
         ("node", Some("status")) => {
             run_status_command(&argv[2..], console)
+                .await
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("unlock")) => {
+            run_node_unlock_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err)?;
             Ok(true)
@@ -3005,6 +3016,47 @@ async fn run_status_command(argv: &[String], console: &crate::tty::Console) -> R
     }
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node unlock",
+    about = "Unlock a locked node: the password is typed at this terminal, never read from standard input, and sent over the node's local socket",
+    no_binary_name = true
+)]
+struct NodeUnlockArgs {
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+}
+
+/// `ryeos node unlock`: ask for the node key's password at the operator's
+/// terminal and send it to the locked daemon. The password is read by the
+/// terminal prompt (never standard input, an argument or the environment) and
+/// zeroized once sent.
+async fn run_node_unlock_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeUnlockArgs>(argv, console)? else {
+        return Ok(());
+    };
+    if !console.capabilities().tty() {
+        anyhow::bail!(
+            "node_unlock_requires_terminal: the password is read at a terminal; run `ryeos node unlock` in one"
+        );
+    }
+    let env = local_env(args.app_root)?;
+    let uds_path = env.config().uds_path.clone();
+    let Some(password) = crate::tty::onboarding_flow::read_unlock_password(
+        console,
+        "Unlock the node",
+        "The password of the node key. It goes to the running node over its local socket and is never stored.",
+    )
+    .await?
+    else {
+        anyhow::bail!("node_unlock_cancelled: no password was entered");
+    };
+    ryeos_node::node_unlock::send_unlock(&uds_path, &password).await?;
+    console.text("The node is unlocked.")?;
+    Ok(())
+}
+
 /// The two statuses `ryeos node status` fails on, each with its stable code
 /// and the step that clears it. Every other state, a starting or cleanly
 /// stopped node included, is a successful report.
@@ -4021,6 +4073,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             lillux::time::unix_secs_now(),
         ));
         checks.push(key_protection_check(&config.app_root));
+        checks.push(key_classes_check(&config.app_root, &config.uds_path).await);
     } else {
         checks.push(check(
             "authorized_keys",
@@ -4034,6 +4087,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "key_protection",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "key_classes",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -4130,6 +4188,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // recovery pass; the rows stay the authority.
     if initialized {
         checks.push(process_quarantine_check(&config.app_root));
+        checks.push(stranded_job_scopes_check(&config.app_root));
         checks.push(detached_birth_refusal_check(&config.app_root));
         checks.push(sync_apply_quarantine_check(&config.app_root));
         checks.push(stale_publication_check(&config.app_root));
@@ -4147,6 +4206,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "process_quarantine",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "stranded_job_scopes",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -4841,6 +4905,68 @@ fn key_protection_check(
     )
 }
 
+/// The class each key role achieved (hardware sealing, an operator's unlock,
+/// the platform's secret, memory only), the node's signed `key_custody`
+/// policy judged against it, and what this process and the running daemon have
+/// done to protect key material (dumpability, locked memory). Read from the
+/// key files' headers: nothing is unlocked and no key is opened. A class below
+/// the policy's need fails the row with `key_custody_below_policy`.
+async fn key_classes_check(
+    app_root: &std::path::Path,
+    uds_path: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let (report, achieved) = ryeos_node::key_classes::discover(app_root);
+    let policy = crate::node_descriptors::load_verified_policy_snapshot(app_root)
+        .and_then(|snapshot| {
+            snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::key_custody::KeyCustodyPolicy>()
+                .cloned()
+        });
+    let (status, judgement) = match &policy {
+        Ok(policy) => match ryeos_node::key_classes::require_policy_met(policy, &achieved) {
+            Ok(()) => (OK, serde_json::json!("met")),
+            Err(error) => (FAIL, serde_json::json!(format!("{error:#}"))),
+        },
+        Err(error) => (
+            WARN,
+            serde_json::json!(format!(
+                "the key_custody policy could not be read: {error:#}"
+            )),
+        ),
+    };
+    // The running daemon reports its own hardening in its health answer; a
+    // stopped or locked node has none to report.
+    let daemon = match ryeos_node::node_unlock::daemon_health(uds_path).await {
+        Some(health) => health
+            .get("process_hardening")
+            .cloned()
+            .unwrap_or(serde_json::json!("not reported")),
+        None => serde_json::json!("no running daemon answered"),
+    };
+    let locked = ryeos_node::node_unlock::daemon_is_locked(uds_path).await;
+    check(
+        "key_classes",
+        status,
+        serde_json::json!({
+            "locked": if locked {
+                serde_json::json!("the node is locked: run `ryeos node unlock`; the daemon relocks whenever it restarts and `ryeos node unlock` reopens it")
+            } else {
+                serde_json::json!(false)
+            },
+            "roles": report.roles,
+            "hardware_sealed": report.hardware_sealed,
+            "memory_only_roles": report.memory_only_roles,
+            "policy": judgement,
+            "process_hardening": {
+                "this_process": lillux::process_control::current_process_hardening(),
+                "daemon": daemon,
+                "note": "mlock of key buffers is not performed: memory_locked_kib reports what the kernel says is locked now, and root on this machine can read any process's memory",
+            },
+        }),
+    )
+}
+
 /// Where the node's operator key lives: on the node's volume, or not there
 /// (the operator acts with a key it selects), with the stated limit of a key that drives several
 /// nodes. Read from the node's public operator identity; never the key.
@@ -5256,6 +5382,66 @@ fn process_quarantine_check(
             serde_json::json!({
                 "error": format!("{error:#}"),
                 "path": ryeos_app::process_quarantine_report::report_path(&state_dir),
+            }),
+        ),
+    }
+}
+
+/// Doctor row for job scope leaves the last start-up sweep found stranded and
+/// could not remove, or removed nothing because recovery was unsettled. The
+/// daemon mirrors each sweep's outcome into a report.
+fn stranded_job_scopes_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+    let state_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    match ryeos_app::stranded_job_scopes_report::read_report(&state_dir) {
+        Ok(None) => check(
+            "stranded_job_scopes",
+            NA,
+            serde_json::json!({ "note": "no sweep report recorded" }),
+        ),
+        Ok(Some(report)) => {
+            let removal_failed = report
+                .kept
+                .iter()
+                .any(|leaf| leaf.reason == "removal_failed");
+            if let Some(error) = report.sweep_error.as_ref() {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": "the start-up sweep could not list job scope leaves or their owners",
+                        "written_at": report.written_at,
+                        "error": error,
+                        "fix": "read the error and the daemon log, then restart the daemon",
+                    }),
+                )
+            } else if report.stranded_remaining.is_empty() && !removal_failed {
+                check("stranded_job_scopes", OK, serde_json::json!({}))
+            } else {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": format!(
+                            "{} stranded job scope leaf(s) remain",
+                            report.stranded_remaining.len()
+                        ),
+                        "written_at": report.written_at,
+                        "stranded_remaining": report.stranded_remaining,
+                        "kept": report.kept,
+                        "fix": "restart the daemon once recovery settles every thread so the start-up sweep can remove the empty leaves; a leaf reported as removal_failed needs its error in the daemon log read first",
+                    }),
+                )
+            }
+        }
+        Err(error) => check(
+            "stranded_job_scopes",
+            WARN,
+            serde_json::json!({
+                "error": format!("{error:#}"),
+                "path": ryeos_app::stranded_job_scopes_report::report_path(&state_dir),
             }),
         ),
     }
@@ -8438,13 +8624,11 @@ fn acts_on_node_files(argv: &[String]) -> bool {
     })
 }
 
+/// The app root the CLI acts on when none is given: the engine's one
+/// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
+/// never resolves the platform default).
 fn default_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 fn parse_binding_ref(value: &str) -> Result<ryeos_app::node_config::coherence::BindingRef> {
