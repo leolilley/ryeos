@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T10:06:00Z:9d6453017e822b1fd105f45f0cdf33625a49be68423a574e4312384502cf922f:LRxY1fkYQq6ap/ZIB2NaUhChueeR9jtaX3SrywS3DQbHDooqbn7LwOiN7MRt9ituMPKuLffBe46T4hr5yKrJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T10:07:41Z:7a5d9b5c1628c4df2fcd577895eb89f939d821bcf568fc51d33e78539f92a3da:1z3TU5B2MzeF3kydZCikUgxQUdm1m6ng0yZQHwuEAZBxsm9mkKcwoMCTLkFjiIKyGK3LJhKrmnk2VikeSIVgCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,7 +15,12 @@
 #   3. the operator adds a project with `ryeos execute service:projects/add`;
 #   4. the project registry under the node's app root names the project, and
 #      no other `projects.yaml` on the runner was created or changed, the
-#      user's default app root above all.
+#      service account's default app root above all.
+#
+# Steps 1 and 4's runner-wide search, and the default-root check, run only on
+# a CI runner (GITHUB_ACTIONS=true). Anywhere else they would read the
+# account's real default app root, which nothing may touch, even to read; the
+# proof prints that it skipped them and still checks the node's registry.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS. Writes its transcript to $NODE_PROOF_LOGS/app-root-pin.txt.
@@ -61,10 +66,17 @@ snapshot() {
         done | sort
 }
 
+on_ci=0
+[[ "${GITHUB_ACTIONS:-}" == true ]] && on_ci=1
+
 # 1. Before.
-snapshot >"$work/before.txt"
-note "1. projects.yaml files before: $(wc -l <"$work/before.txt")"
-sed 's/^/    /' "$work/before.txt" >>"$transcript"
+if ((on_ci)); then
+    snapshot >"$work/before.txt"
+    note "1. projects.yaml files before: $(wc -l <"$work/before.txt")"
+    sed 's/^/    /' "$work/before.txt" >>"$transcript"
+else
+    note "1. skipped: not a CI runner (GITHUB_ACTIONS is not true), so the runner-wide search, which would read the account's default app root, does not run"
+fi
 
 # 2. The daemon's environment.
 status_json="$(RYEOS_APP_ROOT="$app_root" timeout 30 "$ryeos" node status --json --app-root "$app_root" 2>/dev/null || true)"
@@ -114,21 +126,25 @@ if [[ -f "$registry" ]] && grep -qF "$name" "$registry"; then
 else
     fail_check "4. $registry does not name the project"
 fi
-snapshot >"$work/after.txt"
-note "4. projects.yaml files after: $(wc -l <"$work/after.txt")"
-sed 's/^/    /' "$work/after.txt" >>"$transcript"
-changed="$(comm -13 "$work/before.txt" "$work/after.txt" | awk '{print $2}' | grep -vxF "$registry" || true)"
-if [[ -z "$changed" ]]; then
-    pass "4. no other projects.yaml on the runner was created or changed"
+if ((on_ci)); then
+    snapshot >"$work/after.txt"
+    note "4. projects.yaml files after: $(wc -l <"$work/after.txt")"
+    sed 's/^/    /' "$work/after.txt" >>"$transcript"
+    changed="$(comm -13 "$work/before.txt" "$work/after.txt" | awk '{print $2}' | grep -vxF "$registry" || true)"
+    if [[ -z "$changed" ]]; then
+        pass "4. no other projects.yaml on the runner was created or changed"
+    else
+        fail_check "4. other projects.yaml files were created or changed: $(tr '\n' ' ' <<<"$changed")"
+    fi
+    default_root="$(getent passwd "$(id -un)" | cut -d: -f6)/.local/share/ryeos"
+    if [[ -e "$default_root/.ryeos/config/projects.yaml" ]] \
+        && grep -qF "$name" "$default_root/.ryeos/config/projects.yaml"; then
+        fail_check "4. the account's default app root $default_root names the project"
+    else
+        pass "4. the account's default app root $default_root does not name the project"
+    fi
 else
-    fail_check "4. other projects.yaml files were created or changed: $(tr '\n' ' ' <<<"$changed")"
-fi
-default_root="$(getent passwd "$(id -un)" | cut -d: -f6)/.local/share/ryeos"
-if [[ -e "$default_root/.ryeos/config/projects.yaml" ]] \
-    && grep -qF "$name" "$default_root/.ryeos/config/projects.yaml"; then
-    fail_check "4. the user's default app root $default_root names the project"
-else
-    pass "4. the user's default app root $default_root does not name the project"
+    note "4. skipped: the runner-wide search and the default-root check run only on a CI runner"
 fi
 
 if ((failed)); then
