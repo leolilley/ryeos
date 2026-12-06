@@ -173,6 +173,20 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     //      ryeos setup                      — configure provider/model state
     //      ryeos start/stop                 — manage the local daemon
     //      ryeos node status                — inspect lifecycle state
+    // A node whose keys are platform held opens them under the source its
+    // init recorded (or the environment names). `init` installs its own from
+    // its flags and `start` forwards one to the daemon, so neither pre-installs.
+    // A source that cannot be installed is a warning here, not a refusal: a
+    // command that opens a key then refuses with `key_file_locked`.
+    if !matches!(cli.rest.first().map(String::as_str), Some("init" | "start")) {
+        let selected =
+            crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(|| app_root.clone());
+        if let Err(error) =
+            ryeos_node::platform_unlock::install_local_unlock_if_available(&selected)
+        {
+            let _ = console.warning(&crate::tty::Diagnostic::warning(format!("{error:#}")));
+        }
+    }
     if lifecycle_commands::try_dispatch(&cli.rest, console).await? {
         return Ok(());
     }
