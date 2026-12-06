@@ -134,6 +134,15 @@ Operator steps:
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed scheduling bundle, which adds the read-only `scheduler.explain_fire` service (`ryeos scheduler explain-fire <fire id>`).
 
+### bundle-resign environment-qualification
+
+The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) now names this release's `Cargo.lock`, whose `argon2` dependency is pinned to 0.5.3 without default features.
+
+Detector: D3b
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed environment-qualification bundle.
+- A release-authority node re-qualifies its Cargo vendor environment product before its next release calibration, because the qualification it holds was measured against the previous lock. Other nodes do nothing.
+
 ### bundle-resign .ryeos
 Operator steps:
 - None: the re-signed files under `bundles/.ryeos` are node init profiles; each profile change carries its own `node-policy profile <file>` entry with its steps.
