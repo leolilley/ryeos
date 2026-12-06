@@ -1,7 +1,7 @@
 {
   "schema_version": "ryeos.ui.asset-manifest.v1",
   "ui_binding_revision": "ryeos.ui.binding.v18",
-  "source_digest": "222fbf0b76e66bcb978d1dd6de93b366dfc46bc763d2914f8381074edfa8d996",
+  "source_digest": "0654f3a4931451cb5d74db825737a110f142b4d0ece5f4bf868959b49c527d7d",
   "assets": [
     {
       "route": "/ui",
@@ -30,14 +30,14 @@
       "filename": "ryeos_rune.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "a470102c7b396fe5d5c94754f8729ad3d6d96d955d94b9d2414759b0c185abbb",
+      "sha256": "3da6c98aec3dc10b237f2ef2448b6d6bb5cedd95b34fa5da19547a627feafe77",
       "imports": [
         "/ui/assets/rune_bridge.js",
         "/ui/assets/rune_health.js",
         "/ui/assets/rune_pipelines.js",
         "/ui/assets/rune_platform.js",
         "/ui/assets/rune_image_from_url.js",
-        "/ui/assets/rune_cpu_canvas.js",
+        "/ui/assets/rune_spell_web.js",
         "/ui/assets/rune_text_browser_platform.js",
         "/ui/assets/rune_text_platform_text.js",
         "/ui/assets/rune_text_web.js",
@@ -52,7 +52,7 @@
       "filename": "rune_bridge.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "b8e3fde1f695a7b335b8af9c3bee097a86eee19a94e3a01e67272439f096f470",
+      "sha256": "ca2501cf5108094fc4aeb85a0d9a0b751e1959b1771a54a8751615faca2ba074",
       "imports": []
     },
     {
@@ -60,7 +60,7 @@
       "filename": "rune_platform.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "24ef09629a6e40759609be2d1621957731fd93262407828b45abe666c1ac5d30",
+      "sha256": "acf5dbc11a5f4cd1e7ec6c20de84ae7d460174db250ddc3abc453cf9b66ee41f",
       "imports": []
     },
     {
@@ -68,7 +68,7 @@
       "filename": "rune_health.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "c9b125f6ad6ca0fdf868a72ce3f13858566a238c4776135abec3eae7882c95a3",
+      "sha256": "0e06cedda4200a137a5d8d7bb1923d98ef8533897fdd189dfd04adca0e03c40e",
       "imports": []
     },
     {
@@ -76,7 +76,7 @@
       "filename": "rune_pipelines.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "562a0bfdbd7f47e8ad400ddf764bc329ed31fc06bcb9b298a8adef00b9b5a84b",
+      "sha256": "0f80a483a9917b23e1e0cb0943fbc37b5be9ed1d2c7eb11dfc6e9343d20bec96",
       "imports": []
     },
     {
@@ -92,15 +92,15 @@
       "filename": "rune_image_from_url.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "f54b7abf422f4a31ebc7b596c7774d12dd797128df9beb682c562175aec2646b",
+      "sha256": "6643e54a2011200c0e5758c640d17a37891531f6bd834ad69d62942da17ff9f4",
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_cpu_canvas.js",
-      "filename": "rune_cpu_canvas.js",
+      "route": "/ui/assets/rune_spell_web.js",
+      "filename": "rune_spell_web.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "4cce15a1c28a25358f552156dcd70f9deeeaaa66fc5cdf679ca2e7e2e6f130f8",
+      "sha256": "635f08a57a6a25c0d0e63742a3a3e0e92efeea1e95a7309a388422f2156030ca",
       "imports": []
     },
     {
@@ -124,7 +124,7 @@
       "filename": "ryeos_rune_bg.wasm.gz",
       "mime": "application/wasm",
       "cache": "no-cache",
-      "sha256": "8342db8e80d87ed530c2383c25a6e1ec4e1929130335efedbf8af441a022b171",
+      "sha256": "1a46faed731cde4e42988359ec2a6d9f8d884c3f9d0233dd10e6703c1273ad64",
       "imports": [],
       "encoding": "gzip"
     },
