@@ -44,6 +44,12 @@ struct Caller {
 /// `EXPECTED` is in exactly one row, and every file in a row calls one.
 const CALLERS: &[Caller] = &[
     Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/models_options.rs"],
+        class: "DATA",
+        unlocks: "whether the model choices of models/options are enabled or shown as rebind_operator_only: a member reads its own thread's current values and every choice disabled, the operator reads the real enabled and disabled reasons",
+        test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_sees_every_choice_disabled_as_rebind_operator_only; an_operator_sees_the_real_reasons",
+    },
+    Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/usage_window.rs"],
         class: "DATA",
         unlocks: "node-wide usage totals across every subject (scope node); a member reads only its own",
