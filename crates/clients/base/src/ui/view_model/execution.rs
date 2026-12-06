@@ -1,16 +1,16 @@
-use super::{RyeOsCore, RyeOsViewVm, view_vm_for_instance};
+use super::{RyeosCore, RyeosViewVm, view_vm_for_instance};
 
-// Keep the established `ui::view_model::RyeOsTimelineEntryVm` path stable
+// Keep the established `ui::view_model::RyeosTimelineEntryVm` path stable
 // while grouping execution presentation behind this module.
-pub use super::super::timeline::RyeOsTimelineEntryVm;
+pub use super::super::timeline::RyeosTimelineEntryVm;
 
 /// The response a facet-backed view renders: the seat-fold value at `facet`,
 /// resolved through the shared `@facet:` grammar (so a dotted path like
 /// `selection.summary` reads the field within the `selection` facet). `None`
 /// when the facet is unset — the view then falls back to its `source` fetch.
 pub(super) fn facet_backed_response(
-    core: &RyeOsCore,
-    instance: &crate::ids::RyeOsViewInstanceKey,
+    core: &RyeosCore,
+    instance: &crate::ids::RyeosViewInstanceKey,
     facet: &str,
 ) -> Option<serde_json::Value> {
     let resolved = super::super::content::resolve_params(
@@ -24,10 +24,10 @@ pub(super) fn facet_backed_response(
 /// view is a timeline with a point on an entry. The single home for reading the
 /// focused feed entry; the Enter intent derives from it.
 pub(super) fn focused_timeline_entry(
-    core: &RyeOsCore,
-    instance: &crate::ids::RyeOsViewInstanceKey,
-) -> Option<RyeOsTimelineEntryVm> {
-    if let RyeOsViewVm::Timeline {
+    core: &RyeosCore,
+    instance: &crate::ids::RyeosViewInstanceKey,
+) -> Option<RyeosTimelineEntryVm> {
+    if let RyeosViewVm::Timeline {
         entries, selected, ..
     } = view_vm_for_instance(core, instance)?
     {
@@ -41,11 +41,11 @@ pub(super) fn focused_timeline_entry(
 /// secondary and a distinct "Retry failed turn" item), never a direct feed key,
 /// so Enter stays inspect.
 pub(super) fn retry_intent_for_focused_row(
-    core: &RyeOsCore,
-    instance: &crate::ids::RyeOsViewInstanceKey,
-) -> Option<super::super::event::RyeOsUiIntent> {
+    core: &RyeosCore,
+    instance: &crate::ids::RyeosViewInstanceKey,
+) -> Option<super::super::event::RyeosUiIntent> {
     match focused_timeline_entry(core, instance)? {
-        RyeOsTimelineEntryVm::Line {
+        RyeosTimelineEntryVm::Line {
             secondary_intent, ..
         } => secondary_intent,
         _ => None,

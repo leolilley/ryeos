@@ -188,7 +188,6 @@ jobs:
       staged_digest: ${{ steps.staged.outputs.digest }}
       baked_digests_standard: ${{ steps.baked-digests.outputs.standard }}
       baked_digests_central: ${{ steps.baked-digests.outputs.central }}
-      baked_digests_local_inference: ${{ steps.baked-digests.outputs.local_inference }}
       baked_digests_hosted_workflow: ${{ steps.baked-digests.outputs.hosted_workflow }}
       bundle_assets_archive_exists: ${{ steps.bundle-assets.outputs.archive_exists }}
       bundle_assets_checksum_exists: ${{ steps.bundle-assets.outputs.checksum_exists }}
@@ -200,8 +199,6 @@ jobs:
       resolve_images_standard_exists: ${{ steps.resolve-images.outputs.standard_exists }}
       resolve_images_central_digest: ${{ steps.resolve-images.outputs.central_digest }}
       resolve_images_central_exists: ${{ steps.resolve-images.outputs.central_exists }}
-      resolve_images_local_inference_digest: ${{ steps.resolve-images.outputs.local_inference_digest }}
-      resolve_images_local_inference_exists: ${{ steps.resolve-images.outputs.local_inference_exists }}
       resolve_images_hosted_workflow_digest: ${{ steps.resolve-images.outputs.hosted_workflow_digest }}
       resolve_images_hosted_workflow_exists: ${{ steps.resolve-images.outputs.hosted_workflow_exists }}
     steps:
@@ -220,19 +217,6 @@ jobs:
             echo "::error::Publish source $SOURCE_SHA differs from release source $EXPECTED_SHA"
             exit 1
           fi
-
-      - name: Verify promoted local-inference artifact dependency
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          CONTRACT="scripts/release/local-inference-qwen3-0.6b-v1.json"
-          RELEASE_TAG="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_tag"])' "$CONTRACT")"
-          RELEASE_JSON="$RUNNER_TEMP/local-inference-release.json"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RELEASE_JSON"
-          python3 scripts/release/verify-local-inference-release.py \
-            --contract "$CONTRACT" \
-            --release-json "$RELEASE_JSON" \
-            --require-promoted
 
       - name: Resolve immutable bundle assets
         if: ${{ !inputs.dry_run }}
@@ -480,21 +464,17 @@ jobs:
           CANDIDATE_SUFFIX="candidate-${VERSION}-${SOURCE_SHA}-${BUILD_DATE_KEY}"
           STANDARD_VERSION="ghcr.io/leolilley/ryeos-standard:${VERSION}"
           CENTRAL_VERSION="ghcr.io/leolilley/ryeos-central-host:${VERSION}"
-          LOCAL_INFERENCE_VERSION="ghcr.io/leolilley/ryeos-local-inference:${VERSION}"
           HOSTED_WORKFLOW_VERSION="ghcr.io/leolilley/ryeos-hosted-workflow:${VERSION}"
           STANDARD_CANDIDATE="ghcr.io/leolilley/ryeos-standard:${CANDIDATE_SUFFIX}"
           CENTRAL_CANDIDATE="ghcr.io/leolilley/ryeos-central-host:${CANDIDATE_SUFFIX}"
-          LOCAL_INFERENCE_CANDIDATE="ghcr.io/leolilley/ryeos-local-inference:${CANDIDATE_SUFFIX}"
           HOSTED_WORKFLOW_CANDIDATE="ghcr.io/leolilley/ryeos-hosted-workflow:${CANDIDATE_SUFFIX}"
           {
             echo "standard_candidate_tag=$STANDARD_CANDIDATE"
             echo "central_candidate_tag=$CENTRAL_CANDIDATE"
-            echo "local_inference_candidate_tag=$LOCAL_INFERENCE_CANDIDATE"
             echo "hosted_workflow_candidate_tag=$HOSTED_WORKFLOW_CANDIDATE"
           } >> "$GITHUB_OUTPUT"
           resolve_tag "$STANDARD_VERSION" standard
           resolve_tag "$CENTRAL_VERSION" central
-          resolve_tag "$LOCAL_INFERENCE_VERSION" local_inference
           resolve_tag "$HOSTED_WORKFLOW_VERSION" hosted_workflow
 
       - name: Plan one release construction solve
@@ -505,7 +485,6 @@ jobs:
           NODE_BINARIES_ARCHIVE_EXISTS: ${{ steps.node-binary-assets.outputs.archive_exists }}
           STANDARD_EXISTS: ${{ steps.resolve-images.outputs.standard_exists }}
           CENTRAL_EXISTS: ${{ steps.resolve-images.outputs.central_exists }}
-          LOCAL_INFERENCE_EXISTS: ${{ steps.resolve-images.outputs.local_inference_exists }}
           HOSTED_WORKFLOW_EXISTS: ${{ steps.resolve-images.outputs.hosted_workflow_exists }}
         run: |
           targets=()
@@ -514,7 +493,6 @@ jobs:
           [[ "$NODE_BINARIES_ARCHIVE_EXISTS" == true ]] || targets+=(node-binaries-artifact)
           [[ "$STANDARD_EXISTS" == true ]] || targets+=(standard)
           [[ "$CENTRAL_EXISTS" == true ]] || targets+=(central-host)
-          [[ "$LOCAL_INFERENCE_EXISTS" == true ]] || targets+=(local-inference)
           [[ "$HOSTED_WORKFLOW_EXISTS" == true ]] || targets+=(hosted-workflow)
           TARGETS="$(IFS=,; printf '%s' "${targets[*]}")"
           echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
@@ -545,7 +523,6 @@ jobs:
             NODE_BINARIES_ARTIFACT_DIR=${{ runner.temp }}/ryeos-node-binaries-artifacts
             STANDARD_TAG=${{ steps.resolve-images.outputs.standard_candidate_tag }}
             CENTRAL_HOST_TAG=${{ steps.resolve-images.outputs.central_candidate_tag }}
-            LOCAL_INFERENCE_TAG=${{ steps.resolve-images.outputs.local_inference_candidate_tag }}
             HOSTED_WORKFLOW_TAG=${{ steps.resolve-images.outputs.hosted_workflow_candidate_tag }}
 
       - name: Resolve newly baked candidate digests
@@ -559,7 +536,6 @@ jobs:
           {
             echo "standard=$(jq -r '.standard["containerimage.digest"] // empty' <<<"$METADATA")"
             echo "central=$(jq -r '.["central-host"]["containerimage.digest"] // empty' <<<"$METADATA")"
-            echo "local_inference=$(jq -r '.["local-inference"]["containerimage.digest"] // empty' <<<"$METADATA")"
             echo "hosted_workflow=$(jq -r '.["hosted-workflow"]["containerimage.digest"] // empty' <<<"$METADATA")"
           } >> "$GITHUB_OUTPUT"
 
@@ -573,13 +549,11 @@ jobs:
           COSIGN_EXPERIMENTAL: "true"
           STANDARD_DIGEST: ${{ steps.baked-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.baked-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.baked-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.baked-digests.outputs.hosted_workflow }}
         run: |
           for spec in \
             "ryeos-standard $STANDARD_DIGEST" \
             "ryeos-central-host $CENTRAL_DIGEST" \
-            "ryeos-local-inference $LOCAL_INFERENCE_DIGEST" \
             "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
           do
             read -r image digest <<<"$spec"
@@ -883,31 +857,24 @@ jobs:
           PUSHED_STANDARD: ${{ needs.publish.outputs.baked_digests_standard }}
           EXISTING_CENTRAL: ${{ needs.publish.outputs.resolve_images_central_digest }}
           PUSHED_CENTRAL: ${{ needs.publish.outputs.baked_digests_central }}
-          EXISTING_LOCAL_INFERENCE: ${{ needs.publish.outputs.resolve_images_local_inference_digest }}
-          PUSHED_LOCAL_INFERENCE: ${{ needs.publish.outputs.baked_digests_local_inference }}
           EXISTING_HOSTED_WORKFLOW: ${{ needs.publish.outputs.resolve_images_hosted_workflow_digest }}
           PUSHED_HOSTED_WORKFLOW: ${{ needs.publish.outputs.baked_digests_hosted_workflow }}
         run: |
           STANDARD_DIGEST="${EXISTING_STANDARD:-$PUSHED_STANDARD}"
           CENTRAL_DIGEST="${EXISTING_CENTRAL:-$PUSHED_CENTRAL}"
-          LOCAL_INFERENCE_DIGEST="${EXISTING_LOCAL_INFERENCE:-$PUSHED_LOCAL_INFERENCE}"
           HOSTED_WORKFLOW_DIGEST="${EXISTING_HOSTED_WORKFLOW:-$PUSHED_HOSTED_WORKFLOW}"
           [[ "$STANDARD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ "$CENTRAL_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$LOCAL_INFERENCE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ "$HOSTED_WORKFLOW_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ -z "$EXISTING_STANDARD" ]] && STANDARD_CURRENT=true || STANDARD_CURRENT=false
           [[ -z "$EXISTING_CENTRAL" ]] && CENTRAL_CURRENT=true || CENTRAL_CURRENT=false
-          [[ -z "$EXISTING_LOCAL_INFERENCE" ]] && LOCAL_INFERENCE_CURRENT=true || LOCAL_INFERENCE_CURRENT=false
           [[ -z "$EXISTING_HOSTED_WORKFLOW" ]] && HOSTED_WORKFLOW_CURRENT=true || HOSTED_WORKFLOW_CURRENT=false
           {
             echo "standard=$STANDARD_DIGEST"
             echo "central=$CENTRAL_DIGEST"
-            echo "local_inference=$LOCAL_INFERENCE_DIGEST"
             echo "hosted_workflow=$HOSTED_WORKFLOW_DIGEST"
             echo "standard_current=$STANDARD_CURRENT"
             echo "central_current=$CENTRAL_CURRENT"
-            echo "local_inference_current=$LOCAL_INFERENCE_CURRENT"
             echo "hosted_workflow_current=$HOSTED_WORKFLOW_CURRENT"
           } >> "$GITHUB_OUTPUT"
 
@@ -917,11 +884,9 @@ jobs:
           VERSION: ${{ needs.qualify.outputs.version }}
           STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
           STANDARD_CURRENT: ${{ steps.release-digests.outputs.standard_current }}
           CENTRAL_CURRENT: ${{ steps.release-digests.outputs.central_current }}
-          LOCAL_INFERENCE_CURRENT: ${{ steps.release-digests.outputs.local_inference_current }}
           HOSTED_WORKFLOW_CURRENT: ${{ steps.release-digests.outputs.hosted_workflow_current }}
           CURRENT_IDENTITY: https://github.com/${{ github.workflow_ref }}
           TAG_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-ryeosd.yml@refs/tags/v${{ needs.qualify.outputs.version }}
@@ -948,7 +913,6 @@ jobs:
           }
           authenticate_recovered "ghcr.io/leolilley/ryeos-standard@${STANDARD_DIGEST}" "$STANDARD_CURRENT"
           authenticate_recovered "ghcr.io/leolilley/ryeos-central-host@${CENTRAL_DIGEST}" "$CENTRAL_CURRENT"
-          authenticate_recovered "ghcr.io/leolilley/ryeos-local-inference@${LOCAL_INFERENCE_DIGEST}" "$LOCAL_INFERENCE_CURRENT"
           authenticate_recovered "ghcr.io/leolilley/ryeos-hosted-workflow@${HOSTED_WORKFLOW_DIGEST}" "$HOSTED_WORKFLOW_CURRENT"
 
       - name: Verify release image provenance and SBOM attestations
@@ -956,14 +920,12 @@ jobs:
         env:
           STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
           SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
         run: |
           for spec in \
             "standard ryeos-standard $STANDARD_DIGEST" \
             "central ryeos-central-host $CENTRAL_DIGEST" \
-            "local-inference ryeos-local-inference $LOCAL_INFERENCE_DIGEST" \
             "hosted-workflow ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
           do
             read -r label image digest <<<"$spec"
@@ -984,7 +946,6 @@ jobs:
           VERSION: ${{ needs.qualify.outputs.version }}
           STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
           CURRENT_IDENTITY: https://github.com/${{ github.workflow_ref }}
           TAG_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-ryeosd.yml@refs/tags/v${{ needs.qualify.outputs.version }}
@@ -1006,7 +967,6 @@ jobs:
           for spec in \
             "ryeos-standard $STANDARD_DIGEST" \
             "ryeos-central-host $CENTRAL_DIGEST" \
-            "ryeos-local-inference $LOCAL_INFERENCE_DIGEST" \
             "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
           do
             read -r image digest <<<"$spec"
@@ -1024,11 +984,9 @@ jobs:
           VERSION: ${{ needs.qualify.outputs.version }}
           STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
           STANDARD_EXISTED: ${{ needs.publish.outputs.resolve_images_standard_exists }}
           CENTRAL_EXISTED: ${{ needs.publish.outputs.resolve_images_central_exists }}
-          LOCAL_INFERENCE_EXISTED: ${{ needs.publish.outputs.resolve_images_local_inference_exists }}
           HOSTED_WORKFLOW_EXISTED: ${{ needs.publish.outputs.resolve_images_hosted_workflow_exists }}
         run: |
           promote_immutable() {
@@ -1055,7 +1013,6 @@ jobs:
           }
           promote_immutable ryeos-standard "$STANDARD_DIGEST" "$STANDARD_EXISTED"
           promote_immutable ryeos-central-host "$CENTRAL_DIGEST" "$CENTRAL_EXISTED"
-          promote_immutable ryeos-local-inference "$LOCAL_INFERENCE_DIGEST" "$LOCAL_INFERENCE_EXISTED"
           promote_immutable ryeos-hosted-workflow "$HOSTED_WORKFLOW_DIGEST" "$HOSTED_WORKFLOW_EXISTED"
 
       - name: Verify immutable tag bindings
@@ -1064,13 +1021,11 @@ jobs:
           VERSION: ${{ needs.qualify.outputs.version }}
           STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
         run: |
           for spec in \
             "ryeos-standard $STANDARD_DIGEST" \
             "ryeos-central-host $CENTRAL_DIGEST" \
-            "ryeos-local-inference $LOCAL_INFERENCE_DIGEST" \
             "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
           do
             read -r image digest <<<"$spec"
@@ -1090,7 +1045,6 @@ jobs:
         env:
           STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
-          LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
         run: |
           resolve_latest() {
@@ -1134,7 +1088,6 @@ jobs:
           }
           PREVIOUS_STANDARD="$(resolve_latest ryeos-standard)"
           PREVIOUS_CENTRAL="$(resolve_latest ryeos-central-host)"
-          PREVIOUS_LOCAL_INFERENCE="$(resolve_latest ryeos-local-inference)"
           PREVIOUS_HOSTED_WORKFLOW="$(resolve_latest ryeos-hosted-workflow)"
           docker buildx imagetools create \
             --tag ghcr.io/leolilley/ryeos-standard:latest \
@@ -1165,30 +1118,9 @@ jobs:
             echo "::error::Previous hosted-workflow latest digest was ${PREVIOUS_HOSTED_WORKFLOW:-absent}"
             exit 1
           fi
-          if ! docker buildx imagetools create \
-              --tag ghcr.io/leolilley/ryeos-local-inference:latest \
-              "ghcr.io/leolilley/ryeos-local-inference@${LOCAL_INFERENCE_DIGEST}"; then
-            ROLLBACK_FAILED=false
-            restore_latest ryeos-standard "$PREVIOUS_STANDARD" || ROLLBACK_FAILED=true
-            restore_latest ryeos-central-host "$PREVIOUS_CENTRAL" || ROLLBACK_FAILED=true
-            restore_latest ryeos-hosted-workflow "$PREVIOUS_HOSTED_WORKFLOW" || \
-              ROLLBACK_FAILED=true
-            if [[ -n "$PREVIOUS_LOCAL_INFERENCE" ]]; then
-              restore_latest ryeos-local-inference "$PREVIOUS_LOCAL_INFERENCE" || \
-                ROLLBACK_FAILED=true
-            fi
-            if [[ "$ROLLBACK_FAILED" == true ]]; then
-              echo "::error::Local-inference latest promotion failed and prior latest rollback was incomplete"
-            else
-              echo "::error::Local-inference latest promotion failed; prior latest tags were restored"
-            fi
-            echo "::error::Previous local-inference latest digest was ${PREVIOUS_LOCAL_INFERENCE:-absent}"
-            exit 1
-          fi
           for spec in \
             "ryeos-standard $STANDARD_DIGEST" \
             "ryeos-central-host $CENTRAL_DIGEST" \
-            "ryeos-local-inference $LOCAL_INFERENCE_DIGEST" \
             "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
           do
             read -r image digest <<<"$spec"
@@ -1203,7 +1135,7 @@ jobs:
 
   # The rehearsal (dry_run: a dispatch, which is always a dry run). It names no
   # secret and cannot be handed one: it signs with the development key, which is
-  # a tracked file, builds the four images from the development publication
+  # a tracked file, builds the three images from the development publication
   # stage (checked against the development trust document) and pushes none. It
   # packages the development-signed bundle archive with `--rehearsal` (the
   # development publisher only, the rehearsal archive name) and the node
@@ -1250,7 +1182,6 @@ jobs:
           {
             echo "standard_tag=ghcr.io/leolilley/ryeos-standard:${SUFFIX}"
             echo "central_tag=ghcr.io/leolilley/ryeos-central-host:${SUFFIX}"
-            echo "local_inference_tag=ghcr.io/leolilley/ryeos-local-inference:${SUFFIX}"
             echo "hosted_workflow_tag=ghcr.io/leolilley/ryeos-hosted-workflow:${SUFFIX}"
             echo 'pem<<RYEOS_DEV_KEY_EOF'
             cat .dev-keys/PUBLISHER_DEV.pem
@@ -1265,11 +1196,10 @@ jobs:
         with:
           source: .
           files: ./docker-bake.release.hcl
-          targets: standard,central-host,local-inference,hosted-workflow,rehearsal-bundle-artifact,node-binaries-artifact
+          targets: standard,central-host,hosted-workflow,rehearsal-bundle-artifact,node-binaries-artifact
           set: |
             standard.output=type=cacheonly
             central-host.output=type=cacheonly
-            local-inference.output=type=cacheonly
             hosted-workflow.output=type=cacheonly
             *.args.PUBLICATION_STAGE=development-publication
             *.args.CONTAINED_PUBLICATION_STAGE=development-publication
@@ -1284,7 +1214,6 @@ jobs:
             NODE_BINARIES_ARTIFACT_DIR=${{ runner.temp }}/ryeos-node-binaries-artifacts
             STANDARD_TAG=${{ steps.rehearsal.outputs.standard_tag }}
             CENTRAL_HOST_TAG=${{ steps.rehearsal.outputs.central_tag }}
-            LOCAL_INFERENCE_TAG=${{ steps.rehearsal.outputs.local_inference_tag }}
             HOSTED_WORKFLOW_TAG=${{ steps.rehearsal.outputs.hosted_workflow_tag }}
 
       - name: Stage the rehearsal archives

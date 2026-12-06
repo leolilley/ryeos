@@ -38,6 +38,7 @@ pub(super) fn thread_detail_from_committed_snapshot(
         result_workspace_output_capture_hash: snapshot.result_workspace_output_capture_hash,
         lifecycle_authority,
         recording_depth: snapshot.recording_depth,
+        turn_metrics: snapshot.turn_metrics,
         admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
         created_at: snapshot.created_at,
         updated_at: snapshot.updated_at,
@@ -106,6 +107,9 @@ impl StateStore {
         let recording_depth = snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.recording_depth.clone());
+        let turn_metrics = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.turn_metrics.clone());
         let project_authority = snapshot.map(|snapshot| snapshot.project_authority);
 
         let successor_thread_id = if is_terminal_status(&thread_row.status) {
@@ -133,6 +137,7 @@ impl StateStore {
             result_workspace_output_capture_hash,
             lifecycle_authority,
             recording_depth,
+            turn_metrics,
             admitted_launch_capsule_hash: thread_row.admitted_launch_capsule_hash,
             created_at: thread_row.created_at,
             updated_at: thread_row.updated_at,
@@ -1020,6 +1025,43 @@ impl StateStore {
         queries::summarize_usage_by_subject(g.state_db.projection(), filter)
     }
 
+    /// Effective usage settled in a window, grouped by provider/model/profile.
+    pub fn summarize_usage_window(
+        &self,
+        filter: queries::UsageWindowFilter<'_>,
+    ) -> Result<Vec<queries::UsageWindowRow>> {
+        let g = self.lock()?;
+        queries::summarize_usage_window(g.state_db.projection(), filter)
+    }
+
+    /// The newest `limit` threads whose effective usage settled in a window,
+    /// each with the `turn_metrics` its authoritative snapshot carries (`None`
+    /// for a thread that settled without them: a continued or unsettled one).
+    /// The projection locates the thread; the metrics come from the verified
+    /// immutable snapshot, never from the projection.
+    pub fn usage_window_threads_with_metrics(
+        &self,
+        filter: queries::UsageWindowFilter<'_>,
+        limit: i64,
+    ) -> Result<
+        Vec<(
+            queries::UsageWindowThread,
+            Option<ryeos_state::objects::TurnMetrics>,
+        )>,
+    > {
+        let g = self.lock()?;
+        let threads = queries::list_usage_window_threads(g.state_db.projection(), filter, limit)?;
+        let mut out = Vec::with_capacity(threads.len());
+        for thread in threads {
+            let metrics = g
+                .state_db
+                .read_authoritative_thread_snapshot(&thread.chain_root_id, &thread.thread_id)?
+                .and_then(|snapshot| snapshot.turn_metrics);
+            out.push((thread, metrics));
+        }
+        Ok(out)
+    }
+
     pub fn get_provider_attempt_budget_latest(
         &self,
         attempt_id: &str,
@@ -1131,6 +1173,7 @@ impl StateStore {
                     .transpose()?
                     .flatten(),
                 recording_depth: None,
+                turn_metrics: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -1183,6 +1226,7 @@ impl StateStore {
                     .transpose()?
                     .flatten(),
                 recording_depth: None,
+                turn_metrics: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -1386,6 +1430,7 @@ impl StateStore {
                     .transpose()?
                     .flatten(),
                 recording_depth: None,
+                turn_metrics: None,
                 admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
                 created_at: row.created_at,
                 updated_at: row.updated_at,

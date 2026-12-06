@@ -4,19 +4,19 @@
 //! new kind fails to compile until this renderer decides how to draw it.
 
 use rune::{Align, Color, El, Key, KeyEvent, ScrollSpec, Side, col, el, row, text};
-use ryeos_client_base::ids::RyeOsViewInstanceKey;
+use ryeos_client_base::ids::RyeosViewInstanceKey;
 use ryeos_client_base::layout_table::{ColumnWidth, LAYOUT as L, ListInset as ListPad};
 use ryeos_client_base::ui::content::ColumnRole;
-use ryeos_client_base::ui::timeline::RyeOsTimelineEntryVm;
+use ryeos_client_base::ui::timeline::RyeosTimelineEntryVm;
 
 use ryeos_client_base::ui::view_model::{
-    RyeOsInputVm, RyeOsRowDetailVm, RyeOsRowVm, RyeOsSectionVm, RyeOsSourceStatusVm,
-    RyeOsTableHierarchyVm, RyeOsTableRowVm, RyeOsTextLineVm, RyeOsTileIntentVm,
-    RyeOsTimelineDockActionVm, RyeOsTimelineDockVm, RyeOsTimelineLaneVm, RyeOsTone,
-    RyeOsViewHeadingVm, RyeOsViewSupplementVm, RyeOsViewTabVm, RyeOsViewVm,
+    RyeosInputVm, RyeosRowDetailVm, RyeosRowVm, RyeosSectionVm, RyeosSourceStatusVm,
+    RyeosTableHierarchyVm, RyeosTableRowVm, RyeosTextLineVm, RyeosTileIntentVm,
+    RyeosTimelineDockActionVm, RyeosTimelineDockVm, RyeosTimelineLaneVm, RyeosTone,
+    RyeosViewHeadingVm, RyeosViewSupplementVm, RyeosViewTabVm, RyeosViewVm,
 };
 use ryeos_client_base::ui::{
-    RyeOsKey, RyeOsKeyEvent, RyeOsKeyModifiers, RyeOsUiEvent, RyeOsUiIntent,
+    RyeosKey, RyeosKeyEvent, RyeosKeyModifiers, RyeosUiEvent, RyeosUiIntent,
 };
 
 use crate::App;
@@ -24,29 +24,29 @@ use crate::theme::{self, Palette, Tokens};
 
 /// Translate a Rune key into the core's key vocabulary. Keys the core has no
 /// name for stay with Rune.
-pub fn key_event(event: &KeyEvent) -> Option<RyeOsKeyEvent> {
+pub fn key_event(event: &KeyEvent) -> Option<RyeosKeyEvent> {
     let key = match &event.key {
         Key::Text(typed) => {
             let mut chars = typed.chars();
             let (Some(ch), None) = (chars.next(), chars.next()) else {
                 return None;
             };
-            RyeOsKey::Char(ch)
+            RyeosKey::Char(ch)
         }
-        Key::Command(ch) => RyeOsKey::Char(*ch),
-        Key::Enter => RyeOsKey::Enter,
-        Key::Escape => RyeOsKey::Escape,
-        Key::Backspace => RyeOsKey::Backspace,
-        Key::Tab => RyeOsKey::Tab,
-        Key::Up => RyeOsKey::ArrowUp,
-        Key::Down => RyeOsKey::ArrowDown,
-        Key::Left => RyeOsKey::ArrowLeft,
-        Key::Right => RyeOsKey::ArrowRight,
+        Key::Command(ch) => RyeosKey::Char(*ch),
+        Key::Enter => RyeosKey::Enter,
+        Key::Escape => RyeosKey::Escape,
+        Key::Backspace => RyeosKey::Backspace,
+        Key::Tab => RyeosKey::Tab,
+        Key::Up => RyeosKey::ArrowUp,
+        Key::Down => RyeosKey::ArrowDown,
+        Key::Left => RyeosKey::ArrowLeft,
+        Key::Right => RyeosKey::ArrowRight,
         _ => return None,
     };
-    Some(RyeOsKeyEvent {
+    Some(RyeosKeyEvent {
         key,
-        modifiers: RyeOsKeyModifiers {
+        modifiers: RyeosKeyModifiers {
             ctrl: event.mods.ctrl,
             alt: event.mods.alt,
             shift: event.mods.shift,
@@ -80,8 +80,8 @@ fn tile_title(label: &str) -> El {
 pub struct TileChrome<'a> {
     pub tile_id: &'a str,
     pub maximized: bool,
-    pub intents: &'a [RyeOsTileIntentVm],
-    pub tabs: &'a [RyeOsViewTabVm],
+    pub intents: &'a [RyeosTileIntentVm],
+    pub tabs: &'a [RyeosViewTabVm],
     /// A grouped tile puts its tabs on their own row.
     pub grouped: bool,
 }
@@ -89,7 +89,7 @@ pub struct TileChrome<'a> {
 /// One mounted view in its frame: a layout tile.
 pub struct FrameSpec<'a> {
     pub key: String,
-    pub instance: &'a RyeOsViewInstanceKey,
+    pub instance: &'a RyeosViewInstanceKey,
     pub label: &'a str,
     pub detail: Option<&'a str>,
     pub attachment: Option<&'a str>,
@@ -97,22 +97,27 @@ pub struct FrameSpec<'a> {
     /// The set shows this tile alone: there is no other tile for focus to
     /// tell it from, so it draws no focus edge and keeps its tools at rest.
     pub sole: bool,
+    /// The tile is part of a page: no sheet and no edge at rest, so the
+    /// ground shows through; the focused tile keeps an ink edge so focus is
+    /// still seen. The edge keeps its width either way, so a page tile's
+    /// rects are the tiled tile's rects.
+    pub page: bool,
     /// An estimate of the tile's width, which tables fit their columns to.
     pub width: f32,
     pub transparent: bool,
     pub chrome_hidden: bool,
     /// `None` for a frame without tile tools.
     pub tile: Option<TileChrome<'a>>,
-    pub heading: Option<&'a RyeOsViewHeadingVm>,
-    pub supplement: Option<&'a RyeOsViewSupplementVm>,
-    pub view: &'a RyeOsViewVm,
-    pub input: Option<&'a RyeOsInputVm>,
+    pub heading: Option<&'a RyeosViewHeadingVm>,
+    pub supplement: Option<&'a RyeosViewSupplementVm>,
+    pub view: &'a RyeosViewVm,
+    pub input: Option<&'a RyeosInputVm>,
     /// Set when the view is project-authored; drawn beside the label.
     pub authorship: Option<&'a ryeos_client_base::ui::content::ItemAuthorship>,
 }
 
 /// The key of a tile's actions menu, and of the control that opens it.
-pub fn menu_key(instance: &RyeOsViewInstanceKey) -> String {
+pub fn menu_key(instance: &RyeosViewInstanceKey) -> String {
     format!("menu:{instance:?}")
 }
 
@@ -125,6 +130,10 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
     if spec.transparent {
         fill = fill.alpha(fill.a * L.px.tile.transparent_fill);
     }
+    if spec.page {
+        fill = fill.alpha(0.0);
+    }
+    let edge = frame_edge(&t, spec.page, spec.focused && !spec.sole);
     let mut frame = col()
         .key(spec.key.clone())
         .w_full()
@@ -133,14 +142,7 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
         .min_h(0.0)
         .fill(fill)
         .radius(theme::RADIUS_TILE)
-        .border(
-            1.0,
-            if spec.focused && !spec.sole {
-                t.sheet_focus()
-            } else {
-                t.sheet_border()
-            },
-        )
+        .border(1.0, edge)
         // Content taller than its slot stays inside the frame.
         .clip_rounded(theme::RADIUS_TILE);
     if !spec.chrome_hidden {
@@ -161,7 +163,7 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
     )));
     // The status lane and the pending asks close the feed, directly above the
     // composer in the same tile.
-    if let RyeOsViewVm::Timeline { lane, dock, .. } = spec.view {
+    if let RyeosViewVm::Timeline { lane, dock, .. } = spec.view {
         frame = frame.child(timeline_foot(spec.instance, lane.as_ref(), dock));
     }
     if let Some(foot) = table_foot(spec.view) {
@@ -174,6 +176,18 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
         frame = frame.child(crate::shell::composer(input, local));
     }
     frame
+}
+
+/// A tile's 1 px edge: `sheet.border`, or `sheet.focus` when it holds focus.
+/// On a page there is no edge at rest, and the focused tile shows an ink edge
+/// at the strong control step, so focus is seen without a sheet.
+fn frame_edge(t: &Tokens, page: bool, focus_shown: bool) -> rune::Color {
+    match (page, focus_shown) {
+        (false, true) => t.sheet_focus(),
+        (false, false) => t.sheet_border(),
+        (true, true) => t.ink_at(theme::CONTROL_BORDER_STRONG),
+        (true, false) => t.sheet_border().alpha(0.0),
+    }
 }
 
 fn frame_header(spec: &FrameSpec<'_>, local: &crate::Local) -> El {
@@ -215,7 +229,7 @@ fn frame_header(spec: &FrameSpec<'_>, local: &crate::Local) -> El {
         .detail
         .filter(|detail| !detail.is_empty())
         .or(match spec.view {
-            RyeOsViewVm::Timeline { thread_id, .. } => thread_id.as_deref(),
+            RyeosViewVm::Timeline { thread_id, .. } => thread_id.as_deref(),
             _ => None,
         });
     // The note takes what room the title leaves and is cut first; the title
@@ -252,8 +266,8 @@ fn frame_header(spec: &FrameSpec<'_>, local: &crate::Local) -> El {
                 "Maximize view"
             })
             .on_press(move |app: &mut App| {
-                app.ui(RyeOsUiEvent::Activate {
-                    intent: RyeOsUiIntent::ToggleTileMaximized {
+                app.ui(RyeosUiEvent::Activate {
+                    intent: RyeosUiIntent::ToggleTileMaximized {
                         tile_id: tile_id.clone(),
                     },
                 });
@@ -343,7 +357,7 @@ fn frame_detail(detail: &str) -> El {
         .truncate()
 }
 
-fn view_tabs(tabs: &[RyeOsViewTabVm], grouped: bool) -> El {
+fn view_tabs(tabs: &[RyeosViewTabVm], grouped: bool) -> El {
     let t = Tokens::get();
     let mut strip = row().h_full().role("tablist");
     if !grouped {
@@ -380,7 +394,7 @@ fn view_tabs(tabs: &[RyeOsViewTabVm], grouped: bool) -> El {
                         }),
                 )
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::FocusChanged {
+                    app.ui(RyeosUiEvent::FocusChanged {
                         target: Some(target.clone()),
                     });
                 }),
@@ -390,7 +404,7 @@ fn view_tabs(tabs: &[RyeOsViewTabVm], grouped: bool) -> El {
 }
 
 /// The authored heading above a view's content.
-fn content_heading(heading: &RyeOsViewHeadingVm) -> El {
+fn content_heading(heading: &RyeosViewHeadingVm) -> El {
     let p = Palette::get();
     let mut block = col()
         .w_full()
@@ -434,7 +448,7 @@ fn content_heading(heading: &RyeOsViewHeadingVm) -> El {
 }
 
 /// The supplement's excerpt and footer under a view.
-fn supplement_footer(mut frame: El, supplement: &RyeOsViewSupplementVm) -> El {
+fn supplement_footer(mut frame: El, supplement: &RyeosViewSupplementVm) -> El {
     let p = Palette::get();
     let caption = |label: &str| {
         text(label.to_uppercase())
@@ -466,7 +480,7 @@ fn supplement_footer(mut frame: El, supplement: &RyeOsViewSupplementVm) -> El {
                         .grow(1.0)
                         .min_w(0.0),
                 );
-            if line.tone == Some(RyeOsTone::Good) {
+            if line.tone == Some(RyeosTone::Good) {
                 entry = entry.fill(p.green.alpha(L.px.supplement.excerpt_good_fill));
             }
             code = code.child(entry);
@@ -526,7 +540,7 @@ fn supplement_footer(mut frame: El, supplement: &RyeOsViewSupplementVm) -> El {
 
 /// A tile's open actions menu, anchored under its control and drawn at the
 /// root so no frame clips it.
-pub fn actions_menu(key: &str, intents: &[RyeOsTileIntentVm]) -> El {
+pub fn actions_menu(key: &str, intents: &[RyeosTileIntentVm]) -> El {
     let p = Palette::get();
     let mut list = col()
         .key(key.to_owned())
@@ -558,7 +572,7 @@ pub fn actions_menu(key: &str, intents: &[RyeOsTileIntentVm]) -> El {
                 .label(action.title.clone())
                 .on_press(move |app: &mut App| {
                     app.close_menu();
-                    app.ui(RyeOsUiEvent::Activate {
+                    app.ui(RyeosUiEvent::Activate {
                         intent: intent.clone(),
                     });
                 }),
@@ -568,37 +582,37 @@ pub fn actions_menu(key: &str, intents: &[RyeOsTileIntentVm]) -> El {
 }
 
 /// The body of one mounted view instance.
-pub fn body(view: &RyeOsViewVm, instance: &RyeOsViewInstanceKey, local: &crate::Local) -> El {
+pub fn body(view: &RyeosViewVm, instance: &RyeosViewInstanceKey, local: &crate::Local) -> El {
     body_in(view, instance, local, f32::MAX)
 }
 
 /// The view's body in a tile about `width` wide: a table fits its columns to
 /// the width.
 fn body_in(
-    view: &RyeOsViewVm,
-    instance: &RyeOsViewInstanceKey,
+    view: &RyeosViewVm,
+    instance: &RyeosViewInstanceKey,
     local: &crate::Local,
     width: f32,
 ) -> El {
     match view {
-        RyeOsViewVm::Placeholder { title, message } => empty_state(title, message),
-        RyeOsViewVm::RequiredSubject {
+        RyeosViewVm::Placeholder { title, message } => empty_state(title, message),
+        RyeosViewVm::RequiredSubject {
             title,
             input,
             facets,
             actions,
         } => required_subject(title, input, facets, actions),
-        RyeOsViewVm::Rows {
+        RyeosViewVm::Rows {
             title,
             source_status,
             rows,
             ..
         } => rows_view(instance, title, source_status.as_ref(), rows),
-        RyeOsViewVm::Sections {
+        RyeosViewVm::Sections {
             title, sections, ..
         } => sections_view(instance, title, sections),
-        RyeOsViewVm::Text { title, lines, .. } => text_view(instance, title, lines),
-        RyeOsViewVm::Document {
+        RyeosViewVm::Text { title, lines, .. } => text_view(instance, title, lines),
+        RyeosViewVm::Document {
             title,
             source_status,
             path,
@@ -613,7 +627,7 @@ fn body_in(
             content,
             *truncated,
         ),
-        RyeOsViewVm::Table {
+        RyeosViewVm::Table {
             title,
             source_status,
             columns,
@@ -637,7 +651,7 @@ fn body_in(
             rows,
             empty.as_deref(),
         ),
-        RyeOsViewVm::Timeline {
+        RyeosViewVm::Timeline {
             title,
             source_status,
             ..
@@ -645,7 +659,7 @@ fn body_in(
             Some(timeline) => timeline_view(instance, title, source_status.as_ref(), timeline),
             None => el(),
         },
-        RyeOsViewVm::Field { field } => crate::field::view(field, instance, local),
+        RyeosViewVm::Field { field } => crate::field::view(field, instance, local),
     }
 }
 
@@ -668,10 +682,10 @@ fn list(key: String, label: &str) -> El {
 }
 
 fn rows_view(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     title: &str,
-    status: Option<&RyeOsSourceStatusVm>,
-    rows: &[RyeOsRowVm],
+    status: Option<&RyeosSourceStatusVm>,
+    rows: &[RyeosRowVm],
 ) -> El {
     if rows.len() > L.px.list.virtual_rows_from {
         let head = status.map(source_status);
@@ -690,7 +704,7 @@ fn rows_view(
             false,
             LIST_PAD,
             |view, instance, index| match view {
-                RyeOsViewVm::Rows { rows, .. } => rows
+                RyeosViewVm::Rows { rows, .. } => rows
                     .get(index)
                     .map(|item| record(instance, item, RowStyle::Rows)),
                 _ => None,
@@ -718,12 +732,12 @@ fn virtual_list(
     label: &str,
     role: &'static str,
     head: Option<El>,
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     keys: Vec<String>,
     estimate: f32,
     follow: bool,
     pad: ListPad,
-    build: impl Fn(&RyeOsViewVm, &RyeOsViewInstanceKey, usize) -> Option<El> + 'static,
+    build: impl Fn(&RyeosViewVm, &RyeosViewInstanceKey, usize) -> Option<El> + 'static,
 ) -> El {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -795,7 +809,7 @@ fn tone_dot(tone: Option<Color>, size: f32) -> Option<El> {
     tone.map(|color| el().size(size, size).radius(size / 2.0).fill(color))
 }
 
-fn sections_view(instance: &RyeOsViewInstanceKey, title: &str, sections: &[RyeOsSectionVm]) -> El {
+fn sections_view(instance: &RyeosViewInstanceKey, title: &str, sections: &[RyeosSectionVm]) -> El {
     let mut body = col()
         .key(format!("sections:{instance:?}"))
         .w_full()
@@ -813,7 +827,7 @@ fn sections_view(instance: &RyeOsViewInstanceKey, title: &str, sections: &[RyeOs
     body
 }
 
-fn section_block(instance: &RyeOsViewInstanceKey, section: &RyeOsSectionVm) -> El {
+fn section_block(instance: &RyeosViewInstanceKey, section: &RyeosSectionVm) -> El {
     let t = Tokens::get();
     let ink = if section.header_selected {
         t.ink_strong()
@@ -845,7 +859,7 @@ fn section_block(instance: &RyeOsViewInstanceKey, section: &RyeOsSectionVm) -> E
                 .grow(1.0),
         )
         .on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::ToggleViewSection {
+            app.ui(RyeosUiEvent::ToggleViewSection {
                 instance_key: toggle_key.clone(),
                 section_id: section_id.clone(),
             });
@@ -884,7 +898,7 @@ enum RowStyle {
 
 /// One list record: the choosable line, its disclosure, and its details when
 /// expanded. A `detail` record is only details.
-fn record(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm, style: RowStyle) -> El {
+fn record(instance: &RyeosViewInstanceKey, item: &RyeosRowVm, style: RowStyle) -> El {
     let p = Palette::get();
     let t = Tokens::get();
     let mut wrapper = col()
@@ -1012,7 +1026,7 @@ fn record(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm, style: RowStyle) -
         let choose_key = instance.clone();
         let item_id = item.id.clone();
         line = line.hover(p.plane_raised).on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::ChooseViewItem {
+            app.ui(RyeosUiEvent::ChooseViewItem {
                 instance_key: choose_key.clone(),
                 item_id: item_id.clone(),
                 activate: true,
@@ -1049,7 +1063,7 @@ fn record(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm, style: RowStyle) -
                 .expanded(expanded)
                 .child(disclosure_icon(expanded, L.px.icons.disclosure))
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::ToggleViewItemExpansion {
+                    app.ui(RyeosUiEvent::ToggleViewItemExpansion {
                         instance_key: expand_key.clone(),
                         item_id: item_id.clone(),
                         expand: !expanded,
@@ -1064,7 +1078,7 @@ fn record(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm, style: RowStyle) -
     wrapper
 }
 
-fn text_view(instance: &RyeOsViewInstanceKey, title: &str, lines: &[RyeOsTextLineVm]) -> El {
+fn text_view(instance: &RyeosViewInstanceKey, title: &str, lines: &[RyeosTextLineVm]) -> El {
     let p = Palette::get();
     let mut body = col()
         .key(format!("text:{instance:?}"))
@@ -1092,9 +1106,9 @@ fn text_view(instance: &RyeOsViewInstanceKey, title: &str, lines: &[RyeOsTextLin
 }
 
 fn document_view(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     title: &str,
-    status: Option<&RyeOsSourceStatusVm>,
+    status: Option<&RyeosSourceStatusVm>,
     path: &str,
     content: &str,
     truncated: bool,
@@ -1152,7 +1166,7 @@ fn document_view(
 const TABLE_PAD: ListPad = L.px.table.list_inset;
 
 /// Whether a source's status says it could not be read.
-fn unreadable(status: Option<&RyeOsSourceStatusVm>) -> bool {
+fn unreadable(status: Option<&RyeosSourceStatusVm>) -> bool {
     status.is_some_and(|status| is_unreadable(&status.state))
 }
 
@@ -1173,12 +1187,12 @@ struct TableShape<'a> {
 }
 
 fn table_view(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     title: &str,
-    status: Option<&RyeOsSourceStatusVm>,
+    status: Option<&RyeosSourceStatusVm>,
     shape: TableShape<'_>,
     total_rows: usize,
-    rows: &[RyeOsTableRowVm],
+    rows: &[RyeosTableRowVm],
     empty: Option<&str>,
 ) -> El {
     let t = Tokens::get();
@@ -1203,7 +1217,7 @@ fn table_view(
             false,
             TABLE_PAD,
             move |view, instance, index| match view {
-                RyeOsViewVm::Table {
+                RyeosViewVm::Table {
                     rows, column_roles, ..
                 } => rows
                     .get(index)
@@ -1248,13 +1262,13 @@ fn table_view(
 /// Whether a table draws its disclosure column. Rows that open on activation
 /// are their own affordance (the key that expands the selected row still
 /// works); a table whose rows only expand keeps the column.
-fn table_has_action(rows: &[RyeOsTableRowVm]) -> bool {
+fn table_has_action(rows: &[RyeosTableRowVm]) -> bool {
     rows.iter().any(|row| row.expandable) && rows.iter().all(|row| row.intent.is_none())
 }
 
 /// The coverage sentence at the foot of a table's tile, above a rule.
-pub fn table_foot(view: &RyeOsViewVm) -> Option<El> {
-    let RyeOsViewVm::Table {
+pub fn table_foot(view: &RyeosViewVm) -> Option<El> {
+    let RyeosViewVm::Table {
         coverage: Some(coverage),
         ..
     } = view
@@ -1281,7 +1295,7 @@ pub fn table_foot(view: &RyeOsViewVm) -> Option<El> {
 
 /// What a table shows above its rows: source status and the column headings.
 fn table_head(
-    status: Option<&RyeOsSourceStatusVm>,
+    status: Option<&RyeosSourceStatusVm>,
     shape: TableShape<'_>,
     plan: &[Option<ColumnWidth>],
     action: bool,
@@ -1452,8 +1466,8 @@ fn role_text(role: ColumnRole, cell: &str) -> String {
 }
 
 fn table_record(
-    instance: &RyeOsViewInstanceKey,
-    item: &RyeOsTableRowVm,
+    instance: &RyeosViewInstanceKey,
+    item: &RyeosTableRowVm,
     roles: &[ColumnRole],
     plan: &[Option<ColumnWidth>],
     action: bool,
@@ -1555,7 +1569,7 @@ fn table_record(
                 .focus_selected(index == 0 && item.selected)
                 .hover(p.plane_raised)
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::ChooseViewItem {
+                    app.ui(RyeosUiEvent::ChooseViewItem {
                         instance_key: choose_key.clone(),
                         item_id: item_id.clone(),
                         activate: true,
@@ -1593,10 +1607,10 @@ fn table_record(
 /// the table's indent per level, then the fold mark when the row has children. The
 /// structure comes from the core's retained tree projection, never inferred.
 fn tree_prefix(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     item_id: &str,
     label: &str,
-    hierarchy: &RyeOsTableHierarchyVm,
+    hierarchy: &RyeosTableHierarchyVm,
 ) -> El {
     let t = Tokens::get();
     let p = Palette::get();
@@ -1633,7 +1647,7 @@ fn tree_prefix(
             ))
             .expanded(!collapsed)
             .on_press(move |app: &mut App| {
-                app.ui(RyeOsUiEvent::SetViewTreeItemCollapsed {
+                app.ui(RyeosUiEvent::SetViewTreeItemCollapsed {
                     instance_key: fold_key.clone(),
                     item_id: item_id.clone(),
                     collapsed: !collapsed,
@@ -1656,7 +1670,7 @@ fn disclosure_icon(expanded: bool, size: f32) -> El {
 /// An expand/collapse chevron `width` points wide: `ink.mute`, turned when the
 /// record is open.
 fn chevron(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     item_id: &str,
     expanded: bool,
     what: String,
@@ -1686,7 +1700,7 @@ fn chevron(
             t.ink_mute(),
         ))
         .on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::ToggleViewItemExpansion {
+            app.ui(RyeosUiEvent::ToggleViewItemExpansion {
                 instance_key: expand_key.clone(),
                 item_id: item_id.clone(),
                 expand: !expanded,
@@ -1696,21 +1710,21 @@ fn chevron(
 
 /// The timeline's parallel per-entry arrays, borrowed together.
 struct Timeline<'a> {
-    entries: &'a [RyeOsTimelineEntryVm],
+    entries: &'a [RyeosTimelineEntryVm],
     ids: &'a [String],
     roles: &'a [String],
     indents: &'a [u8],
     selected: Option<usize>,
     expandable: &'a [bool],
     expanded: &'a [bool],
-    details: &'a [Vec<RyeOsRowDetailVm>],
+    details: &'a [Vec<RyeosRowDetailVm>],
 }
 
 impl<'a> Timeline<'a> {
     /// The timeline a view shows, if it is one.
-    fn of(view: &'a RyeOsViewVm) -> Option<Self> {
+    fn of(view: &'a RyeosViewVm) -> Option<Self> {
         match view {
-            RyeOsViewVm::Timeline {
+            RyeosViewVm::Timeline {
                 entries,
                 entry_ids,
                 entry_roles,
@@ -1738,9 +1752,9 @@ impl<'a> Timeline<'a> {
 const TIMELINE_PAD: ListPad = L.px.timeline.list_inset;
 
 fn timeline_view(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     title: &str,
-    status: Option<&RyeOsSourceStatusVm>,
+    status: Option<&RyeosSourceStatusVm>,
     timeline: Timeline<'_>,
 ) -> El {
     let status = status.map(|status| row().w_full().center().child(source_status(status)));
@@ -1808,9 +1822,9 @@ fn timeline_inset(feed: El) -> El {
 /// The status lane, then each pending ask docked below it; a pending ask is
 /// drawn here only. Both sit in the timeline's column.
 fn timeline_foot(
-    instance: &RyeOsViewInstanceKey,
-    lane: Option<&RyeOsTimelineLaneVm>,
-    dock: &[RyeOsTimelineDockVm],
+    instance: &RyeosViewInstanceKey,
+    lane: Option<&RyeosTimelineLaneVm>,
+    dock: &[RyeosTimelineDockVm],
 ) -> El {
     let t = Tokens::get();
     let mut lane_row = row()
@@ -1842,7 +1856,7 @@ fn timeline_foot(
     let mut cards = col().w_full().min_w(0.0).gap(L.px.timeline.dock_stack_gap);
     for ask in dock {
         let (primary, meta) = match &ask.entry {
-            RyeOsTimelineEntryVm::Line { primary, meta, .. } => (primary.clone(), meta.clone()),
+            RyeosTimelineEntryVm::Line { primary, meta, .. } => (primary.clone(), meta.clone()),
             other => (other.label(), None),
         };
         let mut card = col()
@@ -1937,7 +1951,7 @@ fn key_cap(key: &str) -> El {
 
 /// One answering action beside a docked ask. One the ask's authority does not
 /// allow is drawn faint, with its reason as its label, and does nothing.
-fn dock_action(action: &RyeOsTimelineDockActionVm, filled: bool) -> El {
+fn dock_action(action: &RyeosTimelineDockActionVm, filled: bool) -> El {
     let p = Palette::get();
     let t = Tokens::get();
     let button = row()
@@ -1986,7 +2000,7 @@ fn dock_action(action: &RyeOsTimelineDockActionVm, filled: bool) -> El {
             button
                 .label(action.label.clone())
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::Activate {
+                    app.ui(RyeosUiEvent::Activate {
                         intent: intent.clone(),
                     });
                 })
@@ -2009,7 +2023,7 @@ fn dock_action(action: &RyeOsTimelineDockActionVm, filled: bool) -> El {
 
 /// A timeline entry's key: its id, or its place when it has none.
 fn timeline_entry_key(
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     timeline: &Timeline<'_>,
     index: usize,
 ) -> String {
@@ -2023,7 +2037,7 @@ fn timeline_entry_key(
 }
 
 /// One timeline entry with its chevron and, when expanded, its details.
-fn timeline_entry(instance: &RyeOsViewInstanceKey, timeline: &Timeline<'_>, index: usize) -> El {
+fn timeline_entry(instance: &RyeosViewInstanceKey, timeline: &Timeline<'_>, index: usize) -> El {
     let p = Palette::get();
     let t = Tokens::get();
     let entry = &timeline.entries[index];
@@ -2036,7 +2050,7 @@ fn timeline_entry(instance: &RyeOsViewInstanceKey, timeline: &Timeline<'_>, inde
     let expanded = timeline.expanded.get(index).copied().unwrap_or(false);
     let content = match entry {
         // Prose is plain text, never folded.
-        RyeOsTimelineEntryVm::Block { text: body, .. } => {
+        RyeosTimelineEntryVm::Block { text: body, .. } => {
             let body = theme::drawable(undecorated(body), theme::Face::Ui).into_owned();
             text(body)
                 .selectable(true)
@@ -2047,7 +2061,7 @@ fn timeline_entry(instance: &RyeOsViewInstanceKey, timeline: &Timeline<'_>, inde
                 .grow(1.0)
                 .min_w(0.0)
         }
-        RyeOsTimelineEntryVm::Line {
+        RyeosTimelineEntryVm::Line {
             primary,
             meta,
             tone,
@@ -2067,7 +2081,7 @@ fn timeline_entry(instance: &RyeOsViewInstanceKey, timeline: &Timeline<'_>, inde
                 state.as_deref(),
             ),
         },
-        RyeOsTimelineEntryVm::Pair {
+        RyeosTimelineEntryVm::Pair {
             summary,
             meta,
             tone,
@@ -2080,8 +2094,8 @@ fn timeline_entry(instance: &RyeOsViewInstanceKey, timeline: &Timeline<'_>, inde
             meta.as_deref(),
             state.as_deref(),
         ),
-        RyeOsTimelineEntryVm::Separator { label } if role == "message" => message_bubble(label),
-        RyeOsTimelineEntryVm::Separator { label } => marker_rule(label, None),
+        RyeosTimelineEntryVm::Separator { label } if role == "message" => message_bubble(label),
+        RyeosTimelineEntryVm::Separator { label } => marker_rule(label, None),
     };
     let mut button = row()
         .grow(1.0)
@@ -2098,7 +2112,7 @@ fn timeline_entry(instance: &RyeOsViewInstanceKey, timeline: &Timeline<'_>, inde
         let choose_key = instance.clone();
         let item_id = id.clone();
         button = button.hover(p.plane_raised).on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::ChooseViewItem {
+            app.ui(RyeosUiEvent::ChooseViewItem {
                 instance_key: choose_key.clone(),
                 item_id: item_id.clone(),
                 activate: true,
@@ -2245,11 +2259,11 @@ pub(crate) enum Pairs {
 }
 
 /// Field/value pairs under an expanded record.
-pub(crate) fn details(details: &[RyeOsRowDetailVm]) -> El {
+pub(crate) fn details(details: &[RyeosRowDetailVm]) -> El {
     details_as(details, Pairs::Record)
 }
 
-pub(crate) fn details_as(details: &[RyeOsRowDetailVm], style: Pairs) -> El {
+pub(crate) fn details_as(details: &[RyeosRowDetailVm], style: Pairs) -> El {
     let t = Tokens::get();
     let pairs: Vec<(&str, String, Option<rune::Color>)> = details
         .iter()
@@ -2332,7 +2346,7 @@ fn pair_block(pairs: &[(&str, String, Option<rune::Color>)], style: Pairs) -> El
 /// The admitted source's state when it is not simply live. A source that
 /// could not be read says so in a sentence under a `warn` dot, with its reason
 /// beneath, and is never drawn as empty.
-fn source_status(status: &RyeOsSourceStatusVm) -> El {
+fn source_status(status: &RyeosSourceStatusVm) -> El {
     let t = Tokens::get();
     let stale = if status.stale {
         "Last observation (stale) · "
@@ -2412,7 +2426,7 @@ fn required_subject(
     title: &str,
     input: &str,
     facets: &[String],
-    actions: &[RyeOsTileIntentVm],
+    actions: &[RyeosTileIntentVm],
 ) -> El {
     let p = Palette::get();
     let mut block = col()
@@ -2469,7 +2483,7 @@ fn required_subject(
                 .role("button")
                 .label(action.title.clone())
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::Activate {
+                    app.ui(RyeosUiEvent::Activate {
                         intent: intent.clone(),
                     });
                 }),
@@ -2606,17 +2620,17 @@ mod tests {
 
     // ---- Rows and table rendering ----
 
-    use ryeos_client_base::ids::{PresentationId, RyeOsViewInstanceKey};
-    use ryeos_client_base::ui::view_model::RyeOsViewVm;
+    use ryeos_client_base::ids::{PresentationId, RyeosViewInstanceKey};
+    use ryeos_client_base::ui::view_model::RyeosViewVm;
     use serde_json::{Value, json};
 
     use super::body;
     use crate::App;
     use crate::probe::{runtime, says, texts};
 
-    fn instance() -> RyeOsViewInstanceKey {
+    fn instance() -> RyeosViewInstanceKey {
         let presentation = PresentationId::try_new("11111111-1111-4111-8111-111111111111").unwrap();
-        RyeOsViewInstanceKey::shared_dialog(&presentation, "left").unwrap()
+        RyeosViewInstanceKey::shared_dialog(&presentation, "left").unwrap()
     }
 
     fn table_row(id: &str, cells: [&str; 2], extra: Value) -> Value {
@@ -2630,7 +2644,7 @@ mod tests {
         row
     }
 
-    fn table(rows: Vec<Value>, total_rows: usize, coverage: Value) -> RyeOsViewVm {
+    fn table(rows: Vec<Value>, total_rows: usize, coverage: Value) -> RyeosViewVm {
         serde_json::from_value(json!({
             "type": "table", "title": "Threads", "columns": ["name", "kind"],
             "total_rows": total_rows, "coverage": coverage, "rows": rows,
@@ -2650,7 +2664,7 @@ mod tests {
         row
     }
 
-    fn rows(rows: Vec<Value>) -> RyeOsViewVm {
+    fn rows(rows: Vec<Value>) -> RyeosViewVm {
         let total = rows.len();
         serde_json::from_value(json!({
             "type": "rows", "title": "Items", "columns": [], "total_rows": total, "rows": rows
@@ -2658,7 +2672,7 @@ mod tests {
         .unwrap()
     }
 
-    fn drawn(view: RyeOsViewVm) -> rune::Runtime<App> {
+    fn drawn(view: RyeosViewVm) -> rune::Runtime<App> {
         let instance = instance();
         let local = std::rc::Rc::new(crate::Local::default());
         runtime((900.0, 700.0), move || body(&view, &instance, &local))
@@ -2685,7 +2699,7 @@ mod tests {
             .collect()
     }
 
-    fn hierarchical() -> RyeOsViewVm {
+    fn hierarchical() -> RyeosViewVm {
         table(
             vec![
                 table_row(
@@ -2737,7 +2751,7 @@ mod tests {
     #[test]
     fn a_collapsed_branch_offers_to_expand_its_descendants() {
         let mut view = hierarchical();
-        let RyeOsViewVm::Table { rows, .. } = &mut view else {
+        let RyeosViewVm::Table { rows, .. } = &mut view else {
             unreachable!()
         };
         rows[0].hierarchy.as_mut().unwrap().collapsed = true;
@@ -2899,7 +2913,7 @@ mod tests {
         assert!(!says(&populated, "Nothing observed yet."));
         // With no wording the page says nothing of its own.
         let mut unworded = table(Vec::new(), 0, Value::Null);
-        if let RyeOsViewVm::Table { empty, .. } = &mut unworded {
+        if let RyeosViewVm::Table { empty, .. } = &mut unworded {
             *empty = None;
         }
         assert!(!says(&drawn(unworded), "Nothing observed yet."));
@@ -2909,7 +2923,7 @@ mod tests {
     }
 
     /// A view's body with the foot a frame adds under it.
-    fn drawn_with_foot(view: RyeOsViewVm) -> rune::Runtime<App> {
+    fn drawn_with_foot(view: RyeosViewVm) -> rune::Runtime<App> {
         let instance = instance();
         let local = std::rc::Rc::new(crate::Local::default());
         runtime((900.0, 700.0), move || {
@@ -2957,7 +2971,7 @@ mod tests {
         assert!(!texts(&unreported).iter().any(|text| text.contains(" / ")));
     }
 
-    fn roled_table(roles: Value) -> RyeOsViewVm {
+    fn roled_table(roles: Value) -> RyeosViewVm {
         serde_json::from_value(json!({
             "type": "table", "title": "Threads", "columns": ["name", "kind"],
             "column_roles": roles, "total_rows": 1,
@@ -3123,7 +3137,7 @@ mod tests {
     #[test]
     fn a_dropped_column_has_no_header_and_no_cell() {
         let columns = ["thread", "kind", "status"];
-        let view: RyeOsViewVm = serde_json::from_value(json!({
+        let view: RyeosViewVm = serde_json::from_value(json!({
             "type": "table", "title": "Threads", "columns": columns,
             "column_roles": ["id", "kind", "status"], "total_rows": 1,
             "rows": [{
@@ -3147,7 +3161,7 @@ mod tests {
     #[test]
     fn rows_that_open_on_activation_draw_no_disclosure_column() {
         let expandable = |intent: Value| {
-            let view: RyeOsViewVm = serde_json::from_value(json!({
+            let view: RyeosViewVm = serde_json::from_value(json!({
                 "type": "table", "title": "Threads", "columns": ["name", "kind"],
                 "total_rows": 1,
                 "rows": [table_row(
@@ -3180,7 +3194,7 @@ mod tests {
 
     // ---- The look ----
 
-    fn timeline(entries: Vec<Value>, roles: &[&str]) -> RyeOsViewVm {
+    fn timeline(entries: Vec<Value>, roles: &[&str]) -> RyeosViewVm {
         let ids: Vec<String> = (0..entries.len()).map(|i| format!("e{i}")).collect();
         serde_json::from_value(json!({
             "type": "timeline", "title": "Activity", "entries": entries,
@@ -3225,41 +3239,41 @@ mod tests {
 
     #[test]
     fn a_docked_ask_is_a_card_with_its_target_and_actions() {
-        use ryeos_client_base::ui::RyeOsUiIntent;
-        use ryeos_client_base::ui::timeline::RyeOsTimelineEntryVm;
+        use ryeos_client_base::ui::RyeosUiIntent;
+        use ryeos_client_base::ui::timeline::RyeosTimelineEntryVm;
         use ryeos_client_base::ui::view_model::{
-            RyeOsTimelineDockActionVm, RyeOsTimelineDockVm, RyeOsTimelineLaneVm, RyeOsTone,
+            RyeosTimelineDockActionVm, RyeosTimelineDockVm, RyeosTimelineLaneVm, RyeosTone,
         };
 
         let instance = instance();
-        let dock = vec![RyeOsTimelineDockVm {
+        let dock = vec![RyeosTimelineDockVm {
             id: "ask:1".to_owned(),
-            entry: RyeOsTimelineEntryVm::Line {
+            entry: RyeosTimelineEntryVm::Line {
                 primary: "Write a file outside the workspace".to_owned(),
                 meta: Some("~/.config/ryeos/presentation.yaml".to_owned()),
-                tone: RyeOsTone::Accent,
+                tone: RyeosTone::Accent,
                 intent: None,
                 secondary_intent: None,
                 state: None,
             },
             actions: vec![
-                RyeOsTimelineDockActionVm {
+                RyeosTimelineDockActionVm {
                     label: "Approve".to_owned(),
                     key: Some("A".to_owned()),
                     intent: None,
                     disabled_reason: Some("not allowed here".to_owned()),
                 },
-                RyeOsTimelineDockActionVm {
+                RyeosTimelineDockActionVm {
                     label: "Decline".to_owned(),
                     key: Some("D".to_owned()),
-                    intent: Some(RyeOsUiIntent::Refresh),
+                    intent: Some(RyeosUiIntent::Refresh),
                     disabled_reason: None,
                 },
             ],
         }];
-        let lane = RyeOsTimelineLaneVm {
+        let lane = RyeosTimelineLaneVm {
             label: "Waiting for approval".to_owned(),
-            tone: RyeOsTone::Warn,
+            tone: RyeosTone::Warn,
         };
         let rt = runtime((900.0, 700.0), move || {
             super::timeline_foot(&instance, Some(&lane), &dock)
@@ -3282,7 +3296,7 @@ mod tests {
 
     #[test]
     fn a_section_row_is_a_name_and_a_value() {
-        let view: RyeOsViewVm = serde_json::from_value(json!({
+        let view: RyeosViewVm = serde_json::from_value(json!({
             "type": "sections", "title": "Thread",
             "sections": [{
                 "id": "summary", "title": "Summary", "count": 1, "rows": [
@@ -3299,7 +3313,7 @@ mod tests {
 
     #[test]
     fn a_source_that_could_not_be_read_is_never_an_empty_page() {
-        let view: RyeOsViewVm = serde_json::from_value(json!({
+        let view: RyeosViewVm = serde_json::from_value(json!({
             "type": "table", "title": "Threads", "columns": ["name"],
             "total_rows": 0, "rows": [],
             "source_status": {"state": "failed", "message": "denied", "stale": false}
@@ -3345,5 +3359,16 @@ mod tests {
         ));
         assert!(says(&rt, "T-ab"));
         assert!(says(&rt, "running"));
+    }
+
+    #[test]
+    fn a_page_tile_has_no_edge_at_rest_and_an_ink_edge_when_focused() {
+        let t = crate::theme::embedded("night").expect("embedded theme");
+        assert_eq!(super::frame_edge(&t, false, false), t.sheet_border());
+        assert_eq!(super::frame_edge(&t, false, true), t.sheet_focus());
+        assert_eq!(super::frame_edge(&t, true, false).a, 0.0);
+        let focused = super::frame_edge(&t, true, true);
+        assert_eq!(focused, t.ink_at(crate::theme::CONTROL_BORDER_STRONG));
+        assert!(focused.a >= 0.18 - 1e-3, "focus stays visible on a page");
     }
 }

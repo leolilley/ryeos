@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T10:26:53Z:2bec20bbbdaa42744082f14059e021da18892c427d2cf0ee36bee1856e1c453d:4326+nZws09e/a522LRPp6cx6sftp9CwgMPCjQuiEhCwWumrrKrCWWpW4AGN+vyM5afXvvgq0Xhp0ZejZv4hAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:40:27Z:3195e82e309102c2712f9e083a8b3a9b2e5fdab31d2a6b3ec75c34653db80d9a:gVLa1LHpGwdQHKwy4Vq43QlgRYCPZJ1ZxuRWY5JMHdHk7WzY4ZXOmXEJKe+qSlzCY7yWwIBe+v/VJ1/0ESJRBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -28,8 +28,9 @@ inputs. For each such file this check holds:
    header reads a secret. Every other job needs another job.
 4. Every step that writes outside the runner, found by the closed marker list
    below, carries `!inputs.dry_run` in its own `if:` or its job's `if:`. A
-   bake is allowed ungated only if its text sets `cacheonly` under
-   `inputs.dry_run`. A new kind of publishing step must be added to
+   bake is allowed ungated only under `inputs.dry_run`, and only if every
+   target it names either sets `<target>.output=type=cacheonly` in the step or
+   is declared in docker-bake.release.hcl with a `type=local` output only. A new kind of publishing step must be added to
    MARKERS; until then the check cannot see it.
 5. No line reads `github.event.inputs.dry_run` (a string, where "false" is
    truthy).
@@ -143,7 +144,46 @@ def _step_if(step):
     return ""
 
 
-def check_text(name, text):
+BAKE_FILE = "docker-bake.release.hcl"
+
+
+def bake_target_outputs(project):
+    """target -> its declared `output = [...]` text, from the release bake file."""
+    path = project / BAKE_FILE
+    if not path.is_file():
+        return {}
+    outputs = {}
+    current = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r'^target "([\w-]+)" \{', line)
+        if m:
+            current = m.group(1)
+            continue
+        m = re.match(r"^\s+output\s*=\s*(\[.*\])\s*$", line)
+        if current and m:
+            outputs[current] = m.group(1)
+        if line.startswith("}"):
+            current = None
+    return outputs
+
+
+def _rehearsal_bake_stays_local(body, bake_outputs):
+    """Every target the bake names is overridden to cacheonly or writes local files only."""
+    m = re.search(r"^\s*targets:\s*(\S+)\s*$", body, re.M)
+    if not m:
+        return False
+    targets = [t for t in m.group(1).split(",") if t]
+    for target in targets:
+        if f"{target}.output=type=cacheonly" in body:
+            continue
+        declared = (bake_outputs or {}).get(target, "")
+        kinds = re.findall(r"type=(\w+)", declared)
+        if not kinds or any(kind != "local" for kind in kinds):
+            return False
+    return bool(targets)
+
+
+def check_text(name, text, bake_outputs=None):
     """Failures for one workflow file; empty means it passes."""
     lines = text.splitlines()
     live = _live(lines)
@@ -280,7 +320,7 @@ def check_text(name, text):
             for label, pat in MARKERS.items():
                 if not pat.search(body):
                     continue
-                if label == "bake" and job_if.strip() == "${{ inputs.dry_run }}" and body.count("output=type=cacheonly") >= 4:
+                if label == "bake" and job_if.strip() == "${{ inputs.dry_run }}" and _rehearsal_bake_stays_local(body, bake_outputs):
                     continue
                 if not gated:
                     title = next((l.strip() for l in step if "name:" in l or "uses:" in l), step[0].strip())
@@ -302,8 +342,9 @@ def check(project):
         print(f"release-dry-run-default: no publish-*.yml under {WORKFLOW_DIR}", file=sys.stderr)
         return 1
     bad = 0
+    bake_outputs = bake_target_outputs(project)
     for path in files:
-        failures = check_text(path.name, path.read_text(encoding="utf-8"))
+        failures = check_text(path.name, path.read_text(encoding="utf-8"), bake_outputs)
         for failure in failures:
             print(f"release-dry-run-default: {path.name}: {failure}", file=sys.stderr)
         if failures:
@@ -350,6 +391,10 @@ def _alterations(text):
     out["ungated image push"] = (_extra_job(text, "      - name: Push\n        run: docker buildx imagetools create -t a b\n"), "ungated publishing step (image push)")
     out["ungated registry login"] = (_extra_job(text, "      - uses: docker/login-action@abc # v3\n"), "ungated publishing step (registry login)")
     out["bake not cacheonly"] = (text.replace("cacheonly", "registry"), "ungated publishing step (bake)")
+    out["rehearsal bake names a pushing target"] = (
+        text.replace("          targets: standard,", "          targets: contained-workflow-qualification,standard,", 1),
+        "ungated publishing step (bake)",
+    )
     out["ungated official key read"] = (_extra_job(text, "      - name: Key\n        env:\n          K: ${{ secrets.RYEOS_PUBLISHER_KEY }}\n        run: true\n"), "ungated read of secrets.RYEOS_PUBLISHER_KEY")
     out["secret in the rehearsal job"] = (text.replace("RYEOS_PUBLISHER_KEY: ${{ steps.rehearsal.outputs.pem }}", "RYEOS_PUBLISHER_KEY: ${{ secrets.RYEOS_PUBLISHER_KEY }}"), "names a secrets context")
     out["rehearsal job permissions widened"] = (re.sub(r"(\n  rehearse:\n(?:.*\n)*?    permissions:\n      contents: read\n)", r"\1      packages: write\n", text, count=1), "exactly `contents: read`")
@@ -384,9 +429,10 @@ def self_test(project):
         return 1
     bad = 0
     applied = set()
+    bake_outputs = bake_target_outputs(project)
     for path in files:
         text = path.read_text(encoding="utf-8")
-        if check_text(path.name, text):
+        if check_text(path.name, text, bake_outputs):
             print(f"release-dry-run-default self-test: {path.name} itself fails", file=sys.stderr)
             bad += 1
             continue
@@ -396,7 +442,7 @@ def self_test(project):
             if altered == text:
                 continue  # this file has nothing of that shape
             applied.add(name)
-            failures = check_text(path.name, altered)
+            failures = check_text(path.name, altered, bake_outputs)
             if not any(expect in f for f in failures):
                 print(f"release-dry-run-default self-test: {path.name}: {name}: expected a failure containing {expect!r}, got {failures}", file=sys.stderr)
                 bad += 1

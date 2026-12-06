@@ -30,19 +30,19 @@ fn validate_subject(
             .min(operation_bound),
     )
 }
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 use crate::surface::view_sets::{SavedViewMountRef, SavedViewSelectionSource};
 use std::collections::BTreeMap;
 
 pub enum UiCompositionSubjectAssignment {
     Portable {
         resolved_follow_set: Option<ViewSetId>,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_set_id: ViewSetId,
         source: SavedViewSelectionSource,
     },
     Exact {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         attachment: super::attachment::SelectionAttachment,
     },
 }
@@ -54,7 +54,7 @@ fn stage_subject_delta(
     next_mount_id: u64,
     descriptors: &BTreeMap<String, UiBindingAttachment>,
     max_request_bytes: u64,
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     attachment: &super::attachment::SelectionAttachment,
 ) -> Result<UiCompositionDelta, String> {
     use super::composition_operation::CompositionOwner;
@@ -1212,7 +1212,7 @@ pub struct UiCompositionDelta {
     /// Deterministic relocation coordinates derived by atomic staging. They
     /// are applied only by the completed composition replay/ACK owner, never
     /// by preparation or transport callbacks.
-    pub mount_remaps: BTreeMap<RyeOsViewInstanceKey, RyeOsViewInstanceKey>,
+    pub mount_remaps: BTreeMap<RyeosViewInstanceKey, RyeosViewInstanceKey>,
     pub allocated_mounts: Option<UiCompositionMountAllocation>,
     pub affected_bindings: Vec<super::binding::UiBindingAttachmentCoordinate>,
     pub composition: PresentationComposition,
@@ -1555,7 +1555,7 @@ fn stage_cross_surface_move(
         .remove(&source.tile_id)
         .ok_or("source tile absent")?;
     let old_key = moved.instance_key.clone();
-    let new_key = RyeOsViewInstanceKey::surface_tile(
+    let new_key = RyeosViewInstanceKey::surface_tile(
         current.id(),
         &destination.surface_instance_id,
         source.tile_id,
@@ -2274,7 +2274,7 @@ pub fn stage_composition_delta(
                 let tile = allocation.tile_ids[0];
                 let group = allocation.group_ids.first().copied();
                 let view = crate::surface::ViewKindSpec(view_ref.clone()).to_view_spec();
-                let instance = RyeOsViewInstanceKey::surface_tile(current.id(), owner, tile);
+                let instance = RyeosViewInstanceKey::surface_tile(current.id(), owner, tile);
                 staged.mutate_view_set(
                     owner,
                     *tab_id,

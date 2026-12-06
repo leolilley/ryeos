@@ -164,6 +164,7 @@ pub fn bootstrap(
     // from the inventory is treated as "no such tool" by the
     // dispatcher's per-call resolution.
     let tools = project_tool_inventory(inventory)?;
+    let argument_schemas = argument_schemas(inventory);
     let hooks = compile_admitted_directive_hooks(&header, composed_view)?;
 
     let context_positions: HashMap<String, Vec<String>> =
@@ -274,6 +275,7 @@ pub fn bootstrap(
             execution,
             provider_effects_recorded,
             tools,
+            argument_schemas,
             system_prompt,
             user_prompt,
             context_before,
@@ -296,6 +298,27 @@ pub fn bootstrap(
         sampling: resolved.sampling.clone(),
         reasoning: resolved.reasoning.clone(),
     })
+}
+
+/// By tool name, the `config_schema` of each inventory tool whose advertised
+/// schema is the one launch validates against: the inventory stamps that
+/// schema's digest, and the advertised schema must hash to it. A tool
+/// advertising another schema, or none, gets no entry and is dispatched
+/// unchecked; launch stays the authority either way.
+fn argument_schemas(
+    inventory: &std::collections::HashMap<String, Vec<ryeos_runtime::envelope::ItemDescriptor>>,
+) -> HashMap<String, serde_json::Value> {
+    use ryeos_engine::runtime::config_schema::{CONFIG_SCHEMA_DIGEST_KEY, schema_digest};
+    inventory
+        .get("tool")
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let schema = d.schema.as_ref()?;
+            let stamped = d.extra.get(CONFIG_SCHEMA_DIGEST_KEY)?.as_str()?;
+            (schema_digest(schema)?.as_str() == stamped).then(|| (d.name.clone(), schema.clone()))
+        })
+        .collect()
 }
 
 /// Retain only signed item refs, positions, and composer token estimates. The
@@ -583,6 +606,43 @@ mod tests {
             }],
         );
         assert_eq!(project_tool_inventory(&inventory).unwrap().len(), 1);
+    }
+
+    /// A tool's calls are checked only when the schema it advertises is the
+    /// `config_schema` launch validates against: same digest, or no check.
+    #[test]
+    fn only_a_tool_advertising_its_config_schema_is_checked() {
+        use ryeos_engine::runtime::config_schema::{CONFIG_SCHEMA_DIGEST_KEY, schema_digest};
+        use ryeos_runtime::envelope::ItemDescriptor;
+        let config = json!({"type": "object", "required": ["count"]});
+        let other = json!({"type": "object"});
+        let tool =
+            |name: &str, schema: &serde_json::Value, digest: Option<String>| ItemDescriptor {
+                name: name.to_string(),
+                item_id: format!("tool:project/{name}"),
+                schema: Some(schema.clone()),
+                extra: digest
+                    .map(|digest| {
+                        std::collections::HashMap::from([(
+                            CONFIG_SCHEMA_DIGEST_KEY.to_string(),
+                            json!(digest),
+                        )])
+                    })
+                    .unwrap_or_default(),
+                ..ItemDescriptor::default()
+            };
+        let mut inventory = std::collections::HashMap::new();
+        inventory.insert(
+            "tool".to_string(),
+            vec![
+                tool("checked", &config, schema_digest(&config)),
+                tool("advertises_another", &other, schema_digest(&config)),
+                tool("declares_none", &other, None),
+            ],
+        );
+        let schemas = argument_schemas(&inventory);
+        assert_eq!(schemas.len(), 1, "{schemas:?}");
+        assert_eq!(schemas.get("checked"), Some(&config));
     }
     use std::collections::{BTreeMap, BTreeSet};
 

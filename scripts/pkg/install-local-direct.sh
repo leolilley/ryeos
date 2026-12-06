@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:22:30Z:4f82312d66fdef0a4a7302a8c1a8946180a24c2821cfb43537693fafacf09b97:5LcnInFUHMAtOyZpmBqYCwvov5yCFXCh3Ee+ekvtQzh5XnbSxpYNHQ6424kdEUq91ko3QvuCq/2cD/OzbMtUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T21:08:12Z:53ce8047f580c64c54363cbbb351eecb7ee41d77822419db582ffbd27e8b6212:hQoG5EPvu1Y/mw1lCYfa3X0SmAwUufr9vH0Gw3s+NO3nDywmcFv+x+85ZXVMjkE2SQH/tkbe90cW6dTSb8XIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -594,7 +594,10 @@ status_has_live_daemon() {
 stop_daemon_for_install() {
     local status_out final_status
 
+    # An uninitialized node and a failed daemon start are non-zero reports,
+    # each still named on stdout; any other failure establishes nothing.
     status_out="$(ryeos_status_quick)" || \
+        grep -Eq '^(not initialized|failed — daemon)' <<<"$status_out" || \
         die "cannot establish node lifecycle state; refusing binary replacement"
     if ! status_has_live_daemon <<<"$status_out"; then
         # Only an affirmative offline result permits an initially stopped

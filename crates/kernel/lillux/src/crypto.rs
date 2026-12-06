@@ -6,6 +6,8 @@ pub mod agreement;
 pub mod key;
 pub mod key_file;
 pub mod platform_unlock;
+pub mod roles;
+mod signing;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_unlock;
 
@@ -34,6 +36,11 @@ pub fn forward_test_unlock_to_command(command: &mut std::process::Command) {
 pub fn forward_test_unlock_to_command(_command: &mut std::process::Command) {}
 
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
+pub use roles::{
+    KEY_ROLES, KeyRoleEntry, RoleKeyRefusal, admit_key, admit_key_in, admit_tagged,
+    admit_tagged_in, admitted_algorithms, admitted_algorithms_in, require_role, role,
+};
+pub use signing::Ed25519SigningKey;
 
 /// Verify a library Ed25519 signature with a library key through the one
 /// strict path, [`PublicKey::verify`]: a small-order key, a small-order or
@@ -213,6 +220,13 @@ pub fn load_signing_key(path: &std::path::Path) -> anyhow::Result<SigningKey> {
     load_signing_key_with(path, &key_file::process_unlock())
 }
 
+/// Open a signing key from key-file bytes a caller already read, so a caller
+/// that inspected the file once does not open it a second time. The bytes are
+/// unlocked with the process's unlock material; a plain PEM is refused.
+pub fn signing_key_from_key_file_bytes(bytes: &[u8]) -> anyhow::Result<SigningKey> {
+    signing_key_of(key_file::open(bytes, &key_file::process_unlock()).map_err(anyhow::Error::new)?)
+}
+
 /// [`load_signing_key`] with explicit unlock material.
 pub fn load_signing_key_with(
     path: &std::path::Path,
@@ -260,6 +274,28 @@ pub fn load_known_public_signing_key_pem(
         return Err(refused());
     }
     Ok(key)
+}
+
+/// Read a plain Ed25519 PKCS#8 PEM private key a caller names, to seal it into
+/// a node (`ryeos init --operator-key`). One bounded, no-follow read; the text
+/// is held in zeroizing memory and dropped here, and nothing is written: the
+/// caller seals the returned key itself and leaves the file untouched. A
+/// vault key line or any other text is refused.
+pub fn read_plain_pem_signing_key_for_import(
+    source: &std::path::Path,
+) -> anyhow::Result<SigningKey> {
+    let bytes = zeroize::Zeroizing::new(
+        crate::read_regular_file_bounded_no_follow(source, key_file::MAX_KEY_FILE_BYTES)
+            .with_context(|| format!("failed to read key to import: {}", source.display()))?,
+    );
+    let text = std::str::from_utf8(&bytes)
+        .with_context(|| format!("key to import is not UTF-8: {}", source.display()))?;
+    SigningKey::from_pkcs8_pem(text).with_context(|| {
+        format!(
+            "key to import is not a PKCS#8 Ed25519 PEM: {}",
+            source.display()
+        )
+    })
 }
 
 /// What a key import produced.
