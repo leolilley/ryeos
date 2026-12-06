@@ -150,12 +150,25 @@ fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
     ctx.fingerprint.strip_prefix("session:").map(String::from)
 }
 
-fn invocation_context_for_session(session: &BrowserSession) -> HandlerContext {
-    HandlerContext::new(
+/// The context a compiled dispatch runs a service under: the session's
+/// principal and its minted grant. It carries the local operator key class
+/// only when `operator_seat_holds` says so for this call (the seat was minted
+/// as the configured operator's own and its principal is still that key), and
+/// every operator-only service then judges the operator again itself.
+fn invocation_context_for_session(
+    session: &BrowserSession,
+    operator_seat_holds: bool,
+) -> HandlerContext {
+    let mut context = HandlerContext::new(
         session.principal_id.clone(),
         session.granted_caps.clone(),
         true,
-    )
+    );
+    if operator_seat_holds {
+        context.authorized_key_class =
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+    }
+    context
 }
 
 pub(crate) struct PreparedInvocation {
@@ -236,6 +249,32 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
+    if !binding_surface.starts_with("surface:") {
+        // The presentation root: its services stay within the Surfaces the
+        // seat's class names.
+        let lane = if matches!(req.coordinate, UiBindingCoordinate::Source { .. })
+            || bound.target.source_safe
+        {
+            crate::session_root_policy::CeilingLane::Sources
+        } else {
+            crate::session_root_policy::CeilingLane::Affordances
+        };
+        crate::session_root_policy::require_root_target_covered(
+            &state,
+            &invocation_context_for_session(
+                &session,
+                crate::seat_auth::operator_seat_holds(
+                    &state,
+                    session.operator_seat,
+                    &session.principal_id,
+                )?,
+            ),
+            &attachment.compiled_binding.binding.principal_id,
+            binding_surface,
+            lane,
+            &item_ref,
+        )?;
+    }
     // Every read passes the node's seat read policy: parameters are pinned and
     // checked here, and the returned shaping decides what the result may
     // disclose. A read is a bound source, or any target declared read-only.
@@ -266,7 +305,14 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     } else {
         None
     };
-    let invocation_ctx = invocation_context_for_session(&session);
+    let invocation_ctx = invocation_context_for_session(
+        &session,
+        crate::seat_auth::operator_seat_holds(
+            &state,
+            session.operator_seat,
+            &session.principal_id,
+        )?,
+    );
     let prepared = prepare_item_ref(
         &invocation_ctx,
         &state,
@@ -2268,6 +2314,7 @@ mod tests {
                 .to_string(),
             granted_caps: vec!["ui.read".to_string()],
             user_principal_id,
+            operator_seat: Default::default(),
             root_attachment_id: "attachment-1".to_string(),
             attachments: Default::default(),
             pending_transfer_attachments: Default::default(),
@@ -2379,9 +2426,12 @@ mod tests {
 
     #[test]
     fn invocation_context_uses_compiled_binding_principal() {
-        let invocation_ctx = invocation_context_for_session(&session(Some(
-            "fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
-        )));
+        let invocation_ctx = invocation_context_for_session(
+            &session(Some(
+                "fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+            )),
+            false,
+        );
 
         assert_eq!(
             invocation_ctx.fingerprint,
@@ -2392,8 +2442,21 @@ mod tests {
     }
 
     #[test]
+    fn only_a_holding_operator_seat_carries_the_local_operator_class() {
+        use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
+        let ctx = invocation_context_for_session(&session(None), true);
+        assert_eq!(
+            ctx.authorized_key_class,
+            Some(AuthorizedKeyPrincipalClass::LocalClient)
+        );
+        let ctx = invocation_context_for_session(&session(None), false);
+        assert_eq!(ctx.authorized_key_class, None);
+    }
+
+    #[test]
     fn invocation_context_never_uses_cookie_transport_as_authority() {
-        let invocation_ctx = invocation_context_for_session(&session(None));
+        let invocation_ctx = invocation_context_for_session(&session(None), false);
+        assert_eq!(invocation_ctx.authorized_key_class, None);
 
         assert_eq!(
             invocation_ctx.fingerprint,
@@ -2415,7 +2478,7 @@ mod tests {
         let mut granted = session(None);
         granted.granted_caps = vec!["ryeos.execute.directive.only-this".to_string()];
 
-        let ctx = invocation_context_for_session(&granted);
+        let ctx = invocation_context_for_session(&granted, false);
         let prepared = prepare_item_ref(&ctx, &state, project.path(), None)
             .expect("prepare the session's invocation");
 

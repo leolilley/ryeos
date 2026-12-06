@@ -2434,4 +2434,106 @@ else:
 
         panic!("a successful client must replace the child process");
     }
+
+    const SIGNABLE_TOOL: &str = r#"category: example
+name: runtime
+version: "1.0.0"
+executor_id: "@subprocess"
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+source_scope:
+  location: item_namespace
+  load_roots: [item_directory, namespace_root, namespace_lib]
+  materialization: read_only
+config:
+  command: /bin/false
+  args: []
+  input_data: "${params_json}"
+  timeout_secs: 10
+"#;
+
+    fn write_signable_project_tool(fixture: &Fixture) -> PathBuf {
+        let item = fixture
+            .project
+            .join(ryeos_engine::AI_DIR)
+            .join("tools/example/runtime.yaml");
+        std::fs::create_dir_all(item.parent().unwrap()).unwrap();
+        std::fs::write(&item, SIGNABLE_TOOL).unwrap();
+        item
+    }
+
+    /// The fixture node holds its own identity key under the app root. The
+    /// operator key passed to signing is a different key, so a signature
+    /// carrying the operator's fingerprint cannot have come from a key file
+    /// found under the app root.
+    #[test]
+    fn project_sign_uses_exactly_the_selected_key() {
+        let fixture = Fixture::new();
+        let item = write_signable_project_tool(&fixture);
+        let selected_fingerprint =
+            lillux::signature::compute_fingerprint(&fixture.key.verifying_key());
+        let node_fingerprint =
+            lillux::signature::compute_fingerprint(&fixture.node_key.verifying_key());
+        assert_ne!(selected_fingerprint, node_fingerprint);
+        assert!(
+            fixture
+                .system
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem")
+                .is_file(),
+            "the fixture node must hold a different key file under the app root"
+        );
+
+        let report = ryeos_core_tools::actions::sign::run_sign_batch(
+            &fixture.system,
+            &["tool:example/runtime".to_owned()],
+            Some(&fixture.project),
+            ryeos_core_tools::actions::sign::SignSource::Project,
+            &fixture.key,
+        )
+        .unwrap_or_else(|error| panic!("project sign failed: {error:#}"));
+        assert!(report.is_total_success(), "{report:?}");
+
+        let body = std::fs::read_to_string(&item).unwrap();
+        let first_line = body.lines().next().unwrap_or_default();
+        assert!(
+            lillux::signature::parse_signature_line(first_line, "#", None).is_some(),
+            "the item must carry a signature line: {first_line}"
+        );
+        assert!(
+            first_line.contains(&selected_fingerprint),
+            "the item must be signed by the selected key {selected_fingerprint}: {first_line}"
+        );
+        assert!(
+            !first_line.contains(&node_fingerprint),
+            "the node's own key must not sign the item: {first_line}"
+        );
+    }
+
+    #[test]
+    fn project_sign_refuses_an_untrusted_selected_key() {
+        let fixture = Fixture::new();
+        let item = write_signable_project_tool(&fixture);
+        let untrusted = SigningKey::generate(&mut OsRng);
+
+        let error = ryeos_core_tools::actions::sign::run_sign_batch(
+            &fixture.system,
+            &["tool:example/runtime".to_owned()],
+            Some(&fixture.project),
+            ryeos_core_tools::actions::sign::SignSource::Project,
+            &untrusted,
+        )
+        .expect_err("a key the node does not trust must be refused");
+        assert!(
+            format!("{error:#}").contains("operator signing key is not trusted"),
+            "{error:#}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&item).unwrap(),
+            SIGNABLE_TOOL,
+            "a refused signing key must leave the item untouched"
+        );
+    }
 }

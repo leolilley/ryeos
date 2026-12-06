@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:26c3c9b9bc249d12aa004a40359de4040f1b838cf0a7e3b56d8d1ea890968ebe:2/TdxvMEy1H7LGQ2Otfc5g0P8oSMEw+fUgykSl8L8F85jPNkLK87/17HGPMCA4OGUh4+iwGI3fN3pVS6rMBOBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T04:25:25Z:62d1c5e20916ca2f83ca674b3c575f7ffd975a7e6913b1a8f2db94e43720a1de:8Ha9MPaDds7tXV54Y+XqNQUOEb1I2ye5hHHwlFfOb6o9JjtUkdLgeEsVR5uT8ZpuPWfAmXYE1BqUS+InB+rrAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -340,7 +340,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 11
+      version: 12
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -375,7 +375,7 @@ policies:
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
       # the old one's jobs dead. A node that is pid 1 proves this itself.
-      enclosure_inits: [catatonit, dumb-init, tini]
+      enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
       filesystem:
         live_project:
           mode: fixed_parents
@@ -590,6 +590,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -654,7 +655,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

@@ -34,7 +34,7 @@ const GRAPH_CAP: &str = "ryeos.execute.graph.operator_service_probe";
 /// Every refusal an operator-only handler can answer a non-operator with.
 const OPERATOR_REFUSAL_CODES: &[&str] = &[
     "local_operator_required",
-    "operator_owner_not_spoken_for",
+    "operator_key_required",
     "operator_class_required",
     "operator_rejects_remote_node",
 ];
@@ -44,7 +44,7 @@ const OPERATOR_REFUSAL_CODES: &[&str] = &[
 const OPERATOR_REFUSAL_SENTENCES: &[&str] = &[
     "action requires a local_client configured operator",
     "local action requires the configured local operator",
-    "a remote_principal is an operator only if its key speaks for the node operator's owner",
+    "a remote_principal is an operator only if its own key is the configured operator key or an active operator signer here",
     "action requires an authenticated admitted-operator class",
     "operator actions reject remote_node grants",
 ];

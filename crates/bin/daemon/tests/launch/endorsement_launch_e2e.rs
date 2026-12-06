@@ -72,7 +72,7 @@ async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project:
     .expect("restart the daemon");
 }
 
-fn plant_mock_provider(
+pub(super) fn plant_mock_provider(
     user_space: &Path,
     mock_base_url: &str,
     signer: &SigningKey,
@@ -106,7 +106,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+pub(super) fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -123,7 +123,7 @@ fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result
 /// Plant a knowledge item at `<user>/.ryeos/knowledge/<rel>.md`.
 /// Knowledge items use ```yaml code fences for metadata (parsed by
 /// parser:ryeos/core/markdown/frontmatter), not --- frontmatter.
-fn plant_knowledge_item(
+pub(super) fn plant_knowledge_item(
     user_space: &Path,
     rel_path: &str,
     extra_yaml: &str,

@@ -704,6 +704,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
             runner::RunnerConfig {
                 messages: vec![], // overridden by from_resume with resume.messages
                 tools: bootstrap_output.config.tools,
+                argument_schemas: bootstrap_output.config.argument_schemas,
                 system_prompt,
                 harness,
                 budget,
@@ -760,6 +761,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         runner::Runner::new(runner::RunnerConfig {
             messages,
             tools: bootstrap_output.config.tools,
+            argument_schemas: bootstrap_output.config.argument_schemas,
             system_prompt: bootstrap_output.config.system_prompt,
             harness,
             budget,

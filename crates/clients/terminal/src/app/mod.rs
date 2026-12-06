@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, EventStream, KeyEventKind};
 use futures_util::StreamExt;
-use ryeos_client_base::ui::{BrowserSession, BrowserViewport, RyeOsEvent};
+use ryeos_client_base::ui::{BrowserSession, BrowserViewport, RyeosEvent};
 use ryeos_client_runtime::ClientRuntime;
 use ryeos_client_runtime::RuntimeError;
 use ryeos_client_runtime::error::SeatOpenStage;
@@ -29,7 +29,7 @@ use ryeos_client_runtime::runtime::{Drained, StartMode, StopReason};
 use ryeos_client_runtime::seat::RetryPolicy;
 use tokio::sync::Notify;
 
-use crate::render::RyeOsTerminalRenderer;
+use crate::render::RyeosTerminalRenderer;
 use crate::terminal::TerminalGuard;
 
 use keys::{handle_key, should_quit};
@@ -51,7 +51,7 @@ pub async fn run(
     let mut term = Some(TerminalGuard::init()?);
     let (width, height) = term.as_ref().expect("terminal initialized").size();
     let mut stdout = std::io::stdout();
-    let mut renderer = RyeOsTerminalRenderer::new();
+    let mut renderer = RyeosTerminalRenderer::new();
     let mut dirty = true;
 
     let wake = Rc::new(Notify::new());
@@ -86,7 +86,7 @@ pub async fn run(
     // notices. Otherwise they print to stderr BEFORE the alternate screen is
     // entered, so they scroll off above the render where they can't be read.
     for message in diagnostics {
-        core.notice(message, ryeos_client_base::ui::view_model::RyeOsTone::Warn);
+        core.notice(message, ryeos_client_base::ui::view_model::RyeosTone::Warn);
     }
 
     // First frame before any daemon round trip: chrome
@@ -194,7 +194,7 @@ pub async fn run(
                     }
                     Event::Resize(w, h) => {
                         let _ = term.as_mut().expect("terminal active").update_size();
-                        let effects = core.dispatch(RyeOsEvent::Resize { viewport: viewport(w, h) });
+                        let effects = core.dispatch(RyeosEvent::Resize { viewport: viewport(w, h) });
                         runtime.submit(effects);
                         runtime.after_mutation(&core);
                         dirty = true;
@@ -222,12 +222,12 @@ pub async fn run(
                     let effects = core.refresh_focused_feeds();
                     runtime.submit(effects);
                 }
-                let effects = core.dispatch(RyeOsEvent::Tick { now_ms: tick_now });
+                let effects = core.dispatch(RyeosEvent::Tick { now_ms: tick_now });
                 runtime.submit(effects);
                 // The runtime renews seat presence on its own cadence from here.
                 runtime.after_mutation(&core);
                 for message in runtime.take_layout_errors() {
-                    core.notice(message, ryeos_client_base::ui::view_model::RyeOsTone::Warn);
+                    core.notice(message, ryeos_client_base::ui::view_model::RyeosTone::Warn);
                 }
                 dirty = true;
             }

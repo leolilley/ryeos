@@ -5423,6 +5423,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             label: "RyeOS Development".to_string(),
             scope: ryeos_engine::trust::SignerScope::publisher_default(),
             endorsements: None,
+            retired: None,
         }]
     }
 
