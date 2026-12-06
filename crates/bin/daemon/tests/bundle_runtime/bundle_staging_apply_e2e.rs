@@ -574,7 +574,7 @@ async fn apply_now_stops_and_starts_the_node_and_prints_the_applied_receipt() {
     );
     let text = printed(&out);
     assert!(out.status.success(), "{text}");
-    assert!(text.contains("APPLIED"), "{text}");
+    assert!(text.lines().any(|line| line.trim() == "applied"), "{text}");
 
     let result = only_apply_receipt(&b);
     assert_eq!(result["outcome"], "applied", "{result:#}");
@@ -611,7 +611,7 @@ async fn apply_now_prints_a_refusal_with_its_code_and_exits_non_zero() {
     );
     let text = printed(&out);
     assert!(!out.status.success(), "{text}");
-    assert!(text.contains("REFUSED"), "{text}");
+    assert!(text.lines().any(|line| line.trim() == "refused"), "{text}");
     assert!(text.contains("stage_not_found"), "{text}");
 
     let result = only_apply_receipt(&b);
