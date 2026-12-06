@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T18:55:19Z:689785df1d482ef32fcef2f1fd6e1ab5f6d5d698b4cf53811d639c38a71b7d11:mynyN+1RzoTpa8WTWP9h0E9BAdxAuSnac/d8h+2uDRMiycgbeT2BoE0JqrxZ/fHD6orAaxUwAp5BN+up/4MqDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T22:04:24Z:0bf8f95ee7359eca39cdda05eb35ea5fcb31a1184352fa6046c3c689c974c34c:IB5MtLpRfXAUTqaepHV2n1MekKaF+23bWjzDmiIETJdA/QrJNOj6QgC5y/18DC9Apym8dHXmj8Xp8Xi9yt4GCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -412,19 +412,24 @@ else
     fail_check "C. node 2's node key class is '$(class_of "$work/classes2.txt" node)'"
 fi
 
+# start_locked_node: start the selected node with its platform secret
+# withheld, without waiting for readiness (a locked node never reaches it).
+start_locked_node() {
+    if [[ "$N_MODE" == hosted ]]; then
+        "$here/../lib/node-start.sh" --work "$node2_work" --no-wait </dev/null >&2 || { fail_check "C. the enclosure did not start"; finish; }
+    else
+        # The service stays up when the command is cut off.
+        RYEOS_APP_ROOT="$N_APP" timeout 40 "$N_BIN" start >"$work/locked-start.out" 2>&1 </dev/null || true
+        sed 's/^/    start: /' "$work/locked-start.out" | tail -n 8 >>"$transcript"
+    fi
+}
+
 # Stop it, withhold the platform source, start it: locked.
 "$here/../lib/node-stop.sh" --work "$node2_work" </dev/null >&2 || { fail_check "C. node 2 did not stop"; finish; }
 withheld="$N_PLATFORM.withheld"
 priv mv -- "$N_PLATFORM" "$withheld"
 note "C. the platform unlock source is moved away; starting node 2 with the secret missing"
-if [[ "$N_MODE" == hosted ]]; then
-    "$here/../lib/node-start.sh" --work "$node2_work" --no-wait </dev/null >&2 || { fail_check "C. the enclosure did not start"; finish; }
-else
-    # `ryeos start` waits for readiness, which a locked node never reaches;
-    # the service stays up when the command is cut off.
-    RYEOS_APP_ROOT="$N_APP" timeout 40 "$N_BIN" start >"$work/locked-start.out" 2>&1 </dev/null || true
-    sed 's/^/    start: /' "$work/locked-start.out" | tail -n 8 >>"$transcript"
-fi
+start_locked_node
 if wait_for is_locked 180; then
     doc="$(node_status)"
     note "C. node 2 status: $(status_field variant <<<"$doc"): $(status_field startup.message <<<"$doc")"
@@ -473,6 +478,37 @@ if [[ "$N_MODE" != hosted ]]; then
             [[ -e "$svc" ]] && note "C. runit: $(sudo -n sv status "$svc" 2>&1 | head -n 1)"
         done
     done
+fi
+
+# `ryeos stop` stops a locked node: it succeeds, the process is gone within a
+# bound, and status reports stopped. Then it is started locked again.
+if RYEOS_APP_ROOT="$N_APP" timeout 120 "$N_CLI" stop --app-root "$N_APP" >"$work/locked-stop.out" 2>&1 </dev/null; then
+    pass "C. ryeos stop on the locked node succeeded"
+else
+    note "C. stop: $(tr '\n' ' ' <"$work/locked-stop.out" | cut -c1-240)"
+    fail_check "C. ryeos stop failed on the locked node"
+fi
+stop_deadline=$((SECONDS + 60))
+while pid_alive "$pid1" && ((SECONDS < stop_deadline)); do sleep 1; done
+if pid_alive "$pid1"; then
+    fail_check "C. the locked node's process ($pid1) was still alive 60 s after ryeos stop"
+else
+    pass "C. the locked node's process ($pid1) is gone after ryeos stop"
+fi
+if [[ "$(status_field variant <<<"$(node_status)")" == Stopped ]]; then
+    pass "C. status reports Stopped after ryeos stop"
+else
+    note "C. status after stop: $(node_status | cut -c1-300)"
+    fail_check "C. status did not report Stopped after ryeos stop"
+fi
+note "C. starting node 2 locked again"
+start_locked_node
+if wait_for is_locked 180; then
+    pass "C. node 2 started locked again after the stop"
+else
+    note "C. last node 2 status: $(node_status | cut -c1-400)"
+    fail_check "C. node 2 did not report node_locked after the restart"
+    finish
 fi
 
 # A wrong password, twice, then the right one.
