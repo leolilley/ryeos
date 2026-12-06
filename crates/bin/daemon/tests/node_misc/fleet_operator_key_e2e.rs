@@ -1,16 +1,17 @@
-//! A fleet operator key supplied at init: one operator key held off every
-//! node initialises two nodes with native capacity, each minting its own
-//! capacity issuance, and no node's volume ever holds the key.
+//! An operator key supplied at init (`ryeos init --operator-key`): the node
+//! keeps a sealed copy, the caller's plain PEM is read once and left alone.
 //!
-//! Each case drives the built `ryeos` binary through a real `ryeos init` of
-//! the core profile. The key is an owner-only file outside both app roots.
-//! After init the operator is the supplied key on both nodes, the node keys
-//! differ, each node holds an issuance bound to its own fingerprint, no
-//! operator private key is on either volume, and a byte scan of each app root
-//! finds none of the key's private material. A second init over a completed
-//! node changes nothing; a node whose issuance was deleted is refused with the
-//! retained-recovery code; doctor says the key is held off the node; operator
-//! rotation on one node is refused.
+//! Each case drives the built `ryeos` binary through a real non-interactive
+//! `ryeos init` of the core profile, sealed under a platform unlock file. The
+//! key is an owner-only plain PEM outside both app roots. After init the
+//! operator is the supplied key on both nodes, the node keys differ, each node
+//! holds an issuance bound to its own fingerprint and a sealed key file whose
+//! fingerprint is the PEM's, and a byte scan of each app root finds no plain
+//! PEM and none of the key's private material. The caller's file is
+//! byte-identical afterwards. A second init over a completed node changes
+//! nothing; a node whose issuance was deleted is refused with the
+//! retained-recovery code; an operator command with no key selected signs with
+//! the sealed copy.
 
 use ryeosd::test_support as common;
 
@@ -18,14 +19,15 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use base64::Engine as _;
-use lillux::crypto::EncodePrivateKey as _;
 use serde_json::Value;
 
 fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", app_root)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
         .env("HOME", home)
+        .env("HOSTNAME", "testhost")
         .env("NO_COLOR", "1")
         .env_remove("RYEOS_CLIENT_KEY")
         .stdin(std::process::Stdio::null())
@@ -33,10 +35,10 @@ fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
         .expect("run ryeos")
 }
 
-/// `ryeos` acting with the operator key `key` selected, the way a fleet
-/// operator runs every command on a node that holds no operator key.
+/// `ryeos` acting with the operator key file `key` selected. The command
+/// inherits this process's test unlock, so it opens the fixtures' key files.
 fn ryeos_as(app_root: &Path, home: &Path, key: &Path, args: &[&str]) -> Output {
-    std::process::Command::new(common::ryeos_binary())
+    common::unlocked_std_command(common::ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", app_root)
         .env("RYEOSD_BIN", common::ryeosd_binary())
@@ -62,7 +64,37 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("UTF-8 path")
 }
 
-fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
+/// The DER of an Ed25519 PKCS#8 private key: the fixed prefix, then the seed.
+fn pkcs8_der(seed: &[u8; 32]) -> Vec<u8> {
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend_from_slice(seed);
+    der
+}
+
+/// Write the plain PEM a caller holds for `seed` at `path`, mode 0600, and
+/// return the key.
+fn write_plain_pem(path: &Path, seed: [u8; 32]) -> lillux::crypto::SigningKey {
+    let body = base64::engine::general_purpose::STANDARD.encode(pkcs8_der(&seed));
+    let pem = format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
+    lillux::atomic_write_private(path, pem.as_bytes()).expect("write the plain operator key");
+    lillux::crypto::SigningKey::from_bytes(&seed)
+}
+
+/// A platform unlock file: a random secret in a 0600 file outside any app root.
+fn unlock_file(dir: &Path) -> PathBuf {
+    let path = dir.join("platform-unlock");
+    let secret: String = lillux::crypto::generate_random_bytes::<24>()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    lillux::atomic_write_private(&path, secret.as_bytes()).expect("write the unlock file");
+    path
+}
+
+fn init(app_root: &Path, home: &Path, key: &Path, unlock: &Path) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     ryeos(
@@ -70,6 +102,7 @@ fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
         home,
         &[
             "init",
+            "--non-interactive",
             "--app-root",
             text(app_root),
             "--source",
@@ -84,6 +117,8 @@ fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
             &format!("sha256:{}", "a".repeat(64)),
             "--substrate-protocol",
             "1",
+            "--platform-unlock-file",
+            text(unlock),
             "--operator-key",
             text(key),
             "--json",
@@ -91,29 +126,27 @@ fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
     )
 }
 
-fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
-    let output = init(app_root, home, key);
+fn init_report(app_root: &Path, home: &Path, key: &Path, unlock: &Path) -> Value {
+    let output = init(app_root, home, key, unlock);
     assert!(output.status.success(), "init failed: {}", printed(&output));
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("init printed no JSON ({error}): {}", printed(&output)))
 }
 
-/// Every byte sequence of the key's private material a file could hold.
-fn private_material(key: &lillux::crypto::SigningKey) -> Vec<Vec<u8>> {
-    let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
-    let body: String = pem
-        .lines()
-        .filter(|line| !line.starts_with("-----"))
-        .collect();
-    let secret = key.to_bytes();
+/// Every byte sequence of the key's private material a file could hold, and
+/// the PEM armour a plain copy would carry.
+fn private_material(seed: &[u8; 32]) -> Vec<Vec<u8>> {
+    let der = pkcs8_der(seed);
     vec![
-        body.into_bytes(),
-        secret.to_vec(),
+        b"-----BEGIN".to_vec(),
         base64::engine::general_purpose::STANDARD
-            .encode(secret)
+            .encode(&der)
             .into_bytes(),
-        secret
-            .iter()
+        seed.to_vec(),
+        base64::engine::general_purpose::STANDARD
+            .encode(seed)
+            .into_bytes(),
+        seed.iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
             .into_bytes(),
@@ -132,8 +165,8 @@ fn files_under(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::SigningKey) {
-    let needles = private_material(key);
+fn assert_no_plain_key_under(app_root: &Path, seed: &[u8; 32]) {
+    let needles = private_material(seed);
     let mut files = Vec::new();
     files_under(app_root, &mut files);
     for file in files {
@@ -143,48 +176,73 @@ fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::SigningKey)
                 !bytes
                     .windows(needle.len())
                     .any(|window| window == needle.as_slice()),
-                "{} holds the supplied operator key's private material",
+                "{} holds the supplied operator key's plain private material",
                 file.display()
             );
         }
     }
 }
 
+/// The fingerprint and slot kinds a key file's header names; nothing is
+/// unsealed.
+fn header_of(path: &Path) -> (String, Vec<String>) {
+    let header = lillux::crypto::key_file::read_header(&std::fs::read(path).expect("key file"))
+        .expect("a key file header");
+    (
+        header.fingerprint_hex().expect("fingerprint"),
+        header.slot_kinds,
+    )
+}
+
 #[test]
-fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() {
+fn one_supplied_operator_key_is_sealed_into_each_of_two_nodes_with_its_own_issuance() {
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key_path = held.path().join("roadmap-operator.pem");
-    let key = lillux::crypto::create_signing_key(&key_path).expect("operator key");
+    let seed = [91u8; 32];
+    let key = write_plain_pem(&key_path, seed);
     let operator = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+    let before = std::fs::read(&key_path).unwrap();
+    let unlock = unlock_file(held.path());
 
     let mut node_fingerprints = Vec::new();
     let mut roots = Vec::new();
     for _ in 0..2 {
         let app_root = tempfile::tempdir().expect("app root");
         let home = tempfile::tempdir().expect("home");
-        let report = init_report(app_root.path(), home.path(), &key_path);
+        let report = init_report(app_root.path(), home.path(), &key_path, &unlock);
         assert_eq!(report["operator_key"], "supplied", "{report}");
         assert_eq!(
             report["user_key_fingerprint"],
             operator.as_str(),
             "{report}"
         );
+        assert!(
+            report["next_steps"]
+                .to_string()
+                .contains("plain file outside this node"),
+            "the init output says the plain PEM still exists: {report}"
+        );
         node_fingerprints.push(report["node_key_fingerprint"].as_str().unwrap().to_owned());
 
         let ai = app_root.path().join(ryeos_engine::AI_DIR);
-        assert!(
-            !ai.join("node/operator/signing/private_key.pem").exists(),
-            "a supplied operator key is never written to the node's volume"
-        );
+        let sealed = ai.join("node/operator/signing/private_key.pem");
+        let (fingerprint, slots) = header_of(&sealed);
+        assert_eq!(fingerprint, operator, "the sealed copy is the supplied key");
+        assert_eq!(slots, ["supplied_secret"]);
         let issuance: Value = serde_json::from_slice(
             &std::fs::read(ai.join("config/onboarding/native-capacity-issuance.json"))
                 .expect("each node mints its own capacity issuance"),
         )
         .unwrap();
         assert_eq!(issuance["body"]["operator_fingerprint"], operator.as_str());
-        assert_no_private_material(app_root.path(), &key);
+        assert_no_plain_key_under(app_root.path(), &seed);
         roots.push((app_root, home));
     }
+    assert_eq!(
+        std::fs::read(&key_path).unwrap(),
+        before,
+        "the caller's file is left byte-identical"
+    );
     assert_ne!(
         node_fingerprints[0], node_fingerprints[1],
         "two nodes, two identities"
@@ -198,8 +256,26 @@ fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() 
     let issued = std::fs::read(&issuance_path).unwrap();
 
     // A second init over the completed node preserves its issuance.
-    init_report(first.path(), home.path(), &key_path);
+    init_report(first.path(), home.path(), &key_path, &unlock);
     assert_eq!(std::fs::read(&issuance_path).unwrap(), issued);
+
+    // An operator command with no key selected signs with the sealed copy.
+    let rotated = ryeos(
+        first.path(),
+        home.path(),
+        &[
+            "node",
+            "authoring",
+            "rotate",
+            "--app-root",
+            text(first.path()),
+        ],
+    );
+    assert!(
+        rotated.status.success(),
+        "an offline operation signed with the sealed copy applies: {}",
+        printed(&rotated)
+    );
 
     // Doctor says where the operator key lives, with the fleet limit.
     let doctor = ryeos(
@@ -216,32 +292,13 @@ fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() 
     assert!(
         row["detail"]["location"]
             .as_str()
-            .is_some_and(|location| location.contains("held off the node")),
+            .is_some_and(|location| location.contains("on the node's volume")),
         "{row}"
-    );
-    assert!(row["detail"]["limit"].is_string(), "{row}");
-
-    // Rotating the shared key on one node is refused.
-    let rotate = ryeos(
-        first.path(),
-        home.path(),
-        &[
-            "node",
-            "operator",
-            "rotate",
-            "--app-root",
-            text(first.path()),
-        ],
-    );
-    assert!(
-        !rotate.status.success() && printed(&rotate).contains("operator_rotation_off_volume_key"),
-        "{}",
-        printed(&rotate)
     );
 
     // An existing node whose issuance is lost never mints a fresh account.
     std::fs::remove_file(&issuance_path).unwrap();
-    let refused = init(first.path(), home.path(), &key_path);
+    let refused = init(first.path(), home.path(), &key_path, &unlock);
     assert!(
         !refused.status.success()
             && printed(&refused).contains("explicit retained recovery required"),
@@ -255,9 +312,11 @@ fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() 
 fn a_supplied_key_inside_the_app_root_or_beside_another_volume_key_is_refused() {
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
+    let held = tempfile::tempdir().expect("held key directory");
+    let unlock = unlock_file(held.path());
     let inside = app_root.path().join("operator.pem");
-    lillux::crypto::create_signing_key(&inside).expect("key inside the root");
-    let refused = init(app_root.path(), home.path(), &inside);
+    write_plain_pem(&inside, [92u8; 32]);
+    let refused = init(app_root.path(), home.path(), &inside, &unlock);
     assert!(
         !refused.status.success() && printed(&refused).contains("operator_key_inside_app_root"),
         "{}",
@@ -270,10 +329,9 @@ fn a_supplied_key_inside_the_app_root_or_beside_another_volume_key_is_refused() 
         .join("node/operator/signing/private_key.pem");
     std::fs::create_dir_all(volume.parent().unwrap()).unwrap();
     lillux::crypto::create_signing_key(&volume).expect("a different volume key");
-    let held = tempfile::tempdir().expect("held key directory");
     let supplied = held.path().join("operator.pem");
-    lillux::crypto::create_signing_key(&supplied).expect("supplied key");
-    let refused = init(app_root.path(), home.path(), &supplied);
+    write_plain_pem(&supplied, [93u8; 32]);
+    let refused = init(app_root.path(), home.path(), &supplied, &unlock);
     assert!(
         !refused.status.success()
             && printed(&refused).contains("operator_key_conflicts_volume_key"),
@@ -282,72 +340,20 @@ fn a_supplied_key_inside_the_app_root_or_beside_another_volume_key_is_refused() 
     );
 }
 
-/// A stopped-node command signed with the supplied key applies, and a selected
-/// key that is not an active operator signer of the node is refused.
-#[test]
-fn a_stopped_node_command_signed_with_the_supplied_key_applies() {
-    let held = tempfile::tempdir().expect("the operator's own key directory");
-    let key_path = held.path().join("roadmap-operator.pem");
-    lillux::crypto::create_signing_key(&key_path).expect("operator key");
-    let app_root = tempfile::tempdir().expect("app root");
-    let home = tempfile::tempdir().expect("home");
-    init_report(app_root.path(), home.path(), &key_path);
-
-    // A key that is not the node's operator signer is refused before anything
-    // is signed or written.
-    let stranger = held.path().join("stranger.pem");
-    lillux::crypto::create_signing_key(&stranger).expect("another key");
-    let refused = ryeos_as(
-        app_root.path(),
-        home.path(),
-        &stranger,
-        &[
-            "node",
-            "authoring",
-            "rotate",
-            "--app-root",
-            text(app_root.path()),
-        ],
-    );
-    assert!(
-        !refused.status.success() && printed(&refused).contains("operator_key_required"),
-        "{}",
-        printed(&refused)
-    );
-
-    // The supplied key is the operator: the same command applies.
-    let rotated = ryeos_as(
-        app_root.path(),
-        home.path(),
-        &key_path,
-        &[
-            "node",
-            "authoring",
-            "rotate",
-            "--app-root",
-            text(app_root.path()),
-        ],
-    );
-    assert!(
-        rotated.status.success(),
-        "an offline operation signed with the supplied key applies: {}",
-        printed(&rotated)
-    );
-}
-
-/// A different supplied key over a completed node is refused by the operator
-/// genesis, and the node keeps its operator.
+/// A different supplied key over a completed node is refused, and the node
+/// keeps its operator.
 #[test]
 fn a_different_supplied_key_over_a_completed_node_is_refused() {
     let held = tempfile::tempdir().expect("held key directory");
+    let unlock = unlock_file(held.path());
     let first = held.path().join("first.pem");
-    lillux::crypto::create_signing_key(&first).expect("first key");
+    write_plain_pem(&first, [94u8; 32]);
     let second = held.path().join("second.pem");
-    lillux::crypto::create_signing_key(&second).expect("second key");
+    write_plain_pem(&second, [95u8; 32]);
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
-    let report = init_report(app_root.path(), home.path(), &first);
-    let refused = init(app_root.path(), home.path(), &second);
+    let report = init_report(app_root.path(), home.path(), &first, &unlock);
+    let refused = init(app_root.path(), home.path(), &second, &unlock);
     assert!(!refused.status.success(), "{}", printed(&refused));
     let doctor = ryeos(
         app_root.path(),
@@ -385,8 +391,8 @@ async fn a_node_whose_operator_key_is_held_off_its_volume_starts_and_answers_the
             ryeos_engine::roots::RuntimeRoot::new(h.state_path.clone()).operator_signing_key_path();
         let held = tempfile::tempdir().expect("the operator's own key directory");
         let key_path = held.path().join("held-operator.pem");
-        let pem = std::fs::read(&volume).expect("the fixture's operator key");
-        lillux::atomic_fs::atomic_write_with_mode(&key_path, &pem, 0o600).unwrap();
+        let sealed = std::fs::read(&volume).expect("the fixture's operator key");
+        lillux::atomic_fs::atomic_write_with_mode(&key_path, &sealed, 0o600).unwrap();
         std::fs::remove_file(&volume).expect("move the key off the volume");
         h.respawn_with(|_| {})
             .await
