@@ -552,7 +552,7 @@ fn assert_effort_refused_the_same(provider_json: &Value, reasoning: Value) -> St
     );
     match detail["requested"].as_str() {
         Some(requested) => assert_eq!(launch_detail("requested"), requested),
-        None => assert!(launch.details.get("requested").is_none()),
+        None => assert!(!launch.details.contains_key("requested")),
     }
     let order: Vec<&str> = detail["order"]
         .as_array()
