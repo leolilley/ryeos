@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T18:55:19Z:cd8a71112f431ca1834fa40f6ff0233e0ed5f0b2d75d3b1e62acd2be275e7b77:20Udqvo9ihJRpuIy1BZ1mCigrsrS64eIPcZ8q21fs0cpcwBErkbLb9BLBzZlgCsEwsWKKXS04bzvBb+Fd29eCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T21:54:42Z:23aaf6aee0c0e0eb0d89f26b0361450383e8e2a19d832fa52420c1a79d2e654d:7FzUuA6eHO23ansaJFpKXG6xPe7U67FB000D/FHlh/bodHTeHlbuBW9d7ZsM66UIEDGuQir9MPOEwKeTiCqFCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -380,14 +380,33 @@ save_state
 
 if [[ "$mode" == hosted ]]; then
     # The node's administrator needs an identity id map for the namespace, and
-    # tini is the enclosure's init (the image's own).
+    # tini is the enclosure's init: the release image's own build. Shipped node
+    # policy trusts tini by name and digest, so the runner gets the Debian
+    # package of the version Dockerfile.release pins, its binary checked
+    # against the digest Dockerfile.release checks, at /usr/bin/tini.
     for file in /etc/subuid /etc/subgid; do
         sudo -n grep -qx 'root:0:65536' "$file" 2>/dev/null \
             || echo 'root:0:65536' | sudo -n tee -a "$file" >/dev/null
     done
-    command -v tini >/dev/null \
-        || "$(dirname "$0")/../../runner-host/lib/apt-install.sh" --runtime-only tini >&2
+    dockerfile="$(cd "$(dirname "$0")/../../../../../.." && pwd)/Dockerfile.release"
+    [[ -f "$dockerfile" ]] || fail "no Dockerfile.release at $dockerfile"
+    tini_version="$(sed -n 's/.*ca-certificates .* tini=\([^ ]*\).*/\1/p' "$dockerfile" | sort -u)"
+    tini_digest="$(sed -n 's/^RUN echo "\([0-9a-f]\{64\}\)  \/usr\/bin\/tini" | sha256sum -c -$/\1/p' "$dockerfile" | sort -u)"
+    [[ "$(wc -w <<<"$tini_version")" == 1 && "$(wc -w <<<"$tini_digest")" == 1 ]] \
+        || fail "Dockerfile.release must pin one tini version and one digest"
+    tini_work="$(mktemp -d -- "$work/tini.XXXXXX")"
+    curl -fsSL --retry 4 -o "$tini_work/tini.deb" \
+        "https://deb.debian.org/debian/pool/main/t/tini/tini_${tini_version}_amd64.deb" \
+        || fail "could not fetch tini $tini_version"
+    dpkg-deb -x "$tini_work/tini.deb" "$tini_work/root"
+    echo "$tini_digest  $tini_work/root/usr/bin/tini" | sha256sum -c - >/dev/null \
+        || fail "the fetched tini $tini_version is not the digest Dockerfile.release checks"
+    sudo -n install -o root -g root -m 0755 -- "$tini_work/root/usr/bin/tini" /usr/bin/tini
+    rm -rf -- "$tini_work"
     tini_bin="$(command -v tini)" || fail "tini is not installed"
+    [[ "$(sha256sum -- "$tini_bin" | awk '{print $1}')" == "$tini_digest" ]] \
+        || fail "the tini on PATH ($tini_bin) is not the pinned build"
+    printf 'node-up: tini %s (%s) at %s\n' "$tini_version" "$tini_digest" "$tini_bin" >&2
 
     # The enclosing cgroup: finite memory and processes, the limits the floor's
     # limits:enclosure asks for, with the numbers host setup would give.
