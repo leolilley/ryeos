@@ -100,7 +100,7 @@ impl HeldCapabilities {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.names.iter().any(|held| *held == name)
+        self.names.contains(&name)
     }
 
     pub fn names(&self) -> &[&'static str] {
