@@ -304,15 +304,6 @@ pub struct TileTable {
     pub chip_border: f32,
     pub chip_divider: f32,
     pub chip_name: f32,
-    /// The authored heading above a view.
-    pub heading_pt: f32,
-    pub heading_px: f32,
-    pub heading_pb: f32,
-    pub heading_title_max_width: f32,
-    pub heading_title_mt: f32,
-    pub heading_title_mb: f32,
-    pub heading_summary_max_width: f32,
-    pub heading_metadata_mt: f32,
 }
 
 /// The supplement excerpt and footer, and the tile actions menu.
@@ -789,14 +780,6 @@ pub const LAYOUT: LayoutTable = LayoutTable {
             chip_border: 0.22,
             chip_divider: 0.18,
             chip_name: 0.85,
-            heading_pt: 28.0,
-            heading_px: 34.0,
-            heading_pb: 22.0,
-            heading_title_max_width: 720.0,
-            heading_title_mt: 14.0,
-            heading_title_mb: 10.0,
-            heading_summary_max_width: 620.0,
-            heading_metadata_mt: 17.0,
         },
         supplement: SupplementTable {
             caption_px: 12.0,

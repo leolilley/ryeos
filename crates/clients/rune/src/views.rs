@@ -14,7 +14,7 @@ use ryeos_client_base::ui::view_model::{
     RyeosInputVm, RyeosRowDetailVm, RyeosRowVm, RyeosSectionVm, RyeosSourceStatusVm,
     RyeosTableHierarchyVm, RyeosTableRowVm, RyeosTextLineVm, RyeosTileIntentVm,
     RyeosTimelineDockActionVm, RyeosTimelineDockVm, RyeosTimelineLaneVm, RyeosTone,
-    RyeosViewHeadingVm, RyeosViewSupplementVm, RyeosViewTabVm, RyeosViewVm,
+    RyeosViewSupplementVm, RyeosViewTabVm, RyeosViewVm,
 };
 use ryeos_client_base::ui::{
     RyeosKey, RyeosKeyEvent, RyeosKeyModifiers, RyeosUiEvent, RyeosUiIntent,
@@ -109,7 +109,6 @@ pub struct FrameSpec<'a> {
     pub chrome_hidden: bool,
     /// `None` for a frame without tile tools.
     pub tile: Option<TileChrome<'a>>,
-    pub heading: Option<&'a RyeosViewHeadingVm>,
     pub supplement: Option<&'a RyeosViewSupplementVm>,
     pub view: &'a RyeosViewVm,
     pub input: Option<&'a RyeosInputVm>,
@@ -148,9 +147,6 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
         .clip_rounded(theme::RADIUS_TILE);
     if !spec.chrome_hidden {
         frame = frame.child(frame_header(&spec, local));
-    }
-    if let Some(heading) = spec.heading {
-        frame = frame.child(content_heading(heading));
     }
     let filter = spec.input.filter(|input| input.live_filter);
     if let Some(input) = filter {
@@ -402,50 +398,6 @@ fn view_tabs(tabs: &[RyeosViewTabVm], grouped: bool) -> El {
         );
     }
     strip
-}
-
-/// The authored heading above a view's content.
-fn content_heading(heading: &RyeosViewHeadingVm) -> El {
-    let p = Palette::get();
-    let mut block = col()
-        .w_full()
-        .pt(L.px.tile.heading_pt)
-        .px(L.px.tile.heading_px)
-        .pb(L.px.tile.heading_pb)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
-        .child(
-            text(heading.eyebrow.to_uppercase())
-                .font(theme::data(L.px.type_scale.s9).tracking(L.px.type_scale.tracking_eyebrow))
-                .color(p.muted),
-        )
-        .child(
-            text(heading.title.clone())
-                .font(theme::ui(L.px.type_scale.s38).tracking(L.px.type_scale.tracking_display))
-                .color(p.text)
-                .wrap()
-                .max_w(L.px.tile.heading_title_max_width)
-                .mt(L.px.tile.heading_title_mt)
-                .mb(L.px.tile.heading_title_mb),
-        );
-    if !heading.summary.is_empty() {
-        block = block.child(
-            text(heading.summary.clone())
-                .font(theme::ui(L.px.type_scale.s13))
-                .color(p.text)
-                .wrap()
-                .max_w(L.px.tile.heading_summary_max_width),
-        );
-    }
-    if !heading.metadata.is_empty() {
-        block = block.child(
-            text(heading.metadata.join("  /  ").to_uppercase())
-                .font(theme::data(L.px.type_scale.s9).tracking(L.px.type_scale.tracking_eyebrow))
-                .color(p.muted)
-                .wrap()
-                .mt(L.px.tile.heading_metadata_mt),
-        );
-    }
-    block
 }
 
 /// The supplement's excerpt and footer under a view.

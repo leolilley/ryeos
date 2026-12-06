@@ -467,8 +467,6 @@ pub enum RyeosLayoutNodeVm {
         title: String,
         attachment_label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        heading: Option<RyeosViewHeadingVm>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         supplement: Option<RyeosViewSupplementVm>,
         intents: Vec<RyeosTileIntentVm>,
         /// Boxed: the view VM dominates the enum's size next to `Split`.
@@ -498,37 +496,6 @@ pub struct RyeosViewTabVm {
     pub tile_id: String,
     pub title: String,
     pub active: bool,
-}
-
-/// Authored introductory content, separate from a view's navigation label.
-/// Uses the existing static `body` owner; never synthesizes task or worker facts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RyeosViewHeadingVm {
-    pub title: String,
-    #[serde(default)]
-    pub eyebrow: String,
-    #[serde(default)]
-    pub summary: String,
-    #[serde(default)]
-    pub metadata: Vec<String>,
-}
-
-fn view_heading(
-    core: &RyeosCore,
-    instance: &RyeosViewInstanceKey,
-    view_ref: &str,
-) -> Option<RyeosViewHeadingVm> {
-    let binding = core.binding_for_instance(instance, view_ref)?;
-    let authored = binding.body.get("heading")?;
-    Some(
-        serde_json::from_value(authored.clone()).unwrap_or_else(|error| RyeosViewHeadingVm {
-            title: "Invalid authored heading".into(),
-            eyebrow: String::new(),
-            summary: error.to_string(),
-            metadata: Vec::new(),
-        }),
-    )
 }
 
 /// Static authored material alongside a view's projected records. Nothing
@@ -1168,7 +1135,7 @@ pub fn build_view_model(core: &RyeosCore) -> RyeosViewModel {
         .as_ref()
         .map(|root| format!("/ui/events/chain/{root}"));
     RyeosViewModel {
-        schema_version: "ryeos.ui.vm.v3".to_string(),
+        schema_version: "ryeos.ui.vm.v4".to_string(),
         generation: core.generation,
         now_ms: core.runtime.now_ms,
         tail_thread_id: route.thread,
@@ -3209,10 +3176,6 @@ fn layout_node_vm(node: &LayoutTree, core: &RyeosCore) -> RyeosLayoutNodeVm {
                     .tiles
                     .get(tile_id)
                     .and_then(|tile| selection_attachment_label(core, &tile.instance_key)),
-                heading: view_set
-                    .tiles
-                    .get(tile_id)
-                    .and_then(|tile| view_heading(core, &tile.instance_key, &tile.view.view_ref)),
                 supplement: view_set.tiles.get(tile_id).and_then(|tile| {
                     view_supplement(core, &tile.instance_key, &tile.view.view_ref)
                 }),
@@ -5675,7 +5638,6 @@ mod tests {
         let core = session_with_views(
             json!({"view:test/detail": {
                 "widget":"rows", "body":{
-                    "heading":{"title":"A task", "metadata":["Sample"]},
                     "supplement":{"frame_label":"Detail", "excerpt":[{"field":"1","value":"<script>not markup</script>"}]}
                 }
             }}),
@@ -5685,8 +5647,6 @@ mod tests {
             [&core.active_surface_view_sets().unwrap()[0].focused_tile]
             .instance_key
             .clone();
-        let heading = view_heading(&core, &instance, "view:test/detail").unwrap();
-        assert_eq!(heading.title, "A task");
         let supplement = view_supplement(&core, &instance, "view:test/detail").unwrap();
         assert_eq!(supplement.excerpt[0].value, "<script>not markup</script>");
     }

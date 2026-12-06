@@ -1054,7 +1054,6 @@ max_seat_append_bytes:64*1024,
             maximized: false,
             title: title.into(),
             attachment_label: None,
-            heading: None,
             supplement: None,
             intents: Vec::new(),
             view: Box::new(RyeosViewVm::Text {

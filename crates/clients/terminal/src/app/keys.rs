@@ -408,7 +408,6 @@ mod tests {
                 maximized: false,
                 title: "Feed".into(),
                 attachment_label: None,
-                heading: None,
                 supplement: None,
                 intents: Vec::new(),
                 view: Box::new(RyeosViewVm::Sections {
