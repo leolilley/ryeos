@@ -862,3 +862,11 @@ The core read service `service:items/list` answers on the schema `ryeos.read.ite
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
+
+### version crates/daemon/ryeos-api/src/handlers/grants_list.rs::SCHEMA
+
+The core read service `service:identity/grants/list` answers on the schema `ryeos.read.identity.grants.list/v1`: the node's authorized-key grants on the shared read envelope. The operator sees every grant and who granted it; any other verified key sees only the grants of keys with its own owner, without the granting authority. It is new in this release; nothing stored holds the schema.
+
+Detector: none: a new read service response; nothing is stored under the schema
+Operator steps:
+- None: a new read service; nothing is stored under the schema and no node state changes.
