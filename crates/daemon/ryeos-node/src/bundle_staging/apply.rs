@@ -65,9 +65,11 @@ pub enum ApplyRefusalCode {
     LaneEvidenceInvalid,
     /// The stage's publisher has no standing on this node now: it is retired,
     /// revoked, no longer pinned, or has no standing for the manifest's digest.
-    /// The evidence may be sound; the detail starts with the standing check's
-    /// stable code (`trust_signer_retired`, `publication_publisher_revoked`
-    /// and the like), and a reader branches on this code, not on the text.
+    /// The evidence may be sound; when a standing check refused
+    /// it, the detail contains that check's stable code
+    /// (`trust_signer_retired`, `publication_publisher_revoked` and the
+    /// like), and an update whose manifest signer is no longer admitted says
+    /// so in prose. A reader branches on this code, not on the text.
     PublisherStandingRefused,
     /// The node's `publication_lane` policy could not be loaded as it stands
     /// now. A missing section means the lane is off, never a default.

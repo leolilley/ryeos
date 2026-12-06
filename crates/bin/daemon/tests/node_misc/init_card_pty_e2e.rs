@@ -30,6 +30,10 @@ async fn initialised_stopped_node() -> DaemonHarness {
 fn start_init(harness: &DaemonHarness) -> TerminalChild {
     let app_root = harness.state_path.clone();
     let home = harness.user_space.path().to_owned();
+    // The terminal starts the child with only these variables. A test build
+    // accepts RYEOS_APP_ROOT only inside its temporary directory, so the child
+    // is given this process's TMPDIR to judge the root against.
+    let temp_dir = std::env::temp_dir();
     Terminal::open(32, 110)
         .expect("open a terminal")
         .spawn(
@@ -44,6 +48,7 @@ fn start_init(harness: &DaemonHarness) -> TerminalChild {
                 ("TERM", OsStr::new("xterm-256color")),
                 ("HOME", home.as_os_str()),
                 ("HOSTNAME", OsStr::new("testhost")),
+                ("TMPDIR", temp_dir.as_os_str()),
                 ("RYEOS_APP_ROOT", app_root.as_os_str()),
                 ("RYEOSD_BIN", common::ryeosd_binary().as_os_str()),
             ],
