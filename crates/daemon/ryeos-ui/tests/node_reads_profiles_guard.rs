@@ -40,6 +40,27 @@ fn every_shipped_profile_names_both_node_reads_bare() {
                 path.display()
             );
         }
+        // A browser seat holds only what the session ceiling lists: each read's
+        // exact capability is there, or the binding compile leaves the source
+        // out of every real seat.
+        let session_scopes: Vec<&str> = doc["policies"]["ui_browser_sessions"]["session_scopes"]
+            .as_sequence()
+            .unwrap_or_else(|| panic!("{} has session_scopes", path.display()))
+            .iter()
+            .map(|scope| scope.as_str().unwrap())
+            .collect();
+        for target in READS {
+            let capability = format!("ryeos.execute.{}", target.replace(':', "."));
+            assert_eq!(
+                session_scopes
+                    .iter()
+                    .filter(|scope| **scope == capability)
+                    .count(),
+                1,
+                "{} lists {capability} once in its browser-session ceiling",
+                path.display()
+            );
+        }
     }
 }
 
