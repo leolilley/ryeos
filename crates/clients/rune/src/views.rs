@@ -798,11 +798,13 @@ fn hero_view(
                 button = button
                     .hover(p.plane_selected)
                     .on_press(move |app: &mut App| {
-                        app.ui(RyeosUiEvent::InvokeAffordance {
-                            instance_key: instance_key.clone(),
-                            view_ref: view_ref.clone(),
-                            affordance_id: affordance_id.clone(),
-                            record: record.clone(),
+                        app.ui(RyeosUiEvent::Activate {
+                            intent: RyeosUiIntent::InvokeAffordance {
+                                instance_key: instance_key.clone(),
+                                view_ref: view_ref.clone(),
+                                affordance_id: affordance_id.clone(),
+                                record: record.clone(),
+                            },
                         });
                     });
             } else {
