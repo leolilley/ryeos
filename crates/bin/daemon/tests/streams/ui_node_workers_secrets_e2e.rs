@@ -242,6 +242,9 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
         .map(|(what, status, answer)| format!("{what}: {status} {answer}"))
         .collect::<Vec<_>>()
         .join("\n");
+    // The daemon withholds a refusal's detail from the caller; its own log
+    // names the check, so a failure shows it beside the answers.
+    let all = format!("{all}\n-- daemon stderr --\n{}", harness.stderr_tail(80));
     for (what, status, answer) in &answers {
         assert!(
             !answer.to_string().contains(&planted),
