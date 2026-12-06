@@ -28,6 +28,7 @@ pub mod signal {
 pub mod locks;
 pub mod loopback;
 pub mod network;
+pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
 pub mod progress;
