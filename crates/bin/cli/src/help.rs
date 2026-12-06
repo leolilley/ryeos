@@ -1201,6 +1201,10 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
                 "Non-interactive init: inherited descriptor (3+) holding that secret; read once and closed",
             ),
             (
+                "--node-key-password-file <PATH>",
+                "Opt-in: also seal the identity, authoring and vault keys under a password slot beside the platform slot (read like the platform unlock file: absolute, mode 0600, outside the app root; 12+ characters, not the operator password). Losing both the platform source and this password loses the node",
+            ),
+            (
                 "--source <DIR>",
                 "Bundle source directory (default: <prefix>/share/ryeos beside the running binary)",
             ),

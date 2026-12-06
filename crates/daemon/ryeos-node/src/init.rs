@@ -184,6 +184,14 @@ pub struct InitOperatorCeremony {
     /// sealed under the platform unlock source, so the daemon never needs a
     /// password.
     pub operator_password: Option<Zeroizing<Vec<u8>>>,
+    /// An optional password the node's daemon keys (identity, authoring and
+    /// vault) are also sealed under, in a password slot beside their
+    /// platform slot, written in the same sealing when each key is created.
+    /// The platform slot stays, so unattended starts keep working; the
+    /// password lets a person unlock a node started without its platform
+    /// source. It must be at least [`NODE_KEY_PASSWORD_MIN_CHARS`] characters
+    /// and differ from `operator_password`. The operator key never takes it.
+    pub node_key_password: Option<Zeroizing<Vec<u8>>>,
     /// An operator key the operator already holds, read once from outside the
     /// app root (`ryeos init --operator-key`). Init seals it into the node's
     /// operator key path like a generated key: under `operator_password` when
@@ -252,9 +260,123 @@ impl std::fmt::Debug for InitOperatorCeremony {
             .field("profile", &self.profile)
             .field("entropy_contribution", &"[REDACTED]")
             .field("operator_password", &"[REDACTED]")
+            .field("node_key_password", &"[REDACTED]")
             .field("supplied_key", &self.supplied_key)
             .finish()
     }
+}
+
+/// The fewest characters a node key password may have.
+pub const NODE_KEY_PASSWORD_MIN_CHARS: usize = 12;
+
+/// What init says when it sealed the node's daemon keys under a node key
+/// password beside the platform source.
+pub const NODE_KEY_PASSWORD_NOTICE: &str = "the node's identity, authoring and vault keys are \
+     sealed under the platform unlock source and under the node key password; either one \
+     opens them. A node that loses both its platform source and this password cannot be \
+     recovered. `ryeos node unlock` takes this password when the node starts without its \
+     platform source.";
+
+/// Judge a node key password before any key is written: at least
+/// [`NODE_KEY_PASSWORD_MIN_CHARS`] characters of text
+/// (`node_key_password_too_short`, `node_key_password_not_text`), and never
+/// the same bytes as the operator key's password given to the same init
+/// (`node_key_password_reuses_operator`).
+pub fn check_node_key_password(password: &[u8], operator_password: Option<&[u8]>) -> Result<()> {
+    let text = std::str::from_utf8(password).map_err(|_| {
+        anyhow!(
+            "node_key_password_not_text: the node key password must be text, because \
+             `ryeos node unlock` reads it at a terminal"
+        )
+    })?;
+    let characters = text.chars().count();
+    if characters < NODE_KEY_PASSWORD_MIN_CHARS {
+        bail!(
+            "node_key_password_too_short: the node key password has {characters} characters; it \
+             must have at least {NODE_KEY_PASSWORD_MIN_CHARS}"
+        );
+    }
+    if operator_password.is_some_and(|operator| operator == password) {
+        bail!(
+            "node_key_password_reuses_operator: the node key password is the operator key's \
+             password; the node's keys and the operator's key take different passwords"
+        );
+    }
+    Ok(())
+}
+
+/// The password slot the node's daemon keys take beside their platform slot:
+/// the node key password with Argon2id parameters calibrated once for this
+/// init, the way the operator key's password slot is.
+struct DaemonKeyPassword {
+    password: Zeroizing<Vec<u8>>,
+    params: lillux::crypto::key_file::Argon2Params,
+}
+
+impl DaemonKeyPassword {
+    fn new(password: Zeroizing<Vec<u8>>) -> Self {
+        Self {
+            password,
+            params: lillux::crypto::key_file::calibrate_argon2_on_this_machine(),
+        }
+    }
+
+    /// The slots a daemon key is sealed with: the platform slot this process
+    /// holds, then the password slot. A process without a platform slot is
+    /// refused: a daemon key is never sealed under a password alone.
+    fn slots(&self) -> Result<Vec<lillux::crypto::key_file::SlotSpec>> {
+        let mut slots = lillux::crypto::key_file::process_slots().map_err(anyhow::Error::new)?;
+        slots.retain(|slot| matches!(slot, lillux::crypto::key_file::SlotSpec::SuppliedSecret(_)));
+        ensure!(
+            !slots.is_empty(),
+            "node_key_password_needs_platform_source: the node's keys take a password slot only \
+             beside a platform unlock slot, and this init holds no platform unlock source"
+        );
+        slots.push(lillux::crypto::key_file::SlotSpec::Password {
+            password: self.password.clone(),
+            params: self.params,
+        });
+        Ok(slots)
+    }
+}
+
+/// The daemon key files of a node: identity, authoring and vault.
+fn daemon_key_paths(app_root: &Path) -> [PathBuf; 3] {
+    let root = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf());
+    [
+        root.node_signing_key_path(),
+        root.authoring_signing_key_path(),
+        app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node")
+            .join("vault")
+            .join("private_key.pem"),
+    ]
+}
+
+/// Refuse a node key password on a node that already holds any daemon key:
+/// the slot is written only when a key is created, and an existing key never
+/// gains one here.
+fn refuse_node_key_password_on_existing_keys(app_root: &Path) -> Result<()> {
+    for path in daemon_key_paths(app_root) {
+        let present = fs::symlink_metadata(&path)
+            .map(|_| true)
+            .or_else(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    Ok(false)
+                } else {
+                    Err(error)
+                }
+            })
+            .with_context(|| format!("inspect key {}", path.display()))?;
+        ensure!(
+            !present,
+            "node_key_password_existing_key: {} already exists; a node key password is sealed \
+             only into keys this init creates, and an existing key cannot gain the slot",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -277,6 +399,10 @@ pub struct InitReport {
     /// The protection class of each key file this node holds: `platform_held`
     /// (sealed under a platform unlock source) or `password`.
     pub key_protection: crate::platform_unlock::KeyProtection,
+    /// Present when this init sealed the node's daemon keys under a node key
+    /// password beside the platform source: what that means for recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_key_password: Option<String>,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -915,6 +1041,29 @@ fn run_init_under_lock_on_storage(
 
     require_substrate_replacement_flags(opts)?;
 
+    // A node key password is judged, and the node checked to hold no daemon
+    // key yet, before anything is written: the slot goes only into keys this
+    // init creates, beside their platform slot.
+    let daemon_key_password = match ceremony
+        .as_mut()
+        .and_then(|ceremony| ceremony.node_key_password.take())
+    {
+        Some(password) => {
+            check_node_key_password(
+                &password,
+                ceremony
+                    .as_ref()
+                    .and_then(|ceremony| ceremony.operator_password.as_deref())
+                    .map(|bytes| bytes.as_slice()),
+            )?;
+            refuse_node_key_password_on_existing_keys(&opts.app_root)?;
+            let password = DaemonKeyPassword::new(password);
+            password.slots()?;
+            Some(password)
+        }
+        None => None,
+    };
+
     // What exists before this ceremony writes anything decides whether it may
     // mint a node's first capacity issuance.
     let prior = PriorNodeState::observe(&opts.app_root)?;
@@ -1096,8 +1245,9 @@ fn run_init_under_lock_on_storage(
     };
 
     // ── 5. Node key ──
-    let (node_key, node_key_created) = load_or_create_key(&node_key_path)
-        .with_context(|| format!("node key at {}", node_key_path.display()))?;
+    let (node_key, node_key_created) =
+        load_or_create_key(&node_key_path, daemon_key_password.as_ref())
+            .with_context(|| format!("node key at {}", node_key_path.display()))?;
     let node_fp = compute_fingerprint(&node_key.verifying_key());
     ensure!(
         node_fp != user_fp,
@@ -1122,7 +1272,7 @@ fn run_init_under_lock_on_storage(
     // pinned below with a scope that admits no kind.
     let authoring_key_path =
         ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).authoring_signing_key_path();
-    let (authoring_key, _) = load_or_create_key(&authoring_key_path)
+    let (authoring_key, _) = load_or_create_key(&authoring_key_path, daemon_key_password.as_ref())
         .with_context(|| format!("authoring key at {}", authoring_key_path.display()))?;
     let authoring_fp = compute_fingerprint(&authoring_key.verifying_key());
 
@@ -1706,8 +1856,15 @@ fn run_init_under_lock_on_storage(
                 .with_context(|| format!("load vault key {}", vault_secret_path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let sk = lillux::vault::VaultSecretKey::generate();
-                lillux::vault::write_secret_key(&vault_secret_path, &sk)
-                    .with_context(|| format!("write vault key {}", vault_secret_path.display()))?;
+                match daemon_key_password.as_ref() {
+                    Some(password) => lillux::vault::write_secret_key_with_slots(
+                        &vault_secret_path,
+                        &sk,
+                        &password.slots()?,
+                    ),
+                    None => lillux::vault::write_secret_key(&vault_secret_path, &sk),
+                }
+                .with_context(|| format!("write vault key {}", vault_secret_path.display()))?;
                 Ok(sk)
             }
             Err(error) => Err(error)
@@ -1869,6 +2026,9 @@ fn run_init_under_lock_on_storage(
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
         key_protection: crate::platform_unlock::key_protection(&opts.app_root),
+        node_key_password: daemon_key_password
+            .is_some()
+            .then(|| NODE_KEY_PASSWORD_NOTICE.to_owned()),
         bundles_installed,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
@@ -3292,11 +3452,21 @@ fn create_layout(app_root: &Path) -> Result<()> {
 /// it: creation is an exclusive create (it never replaces a file that appears
 /// meanwhile) under the path's lock, so `true` proves this ceremony made the
 /// key.
-fn load_or_create_key(path: &Path) -> Result<(SigningKey, bool)> {
-    lillux::with_exclusive_file_lock(path, || load_or_create_key_locked(path))
+///
+/// With `password`, a created key is sealed under the platform slot and the
+/// node key password's slot together, and an existing key is refused: it
+/// cannot gain the slot.
+fn load_or_create_key(
+    path: &Path,
+    password: Option<&DaemonKeyPassword>,
+) -> Result<(SigningKey, bool)> {
+    lillux::with_exclusive_file_lock(path, || load_or_create_key_locked(path, password))
 }
 
-fn load_or_create_key_locked(path: &Path) -> Result<(SigningKey, bool)> {
+fn load_or_create_key_locked(
+    path: &Path,
+    password: Option<&DaemonKeyPassword>,
+) -> Result<(SigningKey, bool)> {
     let existing = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             bail!("refusing unsafe signing key path {}", path.display())
@@ -3305,6 +3475,12 @@ fn load_or_create_key_locked(path: &Path) -> Result<(SigningKey, bool)> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(error).with_context(|| format!("inspect key {}", path.display())),
     };
+    ensure!(
+        !(existing && password.is_some()),
+        "node_key_password_existing_key: {} already exists; an existing key cannot gain the \
+         node key password's slot",
+        path.display()
+    );
     if existing {
         let key = lillux::crypto::load_signing_key(path)
             .with_context(|| format!("load existing key {}", path.display()))?;
@@ -3314,8 +3490,13 @@ fn load_or_create_key_locked(path: &Path) -> Result<(SigningKey, bool)> {
         fs::create_dir_all(parent)
             .with_context(|| format!("create key parent {}", parent.display()))?;
     }
-    let signing_key = lillux::crypto::create_signing_key_with_role(path, "node")
-        .with_context(|| format!("write generated key {}", path.display()))?;
+    let signing_key = match password {
+        Some(password) => {
+            lillux::crypto::create_signing_key_with_slots(path, "node", &password.slots()?)
+        }
+        None => lillux::crypto::create_signing_key_with_role(path, "node"),
+    }
+    .with_context(|| format!("write generated key {}", path.display()))?;
     Ok((signing_key, true))
 }
 
@@ -3974,9 +4155,9 @@ mod tests {
     fn a_node_key_reports_creation_only_when_this_call_made_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("identity/private_key.pem");
-        let (created, first) = load_or_create_key(&path).unwrap();
+        let (created, first) = load_or_create_key(&path, None).unwrap();
         assert!(first);
-        let (loaded, again) = load_or_create_key(&path).unwrap();
+        let (loaded, again) = load_or_create_key(&path, None).unwrap();
         assert!(!again);
         assert_eq!(created.verifying_key(), loaded.verifying_key());
     }
@@ -4862,6 +5043,7 @@ mod tests {
                 profile: InitOperatorProfile::default(),
                 entropy_contribution: None,
                 operator_password: Some(Zeroizing::new(password.to_vec())),
+                node_key_password: None,
                 supplied_key: None,
             },
             |_| Ok(()),
@@ -4896,6 +5078,166 @@ mod tests {
             report.user_key_fingerprint
         );
         lillux::crypto::load_signing_key(&root.node_signing_key_path()).expect("node key");
+    }
+
+    fn node_key_password_ceremony(
+        operator_password: Option<&[u8]>,
+        node_key_password: &[u8],
+    ) -> InitOperatorCeremony {
+        InitOperatorCeremony {
+            profile: InitOperatorProfile::default(),
+            entropy_contribution: None,
+            operator_password: operator_password.map(|bytes| Zeroizing::new(bytes.to_vec())),
+            node_key_password: Some(Zeroizing::new(node_key_password.to_vec())),
+            supplied_key: None,
+        }
+    }
+
+    fn no_key_file_under(state: &Path) -> bool {
+        let operator =
+            ryeos_engine::roots::RuntimeRoot::new(state.to_path_buf()).operator_signing_key_path();
+        let mut paths = daemon_key_paths(state).to_vec();
+        paths.push(operator);
+        paths.iter().all(|path| !path.exists())
+    }
+
+    /// The opt-in node key password: the identity, authoring and vault keys
+    /// each get a password slot beside their platform slot, written in the
+    /// same sealing; the operator key keeps its own password slot alone.
+    #[test]
+    fn a_node_key_password_seals_all_three_daemon_keys_beside_the_platform_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let operator_password = b"correct horse battery staple";
+        let node_password = b"a separate node key password";
+        let report = run_init_with_operator_ceremony(
+            &make_opts(&state, &user),
+            node_key_password_ceremony(Some(operator_password), node_password),
+            |_| Ok(()),
+        )
+        .expect("init with a node key password");
+        let root = ryeos_engine::roots::RuntimeRoot::new(state.clone());
+        let slot_kinds = |path: &Path| {
+            lillux::crypto::key_file::read_header(&std::fs::read(path).unwrap())
+                .unwrap()
+                .slot_kinds
+        };
+        for path in daemon_key_paths(&state) {
+            assert_eq!(
+                slot_kinds(&path),
+                ["supplied_secret", "password"],
+                "{}",
+                path.display()
+            );
+        }
+        // The operator key is unchanged: its own password slot and no other.
+        assert_eq!(slot_kinds(&root.operator_signing_key_path()), ["password"]);
+        let by_node_password =
+            lillux::crypto::key_file::Unlock::none().with_password(node_password);
+        assert!(
+            lillux::crypto::load_signing_key_with(
+                &root.operator_signing_key_path(),
+                &by_node_password
+            )
+            .is_err()
+        );
+        // The node key password opens each daemon key on its own.
+        let node = lillux::crypto::load_signing_key_with(
+            &root.node_signing_key_path(),
+            &lillux::crypto::key_file::Unlock::none().with_password(node_password),
+        )
+        .expect("node key under the node key password");
+        assert_eq!(
+            compute_fingerprint(&node.verifying_key()),
+            report.node_key_fingerprint
+        );
+        lillux::crypto::load_signing_key_with(
+            &root.authoring_signing_key_path(),
+            &lillux::crypto::key_file::Unlock::none().with_password(node_password),
+        )
+        .expect("authoring key under the node key password");
+        lillux::vault::read_secret_key_with(
+            &state.join(".ryeos/node/vault/private_key.pem"),
+            &lillux::crypto::key_file::Unlock::none().with_password(node_password),
+        )
+        .expect("vault key under the node key password");
+        // The platform slot still opens them with no person.
+        lillux::crypto::load_signing_key(&root.node_signing_key_path()).expect("platform slot");
+        // The class is unchanged (the weaker slot decides); a person's unlock
+        // is available.
+        let (classes, _) = crate::key_classes::discover(&state);
+        for role in ["identity", "authoring", "vault"] {
+            assert_eq!(classes.roles[role].class, "platform_held", "{role}");
+            assert_eq!(classes.roles[role].person_unlock, "available", "{role}");
+        }
+        assert_eq!(classes.roles["operator"].person_unlock, "available");
+        let notice = report.node_key_password.expect("the recovery notice");
+        assert!(notice.contains("cannot be recovered"), "{notice}");
+    }
+
+    #[test]
+    fn a_node_key_password_under_twelve_characters_is_refused_before_any_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let error = run_init_with_operator_ceremony(
+            &make_opts(&state, &user),
+            node_key_password_ceremony(None, b"eleven char"),
+            |_| Ok(()),
+        )
+        .expect_err("a short node key password");
+        let message = format!("{error:#}");
+        assert!(message.contains("node_key_password_too_short"), "{message}");
+        assert!(no_key_file_under(&state));
+        // Twelve characters pass the floor.
+        check_node_key_password(b"twelve chars", None).unwrap();
+    }
+
+    #[test]
+    fn a_node_key_password_equal_to_the_operator_password_is_refused_before_any_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let same = b"one password for everything";
+        let error = run_init_with_operator_ceremony(
+            &make_opts(&state, &user),
+            node_key_password_ceremony(Some(same), same),
+            |_| Ok(()),
+        )
+        .expect_err("a reused password");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("node_key_password_reuses_operator"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("one password for everything"),
+            "{message}"
+        );
+        assert!(no_key_file_under(&state));
+    }
+
+    #[test]
+    fn a_node_key_password_on_a_node_that_already_holds_a_daemon_key_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let identity = ryeos_engine::roots::RuntimeRoot::new(state.clone()).node_signing_key_path();
+        load_or_create_key(&identity, None).unwrap();
+        let before = std::fs::read(&identity).unwrap();
+        let error = run_init_with_operator_ceremony(
+            &make_opts(&state, &user),
+            node_key_password_ceremony(None, b"a long node key password"),
+            |_| Ok(()),
+        )
+        .expect_err("an existing daemon key");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("node_key_password_existing_key"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&identity).unwrap(), before);
     }
 
     fn every_file_under(root: &Path, out: &mut Vec<PathBuf>) {
@@ -4948,6 +5290,7 @@ mod tests {
                 profile: InitOperatorProfile::default(),
                 entropy_contribution: None,
                 operator_password: Some(Zeroizing::new(password.to_vec())),
+                node_key_password: None,
                 supplied_key: Some(supplied),
             },
             |_| Ok(()),
@@ -5000,6 +5343,7 @@ mod tests {
                 profile: InitOperatorProfile::default(),
                 entropy_contribution: None,
                 operator_password: None,
+                node_key_password: None,
                 supplied_key: Some(supplied),
             },
             |_| Ok(()),

@@ -31,10 +31,6 @@ pub(crate) enum LockedStart {
     Shutdown,
 }
 
-/// The startup message a locked node reports.
-pub(crate) const LOCKED_MESSAGE: &str =
-    "node_locked: the node key is locked; run `ryeos node unlock` to unlock it";
-
 /// If the node identity key needs unlock material, serve locked until it is
 /// unlocked or a stop arrives.
 pub(crate) async fn wait_until_unlocked(
@@ -90,7 +86,17 @@ pub(crate) async fn serve_locked(
         build_date: Some(build.build_date.to_string()),
     };
     let mut startup = ryeos_node::StartupSnapshot::bootstrapping(process_started_at);
-    startup.message = Some(LOCKED_MESSAGE.to_owned());
+    // A node whose identity key has no password slot is told to restart with
+    // its platform source; only a key a password can open names
+    // `ryeos node unlock`.
+    startup.message = Some(
+        if gate.person_unlock_available() {
+            ryeos_node::node_unlock::LOCKED_MESSAGE_PASSWORD
+        } else {
+            ryeos_node::node_unlock::LOCKED_MESSAGE_PLATFORM_ONLY
+        }
+        .to_owned(),
+    );
     let state = ryeosd::uds::server::DynamicServerState::bootstrap(
         ryeos_node::LifecycleResponse::starting(identity, startup),
     )?;

@@ -47,6 +47,10 @@ pub(crate) struct OnboardingOptions {
     /// then asks no entropy contribution (the key is not generated) and seals
     /// the key under the key password it asks for.
     pub supplied_key: Option<ryeos_node::SuppliedOperatorKey>,
+    /// A node key password read from `--node-key-password-file`. With one,
+    /// the flow does not offer to type one; without one it offers, and only
+    /// an explicit yes asks for it.
+    pub node_key_password: Option<Zeroizing<Vec<u8>>>,
 }
 
 /// Where the offered platform unlock file goes by default: under the user's
@@ -111,7 +115,37 @@ pub(crate) async fn run(console: &Console, mut options: OnboardingOptions) -> Re
                 "No identity or node state was created.",
             );
         };
-        let report = run_core_initialization(&mut ui, &options.init, profile, supplied_key).await?;
+        // A person's unlock for the node's daemon keys is opt-in: the file
+        // given with the flag, or an explicit offer, never a default.
+        let node_key_password = match options.node_key_password.take() {
+            Some(password) => {
+                ryeos_node::init::check_node_key_password(
+                    &password,
+                    Some(profile.key_password.as_bytes()),
+                )?;
+                Some(password)
+            }
+            None => match offer_node_key_password(&mut ui, &profile.key_password).await? {
+                Some(choice) => choice,
+                None => {
+                    return cancelled(
+                        ui,
+                        console,
+                        &journal,
+                        "No identity or node state was created.",
+                    );
+                }
+            },
+        };
+        let sealed_with_password = node_key_password.is_some();
+        let report = run_core_initialization(
+            &mut ui,
+            &options.init,
+            profile,
+            supplied_key,
+            node_key_password,
+        )
+        .await?;
         let Some(report) = report else {
             journal.reconcile(&options.init.app_root)?;
             journal.save(&options.init.app_root)?;
@@ -125,6 +159,19 @@ pub(crate) async fn run(console: &Console, mut options: OnboardingOptions) -> Re
         // `ryeos start` finds the source by this record: the path and kind,
         // never the secret.
         ryeos_node::platform_unlock::record_source(&options.init.app_root, &source, kind)?;
+        if sealed_with_password {
+            ui.message(
+                "Node key password",
+                &format!(
+                    "Sealed: {}",
+                    report
+                        .node_key_password
+                        .as_deref()
+                        .unwrap_or(ryeos_node::init::NODE_KEY_PASSWORD_NOTICE)
+                ),
+            )
+            .await?;
+        }
         apply_init_report(&mut journal, &report);
         journal.save(&options.init.app_root)?;
     }
@@ -292,6 +339,73 @@ async fn obtain_platform_unlock(
     Ok((source, SourceKind::LocalFile))
 }
 
+/// Offer a node key password: an explicit yes or no (no default), then the
+/// password typed twice at the terminal, never read from standard input. It
+/// must be at least 12 characters and differ from the operator key's
+/// password; a refused one is asked again. `Some(None)` is a declined offer,
+/// `None` a cancelled flow.
+async fn offer_node_key_password(
+    ui: &mut FlowUi,
+    operator_password: &Zeroizing<String>,
+) -> Result<Option<Option<Zeroizing<Vec<u8>>>>> {
+    let offer = "Optionally, also seal the node's identity, authoring and vault keys under a \
+         password of their own, beside the platform unlock file. The platform file still opens \
+         them, so the node starts on its own; the password lets you unlock a node started \
+         without that file (`ryeos node unlock`). It must have at least 12 characters and differ \
+         from the operator key password. A node that loses both its platform unlock file and \
+         this password cannot be recovered. Press y to set one or n to skip.";
+    if !ui
+        .explicit_choice("Seal the node's keys under a password too?", offer)
+        .await?
+    {
+        return Ok(Some(None));
+    }
+    loop {
+        let Some(mut first) = ui
+            .secret_field(
+                "Node key password",
+                "Seals the node's identity, authoring and vault keys beside the platform unlock file. At least 12 characters; not the operator key password. It is never stored.",
+                256,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let first = first.take_secret();
+        let Some(mut again) = ui
+            .secret_field(
+                "Repeat node key password",
+                "Type the same node key password again to confirm it.",
+                256,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let again = again.take_secret();
+        if *first != *again {
+            ui.message(
+                "Node key password",
+                "The two entries differ; type the node key password again.",
+            )
+            .await?;
+            continue;
+        }
+        match ryeos_node::init::check_node_key_password(
+            first.as_bytes(),
+            Some(operator_password.as_bytes()),
+        ) {
+            Ok(()) => return Ok(Some(Some(Zeroizing::new(first.as_bytes().to_vec())))),
+            Err(error) => {
+                ui.message("Node key password", &format!("{error:#}"))
+                    .await?;
+            }
+        }
+    }
+}
+
 async fn collect_operator_profile(
     ui: &mut FlowUi,
     ask_entropy: bool,
@@ -393,6 +507,7 @@ async fn run_core_initialization(
     options: &InitOptions,
     profile: OperatorProfileInput,
     supplied_key: Option<ryeos_node::SuppliedOperatorKey>,
+    node_key_password: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<Option<InitReport>> {
     let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<InitProgress>();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -417,6 +532,7 @@ async fn run_core_initialization(
         profile: profile.profile,
         entropy_contribution: profile.contribution,
         operator_password: Some(Zeroizing::new(profile.key_password.as_bytes().to_vec())),
+        node_key_password,
         supplied_key,
     };
     let mut task = tokio::task::spawn_blocking(move || {
@@ -1028,6 +1144,32 @@ impl FlowUi {
                 Event::Key(key) if key.key == Key::Char('y') || key.key == Key::Enter => {
                     return Ok(true);
                 }
+                Event::Key(key)
+                    if matches!(key.key, Key::Char('n') | Key::Escape) || key.is_control('c') =>
+                {
+                    return Ok(false);
+                }
+                Event::Terminate => return Err(terminal_terminated()),
+                Event::Resize { width, height } => self.resize(width, height),
+                _ => {}
+            }
+        }
+    }
+
+    /// A yes-or-no question with no default: only y or n (or esc, which is
+    /// no) answers it; enter does nothing.
+    async fn explicit_choice(&mut self, title: &str, body: &str) -> Result<bool> {
+        loop {
+            let mut lines = self.header(title);
+            lines.extend(wrap_indented(
+                body,
+                usize::from(self.width).saturating_sub(6),
+            ));
+            lines.push(String::new());
+            lines.push("  y yes  ·  n/esc no".to_string());
+            self.frame.render(&lines)?;
+            match self.events.next().await? {
+                Event::Key(key) if key.key == Key::Char('y') => return Ok(true),
                 Event::Key(key)
                     if matches!(key.key, Key::Char('n') | Key::Escape) || key.is_control('c') =>
                 {
