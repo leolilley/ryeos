@@ -588,3 +588,76 @@ fn view_set_kind_contract_accepts_a_valid_item_and_refuses_each_malformed_one() 
         }
     }
 }
+
+/// A signed project view that names a widget outside the view kind schema's
+/// closed set is refused when it is read: the project Surface still opens,
+/// the binding holds that view as unavailable with the schema's enum refusal
+/// and gives it no sources or affordances, and its signed sibling in the
+/// same set resolves.
+#[tokio::test]
+async fn a_project_view_naming_an_unknown_widget_is_left_out_with_the_schema_refusal() {
+    let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
+    let projects = tempfile::tempdir().expect("projects tempdir");
+    let project = projects.path().join("project");
+    std::fs::create_dir(&project).expect("create project");
+    write_project_file(
+        &project,
+        ".ryeos/surfaces/acme/ui/widgets.yaml",
+        &signed("name: acme-widgets\ntitle: Widgets\nview_sets:\n  - view_set:acme/widgets\n"),
+    );
+    write_project_file(
+        &project,
+        ".ryeos/view_sets/acme/widgets.yaml",
+        &signed(
+            "schema: 2\nid: widgets\ntitle: Widgets\nroot:\n  type: group\n  views: [\"view:acme/known\", \"view:acme/unknown\"]\n  active: 0\n",
+        ),
+    );
+    write_project_file(
+        &project,
+        ".ryeos/views/acme/known.yaml",
+        &signed("widget: text\n"),
+    );
+    write_project_file(
+        &project,
+        ".ryeos/views/acme/unknown.yaml",
+        &signed("widget: carousel\n"),
+    );
+
+    let (session_id, _ctx, _producer, coordinate) =
+        test_state::live_presentation_with_surface_in_project(
+            &state,
+            &project,
+            &project,
+            "surface:acme/ui/widgets",
+        )
+        .await;
+    let attachment = attachment(&state, &session_id, &coordinate.binding_attachment_id);
+    let binding = &attachment.compiled_binding.binding;
+
+    match binding.views.get("view:acme/unknown") {
+        Some(EmbeddedViewIdentity::Degraded { reason }) => {
+            assert!(reason.contains("view:acme/unknown"), "{reason}");
+            assert!(reason.contains("[enum_mismatch] widget"), "{reason}");
+            assert!(reason.contains("carousel"), "{reason}");
+        }
+        other => panic!("the unknown-widget view must be left out, got {other:?}"),
+    }
+    assert!(!binding.sources.contains_key("view:acme/unknown"));
+    assert!(!binding.affordances.contains_key("view:acme/unknown"));
+    assert!(
+        matches!(
+            binding.views.get("view:acme/known"),
+            Some(EmbeddedViewIdentity::Resolved { .. })
+        ),
+        "the signed sibling resolves: {:?}",
+        binding.views.get("view:acme/known")
+    );
+    assert_eq!(
+        seeds_of(&attachment)
+            .iter()
+            .map(|seed| seed.id.as_str())
+            .collect::<Vec<_>>(),
+        ["widgets"],
+        "the Surface opens with its set"
+    );
+}

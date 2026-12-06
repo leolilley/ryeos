@@ -52,7 +52,7 @@ impl SpendBoundClass {
 /// mechanical admission facts to generic launch code.
 pub fn admit_financial_authority(value: Value) -> anyhow::Result<AdmittedFinancialAuthority> {
     let decoded: ProviderAccountingAuthority = serde_json::from_value(value)?;
-    decoded.validate().map_err(anyhow::Error::msg)?;
+    decoded.validate()?;
     let spend_bound = match &decoded.spend_bound {
         SpendBoundAuthority::Paid { .. } => SpendBoundClass::Paid,
         SpendBoundAuthority::ExplicitlyFree { .. } => SpendBoundClass::ExplicitlyFree,

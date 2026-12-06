@@ -455,6 +455,23 @@ pub fn assert_scope_capabilities_provided(state_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The per-scope capability names the node's own capability report shows
+/// provided, sorted, for a test that prints what the node proved at start.
+pub fn provided_scope_capabilities(state_path: &Path) -> Result<Vec<String>> {
+    let report =
+        ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(state_path)?
+            .context("the node recorded no capability report")?
+            .report;
+    let mut names: Vec<String> = report
+        .provided
+        .keys()
+        .filter(|name| lillux::process_control::is_scope_capability(name))
+        .cloned()
+        .collect();
+    names.sort_unstable();
+    Ok(names)
+}
+
 /// Fail with the cause when an enclosure node's own capability report does
 /// not show both enclosure names provided. The harness only started the
 /// namespace; the report is what the node proved about it.
