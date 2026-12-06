@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T21:22:53Z:2f40dc12ac38bc4ca20c0c8021100ddc5669223b6424195645366c1099bfbd24:95wl+tT7RDQc9XEuzPxu7hzhpzuc1dxRlnAKmh4oK+0YYDptmVZpxQX8KVQoRHodvX2v65zpuY7pu5amawE4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:14:41Z:59c662f23a10f14d1657c36a3b78591a83d225e728cf1996369aaa193b30ab3b:xym8TqKimTcnQR2IT5sk4nsBGSoM91MTO/VEVik7gJhYXWEiC91KBsbgY7ywj3GyjBM6bRVkh+m9OQk2hWdXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -32,6 +32,11 @@ transaction directory, which may hold originals that were never restored (see
 `stale_publication` row lists `publish_ready` hosted candidates whose base HEAD
 has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
+
+The `upgrade` row runs the check `ryeos node upgrade --dry-run` makes: `ok` when
+no step would change the node and nothing blocks it, `warn` with the first
+finding and the fix `ryeos node upgrade --app-root <app> --dry-run` otherwise,
+and `n/a` when the node is not initialized. Unlike the start check, it also reports installed bundles that differ from the new bundle tree and a policy generation built from a node profile whose shipped content has changed; a node that recorded no profile digest is listed as not checked, and one whose record does not verify is refused with `node_upgrade_check_failed`.
 
 The `accounting_ledger` row reads the ledger file's header (it does not open
 the database): `current`, `absent`, an open write-ahead log (a warning, never a failure: a
