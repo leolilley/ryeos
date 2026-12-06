@@ -741,6 +741,10 @@ paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto
 covers = ["ryeos-api", "ryeos-client-base", "ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto/**", "crates/kernel/lillux/src/signature.rs"]
 
+[tests.ui_operator_seat_e2e]
+covers = ["ryeos-ui", "ryeos-app"]
+paths = ["crates/daemon/ryeos-ui/src/browser_session.rs", "crates/daemon/ryeos-ui/src/seat_auth.rs", "crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs", "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", "crates/daemon/ryeos-app/src/operator_authority.rs"]
+
 [tests.vault_name_ceiling_e2e]
 covers = ["ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
