@@ -65,7 +65,7 @@ struct AddKeyRequest {
 trait EventSigner {
     /// `fp:<hex>` of the key.
     fn fingerprint(&self) -> &str;
-    /// Base64 public key.
+    /// The public key in the record's tagged form, `ed25519:<base64>`.
     fn public_b64(&self) -> &str;
     /// Sign `payload` under `domain`; the person sees `summary` first.
     fn sign(&self, summary: &str, domain: &str, payload: &[u8]) -> Result<Signature>;
@@ -99,8 +99,7 @@ impl WalletSigner {
         Ok(Self {
             path: path.to_path_buf(),
             fingerprint: format!("fp:{}", public.fingerprint),
-            public: base64::engine::general_purpose::STANDARD
-                .encode(public.verifying_key.to_bytes()),
+            public: tagged_public(&public.verifying_key),
         })
     }
 }
@@ -125,7 +124,21 @@ impl EventSigner for WalletSigner {
     }
 }
 
+/// A key in the form a principal record stores: `ed25519:<base64>`.
+fn tagged_public(key: &VerifyingKey) -> String {
+    format!(
+        "{ED25519_TAG}{}",
+        base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+    )
+}
+
+const ED25519_TAG: &str = "ed25519:";
+
+/// The key a record's tagged public key text names; an untagged text is refused.
 fn decode_public(encoded: &str) -> Result<VerifyingKey> {
+    let encoded = encoded
+        .strip_prefix(ED25519_TAG)
+        .ok_or_else(|| anyhow!("a public key is not tagged `{ED25519_TAG}`"))?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .map_err(|_| anyhow!("a public key is not base64"))?;
@@ -923,8 +936,7 @@ mod tests {
             let key = SigningKey::from_bytes(&[byte; 32]);
             Self {
                 fingerprint: fingerprint_of(&key.verifying_key()),
-                public: base64::engine::general_purpose::STANDARD
-                    .encode(key.verifying_key().to_bytes()),
+                public: tagged_public(&key.verifying_key()),
                 key,
                 calls: RefCell::new(Vec::new()),
             }
