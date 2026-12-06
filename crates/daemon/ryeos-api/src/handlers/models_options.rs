@@ -213,8 +213,10 @@ fn normalise_reasoning(value: Option<&Value>) -> Value {
 
 /// Resolve a `model` block against the routing, as a launch does.
 pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason> {
-    let block: ModelBlock =
-        serde_json::from_value(block.clone()).map_err(|_| Reason::BindingUnresolvable)?;
+    // A block the launch's model-spec parse refuses (not a mapping, a field of
+    // the wrong type) is `model_target_invalid` there, so it is here.
+    let block: ModelBlock = serde_json::from_value(block.clone())
+        .map_err(|_| Reason::Invalid("model_target_invalid"))?;
     let explicit = [
         block.provider.is_some(),
         block.name.is_some(),
@@ -903,7 +905,7 @@ mod tests {
         );
         assert_eq!(
             resolve_block(&json!("text"), &routing()),
-            Err(Reason::BindingUnresolvable)
+            Err(Reason::Invalid("model_target_invalid"))
         );
     }
 

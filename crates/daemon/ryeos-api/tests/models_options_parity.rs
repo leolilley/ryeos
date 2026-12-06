@@ -281,6 +281,21 @@ fn a_malformed_routed_tier_is_refused_the_same_way_by_both() {
 }
 
 #[test]
+fn a_block_that_fails_model_spec_deserialization_is_refused_model_target_invalid_by_both() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    for block in [
+        serde_json::json!("text"),
+        serde_json::json!(7),
+        serde_json::json!({"tier": 5}),
+        serde_json::json!({"provider": 3, "name": "m", "context_window": 1000}),
+        serde_json::json!({"provider": "p", "name": "m", "context_window": "big"}),
+    ] {
+        assert_both_refuse(&block, &routing_value, &routing, "model_target_invalid");
+    }
+}
+
+#[test]
 fn a_malformed_explicit_target_is_refused_the_same_way_by_both() {
     let routing_value = shipped_routing();
     let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
