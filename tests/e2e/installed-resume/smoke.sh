@@ -139,7 +139,20 @@ daemon_environment_check() {
   # started with none (it re-executes with exactly the listed variables); it
   # fails only when the unit lists variables the daemon does not have.
   echo "--- the daemon $pid ($(sudo -n cat "/proc/$pid/cmdline" | tr '\0' ' ' | cut -c1-80)) environment as started (names only): $(cut -d= -f1 <<<"$environ" | tr '\n' ' ')" >&2
-  echo "--- the unit's main process $(systemctl show -p MainPID --value "$(basename "$unit")") environment names: $(sudo -n cat "/proc/$(systemctl show -p MainPID --value "$(basename "$unit")")/environ" 2>/dev/null | tr '\0' '\n' | cut -d= -f1 | tr '\n' ' ')" >&2
+  local main_pid main_environ
+  main_pid="$(systemctl show -p MainPID --value "$(basename "$unit")")"
+  main_environ="$(sudo -n cat "/proc/$main_pid/environ" | tr '\0' '\n')" || {
+    ryeos_term_fail "could not read the unit's main process environment as root"
+    return 1
+  }
+  echo "--- the unit's main process $main_pid environment names: $(cut -d= -f1 <<<"$main_environ" | tr '\n' ' ')" >&2
+  # An empty read of the daemon is believed only when the same root read of
+  # the unit's main process returns systemd's fixed set: the read works, so
+  # the daemon really holds nothing. Both reads fail closed otherwise.
+  if [[ -z "$environ" && -z "$main_environ" ]]; then
+    ryeos_term_fail "both environment reads were empty, so the check proves nothing"
+    return 1
+  fi
   while read -r name; do
     [[ -n "$name" ]] || continue
     case " $allowed " in

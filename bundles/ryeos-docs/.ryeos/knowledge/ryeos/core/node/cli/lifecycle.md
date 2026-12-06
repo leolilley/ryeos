@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:23:15Z:f389547972b4ef6b0c5bf1d094bf0cddd583e2d5155d138e48713cab17dba75b:SOAyju7fQP549LemuzSV/a5QckMrF8yQDnbrnbaxvK5Ka3ruZ2iRQBMVH5RLhb+uSUq+xkMtYn+fHhySADajBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T01:20:17Z:700204caa955664f1320a35613504e3a94062af7a574c9558b49ac7f3326052a:PhvgzCyLsMc/8//lLXawfidccP0oOLCdZv44TDVUqTQKM5Fwfg5Qib1WKDM0mDiJ2UCrUWfFRc28prQNL4kLDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -133,8 +133,12 @@ Lillux chooses and provisions the supported native service-manager and scope
 delegation; these are not node-policy or project settings. Afterwards the
 ordinary `ryeos start`, `ryeos stop` and `ryeos node status` commands operate
 the configured service without granting any host authority to workers.
-The installed daemon starts with an empty environment and resolves the node's
-persisted bootstrap configuration only after entering the selected account.
+The installed daemon's environment holds only the variables its service unit
+lists, plus the fixed set the service manager adds to every service; nothing
+is inherited from the administrator's shell or the manager. The installed
+smoke fails on any variable outside those two lists. The daemon resolves the
+node's persisted bootstrap configuration only after entering the selected
+account.
 
 The administrator step runs the installed daemon as root through the host's
 administrator utility (on Linux, `sudo -k`, which discards any credential an
