@@ -1734,6 +1734,30 @@ impl Engine {
         Ok(ids)
     }
 
+    /// The bare ids of the items of `kind` that installed bundles and the node
+    /// ship under `prefix`, sorted. A projectless listing: no project's items
+    /// are candidates, and listing verifies nothing, so a caller reads each id
+    /// through the effective-item read before it trusts one. An unknown kind
+    /// lists nothing.
+    pub fn installed_item_ids(&self, kind: &str, prefix: &str) -> Result<Vec<String>, EngineError> {
+        let Some(schema) = self.kinds.get(kind) else {
+            return Ok(Vec::new());
+        };
+        let roots = self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        );
+        let mut ids: Vec<String> =
+            crate::item_resolution::try_enumerate_kind_refs(&roots, schema, kind)?
+                .into_iter()
+                .map(|item| item.bare_id)
+                .filter(|id| id.starts_with(prefix))
+                .collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
     /// The label the node's trust registry records for a signer, when it
     /// records the signer at all. A display name only: it grants nothing.
     pub fn signer_label(&self, fingerprint: &str) -> Option<String> {
