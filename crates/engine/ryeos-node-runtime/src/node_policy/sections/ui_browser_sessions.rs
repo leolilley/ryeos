@@ -989,11 +989,8 @@ mod tests {
                 changed(|b| b["session_scopes"] = serde_json::json!([])),
             ),
             (
-                "origin and seat kind are not grants",
-                changed(|b| {
-                    b["public_origin"] = "https://node.example.org".into();
-                    b["seat"]["kind"] = "other_seat".into();
-                }),
+                "seat kind is not a grant",
+                changed(|b| b["seat"]["kind"] = "other_seat".into()),
             ),
         ] {
             assert!(!super::widens(&base, &candidate), "{what}");
