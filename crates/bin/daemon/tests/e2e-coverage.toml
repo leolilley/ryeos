@@ -332,6 +332,10 @@ paths = ["crates/daemon/ryeos-app/src/offline_native.rs", "crates/daemon/ryeos-a
 [tests.goal_judge_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 
+[tests.walkthrough_e2e]
+covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
+paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]
+
 [tests.graph_fail_node_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 

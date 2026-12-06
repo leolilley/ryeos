@@ -530,6 +530,8 @@ Operator steps:
 
 ### bundle-resign graph
 
+The graph bundle gains `graph:ryeos/onboarding/walkthrough`, the first steps of a new node with no model: what the node is, your key, adding a provider and a worker, and running something, each fixed text with one next step. It reads the node's status, public key, installed worker items and threads, calls no model provider and reads no secret. Run it with `ryeos execute graph:ryeos/onboarding/walkthrough`.
+
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-signed graph runtime declares the recording depth it provides for the runtime protocol (`recording_depths`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
 
