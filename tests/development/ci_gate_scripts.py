@@ -2294,9 +2294,20 @@ CI_OVERRIDE_PATTERNS = [
     re.compile(r"env\.(CI|GITHUB_ACTIONS)\b"),
     re.compile(r"\benv\.\"(CI|GITHUB_ACTIONS)\""),
 ]
-CI_TOML_ENTRY = re.compile(r"^\s*\"?(CI|GITHUB_ACTIONS)\"?\s*=", re.M)
 CI_YAML_ENTRY = re.compile(r"^\s*(CI|GITHUB_ACTIONS)\s*:|env:\s*\{[^}]*\b(CI|GITHUB_ACTIONS)\s*:", re.M)
-CARGO_ENV_TABLE = re.compile(r"^\s*\[env\b", re.M)
+def toml_env(text: str) -> dict | None:
+    """The decoded `env` value of a TOML document: header, dotted and inline forms all decode
+    to the same key. None when there is no `env` key; raises ValueError when the text is not TOML."""
+    import tomllib
+
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(str(error)) from error
+    env = doc.get("env")
+    if env is None:
+        return None
+    return env if isinstance(env, dict) else {"": env}
 
 
 def read_text(root: Path, relative: str):
@@ -2340,13 +2351,22 @@ def env_path_problems(root: Path, files: list[str], allowed: dict) -> list[str]:
             continue
         base = relative.rsplit("/", 1)[-1]
         parent = relative.rsplit("/", 2)[-2] if relative.count("/") >= 1 else ""
-        if parent == ".cargo" and base in ("config", "config.toml") and CARGO_ENV_TABLE.search(text):
-            problems.append(f"{relative}: a cargo config [env] table is not allowed")
+        if parent == ".cargo" and base in ("config", "config.toml"):
+            try:
+                if toml_env(text) is not None:
+                    problems.append(f"{relative}: a cargo config env table is not allowed")
+            except ValueError as error:
+                problems.append(f"{relative}: a cargo config that is not TOML is refused ({error})")
         if relative in allowed:
             continue
         hit = any(p.search(text) for p in CI_OVERRIDE_PATTERNS)
-        if relative.endswith(".toml") and CARGO_ENV_TABLE.search(text) and CI_TOML_ENTRY.search(text):
-            hit = True
+        if relative.endswith(".toml"):
+            try:
+                env = toml_env(text) or {}
+            except ValueError:
+                env = {}
+            if any(key in ("CI", "GITHUB_ACTIONS") for key in env):
+                hit = True
         if relative.endswith((".yml", ".yaml")) and CI_YAML_ENTRY.search(text):
             hit = True
         if hit:
@@ -2445,6 +2465,10 @@ class SkipLiveBundlesNeverInCI(unittest.TestCase):
     def test_planted_env_path_controls_are_each_refused(self):
         plants = {
             "sub/.cargo/config.toml": "[env]\n\"RYEOS_TEST_SKIP_\\u004cIVE_BUNDLES\" = \"1\"\n",
+            "dotted/.cargo/config.toml": "env.\"RYEOS_TEST_SKIP_\\u004cIVE_BUNDLES\" = \"1\"\n",
+            "inline/.cargo/config": "env = { \"RYEOS_TEST_SKIP_\\u004cIVE_BUNDLES\" = \"1\" }\n",
+            "broken/.cargo/config.toml": "env = [unclosed\n",
+            "dotted/ci.toml": "env.CI = { value = \"\", force = true }\n",
             "tests/x.sh": "cargo test --config 'env.CI={value=\"\",force=true}'\n",
             ".github/workflows/y.yml": "env: { GITHUB_ACTIONS: \"\" }\n",
             ".github/workflows/z.yml": "jobs:\n  t:\n    env:\n      CI: \"\"\n",
