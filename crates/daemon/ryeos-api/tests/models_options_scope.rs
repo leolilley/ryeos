@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use ryeos_api::handler_context::HandlerContext;
 use ryeos_api::handlers::models_options::{
-    OptionsSource, RebindRule, Routing, Sealed, answer, judge_requested_rebind,
+    BindingScope, OptionsSource, RebindRule, Routing, Sealed, answer, judge_requested_rebind,
     model_choice_offered, option_id, require_operator_rebind,
 };
 use ryeos_app::handler_error::HandlerError;
@@ -78,7 +78,7 @@ impl OptionsSource for Fake {
         }
     }
 
-    fn is_trusted(&self, item_ref: &str) -> Result<bool, HandlerError> {
+    fn is_trusted(&self, item_ref: &str, _scope: BindingScope<'_>) -> Result<bool, HandlerError> {
         Ok(!self.untrusted.contains(&item_ref))
     }
 

@@ -137,6 +137,14 @@ pub struct Sealed {
     pub rule: RebindRule,
 }
 
+/// Which runtime contract declares the model binding a choice is judged
+/// against: the one sealed with a thread, or the one that serves an item kind.
+#[derive(Debug, Clone, Copy)]
+pub enum BindingScope<'a> {
+    Thread(&'a str),
+    Kind(&'a str),
+}
+
 /// Where the answer's data comes from. The daemon's source reads the engine
 /// and the state store; a test supplies fixed data.
 pub trait OptionsSource {
@@ -146,10 +154,12 @@ pub trait OptionsSource {
     /// The `model` block of an item: `Ok(None)` when it has none and
     /// `Err(NotFound)` when the item does not resolve.
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError>;
-    /// Whether the item's signer is trusted to launch it. Listing verifies
-    /// nothing, so an installed binding signed by a key this node does not
-    /// trust is listed but must not be offered.
-    fn is_trusted(&self, item_ref: &str) -> Result<bool, HandlerError>;
+    /// Whether a launch under the contract of `scope` admits the item at the
+    /// model binding. The daemon's source answers by the launch's own
+    /// admission function (`binding_item_admitted`), so this read and the
+    /// launch cannot disagree. Listing verifies nothing, so an installed
+    /// binding the launch would refuse is listed but must not be offered.
+    fn is_trusted(&self, item_ref: &str, scope: BindingScope<'_>) -> Result<bool, HandlerError>;
     /// The rule of the runtime that serves `kind` now.
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError>;
     /// The sealed launch of a thread; `None` when it has no managed launch.
@@ -318,6 +328,7 @@ fn choice_rows(
     source: &dyn OptionsSource,
     routing: &Routing,
     rule: RebindRule,
+    scope: BindingScope<'_>,
     operator: bool,
     ctx: &HandlerContext,
     state: &AppState,
@@ -329,7 +340,7 @@ fn choice_rows(
     for reference in source.binding_refs()? {
         let target = match source.model_block(&reference) {
             Ok(Some(block)) => {
-                if source.is_trusted(&reference)? {
+                if source.is_trusted(&reference, scope)? {
                     resolve_block(&block, routing)
                 } else {
                     Err(Reason::BindingUntrusted)
@@ -405,7 +416,15 @@ pub fn answer(
         let sealed_ref = sealed.model_ref.clone().ok_or_else(no_binding)?;
         let rows = if sealed.rule.rebindable() {
             let routing = source.routing()?;
-            choice_rows(source, &routing, sealed.rule, operator, ctx, state)?
+            choice_rows(
+                source,
+                &routing,
+                sealed.rule,
+                BindingScope::Thread(thread_id),
+                operator,
+                ctx,
+                state,
+            )?
         } else {
             Vec::new()
         };
@@ -446,7 +465,15 @@ pub fn answer(
         ),
         None => (None, Some("model_comes_from_the_binding")),
     };
-    let rows = choice_rows(source, &routing, rule, operator, ctx, state)?;
+    let rows = choice_rows(
+        source,
+        &routing,
+        rule,
+        BindingScope::Kind(&canonical.kind),
+        operator,
+        ctx,
+        state,
+    )?;
     let mut response = json!({
         "target": "item",
         "rebindable": rule.rebindable(),
@@ -513,7 +540,15 @@ pub fn model_choice_offered(
         return Err(refuse(Reason::ContinuationRebindNever.code()));
     }
     let routing = source.routing()?;
-    let rows = choice_rows(source, &routing, sealed.rule, true, ctx, state)?;
+    let rows = choice_rows(
+        source,
+        &routing,
+        sealed.rule,
+        BindingScope::Thread(thread_id),
+        true,
+        ctx,
+        state,
+    )?;
     match rows.iter().find(|row| row.reference == new_ref) {
         Some(row) => match row.reason {
             None => Ok(()),
@@ -612,8 +647,49 @@ impl OptionsSource for EngineSource<'_> {
             .cloned())
     }
 
-    fn is_trusted(&self, item_ref: &str) -> Result<bool, HandlerError> {
-        Ok(self.effective(item_ref)?.trusted)
+    fn is_trusted(&self, item_ref: &str, scope: BindingScope<'_>) -> Result<bool, HandlerError> {
+        let declaration = match scope {
+            BindingScope::Thread(thread_id) => {
+                sealed_launch(self.state, thread_id)?.and_then(|(_, runtime)| {
+                    runtime
+                        .launch_contract
+                        .ref_bindings
+                        .get(MODEL_BINDING)
+                        .cloned()
+                })
+            }
+            BindingScope::Kind(kind) => {
+                self.state
+                    .engine
+                    .runtimes
+                    .lookup_for(kind)
+                    .ok()
+                    .and_then(|runtime| {
+                        runtime
+                            .yaml
+                            .launch_contract
+                            .ref_bindings
+                            .get(MODEL_BINDING)
+                            .cloned()
+                    })
+            }
+        };
+        let Some(declaration) = declaration else {
+            return Ok(false);
+        };
+        let effective = self.effective(item_ref)?;
+        Ok(
+            ryeos_executor::execution::launch_preparation::binding_item_admitted(
+                &self.state.engine.kinds,
+                Some(&*self.state.node_policy),
+                MODEL_BINDING,
+                &effective.canonical_ref,
+                effective.provenance.root.source_space,
+                effective.trust_class,
+                &declaration,
+            )
+            .is_ok(),
+        )
     }
 
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError> {
