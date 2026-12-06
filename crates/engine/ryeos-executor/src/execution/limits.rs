@@ -999,6 +999,7 @@ mod tests {
             label: "limits-test".to_string(),
             scope: ryeos_engine::trust::SignerScope::everywhere(),
             endorsements: None,
+            retired: None,
         }]
     }
 

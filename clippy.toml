@@ -5,5 +5,8 @@
 # signature from an invalid one.
 disallowed-methods = [
     { path = "signature::Verifier::verify", reason = "verify through lillux::crypto::PublicKey::verify, the strict path" },
+    # Unreachable today (ed25519-dalek's digest feature is off, so clippy warns
+    # that the path names no function), and kept so that turning the feature on
+    # cannot bring the plain prehashed check in unseen.
     { path = "ed25519_dalek::VerifyingKey::verify_prehashed", reason = "verify through lillux::crypto::PublicKey::verify, the strict path" },
 ]

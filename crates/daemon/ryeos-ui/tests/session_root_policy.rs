@@ -146,3 +146,57 @@ fn a_dispatch_on_the_root_is_held_to_the_class_lane_by_lane() {
     )
     .expect("the operator is not judged");
 }
+
+#[test]
+fn a_key_of_the_operators_owner_is_held_to_its_class_and_an_operator_signer_is_not() {
+    let (_tmp, _store, mut state, _member) = guest_state();
+    let linked = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
+    let device = ryeos_api::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
+    let admitted = ryeos_api::test_support::admit_key_into_class(&state, &linked, "guest", &[]);
+    assert_eq!(admitted, device);
+    let signer = lillux::crypto::SigningKey::from_bytes(&[0x63; 32]);
+    let signer_key = ryeos_api::test_support::add_operator_role_signer(
+        &mut state,
+        &signer,
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+
+    // A key that speaks for the operator's owner is not the operator: the
+    // root is held to its own class's Surfaces, lane by lane.
+    let device_ctx =
+        ryeos_app::handler_context::HandlerContext::new(device.clone(), vec!["*".into()], true);
+    require_root_target_covered(
+        &state,
+        &device_ctx,
+        &device,
+        "config:test/root",
+        CeilingLane::Sources,
+        "service:ui/ryeos-ui/config/get",
+    )
+    .expect("its class reads config/get");
+    let error = require_root_target_covered(
+        &state,
+        &device_ctx,
+        &device,
+        "config:test/root",
+        CeilingLane::Sources,
+        "service:node/status",
+    )
+    .expect_err("its class does not reach node/status");
+    let message = format!("{error:#}");
+    assert!(message.contains(SURFACE_NOT_IN_SESSION_POLICY), "{message}");
+    assert!(message.contains("guest"), "{message}");
+
+    // An active operator signer is the operator and is not judged.
+    let signer_ctx =
+        ryeos_app::handler_context::HandlerContext::new(signer_key.clone(), vec!["*".into()], true);
+    require_root_target_covered(
+        &state,
+        &signer_ctx,
+        &signer_key,
+        "config:test/root",
+        CeilingLane::Affordances,
+        "service:node/status",
+    )
+    .expect("an active operator signer is not judged");
+}

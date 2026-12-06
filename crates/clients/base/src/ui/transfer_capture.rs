@@ -7,19 +7,19 @@ use std::collections::BTreeSet;
 
 use super::{
     composition_operation::UiCompositionRouteAssignment,
-    model::{InputBufferKey, RyeOsCore},
+    model::{InputBufferKey, RyeosCore},
     transfer_export::{
         UiTransferDraftExport, UiTransferExport, UiTransferExportContent, UiTransferExportMode,
         UiTransferMountExport,
     },
 };
-use crate::ids::RyeOsViewInstanceKey;
+use crate::ids::RyeosViewInstanceKey;
 
 /// Resolve one typed local selection into a complete source-only inventory.
 /// Every mutable value is then recaptured by the existing exact live owner;
 /// no renderer-provided export, binding or source hash enters this path.
 pub(crate) fn capture_selected_transfer_export(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     mode: UiTransferExportMode,
     selection: &super::event::UiTransferSourceSelection,
     max_bytes: u64,
@@ -31,7 +31,7 @@ pub(crate) fn capture_selected_transfer_export(
         .as_ref()
         .ok_or("transfer source presentation absent")?;
     let replay = core.acknowledged_composition_replay()?;
-    let mount = |instance: &RyeOsViewInstanceKey| -> Result<UiTransferMountExport, String> {
+    let mount = |instance: &RyeosViewInstanceKey| -> Result<UiTransferMountExport, String> {
         let mounted = presentation
             .mount(instance)
             .ok_or("transfer source mount absent")?;
@@ -222,7 +222,7 @@ pub(crate) fn capture_selected_transfer_export(
 /// inventory. The requested value supplies only its scope and stable handles;
 /// every mutable mount value is replaced from `core`.
 pub(crate) fn capture_transfer_export_from_core(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     requested: &UiTransferExport,
     max_bytes: u64,
 ) -> Result<UiTransferExport, String> {
@@ -313,7 +313,7 @@ pub(crate) fn capture_transfer_export_from_core(
 
 /// Refuse an export whose mutable local inventory differs from the live core.
 pub(crate) fn validate_transfer_export_against_core(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     export: &UiTransferExport,
     max_bytes: u64,
 ) -> Result<(), String> {
@@ -325,7 +325,7 @@ pub(crate) fn validate_transfer_export_against_core(
 }
 
 fn capture_mount(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     mode: UiTransferExportMode,
     mount: &mut UiTransferMountExport,
 ) -> Result<(), String> {
@@ -429,7 +429,7 @@ fn capture_mount(
     Ok(())
 }
 
-fn route(core: &RyeOsCore, instance: &RyeOsViewInstanceKey) -> UiCompositionRouteAssignment {
+fn route(core: &RyeosCore, instance: &RyeosViewInstanceKey) -> UiCompositionRouteAssignment {
     let facet = super::seat::input_route_facet_key(instance);
     let pending = core
         .seat
@@ -459,7 +459,7 @@ fn route(core: &RyeOsCore, instance: &RyeOsViewInstanceKey) -> UiCompositionRout
 }
 
 fn copy_subject(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     mount: &UiTransferMountExport,
     requested: &super::attachment::SelectionAttachment,
 ) -> Result<super::attachment::SelectionAttachment, String> {
@@ -497,13 +497,13 @@ fn copy_subject(
 }
 
 fn pending_effect_belongs_to(
-    effect: &super::effect::RyeOsEffectKind,
-    instances: &BTreeSet<RyeOsViewInstanceKey>,
+    effect: &super::effect::RyeosEffectKind,
+    instances: &BTreeSet<RyeosViewInstanceKey>,
     set_ids: &BTreeSet<crate::ids::ViewSetId>,
     export: &UiTransferExport,
 ) -> bool {
     match effect {
-        super::effect::RyeOsEffectKind::PrepareTransfer {
+        super::effect::RyeosEffectKind::PrepareTransfer {
             export: pending, ..
         } => {
             pending
@@ -519,12 +519,12 @@ fn pending_effect_belongs_to(
         // activate destination inventory while its outcome is uncertain.
         // Without a fresh completed paired cut, no different local export can
         // prove noninterference; conservatively fence capture until rebootstrap.
-        super::effect::RyeOsEffectKind::ContactTransfer { .. } => true,
-        super::effect::RyeOsEffectKind::FetchSource { tile_id, .. } => {
-            super::source_key::RyeOsSourceInstanceKey::decode(tile_id)
+        super::effect::RyeosEffectKind::ContactTransfer { .. } => true,
+        super::effect::RyeosEffectKind::FetchSource { tile_id, .. } => {
+            super::source_key::RyeosSourceInstanceKey::decode(tile_id)
                 .is_some_and(|key| instances.iter().any(|instance| key.belongs_to(instance)))
         }
-        super::effect::RyeOsEffectKind::InvokeBinding {
+        super::effect::RyeosEffectKind::InvokeBinding {
             invocation_origin,
             input_origin,
             ..
@@ -536,7 +536,7 @@ fn pending_effect_belongs_to(
                     .as_ref()
                     .is_some_and(|origin| instances.contains(&origin.buffer.view_instance_key))
         }
-        super::effect::RyeOsEffectKind::InvokePresentationOperation { operation } => {
+        super::effect::RyeosEffectKind::InvokePresentationOperation { operation } => {
             operation
                 .admission()
                 .is_some_and(|admission| instances.contains(&admission.invocation_origin))
@@ -546,7 +546,7 @@ fn pending_effect_belongs_to(
                     )
                 })
         }
-        super::effect::RyeOsEffectKind::ReleaseBindingAttachment {
+        super::effect::RyeosEffectKind::ReleaseBindingAttachment {
             binding_attachment_id,
             binding_generation,
             binding_digest,
@@ -568,13 +568,13 @@ fn pending_effect_belongs_to(
         }
         // Replacement changes the presentation's authority as a whole. A
         // captured source snapshot cannot pretend this contact is unrelated.
-        super::effect::RyeOsEffectKind::ReplaceSession { .. } => true,
+        super::effect::RyeosEffectKind::ReplaceSession { .. } => true,
         _ => false,
     }
 }
 
 fn exact_drafts(
-    core: &RyeOsCore,
+    core: &RyeosCore,
     mount: &UiTransferMountExport,
 ) -> Result<Vec<UiTransferDraftExport>, String> {
     let allowed_scopes = mount.draft_scopes();
@@ -639,7 +639,7 @@ mod tests {
     use crate::ids::UiViewMountOwner;
     use crate::ui::attachment::SelectionAttachment;
     use crate::ui::binding::UiBindingAttachmentCoordinate;
-    use crate::ui::effect::RyeOsEffectKind;
+    use crate::ui::effect::RyeosEffectKind;
     use crate::ui::reducer::test_support;
     use crate::view_set::ViewLocalState;
 
@@ -667,7 +667,7 @@ mod tests {
             },
             export_digest: "c".repeat(64),
         };
-        let effect = RyeOsEffectKind::ContactTransfer {
+        let effect = RyeosEffectKind::ContactTransfer {
             request: super::super::effect::UiTransferContactRequest::Commit { transfer },
             request_bounds: super::super::binding::UiBindingRequestBounds {
                 max_request_bytes: MAX_BYTES,
@@ -704,7 +704,7 @@ mod tests {
         );
     }
 
-    fn fixture(mode: UiTransferExportMode) -> (RyeOsCore, UiTransferExport, InputBufferKey) {
+    fn fixture(mode: UiTransferExportMode) -> (RyeosCore, UiTransferExport, InputBufferKey) {
         let mut core = test_support::core(test_support::session_with_surface(serde_json::json!({
             "name":"Transfer subject fixture", "tiles":["view:test/subject"],
             "views":{"view:test/subject":{"widget":"rows",
@@ -759,7 +759,7 @@ mod tests {
         );
         core.input_buffers.insert(
             draft_key.storage_key(),
-            super::super::model::RyeOsInputState {
+            super::super::model::RyeosInputState {
                 text: "draft".into(),
                 cursor: 5,
                 filter_field: 0,
@@ -818,7 +818,7 @@ mod tests {
         let binding = requested.mounts()[0].binding.clone();
         core.pending_effects.insert(
             1,
-            super::super::effect::RyeOsEffectKind::ReleaseBindingAttachment {
+            super::super::effect::RyeosEffectKind::ReleaseBindingAttachment {
                 binding_attachment_id: binding.binding_attachment_id.clone(),
                 binding_generation: binding.binding_generation,
                 binding_digest: binding.binding_digest.clone(),
@@ -831,7 +831,7 @@ mod tests {
         );
         core.pending_effects.insert(
             1,
-            super::super::effect::RyeOsEffectKind::ReleaseBindingAttachment {
+            super::super::effect::RyeosEffectKind::ReleaseBindingAttachment {
                 binding_attachment_id: binding.binding_attachment_id,
                 binding_generation: binding.binding_generation + 1,
                 binding_digest: binding.binding_digest,
@@ -845,7 +845,7 @@ mod tests {
         let (mut core, requested, _) = fixture(UiTransferExportMode::Move);
         core.pending_effects.insert(
             1,
-            super::super::effect::RyeOsEffectKind::ReplaceSession {
+            super::super::effect::RyeosEffectKind::ReplaceSession {
                 session_id: "successor".into(),
                 launch_url: "/ui".into(),
             },
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn pending_admission_is_scoped_to_its_exact_exported_origin() {
-        use super::super::{admission_operation::*, binding::*, effect::RyeOsEffectKind};
+        use super::super::{admission_operation::*, binding::*, effect::RyeosEffectKind};
         let (core, requested, _) = fixture(UiTransferExportMode::Move);
         let mount = requested.mounts()[0];
         let binding = mount.binding.clone();
@@ -901,7 +901,7 @@ mod tests {
         };
         let instances = BTreeSet::from([mount.source_instance.clone()]);
         assert!(pending_effect_belongs_to(
-            &RyeOsEffectKind::InvokePresentationOperation {
+            &RyeosEffectKind::InvokePresentationOperation {
                 operation: operation.clone()
             },
             &instances,
@@ -911,13 +911,13 @@ mod tests {
         let UiPreparedPresentationOperationBody::Admission(admission) = &mut operation.body else {
             unreachable!()
         };
-        admission.invocation_origin = RyeOsViewInstanceKey::surface_tile(
+        admission.invocation_origin = RyeosViewInstanceKey::surface_tile(
             core.presentation.as_ref().unwrap().id(),
             core.active_surface().unwrap().id(),
             crate::ids::TileId::new(999),
         );
         assert!(!pending_effect_belongs_to(
-            &RyeOsEffectKind::InvokePresentationOperation { operation },
+            &RyeosEffectKind::InvokePresentationOperation { operation },
             &instances,
             &BTreeSet::new(),
             &requested,
@@ -1003,7 +1003,7 @@ mod tests {
         );
         core.input_buffers.insert(
             hidden_key.storage_key(),
-            super::super::model::RyeOsInputState {
+            super::super::model::RyeosInputState {
                 text: "hidden".into(),
                 cursor: 6,
                 filter_field: 0,
@@ -1028,7 +1028,7 @@ mod tests {
         );
         core.input_buffers.insert(
             alien_key.storage_key(),
-            super::super::model::RyeOsInputState::default(),
+            super::super::model::RyeosInputState::default(),
         );
         assert!(exact_drafts(&core, &mount).is_err());
     }

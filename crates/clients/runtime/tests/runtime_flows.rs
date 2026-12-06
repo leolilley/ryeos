@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use common::sim::{FakePlatform, Reply, poll_once};
 use ryeos_client_base::ui::{
-    BrowserSession, BrowserViewport, RyeOsCore, RyeOsEffect, RyeOsEffectKind,
+    BrowserSession, BrowserViewport, RyeosCore, RyeosEffect, RyeosEffectKind,
     UiBindingAttachmentCoordinate,
 };
 use ryeos_client_runtime::ClientRuntime;
@@ -118,19 +118,19 @@ fn a_panicked_effect_task_yields_a_failure_result() {
     };
     // The host's handler never answers, so the effect stays in flight.
     let adapter: AdapterHandler =
-        Rc::new(|_effect: RyeOsEffect| -> AdapterFuture { Box::pin(std::future::pending()) });
+        Rc::new(|_effect: RyeosEffect| -> AdapterFuture { Box::pin(std::future::pending()) });
     let mut runtime =
         ClientRuntime::new(platform.clone(), wake, RetryPolicy::WEB).with_adapter(adapter);
-    let mut core = RyeOsCore::new(
+    let mut core = RyeosCore::new(
         BrowserSession::default(),
         "presentation",
         BrowserViewport::default(),
         0,
     );
 
-    runtime.submit(vec![RyeOsEffect {
+    runtime.submit(vec![RyeosEffect {
         id: 1,
-        kind: RyeOsEffectKind::SetLocationHash {
+        kind: RyeosEffectKind::SetLocationHash {
             hash: "#x".to_owned(),
         },
     }]);

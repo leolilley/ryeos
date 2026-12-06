@@ -120,49 +120,38 @@ fn a_class_the_membership_section_no_longer_declares_opens_nothing() {
 }
 
 #[test]
-fn a_linked_device_of_the_operator_opens_any_surface_until_its_link_lapses() {
+fn a_linked_device_opens_only_what_its_own_class_names() {
     let (_tmp, _store, mut state) = member_state();
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap();
-    let operator_owner = state
-        .engine
-        .trust_store
-        .owner_for(&operator.principal_id())
-        .unwrap()
-        .principal
-        .to_string();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[0x54; 32]);
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        operator.signing_key(),
-        &linked,
-        &operator_owner,
-        3600,
-    )
-    .unwrap();
-    let mut engine = (*state.engine).clone();
-    engine.trust_store = engine.trust_store.with_key_links(vec![link]);
-    state.engine = std::sync::Arc::new(engine);
-    let device = format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&linked.verifying_key())
+    let signer = lillux::crypto::SigningKey::from_bytes(&[55u8; 32]);
+    let retired = lillux::crypto::SigningKey::from_bytes(&[56u8; 32]);
+    let signer_key = ryeos_api::test_support::add_operator_role_signer(
+        &mut state,
+        &signer,
+        ryeos_engine::trust::SignerStatus::Active,
     );
-    require_surface_admitted(&state, &device, BASE_OBSERVE)
-        .expect("a device linked into the operator's owner is the operator");
+    let retired_key = ryeos_api::test_support::add_operator_role_signer(
+        &mut state,
+        &retired,
+        ryeos_engine::trust::SignerStatus::Retired,
+    );
+    let linked = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let device = ryeos_api::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
 
-    // The same key after its link has lapsed: it has no grant of its own and
-    // no class judges it, so it opens nothing.
-    let after = lillux::time::unix_secs_now() + 7200;
-    refusal(
-        ryeos_ui::session_surface_policy::require_surface_admitted_at(
-            &state,
-            &device,
-            BASE_OBSERVE,
-            after,
-        ),
-    );
+    // An unnamed Surface is refused for a linked device: it is not the
+    // operator, and it has no class of its own.
+    refusal(require_surface_admitted(&state, &device, BASE_OBSERVE));
+
+    // Admitted into a class, the same device opens exactly that class's
+    // Surfaces and no other.
+    let admitted = ryeos_api::test_support::admit_key_into_class(&state, &linked, "guest", &[]);
+    assert_eq!(admitted, device);
+    require_surface_admitted(&state, &device, MEMBER_HOME).expect("its class names member-home");
+    refusal(require_surface_admitted(&state, &device, BASE_OBSERVE));
+
+    // An active operator signer opens any Surface; a retired one opens none.
+    require_surface_admitted(&state, &signer_key, BASE_OBSERVE)
+        .expect("an active operator signer is the operator");
+    refusal(require_surface_admitted(&state, &retired_key, BASE_OBSERVE));
 }
 
 /// The policy is judged on every dispatch, not only when the Surface was

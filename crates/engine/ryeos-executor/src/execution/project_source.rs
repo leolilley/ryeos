@@ -710,6 +710,65 @@ fn bind_current_head_identity(
     }
 }
 
+/// Upper bound on the project snapshots walked when deciding whether a
+/// snapshot lies in a principal's own head history. A history larger than
+/// this is refused rather than partially walked.
+pub const MAX_OWN_HEAD_HISTORY_SNAPSHOTS: usize = 65_536;
+
+/// Whether `snapshot_hash` is one of `principal_id`'s own project heads or an
+/// ancestor of one through the snapshots' parent links. Only heads in the
+/// namespace of the principal the node resolves the key to are walked, so a
+/// hash another principal pushed is reachable only if this principal's own
+/// history names it. A parent this node does not hold ends that branch; a
+/// history beyond [`MAX_OWN_HEAD_HISTORY_SNAPSHOTS`] is an error, never a
+/// partial answer.
+pub fn snapshot_in_own_head_history(
+    state: &AppState,
+    principal_id: &str,
+    snapshot_hash: &str,
+) -> Result<bool, ProjectSourceError> {
+    let other = |error: anyhow::Error| ProjectSourceError::Other(format!("{error:#}"));
+    let owner = ryeos_app::project_owner::owner_principal(state, principal_id).map_err(other)?;
+    let heads = state
+        .state_store
+        .with_state_db(|db| db.project_head_targets_of_owner(&owner))
+        .map_err(other)?;
+    if heads.iter().any(|head| head == snapshot_hash) {
+        return Ok(true);
+    }
+    if heads.is_empty() {
+        return Ok(false);
+    }
+    let authority = crate::execution::pinned_state_authority(state)?;
+    let guard = authority.acquire_shared_guard().map_err(other)?;
+    authority.ensure_guard(&guard).map_err(other)?;
+    let cas = authority.cas_store().map_err(other)?;
+    let mut seen: std::collections::HashSet<String> = heads.iter().cloned().collect();
+    let mut pending: std::collections::VecDeque<String> = heads.into_iter().collect();
+    while let Some(hash) = pending.pop_front() {
+        let Some(snapshot) =
+            ryeos_state::project_materialization::load_project_snapshot_bounded(&cas, &hash)
+                .map_err(other)?
+        else {
+            continue;
+        };
+        for parent in snapshot.parent_hashes {
+            if parent == snapshot_hash {
+                return Ok(true);
+            }
+            if seen.insert(parent.clone()) {
+                if seen.len() > MAX_OWN_HEAD_HISTORY_SNAPSHOTS {
+                    return Err(ProjectSourceError::Other(format!(
+                        "own head history exceeds {MAX_OWN_HEAD_HISTORY_SNAPSHOTS} snapshots; reachability of {snapshot_hash} is not decided"
+                    )));
+                }
+                pending.push_back(parent);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn prepare_external_consumer_context(
     state: &AppState,
     consumer_ref: &str,

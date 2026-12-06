@@ -757,6 +757,9 @@ fn calibration_invocation_recipe_body(
         recipe["recipe_purpose"] == "authority_calibration_v1",
         "calibration template has another purpose"
     );
+    // The derived recipe is materialized under the release-execution
+    // namespace, and Config metadata must name the directory it lives in.
+    recipe["category"] = json!(ryeos_bundle::RELEASE_EXECUTION_NAMESPACE);
     let relationships = recipe["product_relationships"]["relationships"]
         .as_array_mut()
         .context("calibration template has no relationships")?;
@@ -4748,7 +4751,7 @@ mod tests {
                 .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
-                text.contains("local action requires the configured local operator"),
+                text.contains("operator_key_required"),
                 "{}: refused for the wrong reason: {text}",
                 descriptor.endpoint
             );
@@ -4898,7 +4901,7 @@ mod tests {
             .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
-            text.contains("local action requires the configured local operator"),
+            text.contains("operator_key_required"),
             "refused for the wrong reason: {text}"
         );
         assert!(
@@ -4985,7 +4988,7 @@ mod tests {
             .await
             .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
-            format!("{refused:#}").contains("local action requires the configured local operator"),
+            format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
         );
     }
@@ -5121,6 +5124,7 @@ mod tests {
                     .unwrap();
             let template: Value = serde_yaml::from_str(template_body).unwrap();
             let mut expected = template.clone();
+            expected["category"] = json!(ryeos_bundle::RELEASE_EXECUTION_NAMESPACE);
             for relationship in expected["product_relationships"]["relationships"]
                 .as_array_mut()
                 .unwrap()
@@ -5130,6 +5134,11 @@ mod tests {
                 }
             }
             let actual: Value = serde_json::from_str(&derived).unwrap();
+            assert_eq!(
+                actual["category"],
+                ryeos_bundle::RELEASE_EXECUTION_NAMESPACE,
+                "calibration overlay must carry its materialized namespace: {source}"
+            );
             assert_eq!(
                 actual, expected,
                 "calibration template changed outside parameters: {source}"
