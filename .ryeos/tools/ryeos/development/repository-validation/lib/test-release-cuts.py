@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-06T01:20:18Z:f20a61f220fc37d0c3c00b23b21f2b42af3a341362ef76c983ba5f953a9998dd:VRVau76iA9JTkONFrz1cCrmi/jy22A/tf7A+kh5NKebYI9W6FA27EeLUE2GHdw75dtRoCr7p1c0nxpQkca+ECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:21:46Z:05e8759481bf54a3be52d5e591ad6653c3b7bb9594cbadc47275ca7d8f29cabb:dEMnLSbv/EO3JqAuANB7yiTZeLRRPyL7MDKLY5plG2tJ+Sj84p5xzoI6BHs2fpz62AJhlADPzm+rGQkeMSGbBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -65,7 +65,7 @@ class Repo:
         return subprocess.run(args, cwd=self.path, capture_output=True, text=True)
 
 
-def entry(cut: str, steps: str = "Operator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
+def entry(cut: str, steps: str = "Detector: D6\nOperator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
     return f"## Cuts\n\n### {cut}\n{steps}\n"
 
 
@@ -108,13 +108,49 @@ class ReleaseCuts(unittest.TestCase):
 
     def test_entry_without_operator_steps_is_refused(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nOperator steps:\n\n")
+        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nDetector: D6\nOperator steps:\n\n")
         self.repo.commit("epoch")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "entry has no operator steps")
 
+    def planted_epoch_entry(self, detector_lines: str):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md",
+                        f"## Cuts\n\n### {EPOCH_ID}\n{detector_lines}Operator steps:\n- reset\n")
+        self.repo.commit("epoch")
+        return self.repo.run("check", "0.6.0-rc.1")
+
+    def test_entry_without_a_detector_is_refused(self):
+        result = self.planted_epoch_entry("")
+        self.assert_refused(result, "no `Detector:` line", EPOCH_ID, "fresh-install-only", "D3b")
+
+    def test_unknown_detector_token_is_refused(self):
+        result = self.planted_epoch_entry("Detector: D6, D9\n")
+        self.assert_refused(result, "unknown detector `D9`", EPOCH_ID)
+
+    def test_empty_detector_and_empty_none_reason_are_refused(self):
+        self.assert_refused(self.planted_epoch_entry("Detector:\n"), "the `Detector:` line is empty")
+        self.repo.write("release-notes/pending.md",
+                        f"## Cuts\n\n### {EPOCH_ID}\nDetector: none:   \nOperator steps:\n- reset\n")
+        self.repo.commit("empty none")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "`Detector: none:` needs a reason")
+
+    def test_a_multi_token_detector_line_is_accepted(self):
+        self.assert_passes(self.planted_epoch_entry("Detector: D3, D3b\n"))
+
+    def test_the_stored_record_detector_is_accepted(self):
+        self.assert_passes(self.planted_epoch_entry("Detector: D8\n"))
+
+    def test_clean_cut_without_a_detector_is_refused(self):
+        self.bump_epoch()
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        self.repo.write("release-notes/pending.md",
+                        "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n")
+        self.repo.commit("clean cut")
+        self.assert_refused(self.repo.run("check", "0.6.0"), "`### clean-cut` entry: no `Detector:` line")
+
     def test_none_with_a_reason_is_a_step(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Operator steps: None: no node was issued on 152.\n"))
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Detector: none: no node was issued on 152.\nOperator steps: None: no node was issued on 152.\n"))
         self.repo.commit("epoch")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
 
@@ -128,7 +164,7 @@ class ReleaseCuts(unittest.TestCase):
         schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA"
         refused = self.repo.run("check", "0.6.0")
         self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
-        self.repo.write("release-notes/pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
+        self.repo.write("release-notes/pending.md", entry(schema_id, "Detector: none: a client-side format.\nOperator steps:\n- None: a client-side format.\n"))
         self.repo.commit("notes")
         self.assert_passes(self.repo.run("check", "0.6.0"))
         # Without the rc's notes file, the rc-era cut is refused again.
@@ -200,7 +236,7 @@ class ReleaseCuts(unittest.TestCase):
                             "bundle-resign codex: NO ENTRY")
         self.assertNotIn("bundle-resign web", result.stdout)
 
-    CLEAN = "## Cuts\n\n### clean-cut\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
+    CLEAN = "## Cuts\n\n### clean-cut\nDetector: fresh-install-only\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
 
     def test_clean_cut_covers_a_stable_minor_crossing(self):
         self.bump_epoch()
