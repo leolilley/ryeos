@@ -426,7 +426,7 @@ Operator steps:
 
 New policy section `key_custody` (schema 1), required in every node policy generation. It states, per key role (identity, vault, authoring, publisher, operator, official_publisher) and per named workload, which key storage satisfies it: `hardware_sealed`, `operator_unlocked`, `platform_held` (the unlock secret sits in the host platform's secret store) or `memory_only`. Which of them is enough is data in the signed section. The shipped profiles accept `platform_held` for a node's own keys (identity, vault, authoring) and never for the publisher, operator or official publisher keys. A role or workload whose need the host cannot meet is refused `key_custody_below_policy`, naming the role, the class found and the classes required; everything else runs. A host with no secure chip is not refused as a whole.
 
-Detector: D4b
+Detector: D4, D4b
 
 Operator steps:
 - On a node initialised on this release's profiles there is nothing to do: the section is already in its policy generation.
@@ -436,15 +436,9 @@ Operator steps:
 
 The schema number (1) of the new `key_custody` policy section; see the entry for that section.
 
+Detector: none: the first schema of a section no earlier release wrote to a node
 Operator steps:
 - None: this is the number the new section is read at; the section's own entry carries the steps.
-
-### node-policy section mod.rs
-
-The node-policy section list gains `key_custody`; see the entry for `key_custody.rs`.
-
-Operator steps:
-- None beyond the `key_custody.rs` entry, which carries the steps.
 
 ### node-policy section launch_trust.rs
 
@@ -477,7 +471,9 @@ Operator steps:
 
 A node-policy section can now state what its absence means. A section that declares a typed value for a generation carrying no body for it compiles to that value; every other section is still mandatory, and a generation without it is still refused. In this release only `self_enrolment` declares one: its absence means self-enrolment is off.
 
-Detector: none: no section changes meaning; a generation an earlier release wrote has no section that declares an absence value, and it loads as before
+The section list also gains `key_custody`, which is mandatory: a generation without it is refused (see the entry for `key_custody.rs`).
+
+Detector: D4, D4b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": no existing section changes meaning, and a generation written before this release keeps loading without a `self_enrolment` section.
 
