@@ -923,7 +923,13 @@ fn plan_rollback(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<boo
         }
     }
     let prior = PriorNodeState::observe(&opts.app_root)?;
-    if prior.completion_present {
+    // A completed node, or one whose own replacement transaction is open, is
+    // re-initialised and never rolled back.
+    if prior.completion_present
+        || init_transaction_marker_path(&opts.app_root)
+            .try_exists()
+            .context("inspect the init transaction record")?
+    {
         return Ok(false);
     }
     let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
@@ -2007,7 +2013,24 @@ fn init_completion_path(app_root: &Path) -> PathBuf {
         .join("config/onboarding/init-completion.json")
 }
 
+/// The record that this node's own initialization transaction is open: it is
+/// written before the completion record is removed and removed once the new
+/// completion is published. A node that holds it is mid-replacement, not a
+/// root a failed first initialization left, so a re-run continues it.
+fn init_transaction_marker_path(app_root: &Path) -> PathBuf {
+    app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node/init-transaction-open")
+}
+
 fn invalidate_init_completion(app_root: &Path) -> Result<()> {
+    let marker = init_transaction_marker_path(app_root);
+    lillux::atomic_write(&marker, b"open\n").map_err(|error| {
+        anyhow!(
+            "record the open init transaction {}: {error}",
+            marker.display()
+        )
+    })?;
     let path = init_completion_path(app_root);
     lillux::remove_file_durable(&path).map_err(|error| {
         anyhow!(
@@ -2162,7 +2185,11 @@ fn write_init_completion(
     lillux::with_exclusive_file_lock(&path, || {
         lillux::atomic_write(&path, &bytes)
             .map_err(|error| anyhow!("write init completion {}: {error}", path.display()))
-    })
+    })?;
+    // The transaction the completion closes is no longer open.
+    let marker = init_transaction_marker_path(app_root);
+    lillux::remove_file_durable(&marker)
+        .map_err(|error| anyhow!("close the init transaction {}: {error}", marker.display()))
 }
 
 /// Construct, but do not publish, the exact signed completion bytes for a
@@ -4504,13 +4531,13 @@ mod tests {
                 None,
                 durable_root,
                 |progress| {
-                    if progress.phase == InitPhase::Finalizing {
-                        bail!("simulated late failure");
+                    if progress.phase == InitPhase::DiscoveringBundles {
+                        bail!("simulated failure before the bundles install");
                     }
                     Ok(())
                 },
             )
-            .expect_err("the first run fails late");
+            .expect_err("the first run fails before its bundles install");
         }
         let keys = key_fingerprints(&state);
         assert!(!keys.is_empty(), "the failed first run left no keys");
@@ -4562,13 +4589,13 @@ mod tests {
                 None,
                 durable_root,
                 |progress| {
-                    if progress.phase == InitPhase::Finalizing {
-                        bail!("simulated late failure");
+                    if progress.phase == InitPhase::DiscoveringBundles {
+                        bail!("simulated failure before the bundles install");
                     }
                     Ok(())
                 },
             )
-            .expect_err("the first run fails late");
+            .expect_err("the first run fails before its bundles install");
         }
         let operator_key =
             ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
