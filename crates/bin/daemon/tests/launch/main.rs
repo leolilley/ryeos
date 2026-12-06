@@ -4,6 +4,8 @@
 //! tests are named `<module>::<test>`. A new test file here must be declared
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
+#![recursion_limit = "256"]
+
 mod cancel_five_facts_e2e;
 mod cancel_follow_e2e;
 mod cancel_running_tool_e2e;
@@ -15,6 +17,7 @@ mod host_access_e2e;
 mod inline_in_process_child_lineage_e2e;
 mod interpreter_rule_e2e;
 mod launch_refusal_e2e;
+mod launch_trust_directive_e2e;
 mod launch_trust_floor_e2e;
 mod launch_trust_hook_e2e;
 mod live_project_sourced_runtime_e2e;
@@ -26,3 +29,4 @@ mod overlay_seal_unrepresentable_e2e;
 mod required_caps_e2e;
 mod vault_name_ceiling_e2e;
 mod vault_provider_narrow_e2e;
+mod worker_session_on_pushed_head_e2e;

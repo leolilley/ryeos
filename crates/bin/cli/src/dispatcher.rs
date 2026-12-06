@@ -670,6 +670,12 @@ async fn try_dispatch_client_handler(
                 .await
                 .map(ClientHandlerOutcome::json)
         }
+        "bundle_sign" => {
+            authorize_exact_core_client_handler(&matched.command, snapshot, "bundle-sign.yaml")?;
+            crate::client_handlers::bundle_sign(app_root, &parameters)
+                .await
+                .map(ClientHandlerOutcome::json)
+        }
         "item_remove" => {
             authorize_exact_core_client_handler(&matched.command, snapshot, "item-remove.yaml")?;
             apply_project_policy(&matched.command, &mut parameters, default_project)?;
@@ -1716,13 +1722,9 @@ fn surface_continuation_identity(payload: &mut Value) {
     }
 }
 
+/// The engine's one app-root resolution (see `ryeos_engine::roots::app_root`).
 fn discover_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 #[cfg(test)]

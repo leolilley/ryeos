@@ -14,7 +14,7 @@ use ryeos_client_base::layout::Rect;
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::text_surface::TextSurface;
 use ryeos_client_base::ui::content::ColumnRole;
-use ryeos_client_base::ui::view_model::{RyeOsTableCoverageVm, RyeOsTableRowVm, RyeOsTone};
+use ryeos_client_base::ui::view_model::{RyeosTableCoverageVm, RyeosTableRowVm, RyeosTone};
 
 use super::super::primitives::fill_line;
 use super::super::text::{display_width, truncate};
@@ -39,7 +39,7 @@ pub fn draw_table(
     surface: &mut TextSurface,
     rect: Rect,
     columns: &[String],
-    rows: &[RyeOsTableRowVm],
+    rows: &[RyeosTableRowVm],
     now_ms: u64,
 ) {
     draw_table_with_coverage(surface, rect, columns, rows, None, now_ms);
@@ -50,8 +50,8 @@ pub fn draw_table_with_coverage(
     surface: &mut TextSurface,
     rect: Rect,
     columns: &[String],
-    rows: &[RyeOsTableRowVm],
-    coverage: Option<&RyeOsTableCoverageVm>,
+    rows: &[RyeosTableRowVm],
+    coverage: Option<&RyeosTableCoverageVm>,
     now_ms: u64,
 ) {
     draw_table_with_roles(surface, rect, columns, &[], rows, coverage, now_ms);
@@ -62,8 +62,8 @@ pub fn draw_table_with_roles(
     rect: Rect,
     columns: &[String],
     roles: &[ColumnRole],
-    rows: &[RyeOsTableRowVm],
-    coverage: Option<&RyeOsTableCoverageVm>,
+    rows: &[RyeosTableRowVm],
+    coverage: Option<&RyeosTableCoverageVm>,
     now_ms: u64,
 ) {
     let width = rect.w as usize;
@@ -79,7 +79,7 @@ pub fn draw_table_with_roles(
         && height >= FOOT_MIN_HEIGHT
     {
         let style = match coverage.tone {
-            RyeOsTone::Neutral => style_muted(),
+            RyeosTone::Neutral => style_muted(),
             tone => tone_style(tone),
         };
         bottom -= 1;
@@ -207,7 +207,7 @@ fn draw_row(
     surface: &mut TextSurface,
     layout: RowLayout<'_>,
     y: usize,
-    row: &RyeOsTableRowVm,
+    row: &RyeosTableRowVm,
     now_ms: u64,
 ) {
     let RowLayout {
@@ -260,7 +260,7 @@ fn draw_row(
             .get(i)
             .copied()
             .flatten()
-            .filter(|tone| *tone != RyeOsTone::Neutral);
+            .filter(|tone| *tone != RyeosTone::Neutral);
         let cell_style = if row.selected {
             style
         } else if let Some(tone) = cell_tone {
@@ -360,7 +360,7 @@ fn cut_left(value: &str, width: usize) -> String {
     text
 }
 
-fn hierarchy_prefix(tree: &ryeos_client_base::ui::view_model::RyeOsTableHierarchyVm) -> String {
+fn hierarchy_prefix(tree: &ryeos_client_base::ui::view_model::RyeosTableHierarchyVm) -> String {
     let mut prefix = INDENT.repeat(tree.ancestor_continues.len());
     prefix.push_str(if tree.has_children {
         if tree.collapsed { "▸ " } else { "▾ " }
@@ -370,17 +370,17 @@ fn hierarchy_prefix(tree: &ryeos_client_base::ui::view_model::RyeOsTableHierarch
     prefix
 }
 
-fn row_height(row: &RyeOsTableRowVm) -> usize {
+fn row_height(row: &RyeosTableRowVm) -> usize {
     1 + row.detail.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_client_base::ui::view_model::{RyeOsRowDetailVm, RyeOsTableHierarchyVm, RyeOsTone};
+    use ryeos_client_base::ui::view_model::{RyeosRowDetailVm, RyeosTableHierarchyVm, RyeosTone};
 
-    fn trow(tone: RyeOsTone, cells: &[&str]) -> RyeOsTableRowVm {
-        RyeOsTableRowVm {
+    fn trow(tone: RyeosTone, cells: &[&str]) -> RyeosTableRowVm {
+        RyeosTableRowVm {
             id: cells.first().copied().unwrap_or_default().to_string(),
             cursor: 0,
             cells: cells.iter().map(|c| c.to_string()).collect(),
@@ -435,12 +435,12 @@ mod tests {
             &mut s,
             rect,
             &columns(),
-            &[trow(RyeOsTone::Neutral, &["T-ab", "work", "running"])],
-            Some(&RyeOsTableCoverageVm {
+            &[trow(RyeosTone::Neutral, &["T-ab", "work", "running"])],
+            Some(&RyeosTableCoverageVm {
                 state: "observed".into(),
                 reason: "projection_locator_not_exhaustive".into(),
                 label: "This list may not include everything.".into(),
-                tone: RyeOsTone::Warn,
+                tone: RyeosTone::Warn,
             }),
             0,
         );
@@ -458,7 +458,7 @@ mod tests {
             &mut s,
             rect,
             &columns(),
-            &[trow(RyeOsTone::Neutral, &["T-ab", "ops/base", "running"])],
+            &[trow(RyeosTone::Neutral, &["T-ab", "ops/base", "running"])],
             0,
         );
         let header = row_text(&s, 60, 0);
@@ -493,8 +493,8 @@ mod tests {
             rect,
             &columns(),
             &[
-                trow(RyeOsTone::Neutral, &["T-ab", "ops/base", "running"]),
-                trow(RyeOsTone::Neutral, &["T-cd", "ops/scan", "completed"]),
+                trow(RyeosTone::Neutral, &["T-ab", "ops/base", "running"]),
+                trow(RyeosTone::Neutral, &["T-cd", "ops/scan", "completed"]),
             ],
             0,
         );
@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn hierarchy_prefix_indents_two_spaces_per_level_and_marks_fold_state() {
         assert_eq!(
-            hierarchy_prefix(&RyeOsTableHierarchyVm {
+            hierarchy_prefix(&RyeosTableHierarchyVm {
                 ancestor_continues: vec![true, false],
                 is_last: false,
                 has_children: true,
@@ -514,7 +514,7 @@ mod tests {
             "    ▸ "
         );
         assert_eq!(
-            hierarchy_prefix(&RyeOsTableHierarchyVm {
+            hierarchy_prefix(&RyeosTableHierarchyVm {
                 ancestor_continues: vec![],
                 is_last: true,
                 has_children: false,
@@ -528,7 +528,7 @@ mod tests {
     fn selected_row_fills_its_line() {
         use super::super::super::theme::ACCENT;
         let (mut s, rect) = surface(60, 4);
-        let mut r = trow(RyeOsTone::Neutral, &["T-ab", "ops/base", "running"]);
+        let mut r = trow(RyeosTone::Neutral, &["T-ab", "ops/base", "running"]);
         r.selected = true;
         draw_table(&mut s, rect, &columns(), &[r], 0);
         assert!(
@@ -547,7 +547,7 @@ mod tests {
             &mut s,
             rect,
             &[],
-            &[trow(RyeOsTone::Neutral, &["a", "b", "c"])],
+            &[trow(RyeosTone::Neutral, &["a", "b", "c"])],
             0,
         );
         let col_w = (60 - GUTTER) / 3;
@@ -562,7 +562,7 @@ mod tests {
         let cols = vec!["thread".to_string()];
         let make = || {
             (0..20)
-                .map(|i| trow(RyeOsTone::Neutral, &[format!("T-{i}").as_str()]))
+                .map(|i| trow(RyeosTone::Neutral, &[format!("T-{i}").as_str()]))
                 .collect::<Vec<_>>()
         };
 
@@ -601,11 +601,11 @@ mod tests {
     fn table_scrolls_by_lines_when_expanded_row_precedes_selection() {
         let cols = vec!["thread".to_string()];
         let mut rows = (0..20)
-            .map(|i| trow(RyeOsTone::Neutral, &[format!("T-{i}").as_str()]))
+            .map(|i| trow(RyeosTone::Neutral, &[format!("T-{i}").as_str()]))
             .collect::<Vec<_>>();
         rows[2].expanded = true;
         rows[2].detail = (0..6)
-            .map(|i| RyeOsRowDetailVm {
+            .map(|i| RyeosRowDetailVm {
                 field: format!("field_{i}"),
                 value: format!("value_{i}"),
                 tone: None,
@@ -628,8 +628,8 @@ mod tests {
     #[test]
     fn cell_tone_overrides_the_muted_secondary_style() {
         let (mut s, rect) = surface(60, 4);
-        let mut toned = trow(RyeOsTone::Neutral, &["T-ab", "suspended", "running"]);
-        toned.cell_tones = vec![None, Some(RyeOsTone::Warn), None];
+        let mut toned = trow(RyeosTone::Neutral, &["T-ab", "suspended", "running"]);
+        toned.cell_tones = vec![None, Some(RyeosTone::Warn), None];
         draw_table(&mut s, rect, &columns(), &[toned], 0);
 
         let (mut plain_s, plain_rect) = surface(60, 4);
@@ -637,7 +637,7 @@ mod tests {
             &mut plain_s,
             plain_rect,
             &columns(),
-            &[trow(RyeOsTone::Neutral, &["T-ab", "suspended", "running"])],
+            &[trow(RyeosTone::Neutral, &["T-ab", "suspended", "running"])],
             0,
         );
 
@@ -664,7 +664,7 @@ mod tests {
     fn draw_roled(
         width: usize,
         roles: &[ColumnRole],
-        rows: &[RyeOsTableRowVm],
+        rows: &[RyeosTableRowVm],
     ) -> (TextSurface, usize) {
         let (mut s, rect) = surface(width, 4);
         draw_table_with_roles(&mut s, rect, &columns(), roles, rows, None, 0);
@@ -675,7 +675,7 @@ mod tests {
     #[test]
     fn a_count_column_is_right_aligned_within_its_cell() {
         let roles = [ColumnRole::Text, ColumnRole::Text, ColumnRole::Count];
-        let (s, col_w) = draw_roled(60, &roles, &[trow(RyeOsTone::Neutral, &["a", "b", "42"])]);
+        let (s, col_w) = draw_roled(60, &roles, &[trow(RyeosTone::Neutral, &["a", "b", "42"])]);
         let body = row_text(&s, 60, 1);
         let cell_x = GUTTER + 2 * col_w;
         let cell_w = col_w - 1;
@@ -688,7 +688,7 @@ mod tests {
     fn a_hash_column_shows_eight_characters() {
         let roles = [ColumnRole::Hash, ColumnRole::Text, ColumnRole::Text];
         let hash = "0123456789abcdef0123";
-        let (s, _) = draw_roled(60, &roles, &[trow(RyeOsTone::Neutral, &[hash, "b", "c"])]);
+        let (s, _) = draw_roled(60, &roles, &[trow(RyeosTone::Neutral, &[hash, "b", "c"])]);
         let body = row_text(&s, 60, 1);
         assert!(from_col(&body, GUTTER).starts_with("01234567"));
         assert!(!body.contains("012345678"));
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     fn a_status_column_carries_the_mark_and_the_row_draws_none_before_it() {
         let roles = [ColumnRole::Id, ColumnRole::Text, ColumnRole::Status];
-        let row = trow(RyeOsTone::Danger, &["T-ab", "ops", "failed"]);
+        let row = trow(RyeosTone::Danger, &["T-ab", "ops", "failed"]);
         let (s, col_w) = draw_roled(60, &roles, std::slice::from_ref(&row));
         let body = row_text(&s, 60, 1);
         // Nothing before the first cell, then the mark and the word.

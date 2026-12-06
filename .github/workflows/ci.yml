@@ -181,6 +181,10 @@ jobs:
       # JSON list of the packages whose tests the touched-tests job runs. An unset or
       # unreadable value is ERROR, which fails that job; it is never read as "none".
       test_packages: ${{ steps.classify.outputs.test_packages || 'ERROR' }}
+      # `true` when the selected packages' measured test seconds exceed the budget in the
+      # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
+      # its shards instead of the changed-crates job. Unset (a fault) shards.
+      test_sharded: ${{ steps.classify.outputs.test_sharded || 'true' }}
       # JSON list of the daemon e2e test binaries the e2e jobs build and run, chosen by
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
@@ -235,7 +239,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -256,6 +260,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The release-notes check below reads the tags to find the last release.
+          fetch-depth: 0
 
       - name: Install checksum-pinned workflow and shell linters
         run: ./scripts/ci/install-static-linters.sh "$RUNNER_TEMP/ryeos-linters"
@@ -311,6 +318,17 @@ jobs:
 
       - name: A release refuses cuts with no release-notes entry (planted repositories)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
+      # The same check the release runs, on this tree's own notes, so a branch
+      # that adds a cut without a complete entry fails here, not at publish.
+      - name: Every cut since the last release has a complete release-notes entry
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            check --to HEAD --version "$version"
+
+      - name: The official publisher claims check refuses unverifiable documents (planted trees)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
 
       - name: The signed-merge helper re-signs only dev-signed signature-only conflicts
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-signed-merge.py
@@ -626,6 +644,42 @@ jobs:
       - name: One site per base digest installs for real
         run: python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
 
+      # Node policy trusts the release image's tini by digest, so what it
+      # vouches for is shown on those bytes: the Debian package of the pinned
+      # version, its binary equal to the digest Dockerfile.release checks.
+      # Run as a pid namespace's init, it must end when its child ends while an
+      # orphaned grandchild still lives, and the namespace must end with it.
+      - name: The shipped tini exits with its only child
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/.*ca-certificates .* tini=\([^ ]*\).*/\1/p' Dockerfile.release | sort -u)"
+          digest="$(sed -n 's/^RUN echo "\([0-9a-f]\{64\}\)  \/usr\/bin\/tini" | sha256sum -c -$/\1/p' Dockerfile.release | sort -u)"
+          [[ "$(wc -w <<<"$version")" == 1 && "$(wc -w <<<"$digest")" == 1 ]] \
+            || { echo "::error::Dockerfile.release must pin one tini version and one digest"; exit 1; }
+          work="$(mktemp -d "$RUNNER_TEMP/tini.XXXXXX")"
+          curl -fsSL --retry 4 -o "$work/tini.deb" \
+            "https://deb.debian.org/debian/pool/main/t/tini/tini_${version}_amd64.deb"
+          dpkg-deb -x "$work/tini.deb" "$work/root"
+          init="$work/root/usr/bin/tini"
+          echo "$digest  $init" | sha256sum -c -
+          # The orphan holds the output pipe: the read below ends early only
+          # if the kernel killed it when the init ended.
+          started=$SECONDS
+          set +e
+          sudo unshare --pid --fork --mount-proc "$init" -- sh -c '
+            ( sleep 90 & echo $! >"$1" )
+            sleep 1
+            echo "orphan_parent=$(sed -n "s/^PPid:[[:space:]]*//p" "/proc/$(cat "$1")/status")"
+            echo "init=$(cat /proc/1/comm)"
+            exit 7' sh "$work/orphan" | cat >"$work/output"
+          status=${PIPESTATUS[0]}
+          set -e
+          cat "$work/output"
+          [[ "$status" == 7 ]] || { echo "::error::the init did not exit with its child's status: $status"; exit 1; }
+          grep -qx 'orphan_parent=1' "$work/output" || { echo "::error::no orphan was reparented to the init"; exit 1; }
+          grep -qx 'init=tini' "$work/output" || { echo "::error::pid 1 was not the shipped tini"; exit 1; }
+          (( SECONDS - started < 45 )) || { echo "::error::the orphan outlived the init"; exit 1; }
+
   rust-policy:
     name: Rust formatting, lint, and dependency policy
     needs: [reuse]
@@ -829,7 +883,7 @@ jobs:
       actions: read
       contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -991,7 +1045,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
-    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.test_sharded == 'true')) && needs.classify.outputs.mode != 'ui-only') }}
     outputs:
       # The shard whose archive holds each consumer group's binaries
       # (runner-host/lib/workspace-archive-groups.json).
@@ -1189,8 +1243,14 @@ jobs:
 
   test-shard:
     name: Workspace tests shard ${{ matrix.shard }}/8
-    if: ${{ needs.reuse.outputs.skip != 'true' }}
-    needs: [reuse, bundles, workspace-archive, classify]
+    # The shards start after the workspace archive (about 30 minutes), when the
+    # cheap policy jobs (5 to 8 minutes) are long done, so waiting on them adds
+    # no time to a green run and spares the shards' hour when one of them failed.
+    # A status function in the condition turns off the implicit "every need
+    # succeeded", so each original need is checked here; a skipped policy job
+    # does not stop the shards.
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.reuse.result == 'success' && needs.bundles.result == 'success' && needs.workspace-archive.result == 'success' && needs.classify.result == 'success' && needs.static-policy.result != 'failure' && needs.rust-policy.result != 'failure' }}
+    needs: [reuse, bundles, workspace-archive, classify, static-policy, rust-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -1768,7 +1828,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]') }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]' && needs.classify.outputs.test_sharded != 'true') }}
     steps:
       - name: Require a readable package list
         env:
@@ -2059,11 +2119,13 @@ jobs:
 
   e2e-shard:
     name: Daemon e2e shard ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: [reuse, classify, e2e-archive]
+    # Held for the cheap policy jobs the same way as the workspace shards (see
+    # test-shard): the e2e archive takes far longer than they do.
+    needs: [reuse, classify, e2e-archive, static-policy, rust-policy]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.reuse.result == 'success' && needs.classify.result == 'success' && needs.e2e-archive.result == 'success' && needs.static-policy.result != 'failure' && needs.rust-policy.result != 'failure' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -2865,11 +2927,14 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 4 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 7 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
             process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
-            process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence
+            process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence \
+            process_control::scope::tests::scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling \
+            process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit \
+            process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit
 
       - name: Group 4 - root
         run: |
@@ -2937,7 +3002,7 @@ jobs:
           LILLUX_PRIVATE_SOURCE_NATIVE: "1"
         run: |
           "$RUNNER_TEMP/run-probe" private_source_owner \
-            cargo test -p lillux --locked --test private_source_owner
+            cargo test -p lillux --locked --features test-support --test private_source_owner
 
       - name: Native probe - root overlay (root)
         env:
@@ -3640,10 +3705,10 @@ jobs:
           # machine's root disk: the scratch volume the runner step mounts.
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
-          digest="$(sha256sum -- "$(command -v ryeos)")"
+          digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
-            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
+            --substrate-image-digest "$digest" --substrate-protocol 1
           setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
           if [ "$PLANT" = "wrong-log-owner" ]; then
             if out="$(timeout 120 "${setup[@]}" 2>&1)"; then

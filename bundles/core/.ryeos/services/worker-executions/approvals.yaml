@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T00:43:27Z:e9ee445d8861519982368487b3541959ec0aff6dfab920b08053ae91cca03b3e:tT9ZfX/BRUKE2uitpbBIqklnnj94sJ2ngJazzZLpDIO14sOJ0eYNDrF+Trs1mnCLoTZ/49wRVEcQTeikjZ+6Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T12:49:52Z:0aa700fbcffdef50e4b2412037191f54d78019af35a454dcf4cc21aa3cdbf61f:pytlFTDR/AdN/hCDA2vsizZFkoSd4jEXrG5yPBH9d2Cnxh4kvjPWGLYVv6BET7uw+s7ykZd+/nkb+sUlgOgBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: approvals
 kind: service
@@ -7,6 +7,9 @@ class: operator_only
 issues_authority: false
 description: List pending owner-authorized worker execution approvals.
 required_caps: ["ryeos.execute.service.worker-executions/approvals"]
+state_access: read_only_existing
+ui_read_only: true
+record_thread: false
 schema: {chain_root_id: string}
 disclosure:
   principal:

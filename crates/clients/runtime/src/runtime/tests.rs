@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use ryeos_client_base::ui::{
-    BrowserSession, BrowserViewport, RyeOsCore, UiSeatControlPredecessor, UiSeatControlRequest,
+    BrowserSession, BrowserViewport, RyeosCore, UiSeatControlPredecessor, UiSeatControlRequest,
     UiSeatProducerClaim,
 };
 use serde_json::json;
@@ -46,8 +46,8 @@ fn runtime(platform: &Rc<FakePlatform>) -> ClientRuntime<FakePlatform> {
     ClientRuntime::new(platform.clone(), Rc::new(|| {}), RetryPolicy::WEB)
 }
 
-fn core() -> RyeOsCore {
-    RyeOsCore::new(
+fn core() -> RyeosCore {
+    RyeosCore::new(
         BrowserSession::default(),
         "11111111-1111-4111-8111-111111111111",
         BrowserViewport::default(),

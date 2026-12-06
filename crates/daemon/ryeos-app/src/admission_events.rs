@@ -27,6 +27,25 @@ use crate::state_store::StateStore;
 /// Reserved pseudo-bundle for daemon-authored admission history. The
 /// capability lane refuses this id for every bundle-event operation.
 pub const ADMISSION_BUNDLE_ID: &str = "ryeos-node";
+/// Typed refusal code for a bundle that claims [`ADMISSION_BUNDLE_ID`].
+pub const BUNDLE_ID_RESERVED_CODE: &str = "bundle_id_reserved";
+
+/// Refuse a bundle name that is reserved for the daemon's own event chains.
+/// Install, stage and pull all name a bundle through this check, so no
+/// installed bundle can share an id with node-authored history.
+pub fn refuse_reserved_bundle_id(name: &str) -> Result<(), crate::handler_error::HandlerError> {
+    if name == ADMISSION_BUNDLE_ID {
+        return Err(crate::handler_error::typed_refusal(
+            BUNDLE_ID_RESERVED_CODE,
+            422,
+            format!(
+                "bundle id `{name}` is reserved for the node's own admission and start records; \
+                 choose another bundle name"
+            ),
+        ));
+    }
+    Ok(())
+}
 pub const ADMISSION_EVENT_KIND: &str = "admission";
 pub const ADMISSION_RECORDED_EVENT_TYPE: &str = "admission_recorded";
 pub const ADMISSION_REFUSED_EVENT_TYPE: &str = "admission_refused";
@@ -201,6 +220,59 @@ fn admission_refused_payload(event: &AdmissionRefused<'_>) -> Value {
         payload["thread_id"] = Value::String(thread_id.to_owned());
     }
     payload
+}
+
+/// Event kind and chain of the daemon's own start records, under the same
+/// reserved pseudo-bundle as admission history.
+pub const NODE_START_EVENT_KIND: &str = "start";
+pub const NODE_START_CHAIN_ID: &str = "node-start";
+pub const RETAINED_OPERATOR_OWNERS_EVENT_TYPE: &str = "retained_operator_owners_observed";
+/// Most items a start record lists; the count always covers every item.
+pub const MAX_START_RECORD_OWNERS: usize = 16;
+
+/// Record, at daemon start and before any retained item is resumed or
+/// re-validated, how many retained items are pinned by a key that is not the
+/// operator, and the first [`MAX_START_RECORD_OWNERS`] of them. A start with
+/// none appends a record with a zero count, so every start is witnessed.
+/// Listing an item exempts nothing: it still meets the operator judgement
+/// when it is re-validated.
+pub fn append_retained_operator_owners_observed(
+    state_store: &StateStore,
+    owners: &[crate::retained_operator_owners::RetainedOperatorOwner],
+) -> Result<()> {
+    let listed: Vec<&crate::retained_operator_owners::RetainedOperatorOwner> =
+        owners.iter().take(MAX_START_RECORD_OWNERS).collect();
+    let payload = json!({
+        "count": owners.len(),
+        "listed": listed,
+        "truncated": owners.len() > listed.len(),
+    });
+    if serde_json::to_vec(&payload)?.len() > MAX_ADMISSION_PAYLOAD_BYTES {
+        anyhow::bail!("start record payload exceeds {MAX_ADMISSION_PAYLOAD_BYTES} bytes");
+    }
+    state_store.append_daemon_bundle_event_at_current_head(
+        ryeos_state::BundleEventAppendRequest {
+            effective_bundle_id: ADMISSION_BUNDLE_ID.to_string(),
+            bundle_id: None,
+            event_kind: NODE_START_EVENT_KIND.to_string(),
+            chain_id: NODE_START_CHAIN_ID.to_string(),
+            event_type: RETAINED_OPERATOR_OWNERS_EVENT_TYPE.to_string(),
+            schema_version: ADMISSION_EVENT_SCHEMA_VERSION,
+            payload,
+            expected_chain_head_hash: None,
+            idempotency_key: None,
+            correlation_id: None,
+            causation_id: None,
+            attribution: ryeos_state::objects::BundleEventAttribution {
+                actor: Some("ryeos-daemon".to_string()),
+                tool: None,
+                executor: Some("start".to_string()),
+                site: None,
+            },
+            attachments: vec![],
+        },
+    )?;
+    Ok(())
 }
 
 /// Principal-scoped, bounded observation of one project's daemon-authored

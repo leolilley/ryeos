@@ -129,6 +129,26 @@ fn records(h: &DaemonHarness) -> ReleaseRecordStore {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
     let (h, _fixture) = start().await;
+    if common::process_scopes::required() {
+        // The node's own capability report, not the harness's setup: every
+        // per-scope floor entry is provided, and the line is quoted by a
+        // routed gate run as evidence the node started under process scopes.
+        common::process_scopes::assert_scope_capabilities_provided(&h.state_path)
+            .expect("the node provides every per-scope floor capability");
+        let provided = common::process_scopes::provided_scope_capabilities(&h.state_path)
+            .expect("read the node's capability report");
+        // Written on the raw stderr handle: libtest captures `println!` and
+        // shows it only for a failing test, and the routed step runs the
+        // binary without `--show-output`, so a captured line would never reach
+        // the log of a passing run.
+        use std::io::Write as _;
+        writeln!(
+            std::io::stderr(),
+            "node started under process scopes: {}",
+            provided.join(", ")
+        )
+        .expect("write the process-scope line");
+    }
     let operator = h.user_key.clone().expect("fast fixture operator key");
 
     let (status, reply) = execute_as(&h, &operator, SERVICE, request(&h)).await;
@@ -185,10 +205,12 @@ async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_opera
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
     // The operator check's own refusal: a key that reached it was verified
-    // and admitted as a local client (an unknown key is refused before it).
+    // and admitted as a local client (an unknown key is refused before it),
+    // and is neither the configured operator key nor an Active Operator
+    // signer.
     assert_eq!(status, 403, "{reply:#}");
     assert!(
-        reply.to_string().contains("\"local_operator_required\""),
+        reply.to_string().contains("\"operator_key_required\""),
         "the refusal is not the operator check's: {reply:#}"
     );
     assert!(

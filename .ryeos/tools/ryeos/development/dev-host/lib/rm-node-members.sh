@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T14:11:45Z:eef7b45300ddd86907d8dc0c67dfe381de21f378d32bd31798a91338305c6e0f:XgKohgdhP3NruxasLziy7lhEMQRXW+4dY8eK/LaYmo9UOdpI7jSWqpbraS7uk9ePJQ/BoI+cfwzF9MFtanP2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T23:32:39Z:f2572b96465abe2a94700cf96abe2e7dd3fbf7055d844ccde9133c2b4be172ba:wAeqaoifZiXyLAqMTmFOUQPruMOxCxX4Vd+8aPtcEihhWkic3tdFiuGdF6e60q5r6+Sp0Usc+jhd8bMcC6+BAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -81,4 +81,27 @@ if bad:
         print(f"unregistered key {key}: not in {registry}", file=sys.stderr)
     sys.exit(5)
 ' "$1" "$2" "$known"
+}
+
+# record_test_key REGISTRY ROLE FINGERPRINT TRACK: one registry row per key and
+# admitting node; a row already present is left as it is.
+record_test_key() {
+    local registry=$1 role=$2 fingerprint=$3 track=$4
+    grep -qxF -- "| $role | $fingerprint | $track |" "$registry" && return 0
+    python3 -I -c '
+import os, sys, tempfile
+path, role, fingerprint, track = sys.argv[1:5]
+lines = open(path, encoding="utf-8").read().split("\n")
+header = ["Role", "Fingerprint", "Admitting node track"]
+cells = lambda l: [c.strip() for c in l.strip().strip("|").split("|")]
+end = next(i for i, l in enumerate(lines) if l.strip().startswith("|") and cells(l) == header) + 2
+while end < len(lines) and lines[end].strip().startswith("|"):
+    end += 1
+lines.insert(end, f"| {role} | {fingerprint} | {track} |")
+handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+with os.fdopen(handle, "w", encoding="utf-8") as out:
+    out.write("\n".join(lines))
+os.chmod(temporary, os.stat(path).st_mode & 0o777)
+os.replace(temporary, path)
+' "$registry" "$role" "$fingerprint" "$track"
 }

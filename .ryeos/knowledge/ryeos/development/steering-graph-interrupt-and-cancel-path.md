@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:cb9ba1ccaa1cbf4bea65e6827b469abc7705ec0e89408313cf2db937642d9138:ApYmFjkv+nrIFQAZKAMOpUjcuYGIazMN1EkS+uvMjgXAU6tLn3QLO7guEma0y7cuQUncdLsunEluIG/boNQUDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T07:48:50Z:0a27905c054f7df57755525e5d1ce62209b6d5a5b391910b96827b5ec3ad8dc5:U7UFIpF46eenJSA3jLTsdHQp7Hor6+b/de0uJcNXmPU/T49rI9Y+NoWko+SPtN6TmgzR5OngDZuBVlBBxBk/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: steering-graph-interrupt-and-cancel-path
@@ -90,7 +90,7 @@ mechanism.
   affordance now invokes `service:commands/submit` with
   `{ thread_id: "{record.thread_id}", command_type: cancel }` instead of
   `service:ui/ryeos-ui/thread/cancel`. It rides the generic Service-invoke path
-  (`AffordanceInvoke::Service` → `RyeOsEffectKind::Invoke { intent: Service }`),
+  (`AffordanceInvoke::Service` → `RyeosEffectKind::Invoke { intent: Service }`),
   so args reach the daemon as `/execute` parameters and target the row, not the
   route head. The authored `notice:` template resolves against the returned
   `CommandRecord` (which carries `thread_id`). This is the exact shape the
@@ -102,7 +102,7 @@ mechanism.
   killed service refs appear in no affordance.
 
 The ryeos-ui launcher steering item "Cancel thread" already routes through
-`commands/submit` (via the typed `RyeOsEffectKind::SubmitThreadCommand`), so the
+`commands/submit` (via the typed `RyeosEffectKind::SubmitThreadCommand`), so the
 operator-facing affordance and the launcher now share the one path.
 
 ### The other routes' remaining use sites

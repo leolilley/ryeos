@@ -138,6 +138,31 @@ impl StateStore {
             .map(|(events, _)| events)
     }
 
+    /// The instant a terminal settlement is stamped with: the clock, or the
+    /// instant a test pinned. Second resolution, like every stored stamp.
+    fn settle_now(&self) -> String {
+        #[cfg(test)]
+        {
+            if let Some(pinned) = self
+                .settle_clock_override
+                .lock()
+                .ok()
+                .and_then(|pinned| pinned.clone())
+            {
+                return pinned;
+            }
+        }
+        lillux::time::iso8601_now()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pin_settle_clock_for_test(&self, instant: &str) {
+        *self
+            .settle_clock_override
+            .lock()
+            .expect("settle clock override") = Some(instant.to_owned());
+    }
+
     /// Generic lifecycle finalization that also returns the effective record
     /// after global durable-stop dominance. Higher layers must use this form so
     /// scheduler/command/follow side effects match the persisted terminal event.
@@ -738,7 +763,7 @@ impl StateStore {
             )?;
         }
 
-        let now = lillux::time::iso8601_now();
+        let now = self.settle_now();
         let facets = terminal_facets(update.final_cost.as_ref())?;
         let managed_runtime_terminal =
             managed_runtime_terminal_supplement(update.managed_envelope.as_ref())?;
@@ -776,7 +801,7 @@ impl StateStore {
                 started_at: usage_started_at.clone(),
                 settled_at: now.clone(),
                 last_settled_turn_seq: u64::from(cost.completed_turns),
-                elapsed_ms: 0, // daemon doesn't track wall-clock time
+                elapsed_ms: 0, // the thread's duration is `turn_metrics.elapsed_ms`
                 usage_status: cost.usage_status,
                 provider_id: None,
                 model: None,
@@ -790,6 +815,12 @@ impl StateStore {
         )?;
         updated_snapshot.recording_depth =
             settled_recording_depth(g, &self.state_authority.cas_store()?, &updated_snapshot)?;
+        updated_snapshot.turn_metrics = Some(settled_turn_metrics(
+            g,
+            &updated_snapshot,
+            &usage_started_at,
+            &now,
+        )?);
         updated_snapshot.facets = facets;
         updated_snapshot
             .result_project_snapshot_hash
@@ -887,7 +918,14 @@ impl StateStore {
             payload: terminal_payload,
         });
 
-        let te = convert_events(&events_to_append, &thread_row.chain_root_id, thread_id);
+        let mut te = convert_events(&events_to_append, &thread_row.chain_root_id, thread_id);
+        // The terminal events carry the settle instant itself. The chain moves
+        // `finished_at` forward to the append stamp, so a stamp read a moment
+        // later, across a second boundary, would make the snapshot's
+        // `finished_at` differ from the instant `turn_metrics` was measured at.
+        for event in &mut te {
+            event.ts.clone_from(&now);
+        }
         let result = committed_value(g.state_db.append_events_admitted(
             &thread_row.chain_root_id,
             thread_id,
@@ -1282,6 +1320,31 @@ pub(super) fn terminal_event_type(status: &str) -> Result<&'static str> {
         "continued" => Ok("thread_continued"),
         other => bail!("invalid terminal event status: {other}"),
     }
+}
+
+/// The run's turn metrics at settle: the daemon's own counts of the thread's
+/// stored events (the terminal event not yet among them) and its approval
+/// facts, against `started_at` (or `created_at`) and the settle instant `now`.
+/// The approval facts are stored on the settling thread's own id: the daemon
+/// appends them to the hosted execution root, which is the thread settled.
+fn settled_turn_metrics(
+    g: &Inner,
+    snapshot: &ThreadSnapshot,
+    started_at: &str,
+    now: &str,
+) -> Result<ryeos_state::objects::TurnMetrics> {
+    let counts = ryeos_state::queries::count_thread_events_by_type(
+        g.state_db.projection(),
+        &snapshot.chain_root_id,
+        &snapshot.thread_id,
+    )?;
+    let pause_stamps = ryeos_state::queries::thread_event_stamps(
+        g.state_db.projection(),
+        &snapshot.chain_root_id,
+        &snapshot.thread_id,
+        crate::turn_metrics::PAUSE_EVENT_TYPES,
+    )?;
+    crate::turn_metrics::settled_turn_metrics(&counts, &pause_stamps, started_at, now)
 }
 
 /// The depth the run's admitted protocol declared, against what the daemon

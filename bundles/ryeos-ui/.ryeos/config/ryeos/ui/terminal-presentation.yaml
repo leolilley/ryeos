@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:46Z:cd5ad9b675296843285343f23e570e72fbe27c590fda95c3757085e1b11b6bcf:cIDXPAAMEaSJreqaxDNO2qY6HRFPCDXfefY15WBmVPJjwXAv0fQvzc7SQ5J5WFU4j7wjbnWVQIiUbISlggetCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:de53bf17eeb4db29fbfd61c9b1ef161a28f6306a379b7e5ffed0bb729c819d3e:DnXPLyeze5fXqFtYhbCmn6UxT1onLg2pLUximuCGJFb+ErSLKYAG+bDDdDyFvExDR/XgmelFyIepPY3mk3UbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: Shared terminal presentation with explicit admitted terminal Surface seeds and no ambient project selection.
@@ -19,15 +19,16 @@ shared_presentation:
     - { id: home, title: Home, surface: "surface:ryeos/ui/lens-observe" }
   capabilities:
     sources:
+      - ryeos.execute.service.items/list
       - ryeos.execute.service.node/status
       - ryeos.execute.service.projects/list
       - ryeos.execute.service.ui/ryeos-ui/config/get
       - ryeos.execute.service.ui/ryeos-ui/coverage/wording
-      - ryeos.execute.service.ui/ryeos-ui/items/list
       - ryeos.execute.service.ui/ryeos-ui/work/attention
     affordances:
       - ryeos.execute.service.projects/open
       - ryeos.execute.service.projects/add
+      - ryeos.write.project.live
       - ryeos.execute.service.ui/ryeos-ui/config/update
       - ryeos.execute.service.ui/ryeos-ui/view-sets/resume
       - ryeos.execute.service.ui/session/surfaces/open

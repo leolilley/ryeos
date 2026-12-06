@@ -2261,6 +2261,13 @@ impl LiveStateStoreCloseFailure {
         )
     }
 }
+/// Wait for in-flight workspace release threads, which hold the store, then
+/// ask for sole ownership.
+fn drain_then_unwrap(shared: Arc<StateStore>) -> std::result::Result<StateStore, Arc<StateStore>> {
+    shared.drain_workspace_releases();
+    Arc::try_unwrap(shared)
+}
+
 fn advance_close(
     factory: Arc<OriginalNativeFactory>,
     custody: StoreCloseCustody,
@@ -2272,7 +2279,7 @@ fn advance_close(
         return Err(retain(error, custody));
     }
     let custody = match custody {
-        StoreCloseCustody::Shared(shared) => match Arc::try_unwrap(shared) {
+        StoreCloseCustody::Shared(shared) => match drain_then_unwrap(shared) {
             Ok(store) => StoreCloseCustody::Store(store),
             Err(shared) => {
                 return Err(retain(
@@ -2364,6 +2371,9 @@ fn advance_close(
                 launch_task_abort_handles,
                 active_in_process_handlers,
                 stop_kill_methods: _,
+                workspace_release_tokens: _,
+                #[cfg(test)]
+                    settle_clock_override: _,
             } = store;
             // Admitting trust is an immutable signer snapshot with no native
             // custody; it ends with the Store's admission surface.

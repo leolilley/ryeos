@@ -92,8 +92,7 @@ struct AdmissionTokenFile {
     class: AuthorizedKeyPrincipalClass,
     /// Membership class the redeemed key belongs to. The claimed token file
     /// keeps it, and request authentication reads it back from there.
-    #[serde(rename = "membership_class")]
-    _membership_class: String,
+    membership_class: String,
     /// Site a `remote_principal` token is bound to.
     #[serde(default)]
     origin_site_id: Option<String>,
@@ -236,6 +235,32 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     )?;
 
     consume_token_file(&token_path)?;
+
+    // The admission is recorded durably, apart from the grant: revoking or
+    // losing the grant later never erases that this key was admitted into its
+    // membership class. A failed write gives the token back.
+    // The class is kept with the key's principal, so it outlives the key: a
+    // key that cannot be attributed to a principal is not admitted.
+    let principal = match state.engine.trust_store.owner_for(&fingerprint) {
+        Ok(owner) => owner.principal.to_string(),
+        Err(error) => {
+            restore_token_file(&token_path);
+            return Err(HandlerError::Internal(format!(
+                "the admitted key's principal cannot be determined: {}",
+                error.code()
+            )));
+        }
+    };
+    if let Err(error) = ryeos_node_runtime::admission_token::record_admitted_member(
+        &state.config.app_root,
+        &state.identity,
+        &fingerprint,
+        &token.membership_class,
+        &principal,
+    ) {
+        restore_token_file(&token_path);
+        return Err(HandlerError::Internal(format!("{error:#}")));
+    }
 
     let created_at = lillux::time::iso8601_now();
     let auth_dir = state.config.authorized_keys_dir.clone();
@@ -583,16 +608,23 @@ fn enforce_hosted_policy_token_ttl(
 
 fn parse_public_key(input: &str) -> HandlerResult<(String, lillux::crypto::PublicKey, String)> {
     use crate::signature_check::KeyRefusal;
-    let key =
-        crate::signature_check::tagged_ed25519(input, "admitted member").map_err(|refusal| {
-            HandlerError::BadRequest(match refusal {
-                KeyRefusal::NotAdmitted(detail) => {
-                    format!("public_key must be in 'ed25519:<base64>' format: {detail}")
-                }
-                KeyRefusal::Base64 => "invalid base64 in public_key".to_string(),
-                KeyRefusal::Length => "ed25519 public key must be 32 bytes".to_string(),
-                KeyRefusal::Invalid(detail) => format!("invalid ed25519 public key: {detail}"),
-            })
+    let key = crate::signature_check::role_key(input, lillux::crypto::role::ADMITTED_MEMBER)
+        .map_err(|refusal| match refusal {
+            KeyRefusal::NotAdmitted(typed) => {
+                crate::signature_check::not_admitted_refusal("public_key", &typed)
+            }
+            KeyRefusal::Untagged(detail) => HandlerError::BadRequest(format!(
+                "public_key must be in '<algorithm>:<base64>' form: {detail}"
+            )),
+            KeyRefusal::Base64 => {
+                HandlerError::BadRequest("invalid base64 in public_key".to_string())
+            }
+            KeyRefusal::Length => {
+                HandlerError::BadRequest("ed25519 public key must be 32 bytes".to_string())
+            }
+            KeyRefusal::Invalid(detail) => {
+                HandlerError::BadRequest(format!("invalid ed25519 public key: {detail}"))
+            }
         })?;
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(key.raw_bytes());
     let fingerprint = key.fingerprint().to_hex();
@@ -686,6 +718,9 @@ fn verify_claim_signature(
     Ok(content_hash)
 }
 
+/// Signing domain an admission claim is framed with.
+const ADMISSION_CLAIM_DOMAIN: &str = "ryeos-admission-claim-v3";
+
 /// The exact string a claimant signs.
 pub fn claim_string(
     audience: &str,
@@ -698,7 +733,8 @@ pub fn claim_string(
     nonce: &str,
 ) -> String {
     format!(
-        "ryeos-admission-claim-v3\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        ADMISSION_CLAIM_DOMAIN,
         audience,
         token_hash,
         principal_class.as_str(),

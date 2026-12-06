@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:22:50Z:4ae0b010204f0f87efdb58619f95259e841639f428bd51869a85e48debea8ccb:bRj9cAXi8I6Z/5lOyDDa2CK2zMM0HVVuJ05SLYA8GpaMpWKuN5BytUobNYUheeKXcm3A86zpG5GN3KVKnqNwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:60fdec9fbf126faed645f2378d886b15bfef7440ee17f32640cc595b40cff2d2:+uF4GOZvgjqJ/Y7NOfpfrejgCp/IQimFms8qzgAoxb5oxNarAOxZIWl+cLxac/bLy26YLaN8cIplCSlRxrp2Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-node
 title: Node
 version: "1.0.0"
@@ -26,6 +26,7 @@ capabilities:
   affordances:
     - ryeos.execute.service.projects/open
     - ryeos.execute.service.projects/add
+    - ryeos.write.project.live
 
 tiling:
   mode: master_stack
