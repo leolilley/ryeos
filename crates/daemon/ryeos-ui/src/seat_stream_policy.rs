@@ -26,7 +26,7 @@ use ryeos_node_runtime::node_policy::sections::read_disclosure::{
 use serde_json::{Value, json};
 use tokio_stream::{Stream, StreamExt};
 
-use crate::browser_session::BrowserSession;
+use crate::browser_session::{BrowserSession, BrowserSessionStore, SessionStanding};
 use crate::seat_read_policy::{
     DetachedShaping, RequestFacts, SeatReadRefusal, SessionFacts, decide,
 };
@@ -43,6 +43,75 @@ pub(crate) enum FrameMode {
     /// The event keeps its own name; only its payload is replaced by the
     /// shaped payload.
     KeepEventName,
+}
+
+/// The longest a stream goes between two looks at its session's standing.
+pub const STREAM_STANDING_MAX_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What keeps a stream tied to the session it was opened under. The stream
+/// looks at the session before it sends each event and again whenever it has
+/// been quiet for `interval`, and ends with one typed frame the moment the
+/// session no longer stands.
+#[derive(Clone)]
+pub(crate) struct StreamStanding {
+    authority: StandingAuthority,
+    interval: std::time::Duration,
+}
+
+#[derive(Clone)]
+enum StandingAuthority {
+    Session {
+        sessions: std::sync::Arc<BrowserSessionStore>,
+        session_id: String,
+    },
+    #[cfg(test)]
+    AlwaysLive,
+}
+
+impl StreamStanding {
+    pub(crate) fn of_session(
+        sessions: std::sync::Arc<BrowserSessionStore>,
+        session_id: &str,
+        interval: std::time::Duration,
+    ) -> Self {
+        Self {
+            authority: StandingAuthority::Session {
+                sessions,
+                session_id: session_id.to_owned(),
+            },
+            interval: interval.min(STREAM_STANDING_MAX_INTERVAL),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn always_live() -> Self {
+        Self {
+            authority: StandingAuthority::AlwaysLive,
+            interval: STREAM_STANDING_MAX_INTERVAL,
+        }
+    }
+
+    /// The close that ends the stream, when the session no longer stands.
+    fn lost(&self) -> Option<(&'static str, &'static str)> {
+        match &self.authority {
+            StandingAuthority::Session {
+                sessions,
+                session_id,
+            } => match sessions.standing(session_id) {
+                SessionStanding::Live => None,
+                SessionStanding::Revoked => Some((
+                    "browser_session_revoked",
+                    "browser session revoked; launch a new session",
+                )),
+                SessionStanding::Ended => Some((
+                    "browser_session_ended",
+                    "browser session ended or expired; launch a new session",
+                )),
+            },
+            #[cfg(test)]
+            StandingAuthority::AlwaysLive => None,
+        }
+    }
 }
 
 /// A stream the policy admitted to open.
@@ -133,6 +202,57 @@ pub(crate) fn shape_events(
     })
 }
 
+/// What woke a stream: a quiet interval, an event, or the end of its source.
+enum Step {
+    Quiet,
+    Event(RouteStreamEnvelope),
+    End,
+}
+
+/// End `events` with one typed frame the moment its session no longer
+/// stands. The session is looked at before each event goes out and again
+/// whenever the stream has been quiet for the standing's interval, so a
+/// revoked or expired session ends its open streams within that interval
+/// even when no event arrives. The stream's source is dropped with it.
+pub(crate) fn hold_to_standing(
+    mut events: EnvelopeStream,
+    standing: StreamStanding,
+    mode: FrameMode,
+) -> EnvelopeStream {
+    Box::pin(async_stream::stream! {
+        let mut quiet = tokio::time::interval(standing.interval);
+        quiet.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first tick is immediate; the stream was opened just now.
+        quiet.tick().await;
+        loop {
+            let step = tokio::select! {
+                biased;
+                _ = quiet.tick() => Step::Quiet,
+                next = events.next() => match next {
+                    Some(Ok(envelope)) => Step::Event(envelope),
+                    _ => Step::End,
+                },
+            };
+            let envelope = match step {
+                Step::End => return,
+                Step::Quiet => {
+                    if let Some((code, text)) = standing.lost() {
+                        yield Ok(standing_envelope(code, text, mode));
+                        return;
+                    }
+                    continue;
+                }
+                Step::Event(envelope) => envelope,
+            };
+            if let Some((code, text)) = standing.lost() {
+                yield Ok(standing_envelope(code, text, mode));
+                return;
+            }
+            yield Ok(envelope);
+        }
+    })
+}
+
 fn shape_event(
     shaping: &DetachedShaping,
     target: &str,
@@ -169,9 +289,18 @@ fn shape_event(
 /// The last frame of a stream that could not disclose an event. It carries
 /// the refusal's code and text, never any part of the event.
 fn refusal_envelope(refusal: &SeatReadRefusal, mode: FrameMode) -> RouteStreamEnvelope {
+    frame_envelope(refusal.code(), &refusal.to_string(), mode)
+}
+
+/// The last frame of a stream whose session no longer stands.
+fn standing_envelope(code: &str, text: &str, mode: FrameMode) -> RouteStreamEnvelope {
+    frame_envelope(code, text, mode)
+}
+
+fn frame_envelope(code: &str, text: &str, mode: FrameMode) -> RouteStreamEnvelope {
     let payload = json!({
-        "code": refusal.code(),
-        "error": refusal.to_string(),
+        "code": code,
+        "error": text,
         "retryable": false,
     });
     match mode {

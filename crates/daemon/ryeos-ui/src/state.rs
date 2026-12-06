@@ -134,6 +134,9 @@ pub struct UiState {
     /// The picture index for the engine generation in force, shared by the
     /// picture route and every service that grants a session a picture.
     pub art_index: Arc<crate::art::ArtIndexCache>,
+    /// How long an open event stream goes between two looks at its session's
+    /// standing, in milliseconds. Never above the policy's 30 second ceiling.
+    stream_standing_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Default for UiState {
@@ -152,7 +155,27 @@ impl UiState {
             field_projection_cache: Arc::new(FieldProjectionCache::default()),
             composition_checkpoints: Arc::new(CompositionCheckpointCache::default()),
             art_index: Arc::new(crate::art::ArtIndexCache::default()),
+            stream_standing_ms: std::sync::atomic::AtomicU64::new(
+                crate::seat_stream_policy::STREAM_STANDING_MAX_INTERVAL.as_millis() as u64,
+            ),
         }
+    }
+
+    /// The interval an open event stream checks its session's standing at.
+    pub fn stream_standing_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.stream_standing_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    /// Check standing more often than the 30 second ceiling. A longer
+    /// interval is clamped to the ceiling when a stream is opened.
+    pub fn set_stream_standing_interval(&self, interval: std::time::Duration) {
+        self.stream_standing_ms.store(
+            interval.as_millis().max(1) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// Serialize exact-session seat creation with predecessor activation.
