@@ -147,7 +147,9 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
-    /// `principal record` or `calibration platform evidence`.
+    /// `principal record`, `calibration platform evidence`,
+    /// `accounting ledger`, `provider config tariff` or
+    /// `provider config charge cap`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2134,10 +2136,15 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// only the schema identity of what it reads, never the document as content,
 /// and reads no more than the store's own bounds allow without following a
 /// link. An absent store has no finding; a record whose schema cannot be told
-/// is an unobserved check.
+/// is an unobserved check. The readers are the principal-pin store (1 to 3),
+/// the calibration platform evidence (4), the accounting ledger's header (5)
+/// and the operator-authored provider configs' tariff and charge-cap
+/// documents (6).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
+    found.extend(detect_accounting_ledger(app_root)?);
+    found.extend(detect_provider_config_spend_schemas(app_root)?);
     Ok(found)
 }
 
@@ -2381,6 +2388,223 @@ fn detect_calibration_evidence(app_root: &Path) -> Observed<Vec<StoredRecordFind
         }
         None => Ok(Vec::new()),
     }
+}
+
+/// Reader 5: the accounting ledger's stored schema, from the file header
+/// alone.
+///
+/// Mirrors the open gate and `ryeos node reset accounting-ledger`
+/// (`inspect` in `accounting_reset.rs`): the same `read_ledger_header` over a
+/// pinned no-follow directory handle on the runtime state directory, the same
+/// `wal_is_empty` refusal (a pending write-ahead log means the header may be
+/// stale, so the version is not interpreted), and the same classification: a
+/// file that is not an accounting ledger is refused, a stored version below
+/// this build's is the reset cure, a newer one is never reset. The database
+/// is never opened, so nothing is created, read as rows or modified. An
+/// absent ledger has no finding.
+fn detect_accounting_ledger(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    use ryeos_app::accounting_db::{
+        ACCOUNTING_APP_ID, ACCOUNTING_DB_FILENAME, ACCOUNTING_SCHEMA_VERSION,
+    };
+    use ryeos_app::accounting_version::{read_ledger_header, wal_is_empty};
+    let runtime_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    let ledger = runtime_dir.join(ACCOUNTING_DB_FILENAME);
+    let unobserved = |reason: &str| format!("{}: {reason}", ledger.display());
+    let Some(runtime) = lillux::PinnedDirectory::open(&runtime_dir)
+        .map_err(|error| unobserved(&format!("{error:#}")))?
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(header) =
+        read_ledger_header(&runtime).map_err(|error| unobserved(&format!("{error:#}")))?
+    else {
+        return Ok(Vec::new());
+    };
+    if !wal_is_empty(&runtime).map_err(|error| unobserved(&format!("{error:#}")))? {
+        return Err(unobserved(&format!(
+            "the ledger has a non-empty write-ahead log, so its header may be stale and its version is not read; with the node stopped, run `sqlite3 {} 'PRAGMA wal_checkpoint(TRUNCATE);'` (it needs the sqlite3 command-line tool, decodes no row and empties the log), then check again",
+            ledger.display()
+        )));
+    }
+    if header.application_id != ACCOUNTING_APP_ID || header.user_version < 1 {
+        return Err(unobserved(&format!(
+            "the file is not an accounting ledger (application id {}, schema {})",
+            header.application_id, header.user_version
+        )));
+    }
+    let stored = header.user_version;
+    if stored == ACCOUNTING_SCHEMA_VERSION {
+        return Ok(Vec::new());
+    }
+    let cure = if stored < ACCOUNTING_SCHEMA_VERSION {
+        "with the node stopped, run `ryeos node reset accounting-ledger --confirm`; it clears the ledger and its financial anchor: unsettled reservations and spend in the old ledger are lost (copy accounting.sqlite3 first to keep it)"
+    } else {
+        "this build cannot read a newer ledger: run the build that wrote it, or restore an older ledger; no reset is offered"
+    };
+    Ok(vec![StoredRecordFinding {
+        record_kind: "accounting ledger",
+        file: ledger.display().to_string(),
+        found: stored.to_string(),
+        expected: ACCOUNTING_SCHEMA_VERSION.to_string(),
+        cure: cure.to_owned(),
+    }])
+}
+
+/// The operator-authored provider configs live in node space, at
+/// `<app>/.ryeos/config/ryeos-runtime/model-providers/`: the node-config
+/// root the engine adds to launch-config lookup. Bundle-shipped provider
+/// configs are signed with the bundle and checked by the bundle-drift
+/// detector, not here.
+const NODE_PROVIDER_CONFIG_DIR: &str = "config/ryeos-runtime/model-providers";
+/// Reader 6 reads at most this many provider config documents.
+const MAX_PROVIDER_CONFIG_DOCUMENTS: usize = 256;
+/// Reader 6 reads at most this many bytes of one provider config document.
+const MAX_PROVIDER_CONFIG_DOCUMENT_BYTES: u64 = 1024 * 1024;
+/// Reader 6 reads at most this many bytes of provider configs in all.
+const MAX_PROVIDER_CONFIG_DIRECTORY_BYTES: u64 = 8 * 1024 * 1024;
+/// Reader 6 observes at most this many directory entries (files and
+/// directories) in the walk, one directory level below the config directory.
+const MAX_PROVIDER_CONFIG_TRAVERSAL_ENTRIES: usize = MAX_PROVIDER_CONFIG_DOCUMENTS * 2;
+
+/// Parse one stored YAML document far enough to read its fields: the
+/// signature line is removed first and nothing is verified. The document is
+/// read as a generic value, never as a provider config.
+fn peek_yaml_document(bytes: &[u8]) -> std::result::Result<serde_json::Value, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8".to_owned())?;
+    let body = lillux::signature::strip_signature_lines_with_envelope(text, "#", None);
+    serde_yaml::from_str(&body).map_err(|error| format!("is not YAML ({error})"))
+}
+
+/// Reader 6 over one provider config document: the `schema_version` of each
+/// tariff and charge-cap document its `spend_authority` carries, at the
+/// config's top level and in each of its profiles.
+///
+/// Mirrors the config load of `ProviderConfig` in `directive-definition`:
+/// `SpendTariffDocument::validate` and `ProviderChargeCapContract::validate`
+/// refuse any `schema_version` other than the current constant, and the typed
+/// documents require that member as an integer, so a tariff or cap whose
+/// `schema_version` is missing or not a non-negative integer does not load
+/// (damaged here), while any integer other than the current one is a finding.
+/// A config with no `spend_authority`, tariff or cap has nothing to check.
+fn provider_config_findings(
+    file: &Path,
+    document: &serde_json::Value,
+) -> Observed<Vec<StoredRecordFinding>> {
+    use ryeos_app::accounting_version::{
+        PROVIDER_CHARGE_CAP_SCHEMA_VERSION, SPEND_TARIFF_SCHEMA_VERSION,
+    };
+    let damaged = |reason: &str| format!("{} {reason}", file.display());
+    let top = document
+        .as_object()
+        .ok_or_else(|| damaged("is not a mapping"))?;
+    let mut authorities = vec![top];
+    if let Some(profiles) = top.get("profiles").filter(|value| !value.is_null()) {
+        for profile in profiles
+            .as_array()
+            .ok_or_else(|| damaged("has `profiles` that is not a list"))?
+        {
+            authorities.push(
+                profile
+                    .as_object()
+                    .ok_or_else(|| damaged("has a profile that is not a mapping"))?,
+            );
+        }
+    }
+    let mut refused = BTreeSet::new();
+    for owner in authorities {
+        let Some(authority) = owner
+            .get("spend_authority")
+            .filter(|value| !value.is_null())
+        else {
+            continue;
+        };
+        let authority = authority
+            .as_object()
+            .ok_or_else(|| damaged("has a `spend_authority` that is not a mapping"))?;
+        for (member, record_kind, current) in [
+            (
+                "tariff",
+                "provider config tariff",
+                SPEND_TARIFF_SCHEMA_VERSION,
+            ),
+            (
+                "request_charge_cap",
+                "provider config charge cap",
+                PROVIDER_CHARGE_CAP_SCHEMA_VERSION,
+            ),
+        ] {
+            let Some(contract) = authority.get(member).filter(|value| !value.is_null()) else {
+                continue;
+            };
+            let found = contract
+                .get("schema_version")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| {
+                    damaged(&format!("has a {member} with no `schema_version` number"))
+                })?;
+            if found != u64::from(current) {
+                refused.insert((record_kind, found, current));
+            }
+        }
+    }
+    Ok(refused
+        .into_iter()
+        .map(|(record_kind, found, current)| StoredRecordFinding {
+            record_kind,
+            file: file.display().to_string(),
+            found: found.to_string(),
+            expected: current.to_string(),
+            cure: format!(
+                "rewrite the document: change `schema_version` to {current} and `currency` to `unit` (the same label), set `reported_cost_unit` to match, and re-sign the config; see the release notes entry for SPEND_TARIFF_SCHEMA_VERSION"
+            ),
+        })
+        .collect())
+}
+
+/// Reader 6 over the node-space provider config directory: a bounded
+/// no-follow walk (document count, document size, aggregate size, traversal
+/// entries, one directory level), reading each `*.yaml` or `*.yml` as a
+/// generic document. An absent directory has no finding.
+fn detect_provider_config_spend_schemas(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let root = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join(NODE_PROVIDER_CONFIG_DIR);
+    let mut found = Vec::new();
+    let mut documents = 0_usize;
+    let mut total = 0_u64;
+    lillux::visit_regular_files_no_follow_bounded(
+        &root,
+        lillux::DirectoryTraversalBudget::new(MAX_PROVIDER_CONFIG_TRAVERSAL_ENTRIES, 1),
+        |_, _| Ok(false),
+        |relative, file| {
+            if !matches!(
+                relative.extension().and_then(std::ffi::OsStr::to_str),
+                Some("yaml" | "yml")
+            ) {
+                return Ok(());
+            }
+            documents += 1;
+            if documents > MAX_PROVIDER_CONFIG_DOCUMENTS {
+                anyhow::bail!("the provider config directory exceeds {MAX_PROVIDER_CONFIG_DOCUMENTS} documents");
+            }
+            let bytes =
+                lillux::read_open_regular_file_bounded(file, MAX_PROVIDER_CONFIG_DOCUMENT_BYTES)?;
+            total = total.saturating_add(bytes.len() as u64);
+            if total > MAX_PROVIDER_CONFIG_DIRECTORY_BYTES {
+                anyhow::bail!(
+                    "the provider config directory exceeds {MAX_PROVIDER_CONFIG_DIRECTORY_BYTES} aggregate bytes"
+                );
+            }
+            let path = root.join(relative);
+            let peeked = peek_yaml_document(&bytes)
+                .map_err(|reason| anyhow::anyhow!("{} {reason}", path.display()))?;
+            found.extend(provider_config_findings(&path, &peeked).map_err(anyhow::Error::msg)?);
+            Ok(())
+        },
+    )
+    .map_err(|error| format!("{}: {error:#}", root.display()))?;
+    found.sort_by(|a, b| a.file.cmp(&b.file).then(a.record_kind.cmp(b.record_kind)));
+    Ok(found)
 }
 
 /// Observe the node. `drift` runs the two detectors that compare the node
@@ -5613,6 +5837,304 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("bundle_publication.yaml"), "not signed").unwrap();
         assert!(detect_calibration_evidence(app.path()).is_err());
+    }
+
+    // ── D8 readers 5 and 6: accounting ledger, provider spend documents ──
+
+    fn ledger_header(application_id: i32, user_version: i32) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 4096];
+        bytes[..16].copy_from_slice(b"SQLite format 3\0");
+        bytes[60..64].copy_from_slice(&user_version.to_be_bytes());
+        bytes[68..72].copy_from_slice(&application_id.to_be_bytes());
+        bytes
+    }
+
+    fn runtime_state(app: &Path) -> PathBuf {
+        let state = ryeos_engine::roots::RuntimeRoot::new(app.to_path_buf()).state();
+        std::fs::create_dir_all(&state).unwrap();
+        state
+    }
+
+    fn plant_ledger(app: &Path, application_id: i32, user_version: i32) -> PathBuf {
+        let path = runtime_state(app).join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
+        std::fs::write(&path, ledger_header(application_id, user_version)).unwrap();
+        path
+    }
+
+    #[test]
+    fn an_absent_accounting_ledger_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_accounting_ledger(app.path()), Ok(Vec::new()));
+        runtime_state(app.path());
+        assert_eq!(detect_accounting_ledger(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_current_accounting_ledger_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant_ledger(
+            app.path(),
+            ryeos_app::accounting_db::ACCOUNTING_APP_ID,
+            ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION,
+        );
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn an_older_accounting_ledger_is_a_finding_with_the_reset_cure() {
+        let app = tempfile::tempdir().unwrap();
+        let older = ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION - 1;
+        let path = plant_ledger(
+            app.path(),
+            ryeos_app::accounting_db::ACCOUNTING_APP_ID,
+            older,
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["accounting ledger"]);
+        assert_eq!(found[0].found, older.to_string());
+        assert_eq!(
+            found[0].expected,
+            ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION.to_string()
+        );
+        assert_eq!(found[0].file, path.display().to_string());
+        assert!(
+            found[0]
+                .cure
+                .contains("ryeos node reset accounting-ledger --confirm")
+        );
+        assert!(found[0].cure.contains("unsettled reservations"));
+    }
+
+    #[test]
+    fn a_newer_accounting_ledger_is_a_finding_with_no_reset_cure() {
+        let app = tempfile::tempdir().unwrap();
+        let newer = ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION + 1;
+        plant_ledger(
+            app.path(),
+            ryeos_app::accounting_db::ACCOUNTING_APP_ID,
+            newer,
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["accounting ledger"]);
+        assert_eq!(found[0].found, newer.to_string());
+        assert!(!found[0].cure.contains("reset accounting-ledger"));
+        assert!(found[0].cure.contains("newer ledger"));
+    }
+
+    #[test]
+    fn a_damaged_accounting_ledger_is_an_unobserved_check() {
+        let app = tempfile::tempdir().unwrap();
+        let path = runtime_state(app.path()).join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
+        for bytes in [
+            b"not a database".to_vec(),
+            ledger_header(1234, 3),
+            ledger_header(ryeos_app::accounting_db::ACCOUNTING_APP_ID, 0),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(detect_stored_records(app.path()).is_err());
+        }
+    }
+
+    #[test]
+    fn an_accounting_ledger_with_a_pending_wal_is_an_unobserved_check_naming_the_checkpoint() {
+        let app = tempfile::tempdir().unwrap();
+        let path = plant_ledger(
+            app.path(),
+            ryeos_app::accounting_db::ACCOUNTING_APP_ID,
+            ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION - 1,
+        );
+        let wal = path.with_file_name("accounting.sqlite3-wal");
+        std::fs::write(&wal, b"").unwrap();
+        assert!(detect_stored_records(app.path()).unwrap().len() == 1);
+        std::fs::write(&wal, b"x").unwrap();
+        let reason = detect_stored_records(app.path()).unwrap_err();
+        assert!(
+            reason.contains("PRAGMA wal_checkpoint(TRUNCATE);"),
+            "{reason}"
+        );
+        assert!(reason.contains(&path.display().to_string()), "{reason}");
+    }
+
+    #[test]
+    fn a_symlinked_accounting_ledger_is_not_followed() {
+        let app = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("ledger");
+        std::fs::write(
+            &target,
+            ledger_header(
+                ryeos_app::accounting_db::ACCOUNTING_APP_ID,
+                ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION - 1,
+            ),
+        )
+        .unwrap();
+        let link = runtime_state(app.path()).join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
+        lillux::create_tree_symlink(&target, &link).unwrap();
+        let observed = detect_accounting_ledger(app.path());
+        assert!(
+            !matches!(&observed, Ok(found) if !found.is_empty()),
+            "the link target was read"
+        );
+    }
+
+    #[test]
+    fn an_older_accounting_ledger_blocks_the_plan_and_is_reported() {
+        let app = tempfile::tempdir().unwrap();
+        plant_ledger(
+            app.path(),
+            ryeos_app::accounting_db::ACCOUNTING_APP_ID,
+            ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION - 1,
+        );
+        let mut facts = settled();
+        facts.stored_records = detect_stored_records(app.path());
+        let plan = build_plan(&facts);
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.blockers.len(), 1);
+        assert_eq!(plan.blockers[0].kind, "stored_record_schema_refused");
+        assert!(plan.blockers[0].detail.contains("accounting ledger"));
+        assert!(
+            plan.blockers[0]
+                .detail
+                .contains("ryeos node reset accounting-ledger --confirm")
+        );
+        let finding = first_upgrade_finding(&plan).expect("a refused ledger is reported");
+        assert!(!finding.check_failed);
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
+    }
+
+    fn plant_provider(app: &Path, name: &str, text: &str) -> PathBuf {
+        let dir = app
+            .join(ryeos_engine::AI_DIR)
+            .join(NODE_PROVIDER_CONFIG_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn provider_text(tariff: u32, cap: u32) -> String {
+        format!(
+            "# ryeos:signed:x\nfamily: chat_completions\nspend_authority:\n  billing_principal: p\n  tariff:\n    schema_version: {tariff}\n    unit: usd\nprofiles:\n  - name: capped\n    match: [\"c-*\"]\n    spend_authority:\n      billing_principal: p\n      request_charge_cap:\n        schema_version: {cap}\n        unit: usd\n"
+        )
+    }
+
+    #[test]
+    fn an_absent_provider_config_directory_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(
+            detect_provider_config_spend_schemas(app.path()),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn current_provider_spend_documents_and_configs_without_any_give_no_finding() {
+        use ryeos_app::accounting_version::{
+            PROVIDER_CHARGE_CAP_SCHEMA_VERSION, SPEND_TARIFF_SCHEMA_VERSION,
+        };
+        let app = tempfile::tempdir().unwrap();
+        plant_provider(
+            app.path(),
+            "current.yaml",
+            &provider_text(
+                SPEND_TARIFF_SCHEMA_VERSION,
+                PROVIDER_CHARGE_CAP_SCHEMA_VERSION,
+            ),
+        );
+        plant_provider(app.path(), "plain.yaml", "family: chat_completions\n");
+        plant_provider(
+            app.path(),
+            "no-contract.yml",
+            "family: x\nspend_authority:\n  billing_principal: p\nprofiles:\n  - name: a\n    match: [a]\n",
+        );
+        plant_provider(app.path(), "notes.txt", "{not read");
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn older_provider_tariff_and_cap_documents_are_findings() {
+        let app = tempfile::tempdir().unwrap();
+        let path = plant_provider(app.path(), "old.yaml", &provider_text(1, 1));
+        let found = detect_stored_records(app.path()).unwrap();
+        let mut kinds = kinds_found(&found);
+        kinds.sort_unstable();
+        assert_eq!(
+            kinds,
+            ["provider config charge cap", "provider config tariff"]
+        );
+        for finding in &found {
+            assert_eq!(finding.found, "1");
+            assert_eq!(
+                finding.expected,
+                ryeos_app::accounting_version::SPEND_TARIFF_SCHEMA_VERSION.to_string()
+            );
+            assert_eq!(finding.file, path.display().to_string());
+            assert!(finding.cure.contains("re-sign the config"));
+            assert!(finding.cure.contains("`currency` to `unit`"));
+        }
+    }
+
+    #[test]
+    fn a_damaged_provider_config_is_an_unobserved_check() {
+        for text in [
+            "family: [unclosed",
+            "- just\n- a list\n",
+            "spend_authority:\n  tariff:\n    unit: usd\n",
+            "spend_authority:\n  tariff:\n    schema_version: two\n",
+            "spend_authority: text\n",
+            "profiles: text\n",
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            plant_provider(app.path(), "bad.yaml", text);
+            assert!(detect_stored_records(app.path()).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_oversized_or_overfull_provider_config_directory_is_an_unobserved_check() {
+        let app = tempfile::tempdir().unwrap();
+        plant_provider(
+            app.path(),
+            "big.yaml",
+            &" ".repeat(MAX_PROVIDER_CONFIG_DOCUMENT_BYTES as usize + 1),
+        );
+        assert!(detect_provider_config_spend_schemas(app.path()).is_err());
+        let app = tempfile::tempdir().unwrap();
+        for index in 0..=MAX_PROVIDER_CONFIG_DOCUMENTS {
+            plant_provider(app.path(), &format!("p{index}.yaml"), "family: x\n");
+        }
+        assert!(detect_provider_config_spend_schemas(app.path()).is_err());
+    }
+
+    #[test]
+    fn a_symlinked_provider_config_is_not_followed() {
+        let app = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("p.yaml");
+        std::fs::write(&target, provider_text(1, 1)).unwrap();
+        let dir = app
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join(NODE_PROVIDER_CONFIG_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        lillux::create_tree_symlink(&target, &dir.join("link.yaml")).unwrap();
+        let observed = detect_provider_config_spend_schemas(app.path());
+        assert!(
+            !matches!(&observed, Ok(found) if !found.is_empty()),
+            "the link target was read"
+        );
+    }
+
+    #[test]
+    fn an_older_provider_tariff_blocks_the_plan() {
+        let app = tempfile::tempdir().unwrap();
+        plant_provider(app.path(), "old.yaml", &provider_text(1, 2));
+        let mut facts = settled();
+        facts.stored_records = detect_stored_records(app.path());
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers.len(), 1);
+        assert_eq!(plan.blockers[0].kind, "stored_record_schema_refused");
+        assert!(plan.blockers[0].detail.contains("provider config tariff"));
     }
 
     fn refused_record() -> StoredRecordFinding {
