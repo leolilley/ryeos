@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:1e3c5623f6650daed9e6a4865a03e3dbdd60c843f3f539a606d86b5f32357452:5EVcwzgpQshYdQ4hZd/HZ37VEQ+/nr7ujT5IbtUMTbRubMWEfo3QA/efMMhiR2KxSs5nl8ofFzBBq8FeIehtAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T12:49:52Z:9dc38933755c88fc8b26c992f89689392170bf58d38bf7a2be327cacc583202a:o7Gyz8BBZcdsj6LCeBFgOEtKzF+LdkAln3HVTIQgbKGtxBocA/xQ25aYpe6hScnUzCux3huXMKBO9bQGar/oDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.list
 class: operator_only
@@ -6,6 +6,7 @@ issues_authority: false
 required_caps: ["ryeos.execute.service.credential-profiles/list"]
 state_access: read_only_existing
 ui_read_only: true
+record_thread: false
 schema:
   limit: integer?
   after: string?

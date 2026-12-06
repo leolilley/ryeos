@@ -3,6 +3,7 @@
 /// Owner token carried by the secure temporaries this crate publishes.
 pub(crate) const NODE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("node");
 
+pub mod accounting_reset;
 pub mod apply_authority;
 pub mod bundle_set_apply;
 pub mod bundle_set_update;
@@ -21,6 +22,7 @@ pub mod lifecycle_wire;
 pub mod metadata;
 pub mod model_setup;
 pub mod native_capacity;
+pub mod native_substrate;
 pub mod node_journal;
 pub mod offline_operation;
 pub mod operator_layout;
@@ -33,6 +35,7 @@ pub mod status;
 pub mod stop;
 pub mod supervision;
 pub mod trust_registry;
+pub mod upgrade_lock;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -44,9 +47,11 @@ use serde::{Deserialize, Serialize};
 pub use bundle_set_update::load_current_consumer_publication_policy;
 pub use init::{
     InitAuthority, InitCompletionReport, InitOperatorCeremony, InitOperatorProfile, InitOptions,
-    InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner, ProspectiveInitCompletion,
-    ProspectiveInitCompletionInput, SubstrateIdentity, SubstrateImageReplacement,
-    SuppliedOperatorKey, load_recorded_substrate_identity,
+    InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner,
+    POLICY_PROFILE_IDENTITY_SCHEMA_VERSION, PolicyProfileIdentity, ProspectiveInitCompletion,
+    ProspectiveInitCompletionInput, ShippedNodeProfile, SubstrateIdentity,
+    SubstrateImageReplacement, SuppliedOperatorKey, discover_bundles, installed_bundle_names,
+    load_policy_profile_identity, load_recorded_substrate_identity, load_shipped_node_profile,
     load_substrate_identity_for_policy_reset, load_trusted_init_node_profile,
     load_verified_substrate_identity, name_policy_generation_cure,
     preflight_existing_policy_generation, preflight_host_service_adapter,

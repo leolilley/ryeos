@@ -93,6 +93,9 @@ pub struct TempDirGuard {
     /// installed at most once, before the guard is shared with a launch, and
     /// is removed when the last holder of this guard drops.
     runtime_state_scratch: std::sync::OnceLock<Arc<TempDirGuard>>,
+    /// What the last holder of a pinned workspace guard runs as it drops: the
+    /// release of a workspace no launch claimed. Installed at most once.
+    release_on_last_drop: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// The inventory of this admitted-input root as the executor prepared it
     /// (its generation plus the exact mount targets), taken before the
     /// process existed. A candidate integration's root is compared with it
@@ -133,6 +136,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(None),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            release_on_last_drop: std::sync::OnceLock::new(),
             prepared_view_baseline: std::sync::OnceLock::new(),
         }
     }
@@ -162,6 +166,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(Some(WorkspaceViewSlot::Uncreated)),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            release_on_last_drop: std::sync::OnceLock::new(),
             prepared_view_baseline: std::sync::OnceLock::new(),
         })
     }
@@ -185,6 +190,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(None),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            release_on_last_drop: std::sync::OnceLock::new(),
             prepared_view_baseline: std::sync::OnceLock::new(),
         }
     }
@@ -210,6 +216,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(None),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            release_on_last_drop: std::sync::OnceLock::new(),
             prepared_view_baseline: std::sync::OnceLock::new(),
         }
     }
@@ -528,6 +535,13 @@ impl TempDirGuard {
             return Ok(Some(self.clone()));
         }
         Ok(self.owned_workspace_lifeline.lock().unwrap().clone())
+    }
+
+    /// Run `release` when the last holder of this guard drops. The release
+    /// must not block: it runs on whatever thread drops the guard.
+    pub fn release_on_last_drop(&self, release: impl Fn() + Send + Sync + 'static) {
+        let installed = self.release_on_last_drop.set(Box::new(release));
+        debug_assert!(installed.is_ok(), "a guard carries one release");
     }
 
     /// A durable journal now owns recovery. From this point, Drop preserves
@@ -923,12 +937,17 @@ impl TempDirGuard {
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
+        let release = self.release_on_last_drop.get();
         if let Some(p) = self.inner.lock().unwrap().take() {
             if self.explicit_cleanup.load(Ordering::Acquire) {
-                tracing::error!(
-                    path = %p.display(),
-                    "backend workspace guard dropped while still armed; preserving for journal reconciliation"
-                );
+                // A guard with a release decides there whether its journal
+                // keeps the workspace.
+                if release.is_none() {
+                    tracing::error!(
+                        path = %p.display(),
+                        "backend workspace guard dropped while still armed; preserving for journal reconciliation"
+                    );
+                }
             } else if self.remove_on_drop.load(Ordering::Acquire) {
                 let removal = if let Some(pinned) = &self.pinned_removal {
                     pinned.root.remove_contents_recursive().and_then(|()| {
@@ -951,6 +970,9 @@ impl Drop for TempDirGuard {
                     tracing::warn!(path = %p.display(), %error, "temporary directory cleanup failed");
                 }
             }
+        }
+        if let Some(release) = release {
+            release();
         }
     }
 }
