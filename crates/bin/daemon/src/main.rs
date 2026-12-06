@@ -3747,6 +3747,7 @@ fn main() -> Result<()> {
         controller_account_json,
         node_resources_json,
         bundle_publisher_json,
+        platform_unlock_file,
     }) = &cli.command
     {
         lillux::require_administrator()?;
@@ -3760,6 +3761,7 @@ fn main() -> Result<()> {
             account,
             node_resources,
             bundle_publisher,
+            platform_unlock_file.clone(),
         )?;
         println!(
             "host service provisioned {}; use ryeos start/stop for ordinary lifecycle",

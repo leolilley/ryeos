@@ -167,6 +167,11 @@ pub enum DaemonCommand {
         /// `--node-resources-json`.
         #[arg(long)]
         bundle_publisher_json: Option<String>,
+        /// The platform unlock file the supervised daemon is launched with
+        /// (`--platform-unlock-file`). Host setup passes it after
+        /// `--bundle-publisher-json` when given. Only its path is recorded.
+        #[arg(long)]
+        platform_unlock_file: Option<PathBuf>,
     },
     /// Root-only retirement of native host services. With `--app-root`, the
     /// service of that node, which must be stopped; with `--orphaned`, every

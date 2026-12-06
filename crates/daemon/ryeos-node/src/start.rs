@@ -183,12 +183,18 @@ pub async fn start_with_endpoint_configuration(
     ) {
         bail!("node is uninitialized or its live control socket is unusable; refusing launch");
     }
-    if service.is_some() && endpoints.platform_unlock.is_some() {
-        bail!(
-            "platform_unlock_source_not_forwardable: a supervised host service starts the \
-             daemon itself; give the platform unlock source in the service's own launch \
-             definition, not to `ryeos start`"
-        );
+    match (&service, &endpoints.platform_unlock) {
+        (Some(_), Some(lillux::crypto::platform_unlock::PlatformUnlockSource::Fd(_))) => bail!(
+            "platform_unlock_fd_refused_for_supervised_service: a supervised service restarts \
+             without this process, so a descriptor cannot be handed to it; record a file with \
+             `ryeos node host setup --platform-unlock-file <path>`"
+        ),
+        (Some(_), Some(_)) => bail!(
+            "platform_unlock_source_not_forwardable: a supervised service starts the daemon \
+             with the platform unlock file its host association records; change it with \
+             `ryeos node host setup --platform-unlock-file <path>`, not with `ryeos start`"
+        ),
+        _ => {}
     }
     // Establish intent under the lifecycle gate even for an already-running
     // daemon. A readiness observation must not bypass a concurrent stop's Down.

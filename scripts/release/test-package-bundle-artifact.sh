@@ -76,6 +76,7 @@ while (( $# > 0 )); do
         --node-profile) node_profile="${2:-}"; shift 2 ;;
         --host-class) host_class="${2:-}"; shift 2 ;;
         --trust-file) shift 2 ;;
+        --platform-unlock-file) [[ -f "${2:-}" ]] || { echo "no platform unlock file" >&2; exit 2; }; shift 2 ;;
         --substrate-image-digest) substrate_digest="${2:-}"; shift 2 ;;
         --substrate-protocol) substrate_protocol="${2:-}"; shift 2 ;;
         *) echo "unexpected init argument: $1" >&2; exit 2 ;;

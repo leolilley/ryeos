@@ -3648,10 +3648,16 @@ jobs:
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
           digest="$(sha256sum -- "$(command -v ryeos)")"
+          # The platform unlock source: a random secret in a 0600 file outside
+          # the app root. Init seals every key under it; host setup records its
+          # path so the supervised daemon opens them with it.
+          unlock="$RUNNER_TEMP/ryeos-platform-unlock"
+          (umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$unlock")
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
-            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
-          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
+            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1 \
+            --platform-unlock-file "$unlock"
+          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500 --platform-unlock-file "$unlock")
           if [ "$PLANT" = "wrong-log-owner" ]; then
             if out="$(timeout 120 "${setup[@]}" 2>&1)"; then
               echo "$out"; echo "host setup accepted a wrongly owned log directory" >&2; exit 1

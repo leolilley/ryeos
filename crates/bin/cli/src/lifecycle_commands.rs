@@ -830,6 +830,16 @@ struct NodeHostSetupArgs {
     /// Loopback address the publisher listens on.
     #[arg(long, requires = "publisher_key")]
     publisher_bind: Option<SocketAddr>,
+
+    /// The platform unlock file the supervised daemon opens the node's
+    /// platform-held key files with: an absolute path to a regular file you
+    /// own, mode exactly 0600, outside the app root, holding at least 32
+    /// bytes (the same file `ryeos init --platform-unlock-file` sealed them
+    /// under). Only the path is recorded in the host association, never the
+    /// secret. A descriptor cannot be supervised. Not part of a credential
+    /// backup.
+    #[arg(long)]
+    platform_unlock_file: Option<PathBuf>,
 }
 
 /// The publisher declared by the five publisher flags, when given.
@@ -929,6 +939,7 @@ fn host_provision_arguments(
     account: &lillux::ControllerAccount,
     node_resources: &lillux::NodeHostResources,
     bundle_publisher: Option<&ryeos_node::supervision::BundlePublisherDeclaration>,
+    platform_unlock_file: Option<&Path>,
 ) -> Result<Vec<std::ffi::OsString>> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
         "host-provision".into(),
@@ -942,6 +953,10 @@ fn host_provision_arguments(
     if let Some(declaration) = bundle_publisher {
         arguments.push("--bundle-publisher-json".into());
         arguments.push(lillux::canonical_json(&serde_json::to_value(declaration)?)?.into());
+    }
+    if let Some(path) = platform_unlock_file {
+        arguments.push("--platform-unlock-file".into());
+        arguments.push(path.as_os_str().to_owned());
     }
     Ok(arguments)
 }
@@ -1008,6 +1023,10 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
+    if let Some(path) = &args.platform_unlock_file {
+        // The same checks the daemon makes at every start, before elevating.
+        ryeos_node::platform_unlock::check_source_before_setup(path, &existing.app_root)?;
+    }
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
     }
@@ -1023,6 +1042,7 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
         &account,
         &node_resources,
         bundle_publisher.as_ref(),
+        args.platform_unlock_file.as_deref(),
     )?;
     lillux::run_as_administrator(&daemon, &arguments)
         .with_context(|| format!("run administrator host setup through {}", daemon.display()))?;
@@ -8722,13 +8742,18 @@ mod tests {
             controller_oom_score_adj: -500,
         };
         let plain =
-            host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
+            host_provision_arguments(Path::new("/node"), &account, &resources, None, None).unwrap();
         assert_eq!(plain.len(), 7);
         assert_eq!(plain[5], "--node-resources-json");
 
-        let declared =
-            host_provision_arguments(Path::new("/node"), &account, &resources, Some(&declaration))
-                .unwrap();
+        let declared = host_provision_arguments(
+            Path::new("/node"),
+            &account,
+            &resources,
+            Some(&declaration),
+            None,
+        )
+        .unwrap();
         assert_eq!(declared.len(), 9);
         assert_eq!(declared[..7], plain[..]);
         assert_eq!(declared[7], "--bundle-publisher-json");
@@ -9382,6 +9407,7 @@ mod tests {
             Path::new("/home/leo/ryeos-rm/probe/app"),
             &account,
             &resources,
+            None,
             None,
         )
         .unwrap();

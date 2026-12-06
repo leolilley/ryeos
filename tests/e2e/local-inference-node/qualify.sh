@@ -492,8 +492,13 @@ if export_path is not None:
 PY
 }
 
+# The platform unlock source: a random secret in a 0600 file beside, never
+# inside, the node root. Init seals every key under it and each start opens
+# them with it.
+unlock_file="$qualification_root/platform-unlock"
+(umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$unlock_file")
 init_args=(
-    init --non-interactive --app-root "$node_root" --source "$qualification_source"
+    init --non-interactive --platform-unlock-file "$unlock_file" --app-root "$node_root" --source "$qualification_source"
     --node-profile standard --host-class local --bind 127.0.0.1:0 --uds-path "$uds_path"
 )
 if [[ -n "$trust_file" ]]; then
@@ -558,7 +563,7 @@ start_node() {
     node_started=1
     HOME="$home_root" RYEOS_APP_ROOT="$node_root" \
         PATH="$(dirname "$ryeos_bin"):$PATH" \
-        "$ryeos_bin" start --app-root "$node_root" \
+        "$ryeos_bin" start --app-root "$node_root" --platform-unlock-file "$unlock_file" \
         >/dev/null
 }
 

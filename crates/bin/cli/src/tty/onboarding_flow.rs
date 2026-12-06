@@ -108,8 +108,18 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
             "Core initialization is preserved; optional provider setup was not changed.",
         );
     }
+    // Provider setup starts the node. A node whose keys are sealed under the
+    // password just typed cannot be started from that password yet, so
+    // onboarding does not start it and says so after the screen closes.
     #[cfg(feature = "model-provider-setup")]
-    let setup = configure_provider(&mut ui, &options.init.app_root, &mut journal).await?;
+    let password_sealed =
+        ryeos_node::platform_unlock::key_protection(&options.init.app_root).node == "password";
+    #[cfg(feature = "model-provider-setup")]
+    let setup = if password_sealed {
+        None
+    } else {
+        configure_provider(&mut ui, &options.init.app_root, &mut journal).await?
+    };
     journal.mark(Phase::Complete);
     journal.save(&options.init.app_root)?;
     #[cfg(feature = "model-provider-setup")]
@@ -117,6 +127,12 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
     #[cfg(not(feature = "model-provider-setup"))]
     let open_tui = ui.completion(&journal).await?;
     ui.finish()?;
+    #[cfg(feature = "model-provider-setup")]
+    if password_sealed {
+        console.warning(&crate::tty::Diagnostic::warning(
+            "provider setup was skipped: this node's keys are sealed under your key password, and a node cannot yet be started from a password, so onboarding did not start it. The keys and the password are intact; run `ryeos setup` once the node can be started",
+        ))?;
+    }
     #[cfg(feature = "model-provider-setup")]
     render_completion(console, &journal, setup.as_ref())?;
     #[cfg(not(feature = "model-provider-setup"))]

@@ -160,6 +160,20 @@ pub fn forward_to_daemon(
     Ok(())
 }
 
+/// Check a file source the way the daemon will at every start, before host
+/// setup records its path. Nothing is installed.
+pub fn check_source_before_setup(path: &Path, app_root: &Path) -> Result<()> {
+    read_secret(&PlatformUnlockSource::File(path.to_path_buf()), app_root)
+        .map(|_| ())
+        .map_err(|refusal| {
+            if refusal.reason() == REASON_TOO_SHORT {
+                anyhow!("platform_unlock_source_weak: {}", refusal.detail())
+            } else {
+                anyhow!("platform_unlock_source_refused: reason={refusal}")
+            }
+        })
+}
+
 /// The protection class of each key file a node holds, read from the key
 /// files' own slot lists (no unlock needed). A key that does not exist is
 /// `absent`.

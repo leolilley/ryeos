@@ -384,6 +384,7 @@ logs_before="$(service_log_dirs)"
 associated=1
 save_state
 timeout 180 "$ryeos_bin" node host setup --confirm --app-root "$app_root" \
+    --platform-unlock-file "$platform_unlock_file" \
     --node-memory-bytes "$node_memory_bytes" --node-processes "$node_processes" \
     --controller-reserve-bytes "$controller_reserve_bytes" --controller-oom-score-adj "$controller_oom_score_adj" \
     >"$work/host-setup.log" 2>&1 || {

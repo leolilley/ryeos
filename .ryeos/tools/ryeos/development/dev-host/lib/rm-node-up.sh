@@ -102,6 +102,7 @@ stage_id="r$run"
 prefix="/opt/ryeos-rm-$track"
 base="$node_root/$track"
 app_root="$base/app"
+platform_unlock_file="$base/platform-unlock"
 log="$base/lifecycle.log"
 ryeos="$prefix/bin/ryeos"
 
@@ -229,7 +230,6 @@ PY
     # The platform unlock source: a random secret in a 0600 file beside the
     # node's own state, never inside the app root. The daemon needs it at
     # every start; keep it where the platform's secret store would.
-    platform_unlock_file="$base/platform-unlock"
     if [[ ! -e $platform_unlock_file ]]; then
         (umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$platform_unlock_file")
     fi
@@ -250,7 +250,8 @@ if ! done_step provisioned && ! done_step provision-skipped; then
         # at once with sudo's own message instead of waiting on a password.
         timeout 120 "$ryeos" node host setup --confirm --app-root "$app_root" \
             --node-memory-bytes "$memory" --node-processes "$processes" \
-            --controller-reserve-bytes "$reserve" --controller-oom-score-adj "$oom_score" </dev/null
+            --controller-reserve-bytes "$reserve" --controller-oom-score-adj "$oom_score" \
+            --platform-unlock-file "$platform_unlock_file" </dev/null
         mark provisioned
     else
         mark provision-skipped
@@ -260,7 +261,10 @@ fi
 # Start by the node's actual state, not the log: a resumed run may find the node stopped.
 status_first_line="$("$ryeos" node status --app-root "$app_root" </dev/null 2>&1 | head -1 || true)"
 if [[ $status_first_line == "initialized, stopped"* ]]; then
-    "$ryeos" start --app-root "$app_root" </dev/null
+    # A host service records the file at setup; a direct start is given it.
+    start_unlock=()
+    [[ $scopes == yes ]] || start_unlock=(--platform-unlock-file "$platform_unlock_file")
+    "$ryeos" start --app-root "$app_root" "${start_unlock[@]}" </dev/null
     mark started
 fi
 port="${bind##*:}"
