@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T18:55:19Z:689785df1d482ef32fcef2f1fd6e1ab5f6d5d698b4cf53811d639c38a71b7d11:mynyN+1RzoTpa8WTWP9h0E9BAdxAuSnac/d8h+2uDRMiycgbeT2BoE0JqrxZ/fHD6orAaxUwAp5BN+up/4MqDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T22:33:18Z:6578af67d2170cfe19ceb56c6f290082fcd386c50efd39c85a579974aa4b8a12:QBOVxSwrcvHqFPaUOfIZ6bayFoeGNyh17FyoI44ZrMdJw0qSTXGh7oCEwatoedDsSZ938nT4Z86re+I6qFFNCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -336,10 +336,10 @@ else
     else
         fail_check "A. doctor key_classes roles missing or unclassified ($roles roles; odd: $bad)"
     fi
-    if [[ "$(class_of "$work/classes1.txt" operator)" == platform_held && "$(class_of "$work/classes1.txt" node)" == platform_held ]]; then
-        pass "A. node 1's operator and node keys are platform_held (sealed under the platform unlock source)"
+    if [[ "$(class_of "$work/classes1.txt" operator)" == platform_held && "$(class_of "$work/classes1.txt" identity)" == platform_held ]]; then
+        pass "A. node 1's operator and identity keys are platform_held (sealed under the platform unlock source)"
     else
-        fail_check "A. node 1's operator or node key is not platform_held"
+        fail_check "A. node 1's operator or identity key is not platform_held"
     fi
     if grep -q "^role operator platform_held .*can sign as this node's operator" "$work/classes1.txt"; then
         pass "A. doctor says the host platform's secret store can sign as this node's operator"
@@ -365,8 +365,8 @@ else
     fail_check "B. node 1 did not come back ready (node-start exit $start_rc)"
 fi
 classes "$work/classes1b.txt"
-if [[ "$(class_of "$work/classes1b.txt" operator)" == platform_held && "$(class_of "$work/classes1b.txt" node)" == platform_held ]]; then
-    pass "B. after the restart doctor still reports operator and node platform_held"
+if [[ "$(class_of "$work/classes1b.txt" operator)" == platform_held && "$(class_of "$work/classes1b.txt" identity)" == platform_held ]]; then
+    pass "B. after the restart doctor still reports operator and identity platform_held"
 else
     fail_check "B. classes after the restart: $(awk '$1=="role"{printf "%s=%s ", $2, $3}' "$work/classes1b.txt")"
 fi
@@ -406,10 +406,10 @@ wrong="$(cat "$work/wrong.pw")"
 classes "$work/classes2.txt"
 note "C. node 2 doctor key_classes row:"
 sed 's/^/    /' "$work/classes2.txt" | tee -a "$transcript"
-if [[ "$(class_of "$work/classes2.txt" node)" == platform_held ]]; then
-    pass "C. node 2's node key is platform_held (both slots: it opens with the platform secret alone)"
+if [[ "$(class_of "$work/classes2.txt" identity)" == platform_held ]]; then
+    pass "C. node 2's identity key is platform_held (both slots: it opens with the platform secret alone)"
 else
-    fail_check "C. node 2's node key class is '$(class_of "$work/classes2.txt" node)'"
+    fail_check "C. node 2's identity key class is '$(class_of "$work/classes2.txt" identity)'"
 fi
 
 # Stop it, withhold the platform source, start it: locked.
