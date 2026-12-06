@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T22:29:11Z:872a830a4b57674a4eaf3658c8370b91d72aa2b426ee50590aeaf7bae44868df:F8R2lSjf3FfKcofHoU6fC70WdpnCLe3KGVMVChcCSmDf4vPvCQ6joc2RnT/kUXnKevno7Dl6gB9aaLo8N+iTAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:21:33Z:952a75c46acefbfc8762f8cb3337ce435e1f279fb98e0e2cad6223fd94f1ae91:HZHd7suIkrsNVnmfdTF74hA7lTx9/XEhJY9ewLs2LdZLe6w8LW/+JRXxZR2tuysSEBTiepUrQN5FNkDyVc0OCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -89,8 +89,13 @@ if "$here/../lib/node-start.sh" --work "$node_work" >"$work/start-refused.txt" 2
     fail_check "3. the node started with key link files present"
     "$here/../lib/node-stop.sh" --work "$node_work" >&2 || true
 else
-    cat "$work/start-refused.txt" "$node_work/start.log" "$node_work/node.log" 2>/dev/null \
-        >"$work/refusal.txt" || true
+    # A local node's daemon writes its refusal to the supervised service log;
+    # an enclosed one to node.log.
+    # shellcheck disable=SC1091
+    service_log="$(source "$node_work/node-up.state" && printf '%s' "${service_log_dir:-}")"
+    service_log="${service_log:+$service_log/current}"
+    cat "$work/start-refused.txt" "$node_work/start.log" "$node_work/node.log" \
+        ${service_log:+"$service_log"} 2>/dev/null >"$work/refusal.txt" || true
     grep -F 'key_links_retired' "$work/refusal.txt" | head -n 3 | sed 's/^/    /' >>"$transcript" || true
     if grep -qF 'key_links_retired' "$work/refusal.txt" && grep -qF "$key" "$work/refusal.txt" \
         && grep -qF 'ryeos trust principal pin' "$work/refusal.txt"; then
