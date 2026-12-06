@@ -10,7 +10,7 @@ use std::rc::Rc;
 use common::sim::{FakePlatform, Reply};
 use ryeos_client_base::ui::binding::UiPresentationProducer;
 use ryeos_client_base::ui::{
-    BrowserSession, BrowserViewport, RyeOsCore, SeatEvent, SeatEventKind,
+    BrowserSession, BrowserViewport, RyeosCore, SeatEvent, SeatEventKind,
     UiBindingAttachmentCoordinate, UiSeatControlPredecessor,
 };
 use ryeos_client_runtime::ClientRuntime;
@@ -66,8 +66,8 @@ fn seat(platform: &Rc<FakePlatform>) -> Rc<SeatShared<FakePlatform>> {
     shared
 }
 
-fn core() -> RyeOsCore {
-    RyeOsCore::new(
+fn core() -> RyeosCore {
+    RyeosCore::new(
         BrowserSession::default(),
         "presentation-1",
         BrowserViewport::default(),

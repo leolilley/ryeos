@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:47Z:4eacefcd972b13461a951f3c8e27a6d62457fdde313619c211ecd50ab134b1d4:b/DJkO8aSY7yZ46GFEslAmMojbz0O9+oZa1oIaH5vi2p067T5HaXjTWYOfsDe1VFGJrCyWHpImDEwU2Bm+ReCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:562f1782a55ba3bd3ff65f19c4c95871cd0b7c1f68904c67581c092702b9c31c:xJ8simLbqiHHC6xIEjGCUvHTCFlTq8Enn/MkJRYUcROqOYUCVQkLKZX8ggVQb0nT7f0h5WlQ9OabXsQ2PfeXCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: project-graphs
 title: Graphs
 version: "1.0.0"
@@ -7,18 +7,17 @@ description: Signed graphs visible from the active project; selecting one sets t
 widget: table
 sources:
   default:
-    ref: service:ui/ryeos-ui/items/list
+    ref: service:items/list
     params:
       kind: graph
       limit: 500
-      project_path: "@session:project_root"
-    collection: items
+    collection: rows
     coverage: coverage
     requires_project: true
 projections:
   columns:
     - label: name
-      field: title
+      field: name.text
     - label: item
       field: canonical_ref
       role: ref

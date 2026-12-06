@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 use super::super::binding::{UiBindingAttachment, UiBindingAttachmentCoordinate};
 use super::super::composition_operation::{CompositionMutation, CompositionOwner};
-use super::super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::super::model::RyeOsCore;
+use super::super::effect::{RyeosEffect, RyeosEffectKind};
+use super::super::model::RyeosCore;
 
 /// The hint kind the hint stream forwards for an item revision.
 pub const ITEM_HINT_KIND: &str = "item.hint";
@@ -36,7 +36,7 @@ pub(crate) struct ItemRevisionState {
     awaiting_release: Vec<(UiBindingAttachmentCoordinate, UiBindingAttachmentCoordinate)>,
     /// Invocations refused as stale, held by attachment until its successor is
     /// in place. Each is re-issued exactly once.
-    stale_held: std::collections::BTreeMap<String, Vec<RyeOsEffectKind>>,
+    stale_held: std::collections::BTreeMap<String, Vec<RyeosEffectKind>>,
     /// Attachments whose revise found nothing changed: their held
     /// invocations are re-issued as they were.
     unchanged: BTreeSet<String>,
@@ -44,7 +44,7 @@ pub(crate) struct ItemRevisionState {
     stale_retried: BTreeSet<String>,
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     fn revisable_attachment_ids(&self) -> BTreeSet<String> {
         self.presentation
             .as_ref()
@@ -119,15 +119,15 @@ impl RyeOsCore {
     /// A refused invocation: revise its attachment and hold the invocation so
     /// it can be re-issued once against the successor. Only an invocation the
     /// user issued is held; a source fetch simply refetches on the successor.
-    pub(crate) fn note_stale_effect(&mut self, effect: &RyeOsEffectKind) {
+    pub(crate) fn note_stale_effect(&mut self, effect: &RyeosEffectKind) {
         let request = match effect {
-            RyeOsEffectKind::InvokeBinding { request, .. }
-            | RyeOsEffectKind::FetchSource { request, .. } => request,
+            RyeosEffectKind::InvokeBinding { request, .. }
+            | RyeosEffectKind::FetchSource { request, .. } => request,
             _ => return,
         };
         let id = request.binding_attachment_id.clone();
         if self.note_stale_attachment(&id)
-            && matches!(effect, RyeOsEffectKind::InvokeBinding { .. })
+            && matches!(effect, RyeosEffectKind::InvokeBinding { .. })
         {
             self.item_revision
                 .stale_held
@@ -143,7 +143,7 @@ impl RyeOsCore {
         &mut self,
         from: &UiBindingAttachmentCoordinate,
         to: &UiBindingAttachmentCoordinate,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let held = self
             .item_revision
             .stale_held
@@ -158,7 +158,7 @@ impl RyeOsCore {
         };
         let mut effects = Vec::new();
         for mut kind in held {
-            let RyeOsEffectKind::InvokeBinding { request, .. } = &mut kind else {
+            let RyeosEffectKind::InvokeBinding { request, .. } = &mut kind else {
                 continue;
             };
             let declared = match &request.coordinate {
@@ -171,7 +171,7 @@ impl RyeOsCore {
             if !declared {
                 self.notice(
                     "That action is gone (ui_binding_view_removed): the revised view no longer declares it.",
-                    super::super::view_model::RyeOsTone::Warn,
+                    super::super::view_model::RyeosTone::Warn,
                 );
                 continue;
             }
@@ -236,7 +236,7 @@ impl RyeOsCore {
 
     /// Emit due revise requests, prepare ready rebinds and release swapped
     /// sources. Called after every dispatched event.
-    pub(crate) fn pump_item_revisions(&mut self) -> Vec<RyeOsEffect> {
+    pub(crate) fn pump_item_revisions(&mut self) -> Vec<RyeosEffect> {
         let mut effects = Vec::new();
         let state = &self.item_revision;
         if state.pending.is_empty()
@@ -270,7 +270,7 @@ impl RyeOsCore {
                 continue;
             };
             self.item_revision.in_flight.insert(id);
-            effects.push(self.emit(RyeOsEffectKind::ReviseBindingAttachment {
+            effects.push(self.emit(RyeosEffectKind::ReviseBindingAttachment {
                 presentation_id: presentation_id.clone(),
                 binding_attachment_id: descriptor.binding_attachment_id,
                 binding_generation: descriptor.binding_generation,
@@ -354,8 +354,8 @@ mod tests {
 
     const HELD: &str = "fixture-attachment";
 
-    fn hint(core: &mut RyeOsCore, change_set: Option<&str>) -> Vec<RyeOsEffect> {
-        core.dispatch(RyeOsEvent::HintReceived {
+    fn hint(core: &mut RyeosCore, change_set: Option<&str>) -> Vec<RyeosEffect> {
+        core.dispatch(RyeosEvent::HintReceived {
             kind: ITEM_HINT_KIND.into(),
             payload: serde_json::json!({
                 "item_ref": "view:test/home", "digest": "d", "revision": 1,
@@ -364,11 +364,11 @@ mod tests {
         })
     }
 
-    fn revisions(effects: &[RyeOsEffect]) -> Vec<String> {
+    fn revisions(effects: &[RyeosEffect]) -> Vec<String> {
         effects
             .iter()
             .filter_map(|effect| match &effect.kind {
-                RyeOsEffectKind::ReviseBindingAttachment {
+                RyeosEffectKind::ReviseBindingAttachment {
                     binding_attachment_id,
                     ..
                 } => Some(binding_attachment_id.clone()),
@@ -377,7 +377,7 @@ mod tests {
             .collect()
     }
 
-    fn revised_answer(core: &RyeOsCore) -> (serde_json::Value, UiBindingAttachmentCoordinate) {
+    fn revised_answer(core: &RyeosCore) -> (serde_json::Value, UiBindingAttachmentCoordinate) {
         let source = core.binding_attachments[HELD].descriptor.clone();
         let from = UiBindingAttachmentCoordinate {
             binding_attachment_id: source.binding_attachment_id.clone(),
@@ -468,7 +468,7 @@ mod tests {
                 .binding_digest
                 .clone(),
         });
-        let draft = crate::ui::model::RyeOsInputState {
+        let draft = crate::ui::model::RyeosInputState {
             text: "draft".into(),
             cursor: 5,
             filter_field: 0,
@@ -517,7 +517,7 @@ mod tests {
             .iter()
             .filter(|effect| {
                 matches!(&effect.kind,
-                    RyeOsEffectKind::ReleaseBindingAttachment { binding_attachment_id, .. }
+                    RyeosEffectKind::ReleaseBindingAttachment { binding_attachment_id, .. }
                         if binding_attachment_id == HELD)
             })
             .count();
@@ -525,11 +525,11 @@ mod tests {
     }
 
     fn invocation(
-        core: &RyeOsCore,
+        core: &RyeosCore,
         coordinate: crate::ui::binding::UiBindingCoordinate,
-    ) -> RyeOsEffectKind {
+    ) -> RyeosEffectKind {
         let held = &core.binding_attachments[HELD].descriptor;
-        RyeOsEffectKind::InvokeBinding {
+        RyeosEffectKind::InvokeBinding {
             request: crate::ui::binding::UiBindingRequest {
                 binding_attachment_id: held.binding_attachment_id.clone(),
                 binding_generation: held.binding_generation,
@@ -551,9 +551,9 @@ mod tests {
     }
 
     fn swap(
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         producer: &crate::ui::binding::UiPresentationProducer,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let (answer, _) = revised_answer(core);
         core.finish_attachment_revision(HELD, Some(answer));
         core.pump_item_revisions();
@@ -574,7 +574,7 @@ mod tests {
         let reissued = later
             .iter()
             .filter_map(|effect| match &effect.kind {
-                RyeOsEffectKind::InvokeBinding { request, .. } => Some(request.clone()),
+                RyeosEffectKind::InvokeBinding { request, .. } => Some(request.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -609,7 +609,7 @@ mod tests {
         assert!(
             later
                 .iter()
-                .all(|effect| !matches!(effect.kind, RyeOsEffectKind::InvokeBinding { .. }))
+                .all(|effect| !matches!(effect.kind, RyeosEffectKind::InvokeBinding { .. }))
         );
         assert!(
             core.ui
@@ -623,14 +623,14 @@ mod tests {
     /// run hint -> revise -> rebind. Returns what the operator left behind, the
     /// keys to find it again, and the effects of the cycle after the swap.
     fn operator_state_then_rebind(
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         producer: &crate::ui::binding::UiPresentationProducer,
-        held_effect: &RyeOsEffectKind,
+        held_effect: &RyeosEffectKind,
     ) -> (
         crate::view_set::ViewLocalState,
         InputBufferKey,
         UiBindingAttachmentCoordinate,
-        Vec<RyeOsEffect>,
+        Vec<RyeosEffect>,
     ) {
         let (tile_id, instance, view_ref) = {
             let set = core.active_view_set().unwrap();
@@ -671,7 +671,7 @@ mod tests {
         // The caret sits mid-text, not at the end.
         core.input_buffers.insert(
             key.storage_key(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "half-typed draft".into(),
                 cursor: 4,
                 filter_field: 0,
@@ -689,11 +689,11 @@ mod tests {
         (scrolled, key, to, later)
     }
 
-    fn reissued(effects: &[RyeOsEffect]) -> Vec<crate::ui::binding::UiBindingRequest> {
+    fn reissued(effects: &[RyeosEffect]) -> Vec<crate::ui::binding::UiBindingRequest> {
         effects
             .iter()
             .filter_map(|effect| match &effect.kind {
-                RyeOsEffectKind::InvokeBinding { request, .. } => Some(request.clone()),
+                RyeosEffectKind::InvokeBinding { request, .. } => Some(request.clone()),
                 _ => None,
             })
             .collect()
@@ -767,7 +767,7 @@ mod tests {
     #[test]
     fn a_hint_naming_no_held_item_requests_nothing() {
         let mut core = core(writable_session());
-        let effects = core.dispatch(RyeOsEvent::HintReceived {
+        let effects = core.dispatch(RyeosEvent::HintReceived {
             kind: ITEM_HINT_KIND.into(),
             payload: serde_json::json!({
                 "item_ref": "view:unrelated", "digest": "d", "revision": 1,

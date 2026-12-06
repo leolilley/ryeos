@@ -1,6 +1,37 @@
 //! Thread and execution workspace bindings and settlement.
 use super::*;
 
+#[derive(Default)]
+pub(super) struct WorkspaceReleaseTokens {
+    minted: u64,
+    held: HashMap<String, u64>,
+}
+
+/// Remove one workspace root by descriptor, without following links. An absent
+/// root is already removed.
+pub fn remove_exact_workspace_root_if_present(root_path: &Path) -> Result<()> {
+    let name = root_path
+        .file_name()
+        .ok_or_else(|| anyhow!("workspace root has no final component"))?;
+    let parent_path = root_path
+        .parent()
+        .ok_or_else(|| anyhow!("workspace root has no parent"))?;
+    let Some(parent) = lillux::PinnedDirectory::open(parent_path)? else {
+        return Ok(());
+    };
+    let Some(root) = parent.open_child_directory(name)? else {
+        return Ok(());
+    };
+    root.remove_contents_recursive()?;
+    if !parent
+        .remove_empty_child_if_same(name, &root)
+        .map(|receipt| receipt.is_some())?
+    {
+        bail!("workspace root remained non-empty");
+    }
+    Ok(())
+}
+
 pub(super) enum WorkspaceProcessSettlementOwner {
     Live,
     Abandoned,
@@ -75,6 +106,129 @@ impl StateStore {
         self.lock()?
             .runtime_db
             .workspace_members_for_recovery_after(workspace_id, after_thread_id, limit)
+    }
+
+    /// Mint the release token of a workspace this process has just reserved
+    /// and is constructing. Only the holder of the current token may release
+    /// it; a claim or a release ends the token.
+    pub fn mint_workspace_release_token(&self, workspace_id: &str) -> Result<u64> {
+        let mut tokens = self.release_tokens()?;
+        tokens.minted += 1;
+        let token = tokens.minted;
+        tokens.held.insert(workspace_id.to_owned(), token);
+        Ok(token)
+    }
+
+    fn release_tokens(&self) -> Result<std::sync::MutexGuard<'_, WorkspaceReleaseTokens>> {
+        self.workspace_release_tokens
+            .lock()
+            .map_err(|_| anyhow!("workspace release tokens are poisoned"))
+    }
+
+    fn end_workspace_release_token(&self, workspace_id: &str) -> Result<()> {
+        self.release_tokens()?.held.remove(workspace_id);
+        Ok(())
+    }
+
+    /// Retire a pinned workspace whose request is dropping it without having
+    /// launched anything on it. Returns false, touching nothing, when `token`
+    /// no longer names the workspace or a launch has claimed it. The path
+    /// removed is the workspace id under `executions_root`, never one the
+    /// caller names.
+    pub fn release_unclaimed_execution_workspace(
+        &self,
+        workspace_id: &str,
+        token: u64,
+        executions_root: &Path,
+    ) -> Result<bool> {
+        {
+            let mut tokens = self.release_tokens()?;
+            if tokens.held.get(workspace_id) != Some(&token) {
+                return Ok(false);
+            }
+            tokens.held.remove(workspace_id);
+        }
+        if self.execution_workspace_has_members(workspace_id)? {
+            return Ok(false);
+        }
+        {
+            let _permit = self.acquire_write_permit()?;
+            let g = self.lock()?;
+            if !g.runtime_db.orphan_unclaimed_construction(workspace_id)? {
+                return Ok(false);
+            }
+        }
+        self.retire_orphaned_unclaimed_workspace(
+            workspace_id,
+            &executions_root.join(workspace_id),
+        )?;
+        Ok(true)
+    }
+
+    /// The release a request's guard runs when its last holder drops: retire
+    /// the workspace on its own thread, because the drop may run on an async
+    /// worker. A retirement that fails is left for the startup reconcile and
+    /// is logged, never retried.
+    pub fn release_unclaimed_on_drop(
+        self: &Arc<Self>,
+        workspace_id: String,
+        token: u64,
+        executions_root: PathBuf,
+    ) {
+        let store = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("workspace-release".to_owned())
+            .spawn(move || {
+                if let Err(error) = store.release_unclaimed_execution_workspace(
+                    &workspace_id,
+                    token,
+                    &executions_root,
+                ) {
+                    tracing::warn!(
+                        workspace_id = %workspace_id,
+                        error = %format!("{error:#}"),
+                        "unclaimed workspace could not be retired; left for the startup reconcile"
+                    );
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(
+                error = %error,
+                "no thread to retire an unclaimed workspace; left for the startup reconcile"
+            );
+        }
+    }
+
+    /// Remove the root of an `orphaned` workspace that never had a thread or a
+    /// launch owner and close its row. `root` must be exactly the path its
+    /// journal records.
+    pub fn retire_orphaned_unclaimed_workspace(
+        &self,
+        workspace_id: &str,
+        root: &Path,
+    ) -> Result<()> {
+        let record = self
+            .execution_workspace(workspace_id)?
+            .ok_or_else(|| anyhow!("workspace {workspace_id} has no journal row"))?;
+        if record.thread_id.is_some() || record.launch_owner.is_some() {
+            bail!("workspace {workspace_id} has a launch owner");
+        }
+        if Path::new(&record.root_path) != root {
+            bail!("workspace {workspace_id} journals a different root; left in place");
+        }
+        self.transition_execution_workspace(
+            workspace_id,
+            &[runtime_db::WorkspaceState::Orphaned],
+            runtime_db::WorkspaceState::Closing,
+            None,
+        )?;
+        remove_exact_workspace_root_if_present(root)?;
+        self.transition_execution_workspace(
+            workspace_id,
+            &[runtime_db::WorkspaceState::Closing],
+            runtime_db::WorkspaceState::Closed,
+            None,
+        )
     }
 
     pub fn execution_workspace_has_members(&self, workspace_id: &str) -> Result<bool> {
@@ -417,7 +571,9 @@ impl StateStore {
         let _permit = self.acquire_write_permit()?;
         let g = self.lock()?;
         let _admission = Self::authorize_runtime_pin_for_thread(&g, binding.thread_id)?;
-        g.runtime_db.bind_workspace(binding)
+        let workspace_id = binding.workspace_id.to_owned();
+        g.runtime_db.bind_workspace(binding)?;
+        self.end_workspace_release_token(&workspace_id)
     }
 
     /// Attach a held workspace creator through the construction journal before
@@ -513,7 +669,8 @@ impl StateStore {
             bail!("stale launch owner for thread {thread_id}");
         }
         g.runtime_db
-            .claim_workspace_construction(workspace_id, thread_id, launch_owner)
+            .claim_workspace_construction(workspace_id, thread_id, launch_owner)?;
+        self.end_workspace_release_token(workspace_id)
     }
 
     pub fn prepare_execution_workspace_backend(

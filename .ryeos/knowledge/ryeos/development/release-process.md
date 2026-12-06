@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:12:40Z:b4ae5f8811f7f60cca767a6f4faf21a14c42cbb38a7baab5e7eab4bc86830a81:DQ9uW305M7+Ta6mpHq5IhUD9ptWXdseHdD22dsTmAm5AAUUXH/Ec7irmTGa69DPaj/2plNPWhvoydHIML7W7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T13:58:44Z:aa83468f56b781184a8f096d248f44f0522702a7edd7b2c1fe9c16ceb3338a0c:SHYnp6hSMveNO4MYtkCrcMm4N8dJAMws76Nf5knyisK0dSk0IWzMepSQC3OigbX0v8335KAQAeTz8279OtiZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -205,6 +205,16 @@ version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
+The GitHub release page body is the tagged tree's release notes: its
+`release-notes/v<version>.md`, or the entries of `release-notes/pending.md`
+(from its first `## ` heading on, under the title `# ryeos <version>`) while
+that file does not exist yet. The release job's "Publish immutable official
+bundle assets" step builds it with `release-cuts.py notes-body` and creates the
+release with `--notes-file`; a release that already exists is left as it is.
+A body with no `## ` section fails the job, and GitHub's generated notes are
+never used. A dry run shows the body under "Release body (as it will be
+published)" in the qualify job's summary, so read it there before the tag.
+
 After the merge-back in section 6, the Coordinator moves the released
 entries to `release-notes/v<version>.md` on `next`. The released entries are
 exactly what the tagged tree's pending file carries (`git show
@@ -253,7 +263,10 @@ approval step and nothing else to start. Its jobs run in this order:
 
 The publishing jobs name `environment: release`, which they use only for its
 secrets; no reviewer or approval is attached to it. They run only off the tag
-push, never on a dry run. The v0.6.0-rc.1 publish run is 47447197539.
+push, never on a dry run. The publisher key (`RYEOS_PUBLISHER_KEY`) is a secret
+of the `release` environment only, never a repository secret, and the
+environment deploys only from `v*` and `substrate-v*` tags, so no branch run
+can read it. The v0.6.0-rc.1 publish run is 47447197539.
 
 Plan for three to four hours from the tag push to published: the build and
 publish of the artifacts first (over an hour for v0.6.0-rc.1: its "Publish
@@ -389,7 +402,6 @@ GitHub release assets:
 GHCR image tags:
   ghcr.io/leolilley/ryeos-standard:$new
   ghcr.io/leolilley/ryeos-central-host:$new
-  ghcr.io/leolilley/ryeos-local-inference:$new
   ghcr.io/leolilley/ryeos-hosted-workflow:$new
 ```
 
@@ -401,7 +413,7 @@ without recompiling ryeos. The workload-client archive carries canonical build
 testimony both as a sidecar and embedded in the executable; recovery verifies
 their exact equality against the tagged release coordinate. The workflow checks
 provenance and SBOM attestations, verifies keyless signatures, promotes the
-immutable version tags, and only then advances all four `latest` tags. Runtime
+immutable version tags, and only then advances all three `latest` tags. Runtime
 qualification is separate and non-gating. Verify the immutable tags, release
 assets, and successful publication workflow run; do not use the mutable tags as
 the release identity.
@@ -473,10 +485,13 @@ They are the very `ryeosd` and `ryeos` the standard image installs, taken from
 the same compiled stage. `ryeos-core-tools` is not in the node archive: it is
 a bundle payload and arrives in the bundles archive under
 `core/.ryeos/bin/x86_64-unknown-linux-gnu/`. All compile stages use the
-`rust:1.95-slim-bookworm` toolchain, so the dynamically linked pair needs glibc
-2.36 or newer and runs on `debian:bookworm` and later. The release build proves this before
-publishing: its `node-binaries-verify` stage unpacks the archive into a stock
-`debian:bookworm-slim` (no build libraries) and runs both binaries there.
+`rust:1.95-slim-bookworm` toolchain. Before publishing, the release build reads
+the highest glibc symbol version every shipped binary needs and fails if any is
+newer than the node's glibc floor (`GLIBC_FLOOR` in Lillux's `host_floor.rs`, the
+same floor `ryeos init` and the daemon judge a host against), so the archive runs
+on every host the node accepts. Its `node-binaries-verify` stage then unpacks the
+archive into a stock `debian:trixie-slim` (no build libraries) and runs both
+binaries there.
 
 ```sh
 V=0.6.0   # the release version, no leading v
