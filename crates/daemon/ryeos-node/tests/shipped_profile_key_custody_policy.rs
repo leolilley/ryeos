@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use ryeos_node_runtime::node_policy::sections::key_custody::{
-    KeyCustodyPolicy, KeyRole, StorageClass,
+    KeyCustodyPolicy, KeyRole, OperatorRecovery, StorageClass,
 };
 
 fn profiles_dir() -> PathBuf {
@@ -35,7 +35,13 @@ fn every_shipped_profile_carries_the_default_key_custody_policy() {
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let policy = KeyCustodyPolicy::from_value(&body)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        assert_eq!(policy, KeyCustodyPolicy::as_shipped(), "{}", path.display());
+        let mut expected = KeyCustodyPolicy::as_shipped();
+        expected.operator_recovery = match path.file_stem().unwrap().to_str().unwrap() {
+            "hosted-node" | "hosted-controller" | "hosted-workflow" | "member"
+            | "release-authority" => OperatorRecovery::Nobody,
+            _ => OperatorRecovery::AnyActiveRecordKey,
+        };
+        assert_eq!(policy, expected, "{}", path.display());
         assert!(
             policy
                 .judge_role(KeyRole::OfficialPublisher, StorageClass::PlatformHeld)

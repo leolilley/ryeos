@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:868b4853920f4c4a9f0dee27f9790d7c457d97ed2e4820de605fab602407109f:a4DjzN8srymy0af3kPte5gVZyOZRj4WHgMmPYWTu7GhOGHXghEInOv3HXLF080daO81YcusQhjXdticl0Sg8DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:371226ee65cb005b4bb41679c8a22b6fc6ad5a816b70bf973be97e64fca1d58a:UygBVyz+l9J0Naq0E+yiNF7/+58LO2pz+yxyE1HffDfvb5kBac7V6j57gFwG+y1NpcoiSuRC6HVT8+Sy2sE7AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -394,6 +394,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: any_active_record_key
     roles:
       identity:
         - hardware_sealed

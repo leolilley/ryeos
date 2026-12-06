@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:e85a96883046b4483ba73eee14efd52442de1a17b0bb717e828ac77f6ba4e3b7:biDhyfVPuAuyshiSrP0lK/fy02nWzP0khNW+N9dqSttxVLcJ2UtFjS4zozbFAU+YhdpOyGzVj9i4XKMWM4a2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:4cf6c1f7a9f6b83801b4356685888399a050795bf9b2feaff0b266e1874f6bf7:g4mZv6ob1IuIUFiq9vT6AVJ0oeCWhslv8snmwhTnal/Pqwwsarz+esswdqHnIRaaulvGrSf1oxbbFTEFEaw0Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -426,6 +426,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: any_active_record_key
     roles:
       identity:
         - hardware_sealed

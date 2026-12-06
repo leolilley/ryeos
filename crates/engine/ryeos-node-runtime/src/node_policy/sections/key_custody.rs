@@ -19,6 +19,17 @@
 //! The shipped default accepts `platform_held` for a node's own keys and
 //! never for the publisher keys, nor for the key of the official publisher.
 //!
+//! The section also states, as the required `operator_recovery` field, which
+//! keys of the operator's pinned principal record may perform operator
+//! recovery. It is written as one of:
+//!
+//! - `operator_recovery: any_active_record_key`: any key Active in the record.
+//! - `operator_recovery: {keys: [fp:<64 lowercase hex>, ...]}`: only the
+//!   named keys (non-empty, no duplicates).
+//! - `operator_recovery: none`: no key may.
+//!
+//! There is no default: a policy that omits it is refused.
+//!
 //! The section only states need. The host's discovery of what it achieved is
 //! separate; [`KeyCustodyPolicy::judge`] compares the two and names every
 //! role or workload whose need is unmet as [`KeyCustodyBelowPolicy`], so
@@ -26,6 +37,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -134,6 +147,61 @@ impl KeyRole {
 const FORBIDDEN_FOR_PUBLISHER_ROLES: [StorageClass; 2] =
     [StorageClass::PlatformHeld, StorageClass::MemoryOnly];
 
+/// Which keys of the operator's pinned principal record may perform operator
+/// recovery. Serialized externally tagged: `"none"`,
+/// `"any_active_record_key"` or `{"keys": [...]}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum OperatorRecovery {
+    /// No key may.
+    #[serde(rename = "none")]
+    Nobody,
+    /// Only the named keys, as canonical `fp:<64 lowercase hex>`.
+    #[serde(rename = "keys")]
+    Keys(BTreeSet<String>),
+    /// Any key Active in the operator's pinned principal record.
+    #[serde(rename = "any_active_record_key")]
+    AnyActiveRecordKey,
+}
+
+impl OperatorRecovery {
+    /// Position in the order none < keys < any_active_record_key.
+    fn breadth(&self) -> u8 {
+        match self {
+            OperatorRecovery::Nobody => 0,
+            OperatorRecovery::Keys(_) => 1,
+            OperatorRecovery::AnyActiveRecordKey => 2,
+        }
+    }
+
+    /// Whether `self` lets more keys recover than `base`: a broader form, or
+    /// a named set holding a fingerprint the base set does not.
+    fn wider_than(&self, base: &OperatorRecovery) -> bool {
+        match (self, base) {
+            (OperatorRecovery::Keys(candidate), OperatorRecovery::Keys(base)) => {
+                !candidate.is_subset(base)
+            }
+            _ => self.breadth() > base.breadth(),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawOperatorRecovery {
+    None,
+    AnyActiveRecordKey,
+    Keys(Vec<String>),
+}
+
+fn canonical_fingerprint(text: &str) -> bool {
+    text.strip_prefix("fp:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
 /// Why a section body is not a valid `key_custody` policy.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyCustodyPolicyError {
@@ -161,6 +229,14 @@ pub enum KeyCustodyPolicyError {
     WorkloadNameInvalid { name: String },
     #[error("key_custody_too_many_workloads: more than {MAX_WORKLOADS}")]
     TooManyWorkloads,
+    #[error("key_custody_operator_recovery_missing: `operator_recovery` is not stated")]
+    OperatorRecoveryMissing,
+    #[error("key_custody_operator_recovery_keys_empty: `keys` lists no fingerprint")]
+    OperatorRecoveryKeysEmpty,
+    #[error("key_custody_operator_recovery_key_invalid: `{key}` is not `fp:<64 lowercase hex>`")]
+    OperatorRecoveryKeyInvalid { key: String },
+    #[error("key_custody_operator_recovery_key_duplicate: `{key}` is listed twice")]
+    OperatorRecoveryKeyDuplicate { key: String },
 }
 
 #[derive(serde::Deserialize)]
@@ -169,6 +245,9 @@ struct RawPolicy {
     schema: u64,
     roles: BTreeMap<String, Vec<String>>,
     workloads: BTreeMap<String, Vec<String>>,
+    /// No serde default: an absent field reads as `None` and is refused as
+    /// missing.
+    operator_recovery: Option<RawOperatorRecovery>,
 }
 
 /// The classes that satisfy each key role and each named workload.
@@ -182,6 +261,9 @@ pub struct KeyCustodyPolicy {
     pub roles: BTreeMap<KeyRole, Vec<StorageClass>>,
     /// A workload not listed declares no need and is never refused here.
     pub workloads: BTreeMap<String, Vec<StorageClass>>,
+    /// Which keys of the operator's pinned principal record may perform
+    /// operator recovery.
+    pub operator_recovery: OperatorRecovery,
 }
 
 fn parse_classes(
@@ -261,11 +343,38 @@ impl KeyCustodyPolicy {
             }
             workloads.insert(name.clone(), parse_classes(name, classes)?);
         }
+        let operator_recovery = match raw.operator_recovery {
+            None => return Err(KeyCustodyPolicyError::OperatorRecoveryMissing),
+            Some(RawOperatorRecovery::None) => OperatorRecovery::Nobody,
+            Some(RawOperatorRecovery::AnyActiveRecordKey) => OperatorRecovery::AnyActiveRecordKey,
+            Some(RawOperatorRecovery::Keys(keys)) => {
+                if keys.is_empty() {
+                    return Err(KeyCustodyPolicyError::OperatorRecoveryKeysEmpty);
+                }
+                let mut named = BTreeSet::new();
+                for key in keys {
+                    if !canonical_fingerprint(&key) {
+                        return Err(KeyCustodyPolicyError::OperatorRecoveryKeyInvalid { key });
+                    }
+                    if !named.insert(key.clone()) {
+                        return Err(KeyCustodyPolicyError::OperatorRecoveryKeyDuplicate { key });
+                    }
+                }
+                OperatorRecovery::Keys(named)
+            }
+        };
         Ok(Self {
             schema: CURRENT_SCHEMA,
             roles,
             workloads,
+            operator_recovery,
         })
+    }
+
+    /// Which keys of the operator's pinned principal record may perform
+    /// operator recovery.
+    pub fn operator_recovery(&self) -> &OperatorRecovery {
+        &self.operator_recovery
     }
 
     /// The body as signed data; [`from_value`](Self::from_value) reads it
@@ -343,6 +452,7 @@ impl KeyCustodyPolicy {
     /// (identity, vault, authoring) accept any storage but memory; the
     /// publisher, operator and official publisher keys accept only hardware
     /// sealing or an operator's unlock, never the platform's secret store.
+    /// Any active key of the operator's record may perform operator recovery.
     pub fn as_shipped() -> Self {
         use StorageClass::{HardwareSealed, OperatorUnlocked, PlatformHeld};
         let own = vec![HardwareSealed, OperatorUnlocked, PlatformHeld];
@@ -358,6 +468,7 @@ impl KeyCustodyPolicy {
                 (KeyRole::OfficialPublisher, person),
             ]),
             workloads: BTreeMap::new(),
+            operator_recovery: OperatorRecovery::AnyActiveRecordKey,
         }
     }
 }
@@ -443,7 +554,12 @@ pub fn grants_nothing() -> Value {
         .iter()
         .map(|role| (role.as_str().to_owned(), serde_json::json!([])))
         .collect();
-    serde_json::json!({"schema": CURRENT_SCHEMA, "roles": roles, "workloads": {}})
+    serde_json::json!({
+        "schema": CURRENT_SCHEMA,
+        "roles": roles,
+        "workloads": {},
+        "operator_recovery": "none",
+    })
 }
 
 /// Whether `candidate` accepts more than `base`: a role, or a workload the
@@ -451,7 +567,9 @@ pub fn grants_nothing() -> Value {
 /// swapped in, or one added), or a workload the base names that the candidate
 /// drops (it then declares no need). A body that does not read as the current
 /// schema is judged wider, so a section that cannot be compared is never
-/// passed as safe; [`parses`] tells that case apart.
+/// passed as safe; [`parses`] tells that case apart. `operator_recovery` is
+/// wider when it moves up none < keys < any_active_record_key, or names a
+/// fingerprint the base set does not.
 pub fn widens(base: &Value, candidate: &Value) -> bool {
     let (Ok(base), Ok(candidate)) = (
         KeyCustodyPolicy::from_value(base),
@@ -471,7 +589,10 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         .workloads
         .keys()
         .any(|name| !candidate.workloads.contains_key(name));
-    role_wider || workload_wider || workload_dropped
+    let recovery_wider = candidate
+        .operator_recovery
+        .wider_than(&base.operator_recovery);
+    role_wider || workload_wider || workload_dropped || recovery_wider
 }
 
 #[cfg(test)]
@@ -761,6 +882,104 @@ mod tests {
         }
     }
 
+    const FP_A: &str = "fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const FP_B: &str = "fp:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn with_recovery(value: Value) -> Value {
+        let mut body = shipped_body();
+        body["operator_recovery"] = value;
+        body
+    }
+
+    #[test]
+    fn a_body_without_operator_recovery_is_refused_typed() {
+        let mut body = shipped_body();
+        body.as_object_mut().unwrap().remove("operator_recovery");
+        let error = KeyCustodyPolicy::from_value(&body).unwrap_err();
+        assert_eq!(error, KeyCustodyPolicyError::OperatorRecoveryMissing);
+        assert!(
+            error
+                .to_string()
+                .starts_with("key_custody_operator_recovery_missing")
+        );
+        assert!(!parses(&body));
+    }
+
+    #[test]
+    fn the_three_operator_recovery_forms_parse_and_are_exposed() {
+        let any =
+            KeyCustodyPolicy::from_value(&with_recovery(json!("any_active_record_key"))).unwrap();
+        assert_eq!(
+            any.operator_recovery(),
+            &OperatorRecovery::AnyActiveRecordKey
+        );
+        let none = KeyCustodyPolicy::from_value(&with_recovery(json!("none"))).unwrap();
+        assert_eq!(none.operator_recovery(), &OperatorRecovery::Nobody);
+        let body = with_recovery(json!({"keys": [FP_B, FP_A]}));
+        let keys = KeyCustodyPolicy::from_value(&body).unwrap();
+        assert_eq!(
+            keys.operator_recovery(),
+            &OperatorRecovery::Keys(BTreeSet::from([FP_A.to_owned(), FP_B.to_owned()]))
+        );
+        for policy in [any, none, keys] {
+            assert_eq!(
+                KeyCustodyPolicy::from_value(&policy.to_value()).unwrap(),
+                policy
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_operator_recovery_keys_are_refused_typed() {
+        assert_eq!(
+            KeyCustodyPolicy::from_value(&with_recovery(json!({"keys": []}))),
+            Err(KeyCustodyPolicyError::OperatorRecoveryKeysEmpty)
+        );
+        for bad in [
+            "fp:abc",
+            "abc",
+            FP_A.to_uppercase().as_str(),
+            FP_A.trim_start_matches("fp:"),
+        ] {
+            assert_eq!(
+                KeyCustodyPolicy::from_value(&with_recovery(json!({"keys": [bad]}))),
+                Err(KeyCustodyPolicyError::OperatorRecoveryKeyInvalid {
+                    key: bad.to_owned()
+                }),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            KeyCustodyPolicy::from_value(&with_recovery(json!({"keys": [FP_A, FP_A]}))),
+            Err(KeyCustodyPolicyError::OperatorRecoveryKeyDuplicate {
+                key: FP_A.to_owned()
+            })
+        );
+        assert!(matches!(
+            KeyCustodyPolicy::from_value(&with_recovery(json!("everyone"))),
+            Err(KeyCustodyPolicyError::Shape(_))
+        ));
+    }
+
+    #[test]
+    fn operator_recovery_orders_none_below_keys_below_any() {
+        let none = with_recovery(json!("none"));
+        let keys_a = with_recovery(json!({"keys": [FP_A]}));
+        let keys_ab = with_recovery(json!({"keys": [FP_A, FP_B]}));
+        let keys_b = with_recovery(json!({"keys": [FP_B]}));
+        let any = with_recovery(json!("any_active_record_key"));
+        assert!(widens(&none, &keys_a));
+        assert!(widens(&keys_a, &any));
+        assert!(widens(&none, &any));
+        assert!(!widens(&any, &keys_a));
+        assert!(!widens(&keys_a, &none));
+        assert!(!widens(&any, &none));
+        assert!(widens(&keys_a, &keys_ab));
+        assert!(!widens(&keys_ab, &keys_a));
+        assert!(!widens(&keys_a, &keys_a));
+        assert!(widens(&keys_a, &keys_b));
+    }
+
     #[test]
     fn a_stricter_or_equal_policy_is_not_wider() {
         let shipped = shipped_body();
@@ -779,10 +998,14 @@ mod tests {
 
     #[test]
     fn a_body_that_does_not_parse_is_wider_and_the_empty_base_is_exceeded_by_the_shipped_default() {
-        let other = json!({"schema": 2, "roles": {}, "workloads": {}});
+        let other = json!({"schema": 2, "roles": {}, "workloads": {}, "operator_recovery": "none"});
         assert!(!parses(&other));
         assert!(widens(&grants_nothing(), &other));
         assert!(widens(&shipped_body(), &json!({"schema": 1})));
+        assert!(widens(
+            &shipped_body(),
+            &json!({"schema": 1, "roles": {}, "workloads": {}})
+        ));
         assert!(parses(&grants_nothing()));
         assert!(!widens(&grants_nothing(), &grants_nothing()));
         assert!(widens(&grants_nothing(), &shipped_body()));

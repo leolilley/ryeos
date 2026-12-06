@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:f1412ed3c294952b0cd422fa6f8cf88814cde0c88c685c512feec54d19ebe5c0:nnCDczpVfzOaasNImCS3wEL1I3cVwtYJ1mf8rGtqdx3LSP8/nRpGniLIzy3qD650D47ghSilxgRdLcCkOjKKBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:db5d16e39b817eaa624d5a93498c54dbf9a6db3bcb5bbd9b1b15d2a7dacf2b28:96abcyp8607VB+7+RkuMR7j/0g0UkRGzb2cyKAL3SacMdWR3P8b74HyiMFDs4szePhsboCCVWhE57JjxS9zADA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -393,6 +393,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: any_active_record_key
     roles:
       identity:
         - hardware_sealed

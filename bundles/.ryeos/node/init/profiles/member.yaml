@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:8778f1af725dc396c1d5ddb2da9e29266b8f9e263d77a2423ff916c5a8edf751:vf1hETEKxr2sokx/huUyoEM4ovEAdzuJevIQyMBY3P1iDCMs2BYndezccopi4g/TwdOFGdKEsCTt+OA6tPFfAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:4d03c3ac64cfe18fd8c036d1df7abc6976df6588b0d06419962287113dff7ba2:cTVekOdRcKBzjf234Gic5uRgQfEdy5C3xXOHkxOGUmsZjGO4zlASmYtxiYKj0u+3PaQXgF+OCL4HyCDEL6QyBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -440,6 +440,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: none
     roles:
       identity:
         - hardware_sealed

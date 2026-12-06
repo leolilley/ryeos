@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:e961a1ab4dfbfbb543f3849dff92d38d75d448ce97af4fbbf88e3627afdca268:DT1AfY4O80NihQZ3NCiSByZte2Fbn6pXH+OLYjmAUNCNM3ajtui5L7dV8ni1p1sr5cx6Lm3roayK5keKXGfOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:33064d92e5adfdaffa0df1dc7eece58cf7294d0a3622a57d849eae284a52073e:vAH+i6vMJ85BCeLYwxCu8cu9JrpARGCmJKnjRNnt0bVL9PY29kiuXKN5SKYvOt6eHD4+r4b4xa+yqa11W5LACA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -410,6 +410,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: none
     roles:
       identity:
         - hardware_sealed

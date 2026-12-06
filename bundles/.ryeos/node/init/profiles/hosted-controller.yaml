@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:5c5d3989f1491c9b5a64f10a531003ff0afcf83e008f308d62849fc6eef88547:4dcPeVLVzPOxvAd2yDUKYvCCe+FIkVFwEG7BoECfjpBkVPUm2oqwy/ZAEEihLR6OSzd7lgZ0zClgosjQ6j+MDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:2b75c5bf36611e826bce2519b1f66dc0020554de4af8086204691cce68b6327c:IynSTQ5CaAfyFEQLI1lS0XRacEYitJKAAz5EOspf/f0Q484kY8mSJbhC+6BJCGCdYA+wKeQneYYWCZlhwrDfDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -455,6 +455,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: none
     roles:
       identity:
         - hardware_sealed

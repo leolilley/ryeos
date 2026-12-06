@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:16061cff854ff24f7f97fb73240ab9c19e7c8a8c6f91e73368726e27760ca7cb:Rapc53tvL+KewO+I+x1jm9kO3gp1vHCfx8HSFRxPqvSwyRrXFZgacXPPrhuFPxRg2YfrkVr7EKadCsckUzKcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:fa4a3ccee9adc10ee28e92daa3e9762b941b53cd2496a3ec27a01c112d50b009:RhdT4eZXPZbYNz/FXtCcKqgDGSuTqtmwrPEqoKBgyCdJ7c1ILCDglzQUG0owds9Wchb8ac0ohzLLH/qjLWGBCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -391,6 +391,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: any_active_record_key
     roles:
       identity:
         - hardware_sealed

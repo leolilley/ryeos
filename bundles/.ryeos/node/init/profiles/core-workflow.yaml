@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:975ee09225320a1ec0837355dd2f2c5dd6954c2fd87545f6dc000f23c7969032:AebO3D4Xu8iVSx/G+0U9fJq6VGP9lNj7u7GA7LJfWFuk9BRESK1P03DN0ieFwb9K0HMxILQas/InVSghmk3gAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:3ba05e8047379db69921ead1977b2600f98d32231d237a4456500046659ff01f:e/9xPAYmVm5e9wpejy6K90FVoPJnPtCrr6LPBy4FlSEL7dumBMcvm03MXAjBknAHb3EZ+uZCQEVu/WGpU+HuBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -394,6 +394,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: any_active_record_key
     roles:
       identity:
         - hardware_sealed

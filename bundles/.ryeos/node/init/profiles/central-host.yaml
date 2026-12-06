@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:50:11Z:194e7f5df63a349b08ec38f7b48d20b55c566e3042e7f5ce37356a3cb3f8ea86:/y+w523NE7UdoFg7QJEIxc/ow2itqhZb2N6Eu016RzVtwJO++ulwYMLGgKl/fMuT8S9nuubWpsMJldxlelMtDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:09:36Z:5dbf132cba139a02d8b8ba953d90223b0457a87fcdc13baa60eb39f8e38cfcd8:8oc12yUAMs7E9Krjl+69xEu3LmYLEaYuZkkh4tSNq7kUjQ3UVm9yWNF8iAjBqSIUVxFx7/n8xxSB897ad10GDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -427,6 +427,7 @@ policies:
   # keys accept platform_held; the publisher keys never do.
   key_custody:
     schema: 1
+    operator_recovery: any_active_record_key
     roles:
       identity:
         - hardware_sealed
