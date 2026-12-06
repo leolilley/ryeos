@@ -243,14 +243,48 @@ pub fn live_bundle_skip_decision_now() -> LiveBundleSkip {
     live_bundle_skip_decision(live_bundle_bins_present(), env_value.as_deref())
 }
 
-/// Print the visible skip line for the calling test. `fallback_name` is the
-/// caller's module path, used when the thread carries no name.
+/// File the skip report appends to: `<target dir>/ryeos-live-bundle-skips.txt`,
+/// where the target dir is `CARGO_TARGET_DIR` when set, else `<workspace>/target`.
+pub fn live_bundle_skip_report_path() -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => workspace_root().join("target"),
+    }
+    .join("ryeos-live-bundle-skips.txt")
+}
+
+/// The one-line skip record for `test_name`.
+pub fn live_bundle_skip_line(test_name: &str) -> String {
+    format!("SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): {test_name}")
+}
+
+/// Print the skip line to stderr and append it to `report_path`. The test
+/// harness captures stderr of passing tests, so the file is the record that
+/// survives a run without `--nocapture`. Append failures are ignored (the
+/// stderr line is still printed).
+pub fn report_live_bundle_skip_to(report_path: &std::path::Path, test_name: &str) {
+    use std::io::Write as _;
+    let line = live_bundle_skip_line(test_name);
+    eprintln!("{line}");
+    if let Some(parent) = report_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(report_path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// Report a skipped test. `fallback_name` is the caller's module path, used
+/// when the thread carries no name.
 pub fn report_live_bundle_skip(fallback_name: &str) {
     let thread = std::thread::current();
-    eprintln!(
-        "SKIPPED (bundle bins absent, {}=1): {}",
-        SKIP_LIVE_BUNDLES_ENV,
-        thread.name().unwrap_or(fallback_name)
+    report_live_bundle_skip_to(
+        &live_bundle_skip_report_path(),
+        thread.name().unwrap_or(fallback_name),
     );
 }
 
@@ -376,6 +410,25 @@ mod skip_hook_tests {
         assert!(reached);
         assert_eq!(forced_value(LiveBundleSkip::Skip), Ok(1));
         assert_eq!(forced_value(LiveBundleSkip::Run), Ok(2));
+    }
+
+    #[test]
+    fn skip_report_has_the_line_format_and_appends_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("skip-report-{}", std::process::id()));
+        let path = dir.join("nested").join("skips.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+        report_live_bundle_skip_to(&path, "a::first");
+        report_live_bundle_skip_to(&path, "a::second");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            text,
+            format!(
+                "SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): a::first\n\
+                 SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): a::second\n"
+            )
+        );
+        assert!(live_bundle_skip_report_path().ends_with("ryeos-live-bundle-skips.txt"));
     }
 
     #[test]

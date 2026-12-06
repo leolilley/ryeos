@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:17:45Z:df0b7784ecf3a2d5a493eeddde4137c012770e1a77cf8d8fc2fdc8e3c36fa9b1:Ysyo70/yc5GPITdbasay+P1N5HtmFe9y+rQpGPs3v3riggWAKnEjnVE2IOJVAHI3sT+ASYPz5I7akNxZo4nQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T01:18:27Z:a098a1b78452f974fbb69ab939633398177066f6651f95d49a23e33b693025fb:f1nPRbHdmwa1yx8RDmwdb9BHaAeBstnZt8Otj+hhtndDTlz45tN+jul76qp51EEzWOUd7yQ6aWGE98295m8aCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -350,7 +350,7 @@ fingerprints. Worked examples: `crates/bin/daemon/tests/node_misc/callback_probe
 | `signature ... not in trust store` | Wrong signing key or missing trust file | Repopulate with `.dev-keys/PUBLISHER_DEV.pem`, init with `PUBLISHER_DEV_TRUST.toml` |
 | `failed to acquire state lock` | Another daemon owns state | `ryeos stop --force`, then retry |
 | `unknown variant ... expected ...` during publish/verify | New descriptor language but old binaries, or missing Rust support | Build/fix Rust first, then repopulate; do not add YAML fallbacks |
-| `PRECONDITION FAILED ... live HandlerRegistry must load` in a single-crate unit run with no built bundle bins | The test needs `bundles/{core,graph,directive}/.ryeos/bin/<triple>/` | Build the bins, or for a bundle-less container run only, set `RYEOS_TEST_SKIP_LIVE_BUNDLES=1` so tests that begin with `skip_without_live_bundles!()` print a `SKIPPED` line and return; never set it in CI (a repository check refuses it under `.github/`, `scripts/` and `.ryeos/tools/`). New tests that reach the live registry must start with that macro. |
+| `PRECONDITION FAILED ... live HandlerRegistry must load` in a single-crate unit run with no built bundle bins | The test needs `bundles/{core,graph,directive}/.ryeos/bin/<triple>/` | Build the bins, or for a bundle-less container run only, run `RYEOS_TEST_SKIP_LIVE_BUNDLES=1 cargo test -p <crate> --lib -- --nocapture` so tests that begin with `skip_without_live_bundles!()` print a `SKIPPED` line and return; a run in this form prints every skipped test, and `target/ryeos-live-bundle-skips.txt` lists them after the run (delete it first); never set it in CI (a repository check refuses it under `.github/`, `scripts/` and `.ryeos/tools/`). New tests that reach the live registry must start with that macro. |
 
 ## Script intent
 
