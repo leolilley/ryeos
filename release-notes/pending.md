@@ -205,6 +205,8 @@ Operator steps:
 ### version crates/engine/ryeos-engine/src/authority/trust/publication.rs::PUBLICATION_SCHEMA
 Publication records are `ryeos.publication/v2`. A record names its root from a closed set (`bundle_export`, `catalog_channel_pointer`, `qualified_product`), which every reader refuses when it does not handle it, and carries the publisher's public key, which must hash to the signer. The signed publication index names each entry's root kind. A `ryeos.publication/v1` record is refused, never read: one v1 document in a node's publication store makes the whole store refuse to load, so nothing on that node is served until it is cleared.
 
+Detector: D7
+
 Operator steps:
 1. Only on a node that has published with `ryeos publish`; others need nothing. Stop the node: `ryeos stop --app-root <app>`.
 2. Move its publication store aside: `<app>/.ryeos/state/publications` (the whole directory, including `retired/`). Keep it until the new publications are served, then delete it.
@@ -213,6 +215,8 @@ Operator steps:
 
 ### version crates/engine/ryeos-engine/src/authority/trust/catalog_channel_pointer.rs::CATALOG_CHANNEL_POINTER_SCHEMA
 A new signed document, `ryeos.catalog-channel-pointer/v1`, names a catalog channel's current exact coordinate; `ryeos pull <set>@<channel>` resolves through it. Its schema is inside the signed bytes, it is checked with strict Ed25519 verification, and its sequence and `not_after` are checked with a per-channel high-water mark.
+
+Detector: none: the first schema of a signed document no earlier release wrote to a node
 
 Operator steps:
 - None: a new signed format; nothing on an existing node holds it.
