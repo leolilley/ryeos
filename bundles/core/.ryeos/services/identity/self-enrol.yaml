@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-02T06:45:23Z:8f5f69eeaf69cb5e9826c0390509bb1c14f21be81f932dd465051950cdfd7686:YD6Bn+YG57m/Qjw9v7cJ9KsJHtvNhqkmswW14Sp7QxyPwo9HVf+h++66/ntt2idLlzjk80c2xLBURZz8mxd8Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.self-enrol
+class: owner_filtered
+issues_authority: true
+record_thread: false
+required_caps: []
+schema:
+  public_key: string
+description: "A key that holds no grant enrols itself: when its owner is a principal the node's signed self_enrolment policy lists, the node writes an expiring grant carrying exactly the policy's scopes. Reached only through the self-certified route, never by grant scope."
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/scopes"
+    - "/expires_at"
+    - "/owner"
+    - "/policy_generation"

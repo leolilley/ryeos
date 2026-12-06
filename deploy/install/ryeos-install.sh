@@ -51,7 +51,7 @@ done
 # (crates/kernel/lillux/src/host_floor.rs); the installer's test checks that
 # they agree.
 kernel_floor=6.9
-glibc_floor=2.39
+glibc_floor=2.34
 supported="Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void"
 # below HAVE FLOOR: both "major.minor".
 below() {

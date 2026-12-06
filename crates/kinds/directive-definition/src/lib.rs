@@ -3662,6 +3662,68 @@ mod reasoning_tests {
 }
 
 #[cfg(test)]
+mod shipped_reservation_figure_tests {
+    use super::*;
+
+    /// The shipped directive docs (`directives.md` and `follow.md`) quote what
+    /// one Claude Haiku 4.5 attempt reserves at the default output ceiling.
+    /// When the tariff, the context window or the default changes, this fails
+    /// and the figure there is corrected with it.
+    #[test]
+    fn the_documented_haiku_reservation_is_what_launch_preparation_seals() {
+        const MODEL: &str = "claude-haiku-4-5-20251001";
+        let value: Value = serde_yaml::from_str(include_str!(
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
+        ))
+        .expect("shipped Anthropic provider YAML");
+        let context_window = value["extra"]["setup"]["models"]
+            .as_array()
+            .and_then(|models| models.iter().find(|model| model["name"] == MODEL))
+            .and_then(|model| model["context_window"].as_u64())
+            .expect("the shipped context window");
+        let config_id = "ryeos-runtime/model-providers/anthropic".to_string();
+        let provider_catalog = BTreeMap::from([(
+            config_id.clone(),
+            VerifiedConfigItem {
+                value,
+                value_digest: "0".repeat(64),
+                contributors: vec![ProviderConfigSource {
+                    space: SnapshotItemSpace::Bundle,
+                    root_label: "bundle:directive".to_string(),
+                    canonical_id: config_id,
+                    content_digest: "1".repeat(64),
+                    trust_class: SnapshotTrustClass::TrustedBundle,
+                }],
+            },
+        )]);
+        let composed = serde_json::json!({
+            "model": {
+                "provider": "anthropic",
+                "name": MODEL,
+                "context_window": context_window
+            }
+        });
+
+        let prepared = prepare_directive_launch(DirectiveLaunchPreparationInput {
+            primary_ref: "directive:test/model",
+            primary_composed: &composed,
+            model_ref: "directive:test/model",
+            model_composed: &composed,
+            model_routing: None,
+            provider_catalog: &provider_catalog,
+            execution: None,
+        })
+        .expect("launch preparation on the shipped Anthropic route");
+
+        let SpendBoundAuthority::Paid { maximum, .. } = prepared.accounting_authority.spend_bound
+        else {
+            panic!("the shipped Haiku route carries a signed spend bound");
+        };
+        assert_eq!(maximum.to_canonical_string(), "0.36384");
+    }
+}
+
+#[cfg(test)]
 mod shipped_provider_config_tests {
     use super::ProviderConfig;
 
