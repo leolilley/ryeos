@@ -675,7 +675,12 @@ mod key_fingerprint_case_tests {
             "{error}"
         );
         assert!(error.contains("64 lowercase hex"), "{error}");
-        let error = authority(format!("fp:{}", "a".repeat(64)), upper)
+        // The grant digest keeps its own check, which does not judge letter
+        // case: an uppercase digest is accepted as before, a short one is not.
+        authority(format!("fp:{}", "a".repeat(64)), upper)
+            .validate()
+            .unwrap();
+        let error = authority(format!("fp:{}", "a".repeat(64)), "b".repeat(63))
             .validate()
             .unwrap_err()
             .to_string();

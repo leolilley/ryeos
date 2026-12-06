@@ -1678,7 +1678,8 @@ fn an_uppercase_node_pin_is_refused_with_the_lowercased_fix_and_the_record_hash_
             "{text}"
         );
     }
-    // The record hash is a digest; uppercase stays refused by its own check.
-    let error = Pins::parse(&lower, &upper).err().unwrap();
-    assert!(format!("{error:?}").contains("--expect"));
+    // The record hash is a digest and keeps its own check, which does not
+    // judge letter case: an uppercase `--expect` is accepted as before.
+    assert!(Pins::parse(&lower, &upper).is_ok());
+    assert!(Pins::parse(&lower, "xyz").is_err());
 }

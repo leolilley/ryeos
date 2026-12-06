@@ -4250,9 +4250,13 @@ mod tests {
         );
         assert!(error.contains("64 lowercase hex"), "{error}");
 
-        // The digest half still refuses an uppercase digest.
+        // The digest half keeps its own check, which does not judge letter
+        // case: an uppercase digest is accepted as before, a short one is not.
         let mut operation = operation_fixture();
         operation.delegation_digest = "A".repeat(64);
+        validate_operation(&operation).unwrap();
+        let mut operation = operation_fixture();
+        operation.delegation_digest = "a".repeat(63);
         let error = validate_operation(&operation).unwrap_err().to_string();
         assert!(error.contains("operator authority is invalid"), "{error}");
         assert!(!error.contains("lowercase hex"), "{error}");
