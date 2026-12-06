@@ -670,6 +670,7 @@ pub async fn try_dispatch(
         }
         ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
             crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
+                .await
                 .map_err(map_local_err)?;
             Ok(true)
         }
@@ -3972,6 +3973,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // recovery pass; the rows stay the authority.
     if initialized {
         checks.push(process_quarantine_check(&config.app_root));
+        checks.push(stranded_job_scopes_check(&config.app_root));
         checks.push(detached_birth_refusal_check(&config.app_root));
         checks.push(sync_apply_quarantine_check(&config.app_root));
         checks.push(stale_publication_check(&config.app_root));
@@ -3989,6 +3991,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "process_quarantine",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "stranded_job_scopes",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -5092,6 +5099,66 @@ fn process_quarantine_check(
             serde_json::json!({
                 "error": format!("{error:#}"),
                 "path": ryeos_app::process_quarantine_report::report_path(&state_dir),
+            }),
+        ),
+    }
+}
+
+/// Doctor row for job scope leaves the last start-up sweep found stranded and
+/// could not remove, or removed nothing because recovery was unsettled. The
+/// daemon mirrors each sweep's outcome into a report.
+fn stranded_job_scopes_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+    let state_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    match ryeos_app::stranded_job_scopes_report::read_report(&state_dir) {
+        Ok(None) => check(
+            "stranded_job_scopes",
+            NA,
+            serde_json::json!({ "note": "no sweep report recorded" }),
+        ),
+        Ok(Some(report)) => {
+            let removal_failed = report
+                .kept
+                .iter()
+                .any(|leaf| leaf.reason == "removal_failed");
+            if let Some(error) = report.sweep_error.as_ref() {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": "the start-up sweep could not list job scope leaves or their owners",
+                        "written_at": report.written_at,
+                        "error": error,
+                        "fix": "read the error and the daemon log, then restart the daemon",
+                    }),
+                )
+            } else if report.stranded_remaining.is_empty() && !removal_failed {
+                check("stranded_job_scopes", OK, serde_json::json!({}))
+            } else {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": format!(
+                            "{} stranded job scope leaf(s) remain",
+                            report.stranded_remaining.len()
+                        ),
+                        "written_at": report.written_at,
+                        "stranded_remaining": report.stranded_remaining,
+                        "kept": report.kept,
+                        "fix": "restart the daemon once recovery settles every thread so the start-up sweep can remove the empty leaves; a leaf reported as removal_failed needs its error in the daemon log read first",
+                    }),
+                )
+            }
+        }
+        Err(error) => check(
+            "stranded_job_scopes",
+            WARN,
+            serde_json::json!({
+                "error": format!("{error:#}"),
+                "path": ryeos_app::stranded_job_scopes_report::report_path(&state_dir),
             }),
         ),
     }
@@ -7767,7 +7834,27 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
     }
 }
 
-async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+/// The refusals `ryeos start` gives before it launches a node: a half-applied
+/// upgrade, and a node that needs the upgrade. Read-only, so a command that
+/// would stop a node and then start it can ask first, instead of taking down a
+/// node the start will refuse.
+pub(crate) async fn refuse_start_if_blocked(
+    app_root: Option<PathBuf>,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let config = ryeos_node::NodeConfig::load_local(app_root.clone())?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root)?;
+    let env = LocalLifecycleEnv::load(app_root)?;
+    if let Some(refusal) = crate::node_upgrade::upgrade_required(&env).await? {
+        return Err(crate::node_upgrade::report_refusal(console, &refusal));
+    }
+    Ok(())
+}
+
+pub(crate) async fn run_start_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
     let Some(args) = parse_or_render_help::<StartArgs>(argv, console)? else {
         return Ok(());
     };
@@ -7991,16 +8078,24 @@ struct StopArgs {
     /// Fall back to signaling the confirmed live ryeosd process if graceful shutdown times out.
     #[arg(long)]
     force: bool,
+
+    /// How long to wait for the node to stop, in seconds. Defaults to 10; at
+    /// most 600.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=600))]
+    timeout_secs: Option<u64>,
 }
 
-async fn run_stop_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+pub(crate) async fn run_stop_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<StopArgs>(argv, console)? else {
         return Ok(());
     };
-    let options = StopOptions {
+    let mut options = StopOptions {
         force: args.force,
         ..StopOptions::default()
     };
+    if let Some(secs) = args.timeout_secs {
+        options.timeout = std::time::Duration::from_secs(secs);
+    }
     let mut progress = crate::tty::LifecycleProgress::new(
         crate::tty::LifecycleProgressAction::Shutdown,
         console.capabilities(),
@@ -8257,13 +8352,11 @@ fn acts_on_node_files(argv: &[String]) -> bool {
     })
 }
 
+/// The app root the CLI acts on when none is given: the engine's one
+/// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
+/// never resolves the platform default).
 fn default_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 fn parse_binding_ref(value: &str) -> Result<ryeos_app::node_config::coherence::BindingRef> {
