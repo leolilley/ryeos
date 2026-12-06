@@ -891,7 +891,7 @@ pub fn open(bytes: &[u8], unlock: &Unlock) -> Result<OpenedKeyFile, KeyFileError
                     "no unlock material was supplied for this platform_held key file: \
                      start with the platform unlock source it was sealed under \
                      (--platform-unlock-file <path> or --platform-unlock-fd <n>); \
-                     nothing waits for it or prompts for it"
+                     a daemon without it starts locked"
                 } else {
                     "no unlock material was supplied for this key file"
                 },

@@ -122,6 +122,24 @@ pub fn peer_credentials_from_stream<S>(_stream: &S) -> Result<PeerCredentials> {
     bail!("Unix peer credentials are unavailable on this OS")
 }
 
+/// The owning user id of the directory or file at `path`, without following a
+/// final link. The account that owns a node's app root is the account that
+/// initialized it.
+pub fn path_owner_uid(path: &Path) -> Result<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata =
+            std::fs::symlink_metadata(path).with_context(|| format!("stat {}", path.display()))?;
+        Ok(metadata.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        bail!("path owners are unavailable on this OS")
+    }
+}
+
 /// The calling process's own pid and effective uid, the pair a peer's
 /// SO_PEERCRED read reports for it.
 pub fn current_process_credentials() -> PeerCredentials {

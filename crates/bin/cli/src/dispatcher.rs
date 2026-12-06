@@ -41,6 +41,42 @@ pub struct Cli {
     pub rest: Vec<String>,
 }
 
+/// Commands that open no node, authoring, vault or operator key: they read
+/// public state, talk to the daemon's local socket, or manage the process.
+/// Each is a token prefix of the command line. `init` installs its own unlock
+/// from its flags and `start` forwards one to the daemon, so neither
+/// pre-installs; the rest of this list never opens a key at all. Any other
+/// command may open a key and gets the platform unlock installed first.
+const KEY_FREE_COMMANDS: &[&[&str]] = &[
+    &["init"],
+    &["start"],
+    &["stop"],
+    &["identity"],
+    &["commands"],
+    &["node", "status"],
+    &["node", "doctor"],
+    &["node", "unlock"],
+    &["node", "substrate-digest"],
+];
+
+/// Whether the command line `rest` may open a local key and so needs the
+/// platform unlock installed.
+pub(crate) fn command_may_open_keys(rest: &[String]) -> bool {
+    !KEY_FREE_COMMANDS.iter().any(|prefix| {
+        rest.len() >= prefix.len() && prefix.iter().zip(rest).all(|(want, got)| want == got)
+    })
+}
+
+/// Install the local node's platform unlock only when `rest` may open a key.
+/// A key-free command installs nothing and reads neither the environment nor
+/// the node's recorded source. Returns whether an unlock was installed.
+pub(crate) fn install_unlock_for_command(rest: &[String], app_root: &Path) -> anyhow::Result<bool> {
+    if !command_may_open_keys(rest) {
+        return Ok(false);
+    }
+    ryeos_node::platform_unlock::install_local_unlock_if_available(app_root)
+}
+
 /// Handle every help form. Returns `None` when the invocation is not help.
 ///
 /// Help never resolves the default app root. Its command list comes from the
@@ -178,12 +214,10 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // its flags and `start` forwards one to the daemon, so neither pre-installs.
     // A source that cannot be installed is a warning here, not a refusal: a
     // command that opens a key then refuses with `key_file_locked`.
-    if !matches!(cli.rest.first().map(String::as_str), Some("init" | "start")) {
+    {
         let selected =
             crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(|| app_root.clone());
-        if let Err(error) =
-            ryeos_node::platform_unlock::install_local_unlock_if_available(&selected)
-        {
+        if let Err(error) = install_unlock_for_command(&cli.rest, &selected) {
             let _ = console.warning(&crate::tty::Diagnostic::warning(format!("{error:#}")));
         }
     }
@@ -4423,5 +4457,75 @@ dispatch:
             "{error}"
         );
         assert!(!error.contains("[\""), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod unlock_install_tests {
+    use super::*;
+
+    fn tokens(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// A node whose recorded unlock source does not exist: installing it
+    /// fails, so any attempt to install shows as an error.
+    fn node_with_unreadable_source() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let identity =
+            ryeos_engine::roots::RuntimeRoot::new(dir.path().to_path_buf()).node_signing_key_path();
+        std::fs::create_dir_all(identity.parent().unwrap()).unwrap();
+        ryeos_node::platform_unlock::record_source(
+            dir.path(),
+            &lillux::crypto::platform_unlock::PlatformUnlockSource::File(
+                dir.path().join("absent-secret"),
+            ),
+            ryeos_node::platform_unlock::SourceKind::LocalFile,
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_key_free_command_installs_nothing() {
+        let node = node_with_unreadable_source();
+        for line in [
+            "init",
+            "start",
+            "stop",
+            "identity",
+            "commands",
+            "node status --json",
+            "node doctor",
+            "node unlock",
+            "node substrate-digest /x",
+        ] {
+            let rest = tokens(line);
+            assert!(!command_may_open_keys(&rest), "{line}");
+            assert!(
+                !install_unlock_for_command(&rest, node.path()).unwrap(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_that_may_open_a_key_installs_the_unlock_first() {
+        let node = node_with_unreadable_source();
+        for line in [
+            "node reset execution-history",
+            "node policy-apply key_custody",
+            "node allow-restart",
+            "bundle resign --source /x",
+            "sign item",
+        ] {
+            let rest = tokens(line);
+            assert!(command_may_open_keys(&rest), "{line}");
+            // The recorded source cannot be read, so the attempt is an error.
+            assert!(
+                install_unlock_for_command(&rest, node.path()).is_err(),
+                "{line}"
+            );
+        }
     }
 }

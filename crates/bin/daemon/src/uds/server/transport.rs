@@ -44,9 +44,12 @@ pub(super) async fn handle_connection(
             None
         };
 
-        // Only the identity proof names the client in what it signs. Plain
-        // SO_PEERCRED is enough for that, so it needs no pidfd support.
-        let credentials = if request.method == ryeos_node::daemon_identity::IDENTITY_PROOF_METHOD {
+        // Only the identity proof names the client in what it signs, and only
+        // the unlock checks the client's account. Plain SO_PEERCRED is enough
+        // for both, so neither needs pidfd support.
+        let credentials = if request.method == ryeos_node::daemon_identity::IDENTITY_PROOF_METHOD
+            || request.method == ryeos_node::node_unlock::UNLOCK_METHOD
+        {
             lillux::peer_credentials_from_stream(&stream).ok()
         } else {
             None

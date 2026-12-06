@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:13:05Z:74b8a69ec4913a88f806e54dd78f35bc1d30f2a6da72e48b91e28f7e05e42fad:R9JOYx6pHRzlvGyO/7lshZ+Oh5tqkYpMk8olreQ1V3cwaeO3Ttlkkv+IQ3AqGOopMxp0lqtDvYMyT63fb8uGCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:51:15Z:fa099023ae83087ebaca7271312ef96f65152334f8d4ffb13cb50c1215867558:Ed6s8KgpY4gvimMtsfoqb++2ao602zhBJEFd4iP0G9kP06T6DDL08hf1czCzjIUO+2LkCbq+BYIWjnzAGoXbCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -225,6 +225,41 @@ up a throwaway node with
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
 `/etc/runit/sv/ryeos-<digest>` directory and
 `/var/log/lillux-host-service/ryeos-<digest>` are gone.
+
+### `ryeos node unlock`
+
+```bash
+ryeos node unlock [--app-root <dir>]
+```
+
+A node whose identity key opens only with a password (a key imported with
+`--slot password`), or whose platform secret was not supplied or not yet
+delivered (`--platform-unlock-file` naming a file that does not exist), starts
+**locked**. The daemon is up on its local control socket and answers
+`lifecycle.status` (the startup message reads `node_locked`),
+`lifecycle.identity_proof` (the unsigned `locked` form, so `ryeos stop` still
+stops it) and `node.unlock`. Every other method, on either local socket, is
+refused `node_locked`; it signs and runs nothing, and nothing else is opened
+before the unlock.
+
+`ryeos node unlock` asks for the password at your terminal (the hidden-input
+prompt; never standard input, an argument or the environment) and sends it over
+the control socket. The daemon admits only a peer whose account is the node's
+own or the account that owns the app root (the account that initialised it),
+read from the kernel's peer credentials (`node_unlock_peer_refused`). A wrong
+password is refused `node_unlock_wrong`; the next attempt waits 1 s, then 2 s,
+4 s and so on up to five minutes (`node_unlock_rate_limited`, with
+`retry_after_ms`), and every attempt (time, account, process, outcome; never
+the password) is written to the node's standard error. A correct password
+unlocks the node, which then finishes starting.
+
+The unlock lives only in the daemon's memory. A restart starts locked again: a
+kernel keyring cannot keep it across a restart, because a restarted daemon and
+a same-account process the daemon launched look the same to the keyring. On a
+supervised host service, the service starts locked and `ryeos node unlock`
+unlocks it. A node whose keys are sealed under a platform secret needs no
+unlock when the secret is supplied; with the secret missing it stays locked
+until it is restarted with the secret.
 
 ### `ryeos node status`
 

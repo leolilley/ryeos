@@ -52,6 +52,8 @@ pub(crate) use routing::dispatch;
 struct DynamicServerInner {
     lifecycle: ArcSwap<ryeos_node::LifecycleResponse>,
     application: ArcSwapOption<ryeos_executor::SelectedApplicationPublication>,
+    /// Present while the node waits for its key to be unlocked.
+    unlock_gate: ArcSwapOption<ryeos_node::node_unlock::NodeUnlockGate>,
     state_tasks: ryeos_app::app_state_tasks::AppStateTasks,
 }
 
@@ -73,6 +75,7 @@ impl DynamicServerState {
             inner: Arc::new(DynamicServerInner {
                 lifecycle: ArcSwap::from_pointee(lifecycle),
                 application: ArcSwapOption::empty(),
+                unlock_gate: ArcSwapOption::empty(),
                 state_tasks: ryeos_app::app_state_tasks::AppStateTasks::default(),
             }),
         })
@@ -87,6 +90,21 @@ impl DynamicServerState {
 
     pub fn unpublish_application(&self) {
         self.inner.application.store(None);
+    }
+
+    /// Serve as a locked node until `gate` is unlocked: only the lifecycle
+    /// reads and `node.unlock` are answered.
+    pub fn install_unlock_gate(&self, gate: Arc<ryeos_node::node_unlock::NodeUnlockGate>) {
+        self.inner.unlock_gate.store(Some(gate));
+    }
+
+    /// Stop serving as a locked node.
+    pub fn remove_unlock_gate(&self) {
+        self.inner.unlock_gate.store(None);
+    }
+
+    fn unlock_gate(&self) -> Option<Arc<ryeos_node::node_unlock::NodeUnlockGate>> {
+        self.inner.unlock_gate.load_full()
     }
 
     pub fn publish_lifecycle(&self, lifecycle: ryeos_node::LifecycleResponse) -> Result<()> {
@@ -3399,6 +3417,205 @@ mod tests {
         assert_eq!(barrier.close(), ryeos_executor::SelectedRootClose::Closed);
         barrier.release_closed_store_generation().unwrap();
         app_owner.close().unwrap();
+    }
+
+    /// A locked state whose node key is sealed under `password`, and the
+    /// credentials of the account that runs the test.
+    fn locked_state(
+        tmp: &TempDir,
+        password: &[u8],
+    ) -> (DynamicServerState, lillux::PeerCredentials) {
+        use lillux::crypto::key_file::{self, KeyFileAlgorithm, SlotSpec};
+        let key_path = tmp.path().join("node-key.pem");
+        key_file::create_path(
+            &key_path,
+            KeyFileAlgorithm::Ed25519,
+            &[3u8; 32],
+            "node",
+            &[SlotSpec::password(password)],
+        )
+        .unwrap();
+        let me = lillux::current_process_credentials();
+        let state = DynamicServerState::bootstrap(bootstrap_lifecycle(tmp)).unwrap();
+        state.install_unlock_gate(Arc::new(ryeos_node::node_unlock::NodeUnlockGate::locked(
+            key_path,
+            ryeos_node::node_unlock::UnlockAccounts {
+                node_uid: me.uid,
+                operator_uid: None,
+            },
+        )));
+        (state, me)
+    }
+
+    async fn call_locked(
+        state: &DynamicServerState,
+        method: &str,
+        params: serde_json::Value,
+        credentials: Option<lillux::PeerCredentials>,
+        surface: SocketSurface,
+    ) -> RpcResponse {
+        routing::dispatch_dynamic_with_credentials(
+            rpc(method, params),
+            state,
+            None,
+            credentials,
+            surface,
+        )
+        .await
+    }
+
+    #[test]
+    fn a_locked_node_answers_only_status_identity_and_unlock() {
+        on_daemon_worker_stack(a_locked_node_answers_only_status_identity_and_unlock_body);
+    }
+
+    async fn a_locked_node_answers_only_status_identity_and_unlock_body() {
+        let tmp = TempDir::new().unwrap();
+        let (state, me) = locked_state(&tmp, b"correct horse");
+
+        // The lifecycle read still answers, and says the node is starting.
+        let status = call_locked(
+            &state,
+            "lifecycle.status",
+            json!({}),
+            None,
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_ok(&status)["status"], "starting");
+
+        // Nothing signs: the identity proof is the unsigned locked form, and
+        // it needs only the peer credentials the stop path already sends.
+        let challenge = ryeos_node::daemon_identity::encode_challenge([5u8; 32]);
+        let proof = call_locked(
+            &state,
+            "lifecycle.identity_proof",
+            json!({ "challenge": challenge }),
+            Some(me),
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_ok(&proof), &json!({ "state": "locked" }));
+
+        // Every other method, on either socket, is refused node_locked.
+        for method in [
+            "system.health",
+            "runtime.attach_process",
+            "runtime.finalize_thread",
+            "runtime.callback",
+            "lifecycle.stop",
+            "service.execute",
+            "unheard.of",
+        ] {
+            for surface in [SocketSurface::Operator, SocketSurface::RuntimeOnly] {
+                let refused = call_locked(&state, method, json!({}), Some(me), surface).await;
+                assert_eq!(rpc_err(&refused).code, "node_locked", "{method}");
+            }
+        }
+        // The lifecycle and unlock methods are the control socket's only.
+        for method in [
+            "lifecycle.status",
+            "lifecycle.identity_proof",
+            "node.unlock",
+        ] {
+            let refused = call_locked(
+                &state,
+                method,
+                json!({}),
+                Some(me),
+                SocketSurface::RuntimeOnly,
+            )
+            .await;
+            assert_eq!(rpc_err(&refused).code, "node_locked", "{method}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_unlock_is_refused_and_the_next_attempt_waits() {
+        on_daemon_worker_stack(a_wrong_unlock_is_refused_and_the_next_attempt_waits_body);
+    }
+
+    async fn a_wrong_unlock_is_refused_and_the_next_attempt_waits_body() {
+        let tmp = TempDir::new().unwrap();
+        let (state, me) = locked_state(&tmp, b"correct horse");
+        let wrong = call_locked(
+            &state,
+            "node.unlock",
+            json!({ "password": "battery staple" }),
+            Some(me),
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_err(&wrong).code, "node_unlock_wrong");
+        assert_eq!(rpc_err(&wrong).details["retry_after_ms"], 1000);
+        // Inside the wait even the right password is refused unchecked.
+        let waiting = call_locked(
+            &state,
+            "node.unlock",
+            json!({ "password": "correct horse" }),
+            Some(me),
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_err(&waiting).code, "node_unlock_rate_limited");
+        assert!(rpc_err(&waiting).retryable);
+        // The node is still locked.
+        let refused = call_locked(
+            &state,
+            "system.health",
+            json!({}),
+            Some(me),
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_err(&refused).code, "node_locked");
+        // A request that is not exactly {"password": text} is refused typed.
+        let malformed = call_locked(
+            &state,
+            "node.unlock",
+            json!({ "password": "x", "extra": 1 }),
+            Some(me),
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_err(&malformed).code, "node_unlock_params_invalid");
+    }
+
+    #[test]
+    fn an_unlock_from_another_account_or_without_credentials_is_refused() {
+        on_daemon_worker_stack(
+            an_unlock_from_another_account_or_without_credentials_is_refused_body,
+        );
+    }
+
+    async fn an_unlock_from_another_account_or_without_credentials_is_refused_body() {
+        let tmp = TempDir::new().unwrap();
+        let (state, me) = locked_state(&tmp, b"correct horse");
+        let stranger = lillux::PeerCredentials {
+            pid: me.pid,
+            uid: me.uid.wrapping_add(1),
+        };
+        for credentials in [Some(stranger), None] {
+            let refused = call_locked(
+                &state,
+                "node.unlock",
+                json!({ "password": "correct horse" }),
+                credentials,
+                SocketSurface::Operator,
+            )
+            .await;
+            assert_eq!(rpc_err(&refused).code, "node_unlock_peer_refused");
+        }
+        // The refused attempts started no wait for the node's own account.
+        let wrong = call_locked(
+            &state,
+            "node.unlock",
+            json!({ "password": "battery staple" }),
+            Some(me),
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(rpc_err(&wrong).code, "node_unlock_wrong");
     }
 
     #[test]

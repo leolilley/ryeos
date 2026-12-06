@@ -109,6 +109,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "unlock"],
+        summary: "Unlock a locked node: type the node key's password at this terminal; the running node takes it over its local socket",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "doctor"],
         summary: "Diagnose local node startup and config",
         category: "lifecycle",
@@ -494,6 +499,12 @@ pub async fn try_dispatch(
         }
         ("node", Some("status")) => {
             run_status_command(&argv[2..], console)
+                .await
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("unlock")) => {
+            run_node_unlock_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err)?;
             Ok(true)
@@ -2978,6 +2989,47 @@ async fn run_status_command(argv: &[String], console: &crate::tty::Console) -> R
     }
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node unlock",
+    about = "Unlock a locked node: the password is typed at this terminal, never read from standard input, and sent over the node's local socket",
+    no_binary_name = true
+)]
+struct NodeUnlockArgs {
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+}
+
+/// `ryeos node unlock`: ask for the node key's password at the operator's
+/// terminal and send it to the locked daemon. The password is read by the
+/// terminal prompt (never standard input, an argument or the environment) and
+/// zeroized once sent.
+async fn run_node_unlock_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeUnlockArgs>(argv, console)? else {
+        return Ok(());
+    };
+    if !console.capabilities().tty() {
+        anyhow::bail!(
+            "node_unlock_requires_terminal: the password is read at a terminal; run `ryeos node unlock` in one"
+        );
+    }
+    let env = local_env(args.app_root)?;
+    let uds_path = env.config().uds_path.clone();
+    let Some(password) = crate::tty::onboarding_flow::read_unlock_password(
+        console,
+        "Unlock the node",
+        "The password of the node key. It goes to the running node over its local socket and is never stored.",
+    )
+    .await?
+    else {
+        anyhow::bail!("node_unlock_cancelled: no password was entered");
+    };
+    ryeos_node::node_unlock::send_unlock(&uds_path, &password).await?;
+    console.text("The node is unlocked.")?;
+    Ok(())
+}
+
 /// The two statuses `ryeos node status` fails on, each with its stable code
 /// and the step that clears it. Every other state, a starting or cleanly
 /// stopped node included, is a successful report.
@@ -3994,6 +4046,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             lillux::time::unix_secs_now(),
         ));
         checks.push(key_protection_check(&config.app_root));
+        checks.push(key_classes_check(&config.app_root, &config.uds_path).await);
     } else {
         checks.push(check(
             "authorized_keys",
@@ -4007,6 +4060,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "key_protection",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "key_classes",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -4816,6 +4874,62 @@ fn key_protection_check(
         serde_json::json!({
             "keys": protection,
             "note": "platform_held keys open only under the platform unlock source they were sealed with; keep it in the platform's secret store, it is not backed up",
+        }),
+    )
+}
+
+/// The class each key role achieved (hardware sealing, an operator's unlock,
+/// the platform's secret, memory only), the node's signed `key_custody`
+/// policy judged against it, and what this process and the running daemon have
+/// done to protect key material (dumpability, locked memory). Read from the
+/// key files' headers: nothing is unlocked and no key is opened. A class below
+/// the policy's need fails the row with `key_custody_below_policy`.
+async fn key_classes_check(
+    app_root: &std::path::Path,
+    uds_path: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let (report, achieved) = ryeos_node::key_classes::discover(app_root);
+    let policy = crate::node_descriptors::load_verified_policy_snapshot(app_root)
+        .and_then(|snapshot| {
+            snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::key_custody::KeyCustodyPolicy>()
+                .map(|policy| policy.clone())
+        });
+    let (status, judgement) = match &policy {
+        Ok(policy) => match ryeos_node::key_classes::require_policy_met(policy, &achieved) {
+            Ok(()) => (OK, serde_json::json!("met")),
+            Err(error) => (FAIL, serde_json::json!(format!("{error:#}"))),
+        },
+        Err(error) => (
+            WARN,
+            serde_json::json!(format!(
+                "the key_custody policy could not be read: {error:#}"
+            )),
+        ),
+    };
+    // The running daemon reports its own hardening in its health answer; a
+    // stopped or locked node has none to report.
+    let daemon = match ryeos_node::node_unlock::daemon_health(uds_path).await {
+        Some(health) => health
+            .get("process_hardening")
+            .cloned()
+            .unwrap_or(serde_json::json!("not reported")),
+        None => serde_json::json!("no running daemon answered"),
+    };
+    check(
+        "key_classes",
+        status,
+        serde_json::json!({
+            "roles": report.roles,
+            "hardware_sealed": report.hardware_sealed,
+            "memory_only_roles": report.memory_only_roles,
+            "policy": judgement,
+            "process_hardening": {
+                "this_process": lillux::process_control::current_process_hardening(),
+                "daemon": daemon,
+                "note": "mlock of key buffers is not performed: memory_locked_kib reports what the kernel says is locked now, and root on this machine can read any process's memory",
+            },
         }),
     )
 }

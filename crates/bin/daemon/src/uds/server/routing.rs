@@ -42,6 +42,13 @@ pub(super) async fn dispatch_dynamic_with_credentials(
     surface: super::SocketSurface,
 ) -> RpcResponse {
     let lifecycle = state.lifecycle();
+    // A locked node answers its lifecycle reads and the unlock, and nothing
+    // else; it has no application to route to.
+    if let Some(gate) = state.unlock_gate()
+        && gate.is_locked()
+    {
+        return dispatch_locked(request, &lifecycle, &gate, credentials, surface).await;
+    }
     let application = state.application();
     let app = application
         .as_ref()
@@ -119,6 +126,89 @@ async fn dispatch_with_state(
             }
         }
         other => unknown_method(request.request_id, other),
+    }
+}
+
+/// Route one request on a node that is waiting for its key to be unlocked.
+/// `lifecycle.status` and `lifecycle.identity_proof` (the unsigned `locked`
+/// form: there is no node key to sign with) and `node.unlock` are answered on
+/// the control socket; every other method, on either socket, is refused
+/// `node_locked`.
+async fn dispatch_locked(
+    request: RpcRequest,
+    lifecycle: &ryeos_node::LifecycleResponse,
+    gate: &std::sync::Arc<ryeos_node::node_unlock::NodeUnlockGate>,
+    credentials: Option<lillux::PeerCredentials>,
+    surface: super::SocketSurface,
+) -> RpcResponse {
+    use ryeos_node::node_unlock::{CODE_NODE_LOCKED, UNLOCK_METHOD};
+    if surface == super::SocketSurface::Operator {
+        match request.method.as_str() {
+            // The startup message of a locked node says so.
+            "lifecycle.status" => return lifecycle_status(request.request_id, lifecycle, None),
+            "lifecycle.identity_proof" => {
+                return identity_proof(request.request_id, &request.params, credentials, None)
+                    .await;
+            }
+            UNLOCK_METHOD => {
+                return unlock(request.request_id, &request.params, credentials, gate).await;
+            }
+            _ => {}
+        }
+    }
+    RpcResponse::err(
+        request.request_id,
+        CODE_NODE_LOCKED,
+        format!(
+            "the node is locked: {} is refused until `ryeos node unlock` has unlocked it",
+            request.method
+        ),
+    )
+}
+
+/// Answer `node.unlock`: check the peer's account and the password against
+/// the node key, off the async workers (the check runs Argon2).
+async fn unlock(
+    request_id: u64,
+    params: &serde_json::Value,
+    credentials: Option<lillux::PeerCredentials>,
+    gate: &std::sync::Arc<ryeos_node::node_unlock::NodeUnlockGate>,
+) -> RpcResponse {
+    use ryeos_node::node_unlock as unlocking;
+    let Some(peer) = credentials else {
+        return RpcResponse::err(
+            request_id,
+            unlocking::CODE_PEER_REFUSED,
+            "the connection's peer credentials are unavailable",
+        );
+    };
+    let password = match unlocking::password_from_params(params) {
+        Ok(password) => password,
+        Err(refusal) => return RpcResponse::err(request_id, refusal.code, refusal.message),
+    };
+    let gate = std::sync::Arc::clone(gate);
+    let attempted = tokio::task::spawn_blocking(move || {
+        gate.unlock(peer, &password, std::time::Instant::now())
+    })
+    .await;
+    match attempted {
+        Ok(Ok(())) => RpcResponse::ok(request_id, json!({ "unlocked": true })),
+        Ok(Err(refusal)) => RpcResponse::classified_err(
+            request_id,
+            refusal.code,
+            refusal.message,
+            refusal.retry_after.is_some(),
+            json!({
+                "retry_after_ms": refusal
+                    .retry_after
+                    .map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
+            }),
+        ),
+        Err(error) => RpcResponse::err(
+            request_id,
+            unlocking::CODE_FAILED,
+            format!("unlock task failed: {error}"),
+        ),
     }
 }
 
@@ -203,6 +293,7 @@ fn system_health(
             "ready": lifecycle.ready,
             "startup": &lifecycle.startup,
             "thread_projection": thread_projection,
+            "process_hardening": lillux::process_control::current_process_hardening(),
         }),
     )
 }

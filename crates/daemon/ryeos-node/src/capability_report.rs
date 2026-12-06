@@ -520,6 +520,7 @@ impl NodeCapabilityReport {
             &mut view,
             lillux::process_control::current_process_dumpable(),
         );
+        add_key_classes(&mut view, inputs.app_root);
         let mut capacity = BTreeMap::new();
         if let Some(limit) = &host.cgroup.memory_max
             && let Ok(bytes) = limit.value.parse::<u64>()
@@ -1200,6 +1201,57 @@ fn add_daemon_dumpability(view: &mut HostCapabilities, dumpable: Result<bool, St
         Err(reason) => view.refuse(
             PROCESS_DAEMON_DUMPABLE,
             format!("daemon dumpability could not be read: {reason}"),
+        ),
+    }
+}
+
+/// Report the protection class each of the node's key roles achieved, as the
+/// key files' own headers say, and what the daemon has done to keep key
+/// material out of reach. Hardware sealing is `missing` with the reason: this
+/// build has no seal slot, which is never a refusal by itself.
+fn add_key_classes(view: &mut HostCapabilities, app_root: &Path) {
+    let (report, _) = crate::key_classes::discover(app_root);
+    for (role, entry) in &report.roles {
+        let name = format!("key_class:{role}");
+        match entry.class.as_str() {
+            "hardware_sealed" | "operator_unlocked" | "platform_held" | "memory_only" => {
+                let source = entry
+                    .source_kind
+                    .as_deref()
+                    .map(|kind| format!(" (source {kind})"))
+                    .unwrap_or_default();
+                view.provide(
+                    &name,
+                    ProofSource::Measured,
+                    HOST_PROVIDER,
+                    format!("{role}: {}{source}", entry.class),
+                );
+            }
+            other => view.refuse(&name, format!("{role}: {other}")),
+        }
+    }
+    view.refuse(
+        "key_class:hardware_sealed",
+        format!(
+            "{}: this build has no hardware seal slot",
+            report.hardware_sealed
+        ),
+    );
+    let hardening = lillux::process_control::current_process_hardening();
+    match hardening.memory_locked_kib {
+        Some(kib) if kib > 0 => view.provide(
+            "process:daemon_memory_locked",
+            ProofSource::Measured,
+            HOST_PROVIDER,
+            format!("{kib} KiB of the daemon's memory is locked in RAM"),
+        ),
+        Some(_) => view.refuse(
+            "process:daemon_memory_locked",
+            "no daemon memory is locked in RAM; the key material may be swapped out",
+        ),
+        None => view.refuse(
+            "process:daemon_memory_locked",
+            "locked memory could not be read on this host",
         ),
     }
 }
