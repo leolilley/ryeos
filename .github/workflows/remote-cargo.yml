@@ -346,6 +346,12 @@ jobs:
           CARGO_PREBUILD_STATIC: ${{ inputs.prebuild_static }}
         run: |
           set -euo pipefail
+          for text in "$CARGO_ARGS" "$CARGO_PREBUILD" "$CARGO_PREBUILD_STATIC"; do
+            if [[ "$text" == *RYEOS_TEST_SKIP_LIVE_BUNDLES* ]]; then
+              echo "::error::RYEOS_TEST_SKIP_LIVE_BUNDLES is for local bundle-less runs and is never valid here"
+              exit 2
+            fi
+          done
           echo "rustc wrapper: ${RUSTC_WRAPPER:-none (plain rustc)}"
           if [[ -n "$CARGO_PREBUILD_STATIC" ]]; then
             # The same build the CI archive jobs make: tests look for these guests under

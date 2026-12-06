@@ -227,9 +227,26 @@ pub enum LiveBundleSkip {
     Skip,
 }
 
+/// Message for the opt-in variable being set on a CI runner.
+pub fn skip_on_ci_refusal_message() -> String {
+    format!(
+        "{SKIP_LIVE_BUNDLES_ENV}=1 is set on a CI runner (GITHUB_ACTIONS or CI is set). \
+         It is never valid on CI: a run that skips tests is not evidence. Unset it."
+    )
+}
+
 /// Pure skip decision: skip only when the bundle bins are absent and the
-/// opt-in variable is exactly `1`. Every other value runs the test.
-pub fn live_bundle_skip_decision(bins_present: bool, env_value: Option<&str>) -> LiveBundleSkip {
+/// opt-in variable is exactly `1`. Every other value runs the test. Setting
+/// the variable to `1` on CI (`on_ci`) is refused with a panic, never run
+/// quietly.
+pub fn live_bundle_skip_decision(
+    bins_present: bool,
+    env_value: Option<&str>,
+    on_ci: bool,
+) -> LiveBundleSkip {
+    if on_ci && env_value == Some("1") {
+        panic!("{}", skip_on_ci_refusal_message());
+    }
     if !bins_present && env_value == Some("1") {
         LiveBundleSkip::Skip
     } else {
@@ -237,10 +254,21 @@ pub fn live_bundle_skip_decision(bins_present: bool, env_value: Option<&str>) ->
     }
 }
 
+/// Whether this process runs on CI: `GITHUB_ACTIONS` or `CI` set non-empty.
+pub fn running_on_ci() -> bool {
+    ["GITHUB_ACTIONS", "CI"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
 /// The skip decision for the current process: real bins, real environment.
 pub fn live_bundle_skip_decision_now() -> LiveBundleSkip {
     let env_value = std::env::var(SKIP_LIVE_BUNDLES_ENV).ok();
-    live_bundle_skip_decision(live_bundle_bins_present(), env_value.as_deref())
+    live_bundle_skip_decision(
+        live_bundle_bins_present(),
+        env_value.as_deref(),
+        running_on_ci(),
+    )
 }
 
 /// File the skip report appends to: `<target dir>/ryeos-live-bundle-skips.txt`,
@@ -383,12 +411,31 @@ mod skip_hook_tests {
                     LiveBundleSkip::Run
                 };
                 assert_eq!(
-                    live_bundle_skip_decision(present, env),
+                    live_bundle_skip_decision(present, env, false),
                     expected,
                     "present={present} env={env:?}"
                 );
+                if env != Some("1") {
+                    assert_eq!(
+                        live_bundle_skip_decision(present, env, true),
+                        LiveBundleSkip::Run,
+                        "on ci: present={present} env={env:?}"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "never valid on CI")]
+    fn the_variable_on_ci_panics_with_bins_absent() {
+        live_bundle_skip_decision(false, Some("1"), true);
+    }
+
+    #[test]
+    #[should_panic(expected = "RYEOS_TEST_SKIP_LIVE_BUNDLES")]
+    fn the_variable_on_ci_panics_with_bins_present() {
+        live_bundle_skip_decision(true, Some("1"), true);
     }
 
     fn forced(decision: LiveBundleSkip, reached_the_body: &mut bool) {

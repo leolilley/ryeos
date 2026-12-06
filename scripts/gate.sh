@@ -89,6 +89,12 @@ with_workspace_bins=0
 nextest_args=()
 selected_packages=()
 explicit_workspace=0
+for gate_arg in "$@"; do
+    if [[ "$gate_arg" == *RYEOS_TEST_SKIP_LIVE_BUNDLES* ]]; then
+        gate_fail "RYEOS_TEST_SKIP_LIVE_BUNDLES is for local bundle-less runs and is never valid in the gate"
+        exit 2
+    fi
+done
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-tests)
