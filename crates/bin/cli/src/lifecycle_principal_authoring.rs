@@ -127,18 +127,19 @@ impl EventSigner for WalletSigner {
 /// A key in the form a principal record stores: `ed25519:<base64>`.
 fn tagged_public(key: &VerifyingKey) -> String {
     format!(
-        "{ED25519_TAG}{}",
+        "{}:{}",
+        lillux::crypto::KeyAlgorithm::Ed25519.tag(),
         base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
     )
 }
 
-const ED25519_TAG: &str = "ed25519:";
-
 /// The key a record's tagged public key text names; an untagged text is refused.
 fn decode_public(encoded: &str) -> Result<VerifyingKey> {
+    let tag = lillux::crypto::KeyAlgorithm::Ed25519.tag();
     let encoded = encoded
-        .strip_prefix(ED25519_TAG)
-        .ok_or_else(|| anyhow!("a public key is not tagged `{ED25519_TAG}`"))?;
+        .strip_prefix(tag)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .ok_or_else(|| anyhow!("a public key is not tagged `{tag}:`"))?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .map_err(|_| anyhow!("a public key is not base64"))?;
