@@ -1,0 +1,226 @@
+//! The order of a first run, as data, and the terminal-restore helper the
+//! host-service step needs.
+//!
+//! The flow walks [`first_run_steps`] instead of hard-coding the order, so
+//! the rule "the host service is provisioned before the node starts" is one
+//! tested function.
+
+/// One step of a first run after the welcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstRunStep {
+    /// Initialize the node: layout, keys, install.
+    Identity,
+    /// Show and confirm the node's resource ceilings.
+    Ceilings,
+    /// Provision the administrator-owned host service.
+    HostService,
+    /// Start the node.
+    Start,
+    /// Choose and validate a model provider.
+    Provider,
+    /// Show the completion screen.
+    Complete,
+}
+
+/// The ordered steps for this run.
+///
+/// `needs_host_service` is true when the chosen host class requires process
+/// scopes (a class that runs without them has no ceilings to confirm and no
+/// service to provision). `host_service_ready` is true when the journal or the
+/// host already shows a service for this app root; the ceilings and the
+/// provisioning are then skipped.
+pub(crate) fn first_run_steps(
+    needs_host_service: bool,
+    host_service_ready: bool,
+) -> Vec<FirstRunStep> {
+    let mut steps = vec![FirstRunStep::Identity];
+    if needs_host_service && !host_service_ready {
+        steps.push(FirstRunStep::Ceilings);
+        steps.push(FirstRunStep::HostService);
+    }
+    steps.extend([
+        FirstRunStep::Start,
+        FirstRunStep::Provider,
+        FirstRunStep::Complete,
+    ]);
+    steps
+}
+
+/// Why a first run stopped before the node started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HostServiceOutcome {
+    /// The service is provisioned; the run continues to Start.
+    Ready,
+    /// The person declined, or provisioning failed. The run stops before
+    /// Start and prints these lines.
+    Stopped { reason: String, next: Vec<String> },
+}
+
+/// The lines printed when the host service step stops the run: the typed
+/// reason, the exact setup command with the values the person confirmed, then
+/// the start command.
+pub(crate) fn host_service_stop_lines(
+    reason: &str,
+    setup_command: &str,
+    start_command: &str,
+) -> HostServiceOutcome {
+    HostServiceOutcome::Stopped {
+        reason: reason.to_owned(),
+        next: vec![
+            format!("next: {setup_command}"),
+            format!("next: {start_command}"),
+        ],
+    }
+}
+
+/// Run `work` with the terminal handed back: `leave` first, then `work`, then
+/// `enter` on every exit path. A failing `work` keeps its error; a failing
+/// `enter` is reported only when `work` succeeded.
+pub(crate) fn around<T, E>(
+    leave: impl FnOnce() -> Result<(), E>,
+    work: impl FnOnce() -> Result<T, E>,
+    enter: impl FnOnce() -> Result<(), E>,
+) -> Result<T, E> {
+    leave()?;
+    let outcome = work();
+    let restored = enter();
+    match (outcome, restored) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), _) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn position(steps: &[FirstRunStep], step: FirstRunStep) -> Option<usize> {
+        steps.iter().position(|candidate| *candidate == step)
+    }
+
+    #[test]
+    fn host_service_precedes_start() {
+        let steps = first_run_steps(true, false);
+        assert!(
+            position(&steps, FirstRunStep::Ceilings) < position(&steps, FirstRunStep::HostService)
+        );
+        assert!(
+            position(&steps, FirstRunStep::HostService) < position(&steps, FirstRunStep::Start)
+        );
+        assert!(
+            position(&steps, FirstRunStep::Identity) < position(&steps, FirstRunStep::Ceilings)
+        );
+    }
+
+    #[test]
+    fn a_class_without_process_scopes_has_neither_step() {
+        let steps = first_run_steps(false, false);
+        assert_eq!(position(&steps, FirstRunStep::Ceilings), None);
+        assert_eq!(position(&steps, FirstRunStep::HostService), None);
+        assert!(position(&steps, FirstRunStep::Start).is_some());
+    }
+
+    #[test]
+    fn a_ready_service_skips_both_steps() {
+        let steps = first_run_steps(true, true);
+        assert_eq!(position(&steps, FirstRunStep::Ceilings), None);
+        assert_eq!(position(&steps, FirstRunStep::HostService), None);
+        assert_eq!(
+            steps,
+            vec![
+                FirstRunStep::Identity,
+                FirstRunStep::Start,
+                FirstRunStep::Provider,
+                FirstRunStep::Complete
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stopped_host_service_prints_the_setup_command_then_start() {
+        let outcome = host_service_stop_lines(
+            "host_service_declined",
+            "ryeos node host setup --confirm --node-memory-bytes 8GiB",
+            "ryeos start",
+        );
+        assert_eq!(
+            outcome,
+            HostServiceOutcome::Stopped {
+                reason: "host_service_declined".to_owned(),
+                next: vec![
+                    "next: ryeos node host setup --confirm --node-memory-bytes 8GiB".to_owned(),
+                    "next: ryeos start".to_owned()
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn around_restores_on_success() {
+        let log = RefCell::new(Vec::new());
+        let value: Result<u32, String> = around(
+            || {
+                log.borrow_mut().push("leave");
+                Ok(())
+            },
+            || {
+                log.borrow_mut().push("work");
+                Ok(7)
+            },
+            || {
+                log.borrow_mut().push("enter");
+                Ok(())
+            },
+        );
+        assert_eq!(value, Ok(7));
+        assert_eq!(*log.borrow(), ["leave", "work", "enter"]);
+    }
+
+    #[test]
+    fn around_restores_when_work_fails_and_keeps_its_error() {
+        let log = RefCell::new(Vec::new());
+        let value: Result<u32, String> = around(
+            || {
+                log.borrow_mut().push("leave");
+                Ok(())
+            },
+            || {
+                log.borrow_mut().push("work");
+                Err("sudo failed".to_owned())
+            },
+            || {
+                log.borrow_mut().push("enter");
+                Err("redraw failed".to_owned())
+            },
+        );
+        assert_eq!(value, Err("sudo failed".to_owned()));
+        assert_eq!(*log.borrow(), ["leave", "work", "enter"]);
+    }
+
+    #[test]
+    fn around_does_not_run_work_when_leaving_fails() {
+        let log = RefCell::new(Vec::new());
+        let value: Result<u32, String> = around(
+            || Err("raw mode stuck".to_owned()),
+            || {
+                log.borrow_mut().push("work");
+                Ok(1)
+            },
+            || {
+                log.borrow_mut().push("enter");
+                Ok(())
+            },
+        );
+        assert_eq!(value, Err("raw mode stuck".to_owned()));
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn around_reports_a_failed_restore_after_good_work() {
+        let value: Result<u32, String> =
+            around(|| Ok(()), || Ok(1), || Err("redraw failed".to_owned()));
+        assert_eq!(value, Err("redraw failed".to_owned()));
+    }
+}

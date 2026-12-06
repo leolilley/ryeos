@@ -22,6 +22,7 @@ mod brand;
 mod capabilities;
 mod diagnostic;
 mod document;
+pub(crate) mod first_run_steps;
 pub(crate) mod help_flow;
 pub(crate) mod interaction;
 pub(crate) mod onboarding_flow;

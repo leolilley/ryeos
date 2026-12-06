@@ -1022,32 +1022,61 @@ fn run_node_host_setup_command(argv: &[String], console: &crate::tty::Console) -
     if !args.confirm {
         anyhow::bail!("host setup requires --confirm");
     }
-    let init = lillux::host_floor::init_system();
-    if !init.has_host_service_adapter() {
-        return Err(host_service_init_unsupported(init));
-    }
     let node_resources = lillux::NodeHostResources {
         maximum_memory_bytes: args.node_memory_bytes,
         maximum_processes: args.node_processes,
         controller_reserve_bytes: args.controller_reserve_bytes,
         controller_oom_score_adj: args.controller_oom_score_adj,
     };
+    let bundle_publisher = declared_bundle_publisher(&args)?;
+    let next = provision_host_service(HostServiceRequest {
+        app_root: args.app_root,
+        bind: args.bind,
+        uds_path: args.uds_path,
+        node_resources,
+        bundle_publisher,
+    })?;
+    console.text(&next)?;
+    Ok(())
+}
+
+/// Everything one host-service provisioning needs. `ryeos node host setup`
+/// builds it from its flags; the first-run flow builds it from the values the
+/// person confirmed. Both call [`provision_host_service`].
+pub(crate) struct HostServiceRequest {
+    pub(crate) app_root: Option<PathBuf>,
+    pub(crate) bind: Option<SocketAddr>,
+    pub(crate) uds_path: Option<PathBuf>,
+    pub(crate) node_resources: lillux::NodeHostResources,
+    pub(crate) bundle_publisher: Option<ryeos_node::supervision::BundlePublisherDeclaration>,
+}
+
+/// Provision the administrator-owned host service for a node: one
+/// administrator call. Returns the `next:` line to print on success.
+pub(crate) fn provision_host_service(request: HostServiceRequest) -> Result<String> {
+    let HostServiceRequest {
+        app_root,
+        bind,
+        uds_path,
+        node_resources,
+        bundle_publisher,
+    } = request;
+    let init = lillux::host_floor::init_system();
+    if !init.has_host_service_adapter() {
+        return Err(host_service_init_unsupported(init));
+    }
     node_resources
         .validate()
         .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
-    let bundle_publisher = declared_bundle_publisher(&args)?;
-    let next = next_after_host_setup(args.app_root.as_deref());
-    let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
+    let next = next_after_host_setup(app_root.as_deref());
+    let existing = ryeos_node::NodeConfig::load_local(app_root)?;
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&existing.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
     }
-    let config = ryeos_node::supervision::configure_host_endpoints(
-        &existing.app_root,
-        args.bind,
-        args.uds_path,
-    )?;
+    let config =
+        ryeos_node::supervision::configure_host_endpoints(&existing.app_root, bind, uds_path)?;
     let account = lillux::ControllerAccount::current().map_err(anyhow::Error::msg)?;
     let daemon = installed_daemon()?;
     let arguments = host_provision_arguments(
@@ -1058,8 +1087,7 @@ fn run_node_host_setup_command(argv: &[String], console: &crate::tty::Console) -
     )?;
     lillux::run_as_administrator(&daemon, &arguments)
         .with_context(|| format!("run administrator host setup through {}", daemon.display()))?;
-    console.text(&next)?;
-    Ok(())
+    Ok(next)
 }
 
 /// The daemon installed beside this CLI: host maintenance runs exactly it.
