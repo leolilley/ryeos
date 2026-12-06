@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:e03095e28a474ea5900000f558c31a3c8466ba1a91a1c48281fdda9331d5823b:3L+xBMKhyP4v7UGG5tt/vBf6q2iFifIGbJ5rGsKXAo90MKFmeCBUaZEhlq+96eMs/hPlZYALId7SL4g00LU6BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T14:32:49Z:fa7836ae244b7e70454ee03ac16a417efec75112eb577d3e8b403b35cf63092c:DLBiQcN23Jc/Ado0x3kBVyYKKMBd7MUzZl2sbewRCZK7aK2hJ46UzrjK6HHz+yD3XzU/xa49tEvb2Tuvt36XCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "claude-code"
 version: "0.1.0"
 executor_id: "@subprocess"
@@ -21,7 +21,7 @@ session_resources:
 source:
   root: "lib/hosted"
   entry: "structured-session.profile.json"
-  digest: "efce7449a2584ef33f1cf4ac7fe2a84c6f2f328d67891b30de5db27c48343e97"
+  digest: "3bfeeeebbd65d5711042bca0860d14f37bfb34e25e531e65708adc76f11369ba"
 
 # The workload executable is this bundle's own signed binary, captured at
 # admission. It is mounted in the execution runtime namespace so it never

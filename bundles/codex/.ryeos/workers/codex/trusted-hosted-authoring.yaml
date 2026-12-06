@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:d80996f07bf2a0ad8f03f8f7bd72ddbf34acc22ac008b1501da6109a07ac018f:GtzS7319hvzIrLJIYBL8MIaZFpE8wtXT337ynw1sCeiBYulgWvjax1EdBCDLP23s/5cObqeHphLj2EXr7ajWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T14:32:49Z:18ee82bd75cba89d49680353fe7d8664cc5357b4819ee39319a2c9a65277d8d9:apCPscyzV0uwZrW1pbXZb+OrWfBoqExmOgJKHGqMgAFRT5Jyd9Zbry06gSPKqw/goNHLUgCHazLzs64vZlxRCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.0"
 executor_id: "@subprocess"
@@ -16,7 +16,7 @@ session_resources:
 source:
   root: "lib/hosted"
   entry: "authoring.profile.json"
-  digest: "ebd3a123e9bb1053437ea5fd1fbc2faabf81c643bcfe427f2881a3f1c1f5d5bc"
+  digest: "39bad3f0a804f56d275146706b7829d93ae04edb0dde8e38a1c73b7b7a17262a"
 external_content:
   - id: codex
     kind: file
