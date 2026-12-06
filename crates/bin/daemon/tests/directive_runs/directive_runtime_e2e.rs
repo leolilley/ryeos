@@ -1735,8 +1735,9 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
             "a refused rebind {rebind} must not create a successor"
         );
     }
-    // An installed binding whose signer is not trusted does not resolve, so
-    // it is not an enabled choice.
+    // An installed binding whose signer is not trusted is refused before the
+    // choice list is read: the launch policy's trust check judges the ref
+    // first (`ref_binding_untrusted`), and in any case no successor exists.
     let (status, body) = rebind_input(
         &h,
         &project_path,
@@ -1751,8 +1752,8 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         "a binding signed by an untrusted key must be refused: {body:#}"
     );
     assert!(
-        format!("{body}").contains("model_choice_not_offered"),
-        "an untrusted binding is not an offered choice: {body:#}"
+        format!("{body}").contains("ref_binding_untrusted"),
+        "an untrusted binding is refused as untrusted: {body:#}"
     );
     assert!(successors_of(&h, &first_id).await.is_empty());
     // A binding that is not installed is not an offered choice.
