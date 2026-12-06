@@ -19,7 +19,7 @@ use common::DaemonHarness;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-async fn cookie_request(
+pub(super) async fn cookie_request(
     harness: &DaemonHarness,
     method: reqwest::Method,
     path: &str,
@@ -38,7 +38,7 @@ async fn cookie_request(
     Ok((status, body))
 }
 
-async fn activate_launch(launch_url: &str) -> anyhow::Result<String> {
+pub(super) async fn activate_launch(launch_url: &str) -> anyhow::Result<String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -61,7 +61,7 @@ async fn activate_launch(launch_url: &str) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("no ryeos_session cookie in `{set_cookie}`"))
 }
 
-async fn claim_producer(
+pub(super) async fn claim_producer(
     harness: &DaemonHarness,
     session_id: &str,
     root: &Value,

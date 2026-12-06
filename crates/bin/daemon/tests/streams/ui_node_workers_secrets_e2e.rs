@@ -1,0 +1,267 @@
+//! The Node Surface's Workers and Secrets tabs over real HTTP.
+//!
+//! The node's sealed vault holds one random value per run under a name whose
+//! ceiling names the configured operator. The operator mints its own seat on
+//! the Node Surface with its signed key, activates it in the browser way and
+//! dispatches every source the two tabs bind through
+//! `/ui/api/invocations/dispatch`: the worker sessions, the credential
+//! profiles and the vault names are answered, the names list carries the
+//! planted name, and no answer carries its value. The asks read and the
+//! Decline pass the operator check and answer 404 `not_found` for a chain
+//! that does not exist. The same key's hosted-lane seat (the launch names the
+//! operator as the hosted principal) is refused 403 `service_refused` on the
+//! operator-only reads and the Decline, the answer a non-operator is given,
+//! and is never handed the value either.
+//!
+//! The in-process tests in `ryeos-ui` (node_workers_secrets.rs) cover the
+//! member whose class admits the Surface and the linked device's key; this
+//! test is the one that shows the tabs through the HTTP routes and the signed
+//! mint.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use ryeosd::test_support as common;
+
+use common::DaemonHarness;
+use common::fast_fixture::FastFixture;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use super::ui_operator_seat_e2e::{activate_launch, claim_producer, cookie_request};
+
+const NODE: &str = "surface:ryeos/ui/node";
+const SECRET_NAME: &str = "UI_NODE_E2E_PLANTED_KEY";
+
+fn plant_sealed_vault_secrets(
+    state_path: &Path,
+    secrets: &HashMap<String, String>,
+) -> anyhow::Result<()> {
+    let vault_dir = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault");
+    let sk = lillux::vault::VaultSecretKey::generate();
+    lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &sk)?;
+    let pk = sk.public_key();
+    lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &pk)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pk, secrets)?;
+    Ok(())
+}
+
+/// Replace the node-signed `sealed_vault_names` section so that `operator` is
+/// the only recipient and writer of the planted name.
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &lillux::crypto::SigningKey,
+    operator: &str,
+) -> anyhow::Result<()> {
+    let list = json!({"principals": [operator], "capabilities": []});
+    let body = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "names": [{"name": SECRET_NAME, "recipients": list, "writers": list}],
+    }))?;
+    let signed = lillux::signature::sign_content(&body, node, "#", None);
+    std::fs::write(
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
+        signed,
+    )?;
+    Ok(())
+}
+
+/// A seat on the Node Surface, opened and claimed the way a browser does.
+struct NodeSeat {
+    session_id: String,
+    producer: Value,
+    attachment: Value,
+}
+
+async fn open_node_seat(
+    harness: &DaemonHarness,
+    user_principal_id: Option<String>,
+) -> anyhow::Result<NodeSeat> {
+    let mut body = json!({
+        "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
+        "root_ref": NODE,
+    });
+    if let Some(principal) = user_principal_id {
+        body["user_principal_id"] = json!(principal);
+    }
+    let (status, minted) = harness.post_json("/ui/api/launch/mint", body).await?;
+    anyhow::ensure!(status == StatusCode::OK, "mint: {status} {minted}");
+    let root = json!({
+        "binding_attachment_id": minted["attachment"]["binding_attachment_id"],
+        "binding_generation": minted["attachment"]["binding_generation"],
+        "binding_digest": minted["attachment"]["binding_digest"],
+    });
+    let session_id = activate_launch(minted["launch_url"].as_str().expect("launch url")).await?;
+    let producer = claim_producer(harness, &session_id, &root).await?;
+    let (status, current) = cookie_request(
+        harness,
+        reqwest::Method::GET,
+        "/ui/api/session/current",
+        &session_id,
+        None,
+    )
+    .await?;
+    anyhow::ensure!(status == StatusCode::OK, "session: {status} {current}");
+    let current = current.get("result").cloned().unwrap_or(current);
+    let attachment = current["binding_attachments"]
+        .as_array()
+        .expect("session lists its attachments")
+        .iter()
+        .find(|attachment| attachment["root_ref"] == NODE)
+        .cloned()
+        .expect("the seat opens the Node Surface");
+    Ok(NodeSeat {
+        session_id,
+        producer,
+        attachment,
+    })
+}
+
+async fn dispatch(
+    harness: &DaemonHarness,
+    seat: &NodeSeat,
+    coordinate: Value,
+    payload: Value,
+) -> anyhow::Result<(StatusCode, Value)> {
+    cookie_request(
+        harness,
+        reqwest::Method::POST,
+        "/ui/api/invocations/dispatch",
+        &seat.session_id,
+        Some(json!({
+            "producer": seat.producer,
+            "binding": {
+                "binding_attachment_id": seat.attachment["binding_attachment_id"],
+                "binding_generation": seat.attachment["binding_generation"],
+                "binding_digest": seat.attachment["binding_digest"],
+                "coordinate": coordinate,
+                "payload": payload,
+            },
+        })),
+    )
+    .await
+}
+
+fn source(view_ref: &str, params: Value) -> (Value, Value) {
+    (
+        json!({"kind": "source", "view_ref": view_ref, "channel": "default"}),
+        json!({"kind": "source_parameters", "params": params}),
+    )
+}
+
+fn asks() -> (Value, Value) {
+    source(
+        "view:ryeos/node/workers/asks",
+        json!({"chain_root_id": "T-no-such-chain"}),
+    )
+}
+
+fn decline() -> (Value, Value) {
+    (
+        json!({
+            "kind": "affordance",
+            "view_ref": "view:ryeos/node/workers/asks",
+            "affordance_id": "decline"
+        }),
+        json!({"kind": "selection", "record": {
+            "chain_root_id": "T-no-such-chain",
+            "approval_id": "no-such-approval",
+            "request_digest": format!("sha256:{}", "00".repeat(32)),
+            "option_set_digest": format!("sha256:{}", "00".repeat(32)),
+            "state": "pending"
+        }}),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_and_never_a_value()
+-> anyhow::Result<()> {
+    let planted = format!("planted-{}", uuid::Uuid::new_v4().simple());
+    let planted_for_plant = planted.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            plant_sealed_vault_secrets(
+                state_path,
+                &HashMap::from([(SECRET_NAME.to_owned(), planted_for_plant.clone())]),
+            )?;
+            write_sealed_vault_names(
+                state_path,
+                &fixture.node,
+                &format!("fp:{}", fixture.user_fp()),
+            )
+        };
+    let (harness, fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await?;
+    let operator = format!("fp:{}", fixture.user_fp());
+
+    // The operator's own seat.
+    let own = open_node_seat(&harness, None).await?;
+    for view in [
+        "view:ryeos/node/workers/sessions",
+        "view:ryeos/node/credential-profiles",
+        "view:ryeos/node/secrets",
+    ] {
+        let (coordinate, payload) = source(view, json!({}));
+        let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
+        assert_eq!(status, StatusCode::OK, "{view}: {answer}");
+        assert!(
+            !answer.to_string().contains(&planted),
+            "{view}: a vault value reached an answer"
+        );
+        if view == "view:ryeos/node/secrets" {
+            assert!(
+                answer.to_string().contains(SECRET_NAME),
+                "the operator's secrets list names the planted secret: {answer}"
+            );
+        }
+    }
+    for (what, (coordinate, payload)) in [("asks", asks()), ("decline", decline())] {
+        let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "own seat {what}: {answer}");
+        assert!(
+            answer.to_string().contains("not_found"),
+            "the operator's own seat is past the operator check for {what}: {answer}"
+        );
+        assert!(
+            !answer.to_string().contains(&planted),
+            "{what}: a vault value reached an answer"
+        );
+    }
+
+    // The same key's hosted-lane seat is answered as a non-operator.
+    let hosted = open_node_seat(&harness, Some(operator)).await?;
+    for (what, (coordinate, payload)) in [
+        (
+            "credential profiles",
+            source("view:ryeos/node/credential-profiles", json!({})),
+        ),
+        ("asks", asks()),
+        ("decline", decline()),
+    ] {
+        let (status, answer) = dispatch(&harness, &hosted, coordinate, payload).await?;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "hosted-lane {what}: {answer}"
+        );
+        assert!(
+            answer.to_string().contains("service_refused"),
+            "the hosted-lane seat of the operator's key is refused {what}: {answer}"
+        );
+        assert!(
+            !answer.to_string().contains(&planted),
+            "{what}: a vault value reached an answer"
+        );
+    }
+    let (coordinate, payload) = source("view:ryeos/node/secrets", json!({}));
+    let (status, answer) = dispatch(&harness, &hosted, coordinate, payload).await?;
+    assert_eq!(status, StatusCode::OK, "hosted-lane secrets: {answer}");
+    assert!(
+        !answer.to_string().contains(&planted),
+        "the hosted-lane secrets list never carries a value"
+    );
+    Ok(())
+}
