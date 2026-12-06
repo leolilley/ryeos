@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T09:15:44Z:3a4be3c1f633109d01640ebef02c256512d853109209d615864240fa6c31c9fc:tJdlYI90ZW6ASCQ78V0dnFRmJUBjfCGhgPe+RVnirrkkh5s1Y5EiicOYZRgfcsQAiSfU/mT77JB6KQGRi3nOCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T18:55:19Z:cd8a71112f431ca1834fa40f6ff0233e0ed5f0b2d75d3b1e62acd2be275e7b77:20Udqvo9ihJRpuIy1BZ1mCigrsrS64eIPcZ8q21fs0cpcwBErkbLb9BLBzZlgCsEwsWKKXS04bzvBb+Fd29eCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -55,8 +55,17 @@
 # Every privileged step is `sudo -n`. It refuses to run outside a GitHub
 # runner and refuses any bind that is not loopback.
 #
+# --node-key-password-file FILE (optional, local or hosted): before init, the
+# node's identity key and its vault key are made here as plain keys and
+# imported with `ryeos key import` carrying two slots, a password slot (the
+# first line of FILE) and the platform-unlock slot, so the node starts without
+# a person while the platform file is supplied and starts locked, opened by
+# `ryeos node unlock`, while it is not. Init and the daemon then adopt those
+# key files rather than making their own.
+#
 # Usage: node-up.sh --name N --bind ADDR --profile P --host-class C
 #          --source DIR --ryeos BIN --ryeosd BIN --work DIR [--trust-file FILE]
+#          [--node-key-password-file FILE]
 #   --work is an existing directory used as this node's own directory; the
 #   app root is <work>/app.
 
@@ -72,6 +81,7 @@ trust_file=""
 ryeos_src=""
 ryeosd_src=""
 work=""
+node_key_password_file=""
 ready_seconds=300
 node_memory_bytes=8589934592
 node_processes=8192
@@ -101,6 +111,7 @@ while (($#)); do
         --ryeos) ryeos_src="${2:-}"; shift 2 ;;
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
+        --node-key-password-file) node_key_password_file="${2:-}"; shift 2 ;;
         --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
         --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
@@ -323,6 +334,35 @@ else
     mv -f -- "$unlock_tmp" "$platform_unlock_file"
 fi
 save_state
+
+if [[ -n "$node_key_password_file" ]]; then
+    [[ -s "$node_key_password_file" ]] || fail "no password file at $node_key_password_file"
+    command -v openssl >/dev/null || fail "openssl is not installed"
+    as_node=()
+    [[ "$mode" != hosted ]] || as_node=(sudo -n)
+    "${as_node[@]}" sh -c 'umask 077 && mkdir -p "$1" "$2"' sh \
+        "$app_root/.ryeos/node/identity" "$app_root/.ryeos/node/vault"
+    seed_dir="$(mktemp -d -- "$work/seed.XXXXXX")"
+    openssl genpkey -algorithm ed25519 -out "$seed_dir/node.pem" 2>/dev/null
+    printf 'x25519-secret:%s\n' "$(head -c 32 /dev/urandom | base64 -w0)" >"$seed_dir/vault.key"
+    for kind in node vault; do
+        if [[ "$kind" == node ]]; then plain="$seed_dir/node.pem"; dest="$app_root/.ryeos/node/identity/private_key.pem"
+        else plain="$seed_dir/vault.key"; dest="$app_root/.ryeos/node/vault/private_key.pem"; fi
+        if [[ "$mode" == hosted ]]; then
+            sudo -n install -o root -g root -m 0600 -- "$plain" "$dest"
+        else
+            install -m 0600 -- "$plain" "$dest"
+        fi
+        timeout 120 "${ryeos_cmd[@]}" key import "$dest" --slot password --slot supplied_secret \
+            --password-file "$node_key_password_file" --secret-file "$platform_unlock_file" \
+            --role "$kind" --app-root "$app_root" >"$work/seed-$kind.log" 2>&1 || {
+            sed 's/^/    /' "$work/seed-$kind.log" >&2
+            fail "importing the $kind key with a password slot and the platform slot failed"
+        }
+        printf 'node-up: %s key sealed under a password slot and the platform slot\n' "$kind" >&2
+    done
+    rm -rf -- "$seed_dir"
+fi
 
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
 init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
