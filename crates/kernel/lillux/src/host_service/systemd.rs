@@ -356,8 +356,8 @@ pub(super) fn render_unit(
     // Stopping signals the daemon only. A graceful stop is the daemon's own:
     // it proves its attached jobs dead before it exits. A daemon that is
     // killed instead leaves its jobs in the unit's delegated cgroup, as under
-    // runit, and the next start's recovery ends them, so the manager must not
-    // sweep the cgroup.
+    // runit, for the next start to settle, so the manager must not sweep the
+    // cgroup.
     unit.push_str("KillMode=process\n");
     unit.push_str("Restart=on-failure\n");
     if !policy.restart_prevent_exit_statuses.is_empty() {

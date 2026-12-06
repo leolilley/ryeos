@@ -182,8 +182,7 @@ daemon_environment_check() {
 }
 
 # A daemon that is killed instead of stopped leaves its jobs where they ran:
-# the service manager must not sweep them, and the next start's reconcile ends
-# them. The resumed thread has a fresh marked workload by now; kill the daemon
+# the service manager must not sweep them, and the next start settles them. The resumed thread has a fresh marked workload by now; kill the daemon
 # with no graceful drain and no restart, through each manager's own force path
 # (systemd: kill the main process, then stop, so Restart=on-failure does not
 # fire; runit: run once, then kill, so the supervisor does not restart it).
@@ -259,7 +258,7 @@ killed_daemon_check() {
   }
   if [[ -n "$unit" ]]; then
     # The unit must read down and must not have restarted across the kill, or
-    # a fresh daemon's reconcile, not the manager, would have ended the job.
+    # a fresh daemon, not the manager, would have ended the job.
     # A main process killed by a signal leaves the unit `failed`, not
     # `inactive`: both are down.
     unit_is_down() {
@@ -286,17 +285,37 @@ killed_daemon_check() {
     return 1
   }
   echo "killed daemon: the workload $workload outlived it"
-  # What the next start does with such a survivor is NOT asserted here: jobs
-  # run inside the controller leaf, and Lillux refuses to start a controller
-  # while that leaf is occupied ("controller leaf is occupied or frozen";
-  # observed under runit on 5 Dec). The survivors are ended explicitly so the
-  # smoke can go on; the finding is reported to Review-B and the Coordinator.
-  sudo -n sh -c 'echo 1 >"$1/controller/cgroup.kill"' _ "$delegation"
-  deadline=$((SECONDS + 30))
-  while [[ -n "$(proc_identity "${workload%%:*}")" ]] && ((SECONDS < deadline)); do
-    sleep 0.5
-  done
-  bounded ryeos start
+  # The next start settles the survivor: the exact workload (pid and start
+  # time) must be gone within a bounded wait. If the start is refused because
+  # the controller leaf is still occupied, that refusal must be the one named
+  # here, so a change to it is noticed; the leaf is then cleared so the smoke
+  # can go on.
+  local start_output start_status=0
+  start_output="$(bounded ryeos start 2>&1)" || start_status=$?
+  if ((start_status != 0)); then
+    grep -Fq "controller leaf is occupied or frozen" <<<"$start_output" || {
+      ryeos_term_fail "start after a killed daemon failed with an unexpected refusal"
+      printf '%s\n' "$start_output" >&2
+      return 1
+    }
+    echo "start after a killed daemon is refused: the controller leaf is occupied"
+    sudo -n sh -c 'echo 1 >"$1/controller/cgroup.kill"' _ "$delegation"
+    deadline=$((SECONDS + 30))
+    while [[ -n "$(proc_identity "${workload%%:*}")" ]] && ((SECONDS < deadline)); do
+      sleep 0.5
+    done
+    bounded ryeos start
+  else
+    deadline=$((SECONDS + 30))
+    while [[ -n "$(proc_identity "${workload%%:*}")" ]] && ((SECONDS < deadline)); do
+      sleep 0.5
+    done
+    [[ -z "$(proc_identity "${workload%%:*}")" ]] || {
+      ryeos_term_fail "the workload $workload survived the next start"
+      return 1
+    }
+    echo "the next start ended the survivor $workload"
+  fi
   wait_ready
 }
 
@@ -754,7 +773,7 @@ if [[ "$HOST_SERVICE" == "1" ]]; then
   # manager. So the exact workload recorded before the stop (same pid and
   # start time) must be gone, and nothing may be left to the service manager.
   # (A daemon that is killed instead leaves its jobs to the next start's
-  # reconcile; the unit's KillMode=process keeps that so.)
+  # start; the unit's KillMode=process keeps that so.)
   [[ -z "$(proc_identity "${WORKLOADS%%:*}")" ]] || {
     echo "--- after the stop: the unit, its cgroup and the marked processes" >&2
     sudo -n sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <"$p/cmdline" 2>/dev/null | grep -F -- "$1" >/dev/null && echo "$p $(cat "$p/cgroup" 2>/dev/null)"; done' _ "$WORKLOAD_MARK" >&2 || true
