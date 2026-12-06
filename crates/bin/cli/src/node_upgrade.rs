@@ -5259,6 +5259,81 @@ mod tests {
         );
     }
 
+    fn membership_body(sessions: serde_json::Value) -> serde_json::Value {
+        json!({
+            "schema": 2,
+            "classes": {"guest": {
+                "admitted_through": ["admission_token"],
+                "scope_ceiling": ["ryeos.fetch.item.*"],
+                "surfaces": ["surface:ryeos/ui/member-home"],
+                "execute_allowlist": [],
+                "runtime_cap_bundles_reviewed": [],
+                "interpreter_products": [],
+                "quotas": {
+                    "sessions": sessions,
+                    "requests_per_minute": 60,
+                    "max_request_bytes": 1048576,
+                    "max_response_bytes": 1048576,
+                    "enrolled_keys": 3,
+                    "storage_bytes": null,
+                    "live_threads": 0,
+                    "schedules": 0,
+                    "provider_contacts_per_day": 0
+                },
+                "lifetime": {
+                    "session_sliding_days": 7,
+                    "retention_days_after_last_renewal": 90,
+                    "purge_after_retention": true
+                },
+                "directory_listed_by_default": false,
+                "self_enrolment": {"enabled": false},
+                "owner_head_statements": "not_required",
+                "record_self_extension": "not_allowed"
+            }}
+        })
+    }
+
+    #[test]
+    fn a_retaken_membership_section_with_a_raised_limit_is_wider_and_needs_a_choice() {
+        let node = membership_body(json!(2));
+        let shipped = membership_body(json!(3));
+        let sections = one_section("membership", node.clone(), Some(shipped.clone()), false);
+        assert_eq!(sections[0].judgement, Judgement::Wider);
+        assert!(!sections[0].unparsed);
+        assert!(
+            sections[0]
+                .verdict_text()
+                .contains("shipped value is WIDER")
+        );
+        let mut facts = with_sections(sections, true);
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["membership"]);
+        assert_eq!(
+            apply_preconditions(&plan, everything_allowed())
+                .unwrap_err()
+                .code,
+            CODE_SECTION_CHOICE_REQUIRED
+        );
+        facts.section_choices.keep.insert("membership".to_owned());
+        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
+
+        let mut reset = with_sections(
+            one_section("membership", node.clone(), Some(shipped.clone()), false),
+            true,
+        );
+        reset.section_choices.reset.insert("membership".to_owned());
+        assert!(apply_preconditions(&build_plan(&reset), everything_allowed()).is_ok());
+
+        // A shipped limit that is lower, or the same, needs no choice.
+        let lowered = one_section("membership", shipped, Some(node), false);
+        assert_eq!(lowered[0].judgement, Judgement::NotWider);
+        assert!(
+            build_plan(&with_sections(lowered, true))
+                .section_choices_needed
+                .is_empty()
+        );
+    }
+
     #[test]
     fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
         let new = only_in_profile(
@@ -5672,6 +5747,165 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         let roots = bundles_only_roots(&tree.app, &tree.source).unwrap();
         assert!(roots.contains(&tree.source.join("core")));
         assert!(!roots.contains(&replaced));
+    }
+
+    /// A node whose policy generation is signed by its own key on disk, a
+    /// trust registry that verifies it and the bundle signer, a source tree
+    /// with `core` (kind `tool`), and an installed bundle `kept` (kind
+    /// `widget`).
+    struct SignedNode {
+        _dir: tempfile::TempDir,
+        app: PathBuf,
+        source: PathBuf,
+        identity: ryeos_node_runtime::identity::NodeIdentity,
+        trust: ryeos_engine::trust::TrustStore,
+    }
+
+    impl SignedNode {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+            let app = dir.path().join("app");
+            let source = dir.path().join("source");
+            let core = source.join("core");
+            publish_bundle(&core);
+            write_admitting_kind(&core, "tool", &key);
+            write_admitting_kind(
+                &app.join(ryeos_engine::AI_DIR).join("bundles").join("kept"),
+                "widget",
+                &key,
+            );
+            // Pinning creates the node key and its public identity.
+            ryeos_engine::test_support::pin_signer(
+                &app,
+                &key.verifying_key(),
+                "publisher",
+                ryeos_engine::trust::SignerRole::Publisher,
+                ryeos_engine::trust::SignerScope::publisher_default(),
+            );
+            let identity = ryeos_node_runtime::identity::NodeIdentity::load(
+                &app.join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )
+            .unwrap();
+            let trust = ryeos_engine::trust::TrustStore::load_node_registry(&app).unwrap();
+            Self {
+                _dir: dir,
+                app,
+                source,
+                identity,
+                trust,
+            }
+        }
+
+        /// Replace the node's generation with a `launch_trust` section
+        /// naming `kind`, signed by the node key, and the operator record
+        /// listing `recorded` sections (`None` leaves the record absent).
+        fn install_launch_trust(&self, kind: &str, recorded: Option<&[&str]>) {
+            let policies: std::collections::BTreeMap<String, serde_json::Value> =
+                [("launch_trust".to_owned(), launch_trust_admitting(kind))].into();
+            ryeos_node_runtime::node_policy::generation::test_support::install_signed_generation(
+                &self.app,
+                &self.identity,
+                &policies,
+                recorded,
+            );
+        }
+
+        /// The profile the tree ships: `core` and a `launch_trust` naming
+        /// the unknown kind `gadget`.
+        fn profile(&self) -> NamedShippedProfile {
+            Ok(Some((
+                ryeos_node::ShippedNodeProfile {
+                    digest: "sha256:p".to_owned(),
+                    policies: [("launch_trust".to_owned(), launch_trust_admitting("gadget"))]
+                        .into(),
+                    bundles: ["core".to_owned()].into_iter().collect(),
+                },
+                self.trust.clone(),
+            )))
+        }
+
+        fn policy_check(&self, choices: &SectionChoices) -> Vec<(String, String)> {
+            policy_kind_check_of(&self.app, &self.source, &self.profile(), choices).unwrap()
+        }
+    }
+
+    fn choose(keep: &[&str], reset: &[&str]) -> SectionChoices {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        SectionChoices {
+            keep: names(keep),
+            reset: names(reset),
+        }
+    }
+
+    #[test]
+    fn a_node_signed_generation_decides_which_body_a_replacement_checks() {
+        let node = SignedNode::new();
+        // The node's own body is fit; the shipped one names an unknown kind.
+        node.install_launch_trust("tool", Some(&["launch_trust"]));
+
+        // An operator-recorded section is carried, so the node's body is
+        // the one checked.
+        assert!(node.policy_check(&SectionChoices::default()).is_empty());
+
+        // Resetting it takes the shipped body, which is unfit.
+        let reset = node.policy_check(&choose(&[], &["launch_trust"]));
+        assert_eq!(reset.len(), 1);
+        assert_eq!(reset[0].0, "launch_trust");
+        assert!(reset[0].1.contains("unknown kind `gadget`"), "{reset:?}");
+
+        // A section the record does not list is retaken from the profile.
+        node.install_launch_trust("tool", Some(&[]));
+        let retaken = node.policy_check(&SectionChoices::default());
+        assert_eq!(retaken.len(), 1);
+        assert!(retaken[0].1.contains("unknown kind `gadget`"));
+
+        // Keeping it switches back to the node's body.
+        assert!(
+            node.policy_check(&choose(&["launch_trust"], &[]))
+                .is_empty()
+        );
+
+        // A generation with no record has no retaken section, so the node's
+        // body is the one checked.
+        node.install_launch_trust("tool", None);
+        assert!(node.policy_check(&SectionChoices::default()).is_empty());
+    }
+
+    #[test]
+    fn a_node_signed_generation_is_checked_against_the_kept_and_tree_bundles() {
+        let node = SignedNode::new();
+        node.install_launch_trust("tool", Some(&["launch_trust"]));
+        // `tool` comes from the tree's `core`.
+        assert_eq!(
+            bundles_kind_check_of(&node.app, &node.source).unwrap(),
+            Vec::new()
+        );
+        // `widget` comes from the installed bundle the tree lacks.
+        node.install_launch_trust("widget", Some(&["launch_trust"]));
+        assert!(
+            bundles_kind_check_of(&node.app, &node.source)
+                .unwrap()
+                .is_empty()
+        );
+        // `gadget` is provided by no bundle of the set.
+        node.install_launch_trust("gadget", Some(&["launch_trust"]));
+        let unfit = bundles_kind_check_of(&node.app, &node.source).unwrap();
+        assert_eq!(unfit.len(), 1);
+        assert_eq!(unfit[0].0, "launch_trust");
+        assert!(unfit[0].1.contains("unknown kind `gadget`"), "{unfit:?}");
+        // A member changed after signing leaves nothing to check here.
+        let member = ryeos_node_runtime::node_policy::generation::policy_directory(&node.app)
+            .join("launch_trust.yaml");
+        let mut text = std::fs::read_to_string(&member).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&member, text).unwrap();
+        assert!(
+            bundles_kind_check_of(&node.app, &node.source)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

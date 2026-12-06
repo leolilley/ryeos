@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T11:11:08Z:c565a87ff36da254bd916effb861b242b0ae2f7aec1c1bb3cac38c443ac78b1f:jjFu6S0AUK0E0kcPvyjkT+eXi3RQws40EJX8U5Q+kX+NQRHBzo+/94ekpBaYCHaEbC85MJG81tFJ0sX6nhqhDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T21:29:57Z:fb4a6f5c8f259786d6d235befa19ba1a32df8ecc3aeb0c45f9596e0df096d849:lme9GmaXlClvyyA332Jou3QicoRBFiOoHLNa8Ru31REMHJtOyNT0M2h3NHxESfmY5HEuCesd9JY5SLPJZOINDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -550,6 +550,31 @@ events:
   hosted_approval.delivery_expired:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivery_expired, tone: [{default: warn}]}
+  # A command sent to a hosted worker is one entity, keyed by its sequence in
+  # the session: it is committed, then contacts the worker, then settles, fails
+  # before any contact (safe to retry) or ends with an unknown outcome.
+  hosted_command.committed:
+    - emit:
+        - type: activity
+          key: [payload.command_sequence]
+          state: committed
+          tone: [{default: accent}]
+          project: {headline: {join: [{path: payload.command_kind, prefix: "command "}]}, route: payload.route_id}
+  hosted_command.contacting:
+    - emit:
+        - {type: activity, key: [payload.command_sequence], state: contacting}
+  hosted_command.settled:
+    - emit:
+        - type: activity
+          key: [payload.command_sequence]
+          state: {from: payload.succeeded, map: {"true": settled, "false": failed}, default: settled}
+          tone: [{default: good}]
+  hosted_command.failed_uncontacted:
+    - emit:
+        - {type: activity, key: [payload.command_sequence], state: not_sent, tone: [{default: warn}]}
+  hosted_command.outcome_unknown:
+    - emit:
+        - {type: activity, key: [payload.command_sequence], state: unknown, tone: [{default: danger}]}
   worker_session.restored:
     - emit:
         - type: marker

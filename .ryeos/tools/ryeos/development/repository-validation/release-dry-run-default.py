@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:40:27Z:3195e82e309102c2712f9e083a8b3a9b2e5fdab31d2a6b3ec75c34653db80d9a:gVLa1LHpGwdQHKwy4Vq43QlgRYCPZJ1ZxuRWY5JMHdHk7WzY4ZXOmXEJKe+qSlzCY7yWwIBe+v/VJ1/0ESJRBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T08:17:57Z:3d8430098dfc455658d5ed8df232ed13873ed5394dfa2f0efd274cd1efc0845a:WFKR08oeBHJWWmoaSuhN0UqFlEDNbrZvG0PuLz8kln4RsPmui2gAybjd0GrgqhGmBAF6I9U84TPDS/W5HiyhBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -30,7 +30,11 @@ inputs. For each such file this check holds:
    below, carries `!inputs.dry_run` in its own `if:` or its job's `if:`. A
    bake is allowed ungated only under `inputs.dry_run`, and only if every
    target it names either sets `<target>.output=type=cacheonly` in the step or
-   is declared in docker-bake.release.hcl with a `type=local` output only. A new kind of publishing step must be added to
+   is declared in docker-bake.release.hcl with a `type=local` output only. Even
+   then a rehearsal bake is refused if its action input `push` is not plainly
+   false, or any `set:` entry (anywhere in the list: the last override wins in
+   bake) sets an `output` to a registry or push, sets `push` on, or cannot be
+   parsed. A new kind of publishing step must be added to
    MARKERS; until then the check cannot see it.
 5. No line reads `github.event.inputs.dry_run` (a string, where "false" is
    truthy).
@@ -165,6 +169,64 @@ def bake_target_outputs(project):
         if line.startswith("}"):
             current = None
     return outputs
+
+
+_FALSE_FORMS = {"false", "0", "no", "off", "null", "~"}
+
+
+def _bake_push_problem(body):
+    """Why a rehearsal bake step could push, or None if it provably cannot.
+
+    A bake pushes if the action input `push` is truthy, or if any `set:` entry
+    overrides a target's output to a registry or turns push on. Bake applies
+    overrides in order and the last one for a key wins, so every entry is
+    judged wherever it sits in the list, never only the first or the last.
+    Anything about `push:` or `set:` that cannot be read as plain text fails
+    closed.
+
+    Only the `output` and `push` leaves are judged: a `*.cache-to=type=registry`
+    override would also write to a registry, which is harmless while the
+    rehearsal job holds no registry write credential.
+    """
+    lines = body.splitlines()
+    for l in lines:
+        m = re.match(r"^\s+push:\s*(.*?)\s*$", l)
+        if m:
+            value = m.group(1).split(" #", 1)[0].strip().strip("\"'").strip().lower()
+            if value not in _FALSE_FORMS:
+                return f"sets the action input `push: {m.group(1)}`, which is not plainly false"
+    for n, l in enumerate(lines):
+        m = re.match(r"^(\s+)set:\s*(.*?)\s*$", l)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        head = m.group(2).split(" #", 1)[0].strip()
+        if re.fullmatch(r"[|>][+-]?", head):
+            entries = []
+            for e in lines[n + 1 :]:
+                if e.strip() and len(e) - len(e.lstrip(" ")) <= indent:
+                    break
+                entries.append(e)
+        elif head:
+            entries = [head.strip("\"'")]
+        else:
+            return "has a `set:` that is not a block scalar, so its overrides cannot be read"
+        for e in entries:
+            e = e.strip()
+            if not e or e.startswith("#"):
+                continue
+            key, eq, value = e.partition("=")
+            if not eq or not key or re.search(r"\s", key):
+                return f"has a `set:` entry that cannot be parsed: {e!r}"
+            leaf = key.rsplit(".", 1)[-1]
+            value = value.strip().strip("\"'")
+            if leaf == "output":
+                if re.search(r"registry|push\s*=\s*(true|1)\b", value, re.I) or "${{" in value:
+                    return f"overrides an output so it can push: `{e}`"
+            elif leaf == "push":
+                if value.lower() not in _FALSE_FORMS:
+                    return f"turns push on in `set:`: `{e}`"
+    return None
 
 
 def _rehearsal_bake_stays_local(body, bake_outputs):
@@ -320,8 +382,17 @@ def check_text(name, text, bake_outputs=None):
             for label, pat in MARKERS.items():
                 if not pat.search(body):
                     continue
-                if label == "bake" and job_if.strip() == "${{ inputs.dry_run }}" and _rehearsal_bake_stays_local(body, bake_outputs):
-                    continue
+                if label == "bake" and job_if.strip() == "${{ inputs.dry_run }}":
+                    problem = _bake_push_problem(body)
+                    if problem:
+                        title = next((l.strip() for l in step if "name:" in l or "uses:" in l), step[0].strip())
+                        failures.append(
+                            f"job `{jname}`: ungated publishing step ({label}): {title}; "
+                            f"a rehearsal bake must stay local but it {problem}"
+                        )
+                        break
+                    if _rehearsal_bake_stays_local(body, bake_outputs):
+                        continue
                 if not gated:
                     title = next((l.strip() for l in step if "name:" in l or "uses:" in l), step[0].strip())
                     failures.append(
@@ -365,7 +436,39 @@ def _extra_job(text, step):
     )
 
 
-RYEOSD_ONLY = {"secret in the rehearsal job", "rehearsal job permissions widened", "publish job if changed",
+# Rehearsal bake overrides that would push: the inserted text and the
+# placement. `set` lines go after the last existing override (and so after the
+# cacheonly lines, where a later line wins); `with` lines go before `set:`.
+_SET_AT = "            *.args.PUBLISHER_OWNER=RyeOS Development\n"
+_WITH_AT = "          set: |\n"
+_PUSH_PLANTS = {
+    "rehearsal bake push true": (_WITH_AT, "          push: true\n", True),
+    "rehearsal bake push quoted true": (_WITH_AT, "          push: \"true\"\n", True),
+    "rehearsal bake push True": (_WITH_AT, "          push: True\n", True),
+    "rehearsal bake push expression": (_WITH_AT, "          push: ${{ true }}\n", True),
+    "rehearsal bake wildcard registry output": (_SET_AT, "            *.output=type=registry,ref=x/y\n", False),
+    "rehearsal bake target registry output": (_SET_AT, "            standard.output=type=registry\n", False),
+    "rehearsal bake wildcard push": (_SET_AT, "            *.push=true\n", False),
+    "rehearsal bake target push": (_SET_AT, "            central-host.push=true\n", False),
+    "rehearsal bake image output pushes": (_SET_AT, "            hosted-workflow.output=type=image,name=x/y,push=true\n", False),
+    "rehearsal bake unparsable set entry": (_SET_AT, "            standard output type registry\n", False),
+}
+# Plants a rehearsal must still pass: a false push input and a later cacheonly
+# override.
+_PUSH_TWINS = {
+    "rehearsal bake push false": (_WITH_AT, "          push: false\n"),
+    "rehearsal bake later cacheonly": (_SET_AT, "            *.output=type=cacheonly\n"),
+    "rehearsal bake push off in set": (_SET_AT, "            *.push=false\n"),
+}
+
+
+def _plant(text, at, new, before):
+    if text.count(at) != 1:
+        return text
+    return text.replace(at, new + at, 1) if before else text.replace(at, at + new, 1)
+
+
+RYEOSD_ONLY = set(_PUSH_PLANTS) | {"secret in the rehearsal job", "rehearsal job permissions widened", "publish job if changed",
                "rehearse job if changed"}
 
 
@@ -418,6 +521,8 @@ def _alterations(text):
         if "\n  rehearse:" in text and "merge-base --is-ancestor" in text else text,
         "same is-on-main check",
     )
+    for plant, (at, new, before) in _PUSH_PLANTS.items():
+        out[plant] = (_plant(text, at, new, before), "a rehearsal bake must stay local")
     out["job without needs"] = (text.rstrip("\n") + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n", "has no `needs`")
     return out
 
@@ -448,6 +553,20 @@ def self_test(project):
                 bad += 1
             else:
                 print(f"release-dry-run-default self-test: {path.name}: {name}: fails as it must")
+    for path in files:
+        if path.name != "publish-ryeosd.yml":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for name, (at, new) in _PUSH_TWINS.items():
+            twin = _plant(text, at, new, at == _WITH_AT)
+            if twin == text:
+                print(f"release-dry-run-default self-test: {path.name}: {name}: twin did not apply", file=sys.stderr)
+                bad += 1
+            elif check_text(path.name, twin, bake_outputs):
+                print(f"release-dry-run-default self-test: {path.name}: {name}: a harmless twin was refused", file=sys.stderr)
+                bad += 1
+            else:
+                print(f"release-dry-run-default self-test: {path.name}: {name}: still passes")
     # every kind of alteration must have been exercised on at least one file
     for n in _alterations("x"):
         if n not in applied:

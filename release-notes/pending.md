@@ -114,6 +114,15 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
+
+The terminal client now reads the node's operator genesis record (`<app>/.ryeos/node/operator/genesis.json`, schema `ryeos/operator-genesis/v1`) to decide whether its signer is the configured operator: it mints the operator's local seat only when it is linked to this app root's own daemon and its key is the operator key the record names, and otherwise asks for a hosted-lane seat. This constant is the client's copy of the schema id the node already writes and reads; no format changes, and no record is written by the client.
+
+Operator steps:
+- None: the client only reads the record `ryeos init` already writes. A non-operator key that asks the terminal for the operator's local seat is now refused at the mint ("configured local operator required").
+
+Detector: none: a reader of an existing record whose schema id is unchanged; a record of any other schema, larger than 64 KiB or naming another key leaves the client on the hosted lane.
+
 ### version crates/engine/ryeos-engine/src/authority/trust/principal_record.rs::PRINCIPAL_EVENT_SCHEMA
 
 Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
@@ -183,6 +192,18 @@ A worker may declare `recording_depths`, the depth it provides for each session 
 Detector: D3, D3b
 Operator steps:
 - If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
+
+### version crates/daemon/ryeos-node/src/init.rs::INIT_COMPLETION_SCHEMA
+
+The init completion record is now `ryeos/init-completion/v6`: it carries `previous_completion_digest` (null on a root), and a node that adds a bundle while running extends a chain of signed successor completions in `completion-chain/` beside the head record. A node whose head record is `ryeos/init-completion/v5` (written by `v0.6.0-rc.1`) is refused at start; v5 is never read or converted.
+
+Detector: D3b
+
+Every rc.1 node's installed bundles differ from this release's bundle tree, so `ryeos node upgrade` plans the init that rewrites the completion.
+
+Operator steps:
+1. Upgrade the node in place as "Upgrading an installed node from rc.1" says: `ryeos stop`, then its re-initialisation step (`ryeos init ... --replace-node-policy-generation`), which keeps identity, keys and state and writes a new root completion at `ryeos/init-completion/v6`. No separate step is needed for this cut.
+2. A node that is started with a v5 completion before that re-init is refused; run the re-init, then `ryeos start`.
 
 ### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION
 The admitted launch capsule is schema 44: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with, and the sealed financial authority names the unit of its spend bound (`unit` on the certificate and on the embedded tariff, where schema 43 had `currency`). A capsule of schema 43 is refused, not read.
@@ -255,6 +276,13 @@ Operator steps:
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
 
+### version crates/daemon/ryeos-node/src/host_runtime.rs::HOST_RUNTIME_BINDING_SCHEMA_VERSION
+The daemon's host runtime binding now carries the controller reserve (`controller_reserve_bytes`), so the running daemon gives every job its own memory ceiling: the node memory less the reserve. Setup writes the reserve from the same values as the host association, which moves to schema 6 with it. A host association or runtime binding of an earlier schema is refused, never read. A binding written by an OCI hook carries no reserve, and jobs on such a node get no ceiling of their own.
+
+Detector: D2
+Operator steps:
+1. Only on a node set up with `ryeos node host setup`; others need nothing. Follow the steps under the host-service association entry above: stop, `ryeos node host retire --confirm --app-root <app>`, set up again with all four values, start. One set-up covers both schemas.
+
 ### version crates/daemon/ryeos-node/src/init/policy_profile_identity.rs::POLICY_PROFILE_IDENTITY_SCHEMA_VERSION
 `ryeos init` now records, beside the policy generation it installs from a node profile, which profile and the digest of that profile's exact bytes (`.ryeos/node/policy-profile-identity.json`, signed by the node key). `ryeos node upgrade` and `ryeos node doctor` compare it with the profile the new install ships, and plan the policy generation replacement when it changed. A node initialized before this release has no record: its profile is listed as not checked, and the record is written the next time `ryeos init` or `ryeos node reset policy-generation` installs a generation from a profile. A record that does not verify is refused with `node_upgrade_check_failed`.
 
@@ -281,17 +309,26 @@ Operator steps:
 
 The documentation bundle is re-signed for this release's documentation changes. Among them, the trust commands page describes the new `ryeos bundle resign` command. It re-signs every item of a bundle source tree under a replacement publisher key and rebuilds the bundle's manifest, for a publisher that is rotating its key.
 - The key is taken only from an explicit absolute `--signing-key` path, and `--fingerprint` must name that key; a mismatch is refused before anything is written.
-- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs that root's parser binaries as you, as child processes that can read what you can, the new signing key included, so name only roots you trust.
+- It reads no node: each `--registry-root` supplies the kind schemas, parsers and publisher trust for the signing, and runs the named roots' signed parsers as you. Each root's publisher must be named with `--registry-publisher fp:<hex>` (repeatable); the official publisher's root needs none. A root whose publisher is not named is refused `bundle_resign_registry_publisher_unbound`, a named publisher that is the publisher of no root `bundle_resign_registry_publisher_matches_no_root`, and a trust file whose key does not hash to its fingerprint `bundle_resign_registry_publisher_key_mismatch`, all before the signing key is loaded or any parser starts.
 - A source that is, holds or sits inside a node's state or installed bundles is refused (`bundle_resign_source_in_node_state`).
 
 Detector: D3b
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": documentation only. Publishers rotating a key use `ryeos bundle resign`; nothing changes for nodes.
+- None beyond "Upgrading an installed node from rc.1": documentation only; nothing changes for nodes. A publisher rotating a key with `ryeos bundle resign` adds `--registry-publisher fp:<hex>` for the publisher of each `--registry-root` other than the official one.
 
 ### bundle-resign scheduling
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed scheduling bundle, which adds the read-only `scheduler.explain_fire` service (`ryeos scheduler explain-fire <fire id>`).
+
+### bundle-resign environment-qualification
+
+The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) names this release's `Cargo.lock`, which changes in this release (among them the workspace-internal dependency of `web-tools` on `ryeos-http-egress`; no new external crate).
+
+Detector: D3b
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed environment-qualification bundle.
+- A release-authority node re-qualifies its Cargo vendor environment product before its next release calibration, because the qualification it holds was measured against the previous lock. Other nodes do nothing.
 
 ### bundle-resign .ryeos
 Detector: D3b
@@ -682,13 +719,17 @@ Operator steps:
 
 ### bundle-resign ryeos-ui
 
-The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries).
+The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries). The view kind schema closes `widget` to the eight drawn widgets, and the frame contract (`frame-v2`) lists the same eight. The three `projects/add` service items (`service:projects/add`, `service:ui/projects/add`, `service:ui/ryeos-ui/projects/add`) now declare `ryeos.write.project.live` beside their execute capability: registering a project root writes the owner's project registry at a path the caller names. A browser seat registers a project only when its node's browser-session ceiling (`ui_browser_sessions.session_scopes`) admits that capability, which no shipped profile does; a seat without it is refused with `capability_required`, naming the capability. Recorded service acts that write no project (Decline, Accept) run from a projectless browser seat without it. The Surfaces and presentation configs that offer the registration (lens, node, thread, workbench, and the browser and terminal presentations) list `ryeos.write.project.live` in their affordance lane beside `projects/add`, so the act reaches the session's own capability check.
 
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1".
 - A surface or view of your own that read `service:ui/ryeos-ui/items/list` must read `service:items/list` instead, and be re-signed.
 - A config of your own at `config:ryeos/ui/item-titles` now does nothing: move its names into `display_name` blocks on the kind schemas (see the kind-schema entries) and remove it.
+- To let a browser seat register projects on a node of your own, add `ryeos.write.project.live` to that node policy's `ui_browser_sessions.session_scopes`, and re-sign the policy.
+- A Surface or presentation of your own that binds `projects/add` must list `ryeos.write.project.live` in its affordance lane, and be re-signed; otherwise the registration is left out of it.
+
+Detector: D3b
 
 ### kind-schema directive/directive
 
@@ -739,10 +780,14 @@ Operator steps:
 
 The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
 
+The view's `widget` is also closed to the eight widgets the clients draw: `document`, `field`, `key_value`, `rows`, `sections`, `table`, `text` and `timeline`. Behaviour change: a view naming any other widget is refused when it is read, instead of reaching a renderer as a "not supported" placeholder; its Surface still opens without it, and the binding names the view as unavailable with the schema's `enum_mismatch` reason. Every shipped view uses one of the eight. The view kind schema's version moves from 1.3.0 to 1.4.0 for this narrowing (and for the `display_name` block above).
+
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
 - To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
+- A view of your own whose `widget` is not one of the eight is now left out of its Surface: change it to one of the eight and re-sign it.
+- A bundle of your own whose manifest requires `view@1.3.0` exactly is now refused at install and pull as `kind_version_unsatisfiable`. Once its views use only the eight widgets, widen the requirement to `^1.3` or `1.4.0` and re-sign the manifest.
 
 ### kind-schema ryeos-ui/view_set
 
@@ -951,3 +996,11 @@ Detector: D8
 
 Operator steps:
 - With the node stopped, remove the older spec file from `.ryeos/node/schedules`; the node regenerates it from policy at start. `ryeos node upgrade` lists each older spec and says which cure applies (remove for a node-managed spec, re-register for one you registered).
+
+### version crates/daemon/ryeos-api/src/handlers/grants_list.rs::SCHEMA
+
+The core read service `service:identity/grants/list` answers on the schema `ryeos.read.identity.grants.list/v1`: the node's authorized-key grants on the shared read envelope. The operator sees every grant and who granted it; any other verified key sees only the grants of keys with its own owner, without the granting authority. It is new in this release; nothing stored holds the schema.
+
+Detector: none: a new read service response; nothing is stored under the schema
+Operator steps:
+- None: a new read service; nothing is stored under the schema and no node state changes.
