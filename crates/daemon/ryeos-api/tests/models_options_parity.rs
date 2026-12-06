@@ -309,6 +309,10 @@ fn a_block_with_an_unknown_key_or_bad_sampling_is_refused_model_target_invalid_b
         serde_json::json!({"tier": tier, "extra": 1}),
         serde_json::json!({"tier": tier, "sampling": {"temp": 1}}),
         serde_json::json!({"tier": tier, "sampling": {"temperature": "hot"}}),
+        serde_json::json!({"provider": "p", "name": "m", "context_window": 1000, "extra": 1}),
+        serde_json::json!({
+            "provider": "p", "name": "m", "context_window": 1000, "sampling": {"temp": 1}
+        }),
     ] {
         assert_both_refuse(&block, &routing_value, &routing, "model_target_invalid");
     }
