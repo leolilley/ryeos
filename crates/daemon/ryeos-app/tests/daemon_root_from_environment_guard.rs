@@ -33,6 +33,7 @@ const LOOKUPS: &[&str] = &[
     concat!("roots::", "install_root("),
     concat!("roots::", "runtime_root("),
     concat!("roots::", "bundle_roots("),
+    concat!("roots::", "platform_default_app_root("),
     concat!("var(\"RYEOS_", "APP_ROOT\")"),
     concat!("var_os(\"RYEOS_", "APP_ROOT\")"),
     concat!(".data_", "dir()"),
