@@ -244,3 +244,8 @@ path = "tests/bundle_release_bootstrap_e2e.rs"
 [[test]]
 name = "native_channel_pull_e2e"
 path = "tests/native_channel_pull_e2e.rs"
+
+# needs a process-scope enclosure with a small memory envelope: routed by its coverage entry (isolation) to the process-scope job.
+[[test]]
+name = "job_memory_limit_e2e"
+path = "tests/job_memory_limit_e2e.rs"

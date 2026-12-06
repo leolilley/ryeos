@@ -390,6 +390,109 @@ fn held_source_target(
     Err("held private source native probe currently requires x86_64 loader fixture".into())
 }
 
+/// Secret and unlock variable names a node process may carry.
+const SECRET_VARIABLES: &[&str] = &[
+    "RYEOS_SECRET",
+    "RYEOS_PROJECT_SECRET",
+    "RYEOS_SESSION_SECRET_FD",
+    "RYEOS_CLIENT_KEY",
+    "RYEOS_TOKEN",
+    "RYEOS_NODE_UNLOCK_PASSPHRASE",
+    "RYEOS_UNLOCK_SOCKET",
+    "SSH_AUTH_SOCK",
+];
+
+/// Path fragments of key files, the vault, an unlock holder and a credential
+/// agent.
+const FORBIDDEN_TARGET_FRAGMENTS: &[&str] = &[
+    ".ryeos/node/identity",
+    ".pem",
+    "signing",
+    "vault",
+    "unlock",
+    "agent",
+];
+
+/// What in a descriptor-target list or an environment block names a secret.
+fn secret_findings(descriptor_targets: &[String], environ: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    for target in descriptor_targets {
+        for fragment in FORBIDDEN_TARGET_FRAGMENTS {
+            if target.contains(fragment) {
+                found.push(format!("descriptor {target} matches {fragment}"));
+            }
+        }
+    }
+    for entry in environ.split(|byte| *byte == 0) {
+        let name = entry.split(|byte| *byte == b'=').next().unwrap_or(&[]);
+        if let Some(secret) = SECRET_VARIABLES
+            .iter()
+            .find(|secret| secret.as_bytes() == name)
+        {
+            found.push(format!("environment names {secret}"));
+        }
+    }
+    found
+}
+
+/// The descriptor targets and environment of this process right now.
+fn own_descriptors_and_environ() -> Result<(Vec<String>, Vec<u8>), String> {
+    let mut targets = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/fd").map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        // The directory handle used for this listing is not a finding.
+        if let Ok(target) = std::fs::read_link(entry.path()) {
+            targets.push(target.to_string_lossy().into_owned());
+        }
+    }
+    let environ = std::fs::read("/proc/self/environ").map_err(|error| error.to_string())?;
+    Ok((targets, environ))
+}
+
+/// Runs inside the owner's dumpable window.
+#[cfg(feature = "test-support")]
+fn observe_dumpable_window() -> Result<(), String> {
+    if unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) } != 1 {
+        return Err("the observation did not run in the dumpable window".into());
+    }
+    let (targets, environ) = own_descriptors_and_environ()?;
+    let found = secret_findings(&targets, &environ);
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "secret material reachable while dumpable: {found:?}"
+        ))
+    }
+}
+
+/// The scan must flag planted key, vault, unlock, agent and secret-variable
+/// material and pass an ordinary descriptor table.
+fn dumpable_window_check_positive_control() -> Result<(), String> {
+    let planted = secret_findings(
+        &[
+            "/home/u/.ryeos/node/identity/node-key.pem".to_owned(),
+            "/run/user/1/vault/store".to_owned(),
+            "/run/unlock-holder".to_owned(),
+            "/tmp/ssh-x/agent.1".to_owned(),
+        ],
+        b"PATH=/bin\0SSH_AUTH_SOCK=/tmp/a\0RYEOS_SECRET=x\0",
+    );
+    if planted.len() < 6 {
+        return Err(format!(
+            "the scan missed planted secret material: {planted:?}"
+        ));
+    }
+    let clean = secret_findings(
+        &["/dev/null".to_owned(), "pipe:[1]".to_owned()],
+        b"PATH=/bin\0",
+    );
+    if !clean.is_empty() {
+        return Err(format!("the scan flagged ordinary descriptors: {clean:?}"));
+    }
+    Ok(())
+}
+
 fn child(
     name: &str,
     hold_writer: bool,
@@ -404,6 +507,17 @@ fn child(
     {
         return Err("invalid test child name".into());
     }
+    dumpable_window_check_positive_control()?;
+    // The owner is dumpable while it writes its identity mappings. Observe
+    // its descriptors and environment at exactly that point. The harness's own
+    // inherited secret variables are not the owner's to clear, so they are
+    // removed first; what remains is what the owner itself holds.
+    for name in SECRET_VARIABLES {
+        // SAFETY: this probe process is single-threaded.
+        unsafe { std::env::remove_var(name) };
+    }
+    #[cfg(feature = "test-support")]
+    lillux::sandbox::install_dumpable_window_probe(observe_dumpable_window);
     let owner = lillux::sandbox::enter_linux_private_source_filesystem(
         lillux::sandbox::LinuxPrivateSourceLimits {
             max_bytes: 4 * 1024 * 1024,

@@ -3149,6 +3149,7 @@ mod apply_staged {
         fx.body(
             OPERATION,
             json!({
+                "mode": "next_start",
                 "name": name,
                 "staged_digest": digest,
                 "expected_bundle_set": expected,
@@ -3453,6 +3454,7 @@ mod apply_staged {
         let (key, grant) = fx.remote_principal(&[scope.as_str()], SITE, WildcardPolicy::Reject);
         let mut body = fx.remote_body(&key, &grant, SITE, OPERATION);
         body.arguments = json!({
+            "mode": "next_start",
             "name": "site",
             "staged_digest": digest,
             "expected_bundle_set": bundle_set_after(
@@ -3473,6 +3475,7 @@ mod apply_staged {
         let (key, grant) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
         let mut body = fx.remote_body(&key, &grant, SITE, OPERATION);
         body.arguments = json!({
+            "mode": "next_start",
             "name": "site",
             "staged_digest": digest,
             "expected_bundle_set": "0".repeat(64),

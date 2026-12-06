@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use directories::BaseDirs;
 use lillux::PinnedDirectory;
 use ryeos_engine::roots::{InstallRoot, RuntimeRoot};
 use serde::{Deserialize, Serialize};
@@ -346,9 +345,10 @@ impl Config {
             .with_context(|| format!("failed to parse config file {}", path.display()))
     }
 
+    /// The engine's one app-root resolution; a test build never resolves
+    /// the platform default.
     fn default_app_root() -> Result<PathBuf> {
-        let base_dirs = BaseDirs::new().context("could not determine base directories")?;
-        Ok(base_dirs.data_dir().join("ryeos"))
+        ryeos_engine::roots::app_root().context("could not determine base directories")
     }
 }
 

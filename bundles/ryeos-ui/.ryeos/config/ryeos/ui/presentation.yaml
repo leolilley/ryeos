@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T11:55:21Z:40040bdf84055a2c66e9b6f7637af0831adb6f1b4d2bcf177b5c79caf5ed56d7:8MZE+Md1lR4HniSoVU76HHZXZvOI42i/lx43W5VIFz9F79o1YtQlcK/Ce6dmhoTqQ/IEFwItKt81SByvQbIeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:738674727caef71c1885facc9352dfc188a8e1dcef91fbb8ea060d92f70a9173:JbGain/tHRKLqOKBq/C7+IoZoxECexphx8rfkv++qKn9ndhT0A041dOk3No5RBOc9oQNteH/GXh3anZAYlDrDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: Shared RyeOS browser presentation; Surface contents retain their own independent admission.
@@ -28,6 +28,7 @@ shared_presentation:
     affordances:
       - ryeos.execute.service.projects/open
       - ryeos.execute.service.projects/add
+      - ryeos.write.project.live
       - ryeos.execute.service.ui/ryeos-ui/config/update
       - ryeos.execute.service.ui/ryeos-ui/view-sets/resume
       - ryeos.execute.service.ui/session/surfaces/open
