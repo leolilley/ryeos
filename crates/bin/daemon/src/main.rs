@@ -4069,6 +4069,13 @@ async fn run(
         return Ok(());
     }
 
+    // The daemon holds unlocked node keys in memory. Clear dumpability before
+    // any key is read or unlocked so no other process of this account can read
+    // its memory or attach to it. A child forked from here stays
+    // non-dumpable until it execs.
+    lillux::process_control::make_current_process_non_dumpable()
+        .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
+
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
     // A node whose app root holds only the superseded control directory is
@@ -4186,7 +4193,7 @@ async fn run(
     lillux::process_control::establish_own_process_session().map_err(anyhow::Error::msg)?;
     // Prove the kernel features process control needs before any state is
     // touched; a kernel below the floor refuses here, not on first use.
-    kernel_floor::require_kernel_floor()?;
+    kernel_floor::require_kernel_floor().map_err(kernel_floor::refusal_with_fix)?;
     if let Some(service) = &host_service {
         // An association is not placement: only a process the host supervisor
         // put in the controller leaf may take the supervised node route. The
@@ -5332,6 +5339,15 @@ async fn run(
                     as Arc<dyn ryeos_app::scheduler_boundary::SchedulerParticipant>)?;
             }
             app_state.seal_thread_pin_sources()?;
+            // Judge the operator's self_enrolment policy against the installed
+            // services, the offline-operation table, the operator's own grant
+            // and the host class. A scope that cannot be enrolled refuses the
+            // start, naming the scope; a node with no section or no listed
+            // principal leaves self-enrolment off.
+            let self_enrolment_on =
+                ryeos_api::handlers::self_enrol::admit_policy_at_startup(&app_state)
+                    .context("self_enrolment policy refused at load")?;
+            tracing::info!(self_enrolment_on, "self-enrolment policy loaded");
             // Move the completed AppState under outer custody before the
             // fallible generation arm and recovery sequence. This preserves
             // the exact pool allocation installed above.
@@ -5795,6 +5811,26 @@ async fn run(
             // retry state. This turns task-side logging into an observable startup
             // classification boundary.
             ensure_recovery_targets_classified(&app_state, &recovery_thread_targets)?;
+
+            // Remove empty job scope leaves nothing owns. Best effort: a failed
+            // sweep is logged and never stops startup.
+            {
+                let sweep_state = app_state.clone();
+                let unsettled = active_reconcile.unsettled_thread_ids.len();
+                match tokio::task::spawn_blocking(move || {
+                    ryeosd::stranded_scopes::sweep(&sweep_state, unsettled)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = %format!("{error:#}"), "stranded job scope sweep failed")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "stranded job scope sweep task failed")
+                    }
+                }
+            }
 
             // Scheduler recovery can itself create/project thread state. Take the
             // readiness snapshot only after every recovered fire has crossed its durable

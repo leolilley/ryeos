@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use directories::BaseDirs;
 use lillux::PinnedDirectory;
 use ryeos_engine::roots::{InstallRoot, RuntimeRoot};
 use serde::{Deserialize, Serialize};
@@ -307,6 +306,27 @@ impl Config {
         Ok(cfg)
     }
 
+    /// The authorized-keys directory a daemon serving `app_root` uses when it
+    /// is started without an explicit one: the stored config's, else the
+    /// default. A stopped node's doctor reads the same answer the daemon
+    /// resolves.
+    pub fn stored_authorized_keys_dir(app_root: &Path) -> Result<PathBuf> {
+        let stored = app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node")
+            .join("config.yaml");
+        let from_file = match fs::symlink_metadata(&stored) {
+            Ok(_) => Self::load_file(&stored)?.authorized_keys_dir,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("read config file {}", stored.display()));
+            }
+        };
+        Ok(from_file
+            .unwrap_or_else(|| RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir()))
+    }
+
     fn load_file(path: &Path) -> Result<PartialConfig> {
         let contents = fs::read_to_string(path)
             .with_context(|| format!("failed to read config file {}", path.display()))?;
@@ -325,9 +345,10 @@ impl Config {
             .with_context(|| format!("failed to parse config file {}", path.display()))
     }
 
+    /// The engine's one app-root resolution; a test build never resolves
+    /// the platform default.
     fn default_app_root() -> Result<PathBuf> {
-        let base_dirs = BaseDirs::new().context("could not determine base directories")?;
-        Ok(base_dirs.data_dir().join("ryeos"))
+        ryeos_engine::roots::app_root().context("could not determine base directories")
     }
 }
 

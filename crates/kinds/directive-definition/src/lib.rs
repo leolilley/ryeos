@@ -2603,6 +2603,7 @@ impl DirectivePreparationError {
 
 #[derive(Debug)]
 struct ResolvedTarget {
+    tier: Option<String>,
     provider_id: String,
     model_name: String,
     context_window: u64,
@@ -2823,6 +2824,49 @@ pub fn resolve_unknown_outcome_policy(
     Ok(Some(policy))
 }
 
+/// Everything a launch resolves a `model` block to: the tier it names (if
+/// any), the provider, model and context window, and the sampling and
+/// reasoning the block carries.
+#[derive(Debug, Clone)]
+pub struct ModelTarget {
+    pub tier: Option<String>,
+    pub provider_id: String,
+    pub model_name: String,
+    pub context_window: u64,
+    pub sampling: Option<SamplingConfig>,
+    pub reasoning: Option<ReasoningConfig>,
+}
+
+/// Resolve a `model` block against a routing config value exactly as a launch
+/// does (the same function launch preparation calls), for a reader that must
+/// agree with it. `routing` is the parsed routing configuration, or `None`
+/// when the node has none.
+///
+/// It shares the launch's checks, including `validate_nonempty` on the
+/// provider, `validate_model_name` on the model name and
+/// `validate_context_window` on the window, for routed tiers and explicit
+/// targets alike. Readers that do not run them (the options resolver) accept
+/// a malformed routed tier that the launch refuses.
+pub fn resolve_model_target(
+    model: &ModelSpec,
+    routing: Option<&Value>,
+) -> std::result::Result<ModelTarget, DirectivePreparationError> {
+    let item = routing.map(|value| VerifiedConfigItem {
+        value: value.clone(),
+        value_digest: "0".repeat(64),
+        contributors: Vec::new(),
+    });
+    let target = resolve_target(model, item.as_ref())?;
+    Ok(ModelTarget {
+        tier: target.tier,
+        provider_id: target.provider_id,
+        model_name: target.model_name,
+        context_window: target.context_window,
+        sampling: target.sampling,
+        reasoning: target.reasoning,
+    })
+}
+
 fn resolve_target(
     model: &ModelSpec,
     routing: Option<&VerifiedConfigItem>,
@@ -2886,6 +2930,7 @@ fn resolve_target(
         validate_model_name("tier model", &selected.model)?;
         validate_context_window(selected.context_window)?;
         return Ok(ResolvedTarget {
+            tier: Some(tier.clone()),
             provider_id: selected.provider.clone(),
             model_name: selected.model.clone(),
             context_window: selected.context_window,
@@ -2901,6 +2946,7 @@ fn resolve_target(
     validate_model_name("model.name", &model_name)?;
     validate_context_window(context_window)?;
     Ok(ResolvedTarget {
+        tier: None,
         provider_id,
         model_name,
         context_window,
@@ -3658,6 +3704,68 @@ mod reasoning_tests {
             prepared.runtime_facts.get("reasoning"),
             Some(&serde_json::to_value(expected).expect("reasoning fact"))
         );
+    }
+}
+
+#[cfg(test)]
+mod shipped_reservation_figure_tests {
+    use super::*;
+
+    /// The shipped directive docs (`directives.md` and `follow.md`) quote what
+    /// one Claude Haiku 4.5 attempt reserves at the default output ceiling.
+    /// When the tariff, the context window or the default changes, this fails
+    /// and the figure there is corrected with it.
+    #[test]
+    fn the_documented_haiku_reservation_is_what_launch_preparation_seals() {
+        const MODEL: &str = "claude-haiku-4-5-20251001";
+        let value: Value = serde_yaml::from_str(include_str!(
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
+        ))
+        .expect("shipped Anthropic provider YAML");
+        let context_window = value["extra"]["setup"]["models"]
+            .as_array()
+            .and_then(|models| models.iter().find(|model| model["name"] == MODEL))
+            .and_then(|model| model["context_window"].as_u64())
+            .expect("the shipped context window");
+        let config_id = "ryeos-runtime/model-providers/anthropic".to_string();
+        let provider_catalog = BTreeMap::from([(
+            config_id.clone(),
+            VerifiedConfigItem {
+                value,
+                value_digest: "0".repeat(64),
+                contributors: vec![ProviderConfigSource {
+                    space: SnapshotItemSpace::Bundle,
+                    root_label: "bundle:directive".to_string(),
+                    canonical_id: config_id,
+                    content_digest: "1".repeat(64),
+                    trust_class: SnapshotTrustClass::TrustedBundle,
+                }],
+            },
+        )]);
+        let composed = serde_json::json!({
+            "model": {
+                "provider": "anthropic",
+                "name": MODEL,
+                "context_window": context_window
+            }
+        });
+
+        let prepared = prepare_directive_launch(DirectiveLaunchPreparationInput {
+            primary_ref: "directive:test/model",
+            primary_composed: &composed,
+            model_ref: "directive:test/model",
+            model_composed: &composed,
+            model_routing: None,
+            provider_catalog: &provider_catalog,
+            execution: None,
+        })
+        .expect("launch preparation on the shipped Anthropic route");
+
+        let SpendBoundAuthority::Paid { maximum, .. } = prepared.accounting_authority.spend_bound
+        else {
+            panic!("the shipped Haiku route carries a signed spend bound");
+        };
+        assert_eq!(maximum.to_canonical_string(), "0.36384");
     }
 }
 

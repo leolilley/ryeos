@@ -31,7 +31,7 @@ use lillux::crypto::SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
-    BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
+    ApplyMode, BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
 };
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
@@ -234,6 +234,7 @@ async fn get_signed(b: &DaemonHarness, path: &str) -> (u16, Value) {
 fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedArguments {
     let installed = installed_bundle_names(app_root(b)).expect("installed names");
     BundleApplyStagedArguments {
+        mode: ApplyMode::NextStart,
         name: name.to_owned(),
         staged_digest: digest.to_owned(),
         replace: false,
@@ -563,7 +564,7 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
 
     let result = receipt_result(&b, &request_digest);
     assert_eq!(result["outcome"], "refused", "{result:#}");
-    assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
+    assert_eq!(result["code"], "publisher_standing_refused", "{result:#}");
     let detail = result["detail"].as_str().unwrap_or_default();
     assert!(detail.contains("trust_signer_retired"), "{result:#}");
     assert!(detail.contains(&signer), "{result:#}");

@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use lillux::crypto::VerifyingKey;
 
+mod acting_operator;
 mod bundle_lane;
 mod endorsement;
 mod holdings;
@@ -40,6 +41,7 @@ mod principal_record;
 mod publication;
 mod publication_index;
 mod registry;
+pub use acting_operator::*;
 pub use bundle_lane::*;
 pub use endorsement::*;
 pub use holdings::*;
@@ -124,10 +126,17 @@ impl PublisherTrustDoc {
     /// Parse a `PUBLISHER_TRUST.toml` from text. Validates that the
     /// fingerprint matches the public key bytes.
     pub fn parse(text: &str) -> Result<Self, EngineError> {
-        let doc: PublisherTrustDoc = toml::from_str(text)
-            .map_err(|e| EngineError::Internal(format!("invalid PUBLISHER_TRUST.toml: {e}")))?;
+        let doc = Self::parse_unchecked(text)?;
         doc.validate()?;
         Ok(doc)
+    }
+
+    /// Parse a `PUBLISHER_TRUST.toml` without checking that the fingerprint
+    /// matches the public key; the caller must call [`Self::validate`] or
+    /// compare the fingerprint itself before trusting the document.
+    pub fn parse_unchecked(text: &str) -> Result<Self, EngineError> {
+        toml::from_str(text)
+            .map_err(|e| EngineError::Internal(format!("invalid PUBLISHER_TRUST.toml: {e}")))
     }
 
     /// Validate that the fingerprint matches the public key.

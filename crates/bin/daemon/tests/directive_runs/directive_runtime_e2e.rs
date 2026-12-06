@@ -1433,16 +1433,18 @@ spend_authority:
     Ok(())
 }
 
-/// A model binding directive: nothing but an explicit model target.
+/// An installed model binding directive: nothing but an explicit model
+/// target, planted under `ryeos/models/` of a registered bundle root, which
+/// is where the offered rebind choices are listed from.
 fn plant_model_binding(
-    root: &Path,
+    bundle_root: &Path,
     name: &str,
     provider: &str,
     model: &str,
     context_window: u64,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ryeos/directives/rebind/models/{name}.md"));
+    let path = bundle_root.join(format!(".ryeos/directives/ryeos/models/rebind-{name}.md"));
     std::fs::create_dir_all(path.parent().expect("binding parent dir"))?;
     let body = format!(
         r#"---
@@ -1552,8 +1554,8 @@ async fn completed_successor(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_operator_rebind_continues_on_another_model() {
-    const FIRST: &str = "directive:rebind/models/first";
-    const SECOND: &str = "directive:rebind/models/second";
+    const FIRST: &str = "directive:ryeos/models/rebind-first";
+    const SECOND: &str = "directive:ryeos/models/rebind-second";
 
     let mock_one =
         MockProvider::start(vec![MockResponse::Text("answer from model one".into())]).await;
@@ -1583,7 +1585,58 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
                     &url_two,
                     "{env_var: ZEN_API_KEY, header_name: Authorization}",
                     &fixture.publisher,
-                )
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "first",
+                    "mockone",
+                    "model-one",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "second",
+                    "mocktwo",
+                    "model-two",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "third",
+                    "mocktwo",
+                    "model-three",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                // A bundle-space binding signed by a key this node does not trust.
+                plant_model_binding(
+                    bundle_root,
+                    "rogue",
+                    "mocktwo",
+                    "model-rogue",
+                    200_000,
+                    &SigningKey::from_bytes(&[77; 32]),
+                )?;
+                // Below the token budget a successor's conversation starts from.
+                plant_model_binding(
+                    bundle_root,
+                    "tiny",
+                    "mocktwo",
+                    "model-tiny",
+                    2_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "keyed",
+                    "mockkeyed",
+                    "model-keyed",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                Ok(())
             },
         )
     };
@@ -1602,62 +1655,6 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
     let project_path = project.path().to_str().unwrap().to_string();
     let signer = &fixture.publisher;
     plant_unmodelled_directive(project.path(), signer).expect("plant directive");
-    plant_model_binding(
-        project.path(),
-        "first",
-        "mockone",
-        "model-one",
-        200_000,
-        signer,
-    )
-    .expect("plant first binding");
-    plant_model_binding(
-        project.path(),
-        "second",
-        "mocktwo",
-        "model-two",
-        200_000,
-        signer,
-    )
-    .expect("plant second binding");
-    plant_model_binding(
-        project.path(),
-        "third",
-        "mocktwo",
-        "model-three",
-        200_000,
-        signer,
-    )
-    .expect("plant third binding");
-    // A project-space binding signed by a key this node does not trust.
-    plant_model_binding(
-        project.path(),
-        "rogue",
-        "mocktwo",
-        "model-rogue",
-        200_000,
-        &SigningKey::from_bytes(&[77; 32]),
-    )
-    .expect("plant rogue binding");
-    // Below the token budget a successor's conversation starts from.
-    plant_model_binding(
-        project.path(),
-        "tiny",
-        "mocktwo",
-        "model-tiny",
-        2_000,
-        signer,
-    )
-    .expect("plant tiny binding");
-    plant_model_binding(
-        project.path(),
-        "keyed",
-        "mockkeyed",
-        "model-keyed",
-        200_000,
-        signer,
-    )
-    .expect("plant keyed binding");
 
     // Turn one: launch on the first model binding and run to completion.
     let (status, body) = h
@@ -1695,19 +1692,23 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
     // stays continuable and no provider is contacted.
     for (rebind, expected) in [
         // The bound model's context window is below the runtime contract's
-        // signed minimum for a rebind.
+        // signed minimum for a rebind, so the choice is listed disabled.
         (
-            serde_json::json!({"model": "directive:rebind/models/tiny"}),
-            "ref_binding_rebind_fact_below_minimum",
+            serde_json::json!({"model": "directive:ryeos/models/rebind-tiny"}),
+            "model_choice_not_offered",
+        ),
+        (
+            serde_json::json!({"model": "directive:ryeos/models/rebind-tiny"}),
+            "context_window_below_carry_minimum",
         ),
         // The admitted runtime contract declares no such rebindable binding.
         (
             serde_json::json!({"extra": SECOND}),
-            "ref_binding_rebind_not_permitted",
+            "continuation_rebind_never",
         ),
         // The new provider's credential is missing on this node.
         (
-            serde_json::json!({"model": "directive:rebind/models/keyed"}),
+            serde_json::json!({"model": "directive:ryeos/models/rebind-keyed"}),
             "ZEN_API_KEY",
         ),
     ] {
@@ -1734,13 +1735,14 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
             "a refused rebind {rebind} must not create a successor"
         );
     }
-    // A project-space binding whose signer is not trusted is refused.
+    // An installed binding whose signer is not trusted is listed disabled
+    // (`binding_untrusted`), so it is not an offered choice.
     let (status, body) = rebind_input(
         &h,
         &project_path,
         &first_id,
         "continue",
-        Some(serde_json::json!({"model": "directive:rebind/models/rogue"})),
+        Some(serde_json::json!({"model": "directive:ryeos/models/rebind-rogue"})),
     )
     .await;
     assert_ne!(
@@ -1748,20 +1750,30 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         reqwest::StatusCode::OK,
         "a binding signed by an untrusted key must be refused: {body:#}"
     );
+    let text = format!("{body}");
+    assert!(
+        text.contains("model_choice_not_offered") && text.contains("binding_untrusted"),
+        "an untrusted binding is not an offered choice, and says why: {body:#}"
+    );
     assert!(successors_of(&h, &first_id).await.is_empty());
-    // A binding that does not resolve is refused as well.
+    // A binding that is not installed is not an offered choice.
     let (status, body) = rebind_input(
         &h,
         &project_path,
         &first_id,
         "continue",
-        Some(serde_json::json!({"model": "directive:rebind/models/absent"})),
+        Some(serde_json::json!({"model": "directive:ryeos/models/rebind-absent"})),
     )
     .await;
     assert_ne!(
         status,
         reqwest::StatusCode::OK,
         "an unresolvable binding must be refused: {body:#}"
+    );
+    assert!(
+        format!("{body}").contains("model_choice_not_offered")
+            && format!("{body}").contains("not_listed"),
+        "an uninstalled binding is not listed: {body:#}"
     );
     assert!(successors_of(&h, &first_id).await.is_empty());
     assert_eq!(mock_one.captured_bodies().await.len(), 1);
@@ -1956,7 +1968,7 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         &project_path,
         &first_id,
         "continue on the second model",
-        Some(serde_json::json!({"model": "directive:rebind/models/third"})),
+        Some(serde_json::json!({"model": "directive:ryeos/models/rebind-third"})),
     )
     .await;
     assert_eq!(
@@ -2095,12 +2107,263 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
     drop(mock_two);
 }
 
+/// A signed `/execute` call as `key` (a principal that is not the harness's
+/// operator), returning the status and JSON body.
+async fn execute_as_key(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    body: serde_json::Value,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let bytes = serde_json::to_vec(&body).expect("serialize request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = tokio::time::timeout(std::time::Duration::from_secs(60), request.send())
+        .await
+        .expect("/execute timed out")
+        .expect("/execute send failed");
+    let status = response.status();
+    let value = response.json().await.unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
+/// Threads `key` itself requested, as `service:threads/list` returns them to
+/// it. The operator's listing never shows another principal's threads.
+async fn threads_listed_to(h: &DaemonHarness, key: &SigningKey) -> Vec<common::ListedThread> {
+    let (status, body) = execute_as_key(
+        h,
+        key,
+        serde_json::json!({
+            "item_ref": "service:threads/list",
+            "ref_bindings": {},
+            "parameters": {"limit": 200},
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
+    )
+    .await;
+    assert!(
+        status.is_success(),
+        "threads/list as caller: {status} {body:#}"
+    );
+    serde_json::from_value(
+        body.pointer("/result/rows")
+            .cloned()
+            .unwrap_or_else(|| panic!("threads/list returned no rows: {body:#}")),
+    )
+    .expect("decode threads/list rows")
+}
+
+/// A caller who is not the operator and who owns the thread asks to rebind
+/// it. Every request naming the operator-declared `model` binding is refused
+/// alike with `rebind_operator_only`, and one naming a binding the contract
+/// never lets be replaced with `continuation_rebind_never`, before the
+/// thread's binding, the ref's shape or any choice is looked at: an offered
+/// choice, the thread's own current binding (no change for an operator, so
+/// answering it differently would be an oracle) and a malformed ref. No
+/// successor is created and no provider is contacted.
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
+    const FIRST: &str = "directive:ryeos/models/rebind-first";
+    const SECOND: &str = "directive:ryeos/models/rebind-second";
+
+    let member = SigningKey::from_bytes(&[0x6d_u8; 32]);
+    let member_for_plant = member.clone();
+    let mock_one =
+        MockProvider::start(vec![MockResponse::Text("answer from model one".into())]).await;
+    let mock_two =
+        MockProvider::start(vec![MockResponse::Text("answer from model two".into())]).await;
+    let url_one = mock_one.base_url.clone();
+    let url_two = mock_two.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-rebind-member-model-config",
+            fixture,
+            |bundle_root| {
+                plant_rebind_provider(bundle_root, "mockone", &url_one, "{}", &fixture.publisher)?;
+                plant_rebind_provider(bundle_root, "mocktwo", &url_two, "{}", &fixture.publisher)?;
+                plant_model_binding(
+                    bundle_root,
+                    "first",
+                    "mockone",
+                    "model-one",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "second",
+                    "mocktwo",
+                    "model-two",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                Ok(())
+            },
+        )?;
+        // The member may run directives and continue its own threads. It
+        // holds the operator-vault capability the execution environment
+        // requires of any launch (as the vault-ceiling e2e's members do) but
+        // no operator authority: it is not a pinned operator signer.
+        common::fast_fixture::write_authorized_key_with_scopes(
+            state_path,
+            &member_for_plant,
+            &fixture.node,
+            &[
+                "ryeos.execute.*",
+                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+                "ryeos.use.vault.operator",
+            ],
+        )?;
+        Ok(())
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+        cmd.env_remove("ZEN_API_KEY");
+    })
+    .await
+    .expect("start daemon with two mock providers and a member principal");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let project_path = project.path().to_str().unwrap().to_string();
+    plant_unmodelled_directive(project.path(), &fixture.publisher).expect("plant directive");
+    // A key that is not the operator runs a live project only at a checkout
+    // registered to its owner.
+    h.register_checkout_for_key(&member, project.path(), "rebind-member-project")
+        .expect("register the member's checkout");
+
+    // Turn one, launched by the member on the first model binding.
+    let (status, body) = execute_as_key(
+        &h,
+        &member,
+        serde_json::json!({
+            "item_ref": "directive:rebind/turn",
+            "ref_bindings": {"model": FIRST},
+            "project_path": project_path,
+            "parameters": {"name": "World"},
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        reqwest::StatusCode::OK,
+        "the member's turn one must succeed: {body:#}"
+    );
+    let mut first_id = None;
+    for _ in 0..120 {
+        let listed = threads_listed_to(&h, &member).await;
+        if let Some(t) = listed.iter().find(|t| {
+            t.item_ref == "directive:rebind/turn"
+                && t.upstream_thread_id.is_none()
+                && t.status == "completed"
+        }) {
+            first_id = Some(t.thread_id.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let first_id = first_id.expect("the member's first thread completes");
+    assert_eq!(mock_one.captured_bodies().await.len(), 1);
+    assert!(mock_two.captured_bodies().await.is_empty());
+
+    for (what, rebind, expected_code) in [
+        (
+            "an offered choice",
+            serde_json::json!({"model": SECOND}),
+            "rebind_operator_only",
+        ),
+        (
+            "the thread's current binding",
+            serde_json::json!({"model": FIRST}),
+            "rebind_operator_only",
+        ),
+        (
+            "a malformed ref",
+            serde_json::json!({"model": "not a ref"}),
+            "rebind_operator_only",
+        ),
+        // A binding the sealed contract does not let anyone replace is refused
+        // by name, to the non-operator and the operator alike.
+        (
+            "a binding the contract never lets be replaced",
+            serde_json::json!({"extra": SECOND}),
+            "continuation_rebind_never",
+        ),
+    ] {
+        let (status, body) = execute_as_key(
+            &h,
+            &member,
+            serde_json::json!({
+                "item_ref": "service:threads/input",
+                "ref_bindings": {},
+                "project_path": project_path,
+                "parameters": {
+                    "input": "continue",
+                    "target": {"kind": "thread", "thread_id": first_id, "rebind": rebind},
+                },
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                ),
+            }),
+        )
+        .await;
+        assert_eq!(
+            status,
+            reqwest::StatusCode::FORBIDDEN,
+            "{what}: a non-operator rebind is refused: {body:#}"
+        );
+        assert_eq!(
+            body["code"], expected_code,
+            "{what}: the refusal names its code: {body:#}"
+        );
+        let text = body.to_string();
+        for leaked in [
+            "rebind-first",
+            "rebind-second",
+            "model-one",
+            "model-two",
+            "not a ref",
+            first_id.as_str(),
+        ] {
+            assert!(
+                !text.contains(leaked),
+                "{what}: the refusal must not mention `{leaked}`: {text}"
+            );
+        }
+        assert!(
+            !threads_listed_to(&h, &member)
+                .await
+                .iter()
+                .any(|t| t.upstream_thread_id.as_deref() == Some(first_id.as_str())),
+            "{what}: a refused rebind must not create a successor"
+        );
+        assert_eq!(mock_one.captured_bodies().await.len(), 1);
+        assert!(
+            mock_two.captured_bodies().await.is_empty(),
+            "{what}: no provider is contacted"
+        );
+    }
+}
+
 /// Input sent to a running thread folds into it live. A rebind carried with
 /// that input is validated, reported as not applied, and not kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
-    const FIRST: &str = "directive:rebind/models/first";
-    const SECOND: &str = "directive:rebind/models/second";
+    const FIRST: &str = "directive:ryeos/models/rebind-first";
+    const SECOND: &str = "directive:ryeos/models/rebind-second";
 
     let mock = MockProvider::start_blocked(vec![
         MockResponse::Text("held answer".into()),
@@ -2115,7 +2378,24 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
             "fixture-rebind-running-model-config",
             fixture,
             |bundle_root| {
-                plant_rebind_provider(bundle_root, "mockone", &url, "{}", &fixture.publisher)
+                plant_rebind_provider(bundle_root, "mockone", &url, "{}", &fixture.publisher)?;
+                plant_model_binding(
+                    bundle_root,
+                    "first",
+                    "mockone",
+                    "model-one",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                plant_model_binding(
+                    bundle_root,
+                    "second",
+                    "mockone",
+                    "model-two",
+                    200_000,
+                    &fixture.publisher,
+                )?;
+                Ok(())
             },
         )
     };
@@ -2133,24 +2413,6 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
     let project_path = project.path().to_str().unwrap().to_string();
     let signer = &fixture.publisher;
     plant_unmodelled_directive(project.path(), signer).expect("plant directive");
-    plant_model_binding(
-        project.path(),
-        "first",
-        "mockone",
-        "model-one",
-        200_000,
-        signer,
-    )
-    .expect("plant first binding");
-    plant_model_binding(
-        project.path(),
-        "second",
-        "mockone",
-        "model-two",
-        200_000,
-        signer,
-    )
-    .expect("plant second binding");
 
     // The launch waits for the thread to finish; the provider holds its
     // answer, so the thread stays running while input is sent to it.
