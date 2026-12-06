@@ -80,6 +80,9 @@ fn create_titled(state: &AppState, thread_id: &str, owner: &str, item_ref: &str)
             NewEventRecord::thread_facet_set_events(&facets),
         )
         .unwrap();
+    // Appends are refused for a thread that is not running, so a thread a
+    // rename targets is started first, as a live one is.
+    state.state_store.mark_thread_running(thread_id, None).unwrap();
 }
 
 fn ctx(key: &str) -> HandlerContext {
