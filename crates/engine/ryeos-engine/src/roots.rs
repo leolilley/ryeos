@@ -298,18 +298,13 @@ pub mod test_app_root {
     static PINNED: OnceLock<PathBuf> = OnceLock::new();
 
     /// Whether an inherited `RYEOS_APP_ROOT` may be used by a test build: only
-    /// when it lies inside `temp_dir` (compared as given and canonicalized).
-    /// Otherwise the refusal names the variable and the path.
+    /// when it lies inside `temp_dir`. A root with a `..` component is refused
+    /// outright; otherwise the comparison is canonical, through the root
+    /// itself when it exists or its nearest existing ancestor when it does
+    /// not, so a symlink under the temporary directory cannot lead out of it.
+    /// The refusal names the variable and the path.
     pub fn inherited_root_allowed(root: &Path, temp_dir: &Path) -> Result<PathBuf, String> {
-        let canonical = |path: &Path| std::fs::canonicalize(path).ok();
-        let inside = root.starts_with(temp_dir)
-            || match (canonical(root), canonical(temp_dir)) {
-                (Some(root), Some(temp)) => root.starts_with(temp),
-                _ => false,
-            };
-        if inside {
-            Ok(root.to_path_buf())
-        } else {
+        let refuse = || {
             Err(format!(
                 "RYEOS_APP_ROOT is {} in a test build; a test may use it only inside the \
                  temporary directory {}, so it can never write a real node. Unset it for the \
@@ -317,7 +312,38 @@ pub mod test_app_root {
                 root.display(),
                 temp_dir.display()
             ))
+        };
+        if root
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return refuse();
         }
+        let Ok(temp) = std::fs::canonicalize(temp_dir) else {
+            return refuse();
+        };
+        // The nearest existing ancestor (the root itself when it exists),
+        // canonicalized, and the part below it that does not exist yet.
+        let mut existing = root;
+        let mut missing = Vec::new();
+        let resolved = loop {
+            match std::fs::canonicalize(existing) {
+                Ok(path) => break path,
+                Err(_) => match (existing.parent(), existing.file_name()) {
+                    (Some(parent), Some(name)) => {
+                        missing.push(name.to_owned());
+                        existing = parent;
+                    }
+                    _ => return refuse(),
+                },
+            }
+        };
+        if !resolved.starts_with(&temp) {
+            return refuse();
+        }
+        let mut allowed = resolved;
+        allowed.extend(missing.into_iter().rev());
+        Ok(allowed)
     }
 
     /// The pinned root, if this process has one.

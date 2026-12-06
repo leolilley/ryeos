@@ -56,3 +56,35 @@ fn an_inherited_app_root_outside_the_temporary_directory_is_refused() {
         );
     }
 }
+
+/// A root that leaves the temporary directory through `..`, or through a
+/// symlink inside it that points elsewhere, is refused: the check compares
+/// canonical paths (through the nearest existing ancestor for a root that
+/// does not exist yet) and rejects any `..` component.
+#[test]
+fn a_root_that_escapes_the_temporary_directory_is_refused() {
+    use ryeos_engine::roots::test_app_root::inherited_root_allowed;
+    let temp = std::env::temp_dir();
+    let escape = temp.join("..").join("var").join("lib").join("ryeos-node");
+    assert!(
+        inherited_root_allowed(&escape, &temp).is_err(),
+        "a `..` escape is refused"
+    );
+
+    let outside =
+        tempfile::tempdir_in(std::env::current_dir().expect("the test's working directory"))
+            .expect("a directory outside the temporary directory");
+    let links = tempfile::tempdir().expect("a directory inside the temporary directory");
+    let link = links.path().join("node");
+    lillux::tree_entry::create_tree_symlink(outside.path(), &link).expect("plant the symlink");
+    if !outside.path().starts_with(&temp) {
+        assert!(
+            inherited_root_allowed(&link, &temp).is_err(),
+            "a symlink inside the temporary directory that leads out of it is refused"
+        );
+        assert!(
+            inherited_root_allowed(&link.join("not-yet"), &temp).is_err(),
+            "a root below such a symlink that does not exist yet is refused"
+        );
+    }
+}
