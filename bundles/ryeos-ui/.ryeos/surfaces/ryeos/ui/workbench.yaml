@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T11:55:22Z:9f9ce22ad25b50f830cb54c175ae5e6a639e008278b8df7cc63d421988952b87:q24UcRUUgtyb10/pbqDrQEdzDH3FknzjfoF/BzkrWvbnwiPwsPp2sYaMWh+/80GBipKt+01UPLc8emOd/jrZBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:471efc483bff7d7311952c68933260600b2d4d22d4e81db0f18b8a7581af98d1:6po3Jm0Zgk1pfKLfirm163+iPuNyMqrAvcQvUNpnZSMcedwg7zU5N2PtQy+BKuCnJMUZ+14Ouwu5ZuwD9UpXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-workbench
 title: Workbench
 version: "1.0.0"
@@ -25,6 +25,7 @@ capabilities:
     - ryeos.execute.service.commands/dispatch
     - ryeos.execute.service.commands/submit
     - ryeos.execute.service.projects/add
+    - ryeos.write.project.live
     - ryeos.execute.service.projects/open
     - ryeos.execute.service.threads/input
 

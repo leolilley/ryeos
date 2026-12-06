@@ -147,7 +147,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
-    /// `principal record` or `calibration platform evidence`.
+    /// `principal record`, `calibration platform evidence` or `key link`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2305,7 +2305,52 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
+    found.extend(detect_retired_key_links(app_root)?);
     Ok(found)
+}
+
+/// Reader 5: every file left in `<app>/.ryeos/node/trust/links/`. Key links
+/// are removed and no schema of them is read any more, so each file there,
+/// a link, a withdrawal or one that cannot be read, is a finding: daemon
+/// start refuses `key_links_retired` while any remain. The engine's own
+/// display reader walks the directory with the trust store's bounds and
+/// verifies nothing; a directory too large to read is an unobserved check.
+fn detect_retired_key_links(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let directory = ryeos_engine::trust::retired_key_links_dir(app_root);
+    let links = ryeos_engine::trust::retired_key_links(app_root)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    // The same cure daemon start and doctor give, with the daemon's code so
+    // the operator can find the doctor row that lists every file.
+    let cure = format!(
+        "{} ({} in `ryeos node doctor` lists every file)",
+        ryeos_engine::trust::key_links_retired_cure(app_root),
+        ryeos_engine::trust::KEY_LINKS_RETIRED,
+    );
+    use ryeos_engine::trust::RetiredKeyLinkFile;
+    Ok(links
+        .iter()
+        .map(|link| StoredRecordFinding {
+            record_kind: "key link",
+            file: directory.join(&link.path).display().to_string(),
+            found: match &link.file {
+                RetiredKeyLinkFile::Link {
+                    key,
+                    principal,
+                    not_after,
+                } => format!(
+                    "the removed ryeos/key-link/v1 (key {key} joined to {principal}, until {not_after})"
+                ),
+                RetiredKeyLinkFile::Tombstone { link_id, .. } => {
+                    format!("the removed ryeos/key-link/v1 withdrawal (link {link_id})")
+                }
+                RetiredKeyLinkFile::Unreadable { reason } => {
+                    format!("an unreadable removed key link file ({reason})")
+                }
+            },
+            expected: "no key link records (key links are removed)".to_owned(),
+            cure: cure.clone(),
+        })
+        .collect())
 }
 
 /// Parse one stored document far enough to read its fields: a node-signed
@@ -5595,6 +5640,165 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         assert!(!roots.contains(&replaced));
     }
 
+    /// A node whose policy generation is signed by its own key on disk, a
+    /// trust registry that verifies it and the bundle signer, a source tree
+    /// with `core` (kind `tool`), and an installed bundle `kept` (kind
+    /// `widget`).
+    struct SignedNode {
+        _dir: tempfile::TempDir,
+        app: PathBuf,
+        source: PathBuf,
+        identity: ryeos_node_runtime::identity::NodeIdentity,
+        trust: ryeos_engine::trust::TrustStore,
+    }
+
+    impl SignedNode {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+            let app = dir.path().join("app");
+            let source = dir.path().join("source");
+            let core = source.join("core");
+            publish_bundle(&core);
+            write_admitting_kind(&core, "tool", &key);
+            write_admitting_kind(
+                &app.join(ryeos_engine::AI_DIR).join("bundles").join("kept"),
+                "widget",
+                &key,
+            );
+            // Pinning creates the node key and its public identity.
+            ryeos_engine::test_support::pin_signer(
+                &app,
+                &key.verifying_key(),
+                "publisher",
+                ryeos_engine::trust::SignerRole::Publisher,
+                ryeos_engine::trust::SignerScope::publisher_default(),
+            );
+            let identity = ryeos_node_runtime::identity::NodeIdentity::load(
+                &app.join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )
+            .unwrap();
+            let trust = ryeos_engine::trust::TrustStore::load_node_registry(&app).unwrap();
+            Self {
+                _dir: dir,
+                app,
+                source,
+                identity,
+                trust,
+            }
+        }
+
+        /// Replace the node's generation with a `launch_trust` section
+        /// naming `kind`, signed by the node key, and the operator record
+        /// listing `recorded` sections (`None` leaves the record absent).
+        fn install_launch_trust(&self, kind: &str, recorded: Option<&[&str]>) {
+            let policies: std::collections::BTreeMap<String, serde_json::Value> =
+                [("launch_trust".to_owned(), launch_trust_admitting(kind))].into();
+            ryeos_node_runtime::node_policy::generation::test_support::install_signed_generation(
+                &self.app,
+                &self.identity,
+                &policies,
+                recorded,
+            );
+        }
+
+        /// The profile the tree ships: `core` and a `launch_trust` naming
+        /// the unknown kind `gadget`.
+        fn profile(&self) -> NamedShippedProfile {
+            Ok(Some((
+                ryeos_node::ShippedNodeProfile {
+                    digest: "sha256:p".to_owned(),
+                    policies: [("launch_trust".to_owned(), launch_trust_admitting("gadget"))]
+                        .into(),
+                    bundles: ["core".to_owned()].into_iter().collect(),
+                },
+                self.trust.clone(),
+            )))
+        }
+
+        fn policy_check(&self, choices: &SectionChoices) -> Vec<(String, String)> {
+            policy_kind_check_of(&self.app, &self.source, &self.profile(), choices).unwrap()
+        }
+    }
+
+    fn choose(keep: &[&str], reset: &[&str]) -> SectionChoices {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        SectionChoices {
+            keep: names(keep),
+            reset: names(reset),
+        }
+    }
+
+    #[test]
+    fn a_node_signed_generation_decides_which_body_a_replacement_checks() {
+        let node = SignedNode::new();
+        // The node's own body is fit; the shipped one names an unknown kind.
+        node.install_launch_trust("tool", Some(&["launch_trust"]));
+
+        // An operator-recorded section is carried, so the node's body is
+        // the one checked.
+        assert!(node.policy_check(&SectionChoices::default()).is_empty());
+
+        // Resetting it takes the shipped body, which is unfit.
+        let reset = node.policy_check(&choose(&[], &["launch_trust"]));
+        assert_eq!(reset.len(), 1);
+        assert_eq!(reset[0].0, "launch_trust");
+        assert!(reset[0].1.contains("unknown kind `gadget`"), "{reset:?}");
+
+        // A section the record does not list is retaken from the profile.
+        node.install_launch_trust("tool", Some(&[]));
+        let retaken = node.policy_check(&SectionChoices::default());
+        assert_eq!(retaken.len(), 1);
+        assert!(retaken[0].1.contains("unknown kind `gadget`"));
+
+        // Keeping it switches back to the node's body.
+        assert!(
+            node.policy_check(&choose(&["launch_trust"], &[]))
+                .is_empty()
+        );
+
+        // A generation with no record has no retaken section, so the node's
+        // body is the one checked.
+        node.install_launch_trust("tool", None);
+        assert!(node.policy_check(&SectionChoices::default()).is_empty());
+    }
+
+    #[test]
+    fn a_node_signed_generation_is_checked_against_the_kept_and_tree_bundles() {
+        let node = SignedNode::new();
+        node.install_launch_trust("tool", Some(&["launch_trust"]));
+        // `tool` comes from the tree's `core`.
+        assert_eq!(
+            bundles_kind_check_of(&node.app, &node.source).unwrap(),
+            Vec::new()
+        );
+        // `widget` comes from the installed bundle the tree lacks.
+        node.install_launch_trust("widget", Some(&["launch_trust"]));
+        assert!(
+            bundles_kind_check_of(&node.app, &node.source)
+                .unwrap()
+                .is_empty()
+        );
+        // `gadget` is provided by no bundle of the set.
+        node.install_launch_trust("gadget", Some(&["launch_trust"]));
+        let unfit = bundles_kind_check_of(&node.app, &node.source).unwrap();
+        assert_eq!(unfit.len(), 1);
+        assert_eq!(unfit[0].0, "launch_trust");
+        assert!(unfit[0].1.contains("unknown kind `gadget`"), "{unfit:?}");
+        // A member changed after signing leaves nothing to check here.
+        let member = ryeos_node_runtime::node_policy::generation::policy_directory(&node.app)
+            .join("launch_trust.yaml");
+        let mut text = std::fs::read_to_string(&member).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&member, text).unwrap();
+        assert!(
+            bundles_kind_check_of(&node.app, &node.source)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn a_bundles_only_plan_blocks_on_a_body_unfit_for_the_kept_kinds() {
         let mut facts = settled();
@@ -5660,6 +5864,68 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
 
     fn kinds_found(found: &[StoredRecordFinding]) -> Vec<&'static str> {
         found.iter().map(|record| record.record_kind).collect()
+    }
+
+    #[test]
+    fn each_file_left_in_the_retired_key_links_directory_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let links = ryeos_engine::trust::retired_key_links_dir(app.path());
+        std::fs::create_dir_all(links.join("revoked")).unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        std::fs::write(
+            links.join("aa.json"),
+            "{\"link\":{\"body\":{\"key\":\"fp:11\",\"principal\":\"pid:v1:22\",\"not_after\":\"t\"}}}",
+        )
+        .unwrap();
+        std::fs::write(
+            links.join("revoked/bb.json"),
+            "{\"link_id\":\"bb\",\"revoked_at\":\"t\"}",
+        )
+        .unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["key link", "key link"]);
+        assert!(found[0].file.ends_with("aa.json"), "{:?}", found[0]);
+        assert!(
+            found[0].found.contains("key fp:11 joined to pid:v1:22"),
+            "{:?}",
+            found[0]
+        );
+        assert!(
+            found[1].found.contains("withdrawal (link bb)"),
+            "{:?}",
+            found[1]
+        );
+        assert!(
+            found[0].describe().starts_with("key link "),
+            "{}",
+            found[0].describe()
+        );
+        assert!(found[0].cure.contains("key_links_retired"));
+        assert!(found[0].cure.contains("ryeos trust principal pin"));
+        // The caveats the daemon's refusal gives come with this finding too:
+        // no command in this release writes the record event, and a grant
+        // gives scopes but not ownership.
+        assert_eq!(
+            found[0].cure,
+            format!(
+                "{} (key_links_retired in `ryeos node doctor` lists every file)",
+                ryeos_engine::trust::key_links_retired_cure(app.path())
+            )
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("This release has no command that writes that event"),
+            "{}",
+            found[0].cure
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("a grant gives the key scopes but not its owner"),
+            "{}",
+            found[0].cure
+        );
     }
 
     #[test]

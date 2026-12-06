@@ -265,13 +265,6 @@ enum Cmd {
         /// node's authorization policy; a larger value is refused.
         #[arg(long)]
         lifetime_secs: Option<u64>,
-
-        /// Exact-argument constraints on the grant's offline-operation
-        /// scopes: a JSON array of {scope, argument, equals, max_uses,
-        /// not_after?}. Replaces the grant's constraints; not with
-        /// --merge-scopes.
-        #[arg(long)]
-        offline_bind: Option<String>,
     },
 
     /// Author (create or upsert) a signed project item through the daemon
@@ -565,7 +558,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             remote_node_origin_site_id,
             allow_semantic_conversion,
             lifetime_secs,
-            offline_bind,
         } => run_authorize_client(
             app_root,
             public_key,
@@ -576,7 +568,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             remote_node_origin_site_id,
             allow_semantic_conversion,
             lifetime_secs,
-            offline_bind,
             cli.stdin_json,
         ),
         Cmd::AuthorItem {
@@ -843,13 +834,7 @@ fn run_build(
         .with_context(|| format!("load signing key from {}", key_path.display()))?;
 
     let source_path = canonical_bundle_source(&bundle_source)?;
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
+    let app_root = ryeos_engine::roots::app_root().expect("could not determine XDG data directory");
     let registry_roots = bundle_publish_dependency_roots(&source_path, registry_roots, &app_root)?;
     let base_trust_store = registry_root_trust(&app_root)?;
     let owner = resolve_publish_owner(owner, &signing_key, &base_trust_store);
@@ -981,13 +966,7 @@ fn run_logs(app_root: Option<PathBuf>, lines: usize, stdin_json: bool) -> anyhow
 
     let app_root = match app_root {
         Some(p) => p,
-        None => std::env::var("RYEOS_APP_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                dirs::data_dir()
-                    .map(|d| d.join("ryeos"))
-                    .expect("could not determine XDG data directory")
-            }),
+        None => ryeos_engine::roots::app_root().expect("could not determine XDG data directory"),
     };
 
     let report = ryeos_core_tools::actions::node_logs::read_node_logs(&app_root, lines);
@@ -1053,13 +1032,7 @@ fn run_doctor(
         anyhow::bail!("--source is not a directory: {}", source_path.display());
     }
 
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
+    let app_root = ryeos_engine::roots::app_root().expect("could not determine XDG data directory");
     let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, &app_root)?;
 
     let config =
@@ -1268,13 +1241,7 @@ fn run_bundle_verify(
         anyhow::bail!("--source is not a directory: {}", source_path.display());
     }
 
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
+    let app_root = ryeos_engine::roots::app_root().expect("could not determine XDG data directory");
     let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, &app_root)?;
     let isolation =
         ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(&app_root)
@@ -1466,8 +1433,6 @@ struct AuthorizeClientStdinParams {
     allow_semantic_conversion: bool,
     #[serde(default)]
     lifetime_secs: Option<u64>,
-    #[serde(default)]
-    offline_bind: Option<String>,
 }
 
 fn default_authorize_client_label() -> String {
@@ -1484,7 +1449,6 @@ fn run_authorize_client(
     remote_node_origin_site_id: Option<String>,
     allow_semantic_conversion: bool,
     lifetime_secs: Option<u64>,
-    offline_bind: Option<String>,
     stdin_json: bool,
 ) -> anyhow::Result<()> {
     use ryeos_core_tools::actions::authorize::{
@@ -1503,7 +1467,6 @@ fn run_authorize_client(
             value.remote_node_origin_site_id,
             value.allow_semantic_conversion,
             value.lifetime_secs,
-            value.offline_bind,
         )
     } else {
         let pk = public_key.ok_or_else(|| anyhow::anyhow!("--public-key required"))?;
@@ -1521,7 +1484,6 @@ fn run_authorize_client(
             remote_node_origin_site_id,
             allow_semantic_conversion,
             lifetime_secs,
-            offline_bind,
         )
     };
 
@@ -1535,7 +1497,6 @@ fn run_authorize_client(
         remote_node_origin_site_id,
         allow_semantic_conversion,
         lifetime_secs,
-        offline_bind,
     ) = params;
 
     let app_root = resolve_app_root(app_root)?;
@@ -1555,7 +1516,6 @@ fn run_authorize_client(
         remote_node_origin_site_id,
         allow_semantic_conversion,
         lifetime_secs,
-        offline_bind,
     }
     .into_params_as_local_operator(app_root)?;
     if lillux::crypto::fingerprint(&params.public_key) == operator.fingerprint() {

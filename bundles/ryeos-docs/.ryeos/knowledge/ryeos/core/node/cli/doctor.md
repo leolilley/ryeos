@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:32:07Z:505c57ddb2f863d9cc8dbcd75cd92d37deac6f92534974d4fefb82f946847702:Sgln+v/XC/J8WVgG20iRLbiZPb+m5PLYnLdFk5OHU9SjkeH0cuO1yt1YGZxp3tihvrh6DwYZ7ZLQpcrXsXI1Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T17:57:11Z:020ac6062cf4247fd872b20ff0b83c7514a57ffa89fc9beda24558e6ffbc9299:chaN5lrdFBViY/BQix/n5fkRMGpouDE60Iw0kSd/BpSYToUNQnjAiysOuCJPSPxu09xmVFChFTxsQi6laXYFBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -222,22 +222,31 @@ Rotation and keys:
 - A key rotated with `ryeos node operator rotate` keeps its projects on the node where the rotation was recorded. Remotes see it only once they record it.
 - Retired and revoked keys own nothing. Revocation is per key.
 - Per-key state (principal space, schedules, the UI project list) does not move on rotation.
-- A second key acts for the same owner only through a key link; without one it
-  is a second owner. Build the link with `ryeos key link-body`, sign it with
-  `ryeos key link-sign` twice (once by the owner's active key, once by the added
-  key, each where its private half is), and apply it on a stopped node with
-  `ryeos key link`. A link carries ownership only: the linked key still needs
-  its own grant, which is what carries scope. Every link expires (`not_after`,
-  at most 365 days; a link into the operator's owner defaults to 90), an
-  expired link owns nothing, and `ryeos node doctor` warns 30 days before.
-  To renew a link, make a new one before the old one ends: the same
-  `link-body` (its `--days` counted from now), `link-sign` twice and
-  `key link`, with the owner's own active key as the linking key. While both
-  are live the key keeps the same owner; the old link then lapses at its
-  `not_after`, or `ryeos key unlink --link-id <old id>` withdraws it at once.
-  A key whose link has already lapsed is its own owner until a new link is
-  applied.
-  `ryeos key unlink` withdraws a link by id, or every link one key signed.
+- A second key acts for the same owner only when the owner's principal record
+  lists it: an `add_key` event signed by one of the owner's existing keys and
+  by the new key. The node reads the record once it is pinned with
+  `ryeos trust principal pin` on a stopped node. This release has no command
+  that writes the event; a later release before 0.6.0 adds one. A record carries ownership
+  only: the added key still needs its own grant, which carries its scope, and
+  the grant's expiry is the time limit on what it may do. Retire or revoke a
+  key on the record and pin it again to take its owner away.
+- `ryeos node doctor` row `principal_keys_without_grant` names each key a
+  pinned record lists as active that holds no live grant here (at most 50, with
+  the total). If the key should act on this node, give it a grant with
+  `ryeos authorize-client`; if it is no longer used, retire it on the record and
+  pin the record again. The row is information only. A key that is the
+  operator is never listed.
+- Key links are gone. A node that still holds files under
+  `.ryeos/node/trust/links/` does not start: `ryeos start` refuses
+  `node_upgrade_required`, naming the first link file as a stored-record
+  finding of `ryeos node upgrade --dry-run`, and the daemon itself refuses
+  `key_links_retired`. Doctor's `key_links_retired` row lists the same files:
+  each link's key, the principal it joined and its expiry. Note the keys, then, with the node
+  stopped, add each key that should keep its owner to the owner's principal
+  record and pin it; remove `.ryeos/node/trust/links/`; start the node. Until
+  the release that writes record events, you may give the key its own grant
+  instead: a grant gives it scopes but not its owner, so the owner's threads and project heads do not show under the grant. If the directory is already gone, start the node and pin the record or
+  grant the key then.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
 
