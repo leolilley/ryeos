@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-20T02:05:53Z:7cacc0e01c3a5d56a9444b06070d288baeb12acf7ea5d9b6f0bc0b478941fe7e:JOhKTlPwSlOcp1bn+O3nCJS5z+/TFeCbGC80xsZGCTc5qQLaHe4TbxaBntojbhmlMnFxJSuFUJoq8RAd+RAGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:29:39Z:cc669bb2629683a0869275000d672e8cb70c006428b078b9fbe5870ee2d9ac74:jfAmEhl3cZdFTN1Enm6U2x56Naqg9EHz39lD0VKqQM1o3yYrDNGofpcLz2N9Y7vu8oDy+Q5VBOG6bgC9Ege3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -66,7 +66,11 @@ def features_of(name):
 # Every `fetch_bytes` call site in Rune's source, by crate and file, against the known ones.
 KNOWN_FETCH_SITES = {
     # An app's `font_url` fonts; RyeOS names none.
-    ("rune", "src/platform/web.rs"): 1,
+    ("rune", "src/platform/web/handler.rs"): 1,
+    ("rune", "src/platform/web/islands.rs"): 1,
+    # An image an app names by URL (the snippet's `fetch` below is the same read); RyeOS's
+    # images are served from its own origin.
+    ("rune-image", "src/from_url.rs"): 1,
     # The full Inter faces and an app's `font_url_later` fonts; RyeOS names none of the latter.
     ("rune", "src/platform/web/full_faces.rs"): 1,
     # Spelling dictionaries, for text an app marks for spell checking; RyeOS marks none.
