@@ -59,6 +59,8 @@ pub const PRINCIPAL_PIN_SCHEMA: &str = "ryeos/principal-pin/v2";
 /// Domain separator of the pin id.
 const SIGNING_DOMAIN: &str = "ryeos-principal-pin-v1";
 const STORE_SCHEMA_VERSION: u32 = 2;
+/// The pin store version this build reads, for readers outside the store.
+pub const PRINCIPAL_PIN_STORE_SCHEMA_VERSION: u32 = STORE_SCHEMA_VERSION;
 /// The store version whose pins named the head as bare hex.
 const RETIRED_STORE: u32 = 1;
 /// Directory of pinned records below `<app_root>/.ryeos/node/trust`.

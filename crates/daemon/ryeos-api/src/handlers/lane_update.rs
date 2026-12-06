@@ -170,7 +170,7 @@ pub(crate) fn refuse_update_target(
     .context("read the manifest of the staged update")?;
     if !super::bundle_pull::publisher_admitted(trust_store, &target.signer_fingerprint) {
         return Err(refusal(
-            ApplyRefusalCode::LaneEvidenceInvalid,
+            ApplyRefusalCode::PublisherStandingRefused,
             format!(
                 "the manifest of the update is signed by fp:{}, which this node no longer admits for bundle manifests",
                 target.signer_fingerprint
