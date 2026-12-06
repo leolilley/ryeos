@@ -623,12 +623,16 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
         }
     }
 
-    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let owned: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect();
         move |name| {
-            pairs
+            owned
                 .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_string())
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
         }
     }
 
