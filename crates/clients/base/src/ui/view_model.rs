@@ -969,6 +969,13 @@ pub enum RyeosViewVm {
         affordance_hints: Vec<String>,
         rows: Vec<RyeosTableRowVm>,
     },
+    /// One record drawn large: the `hero` widget.
+    Hero {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_status: Option<RyeosSourceStatusVm>,
+        hero: Box<super::hero::RyeosHeroVm>,
+    },
     Placeholder {
         title: String,
         message: String,
@@ -1950,6 +1957,29 @@ fn bound_view_vm_keyed(
             title,
             lines,
             position: text_position(binding),
+        };
+    }
+    if binding.widget == "hero" {
+        let Some(spec) = binding.hero.as_ref() else {
+            return RyeosViewVm::Placeholder {
+                title,
+                message: "hero view has no hero block".to_string(),
+            };
+        };
+        let records = response.map(|response| super::content::source_collection(binding, response));
+        let record = records.as_ref().and_then(|records| records.first());
+        let mut hero = super::hero::build_hero(
+            spec,
+            record,
+            &binding.affordances,
+            None,
+            core.runtime.now_ms,
+        );
+        hero.view_ref = view_ref.to_string();
+        return RyeosViewVm::Hero {
+            title,
+            source_status: observation_status,
+            hero: Box::new(hero),
         };
     }
     match (binding.widget.as_str(), response) {

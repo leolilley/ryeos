@@ -91,6 +91,9 @@ pub struct ViewBinding {
     /// every non-sections widget.
     #[serde(default)]
     pub sections: Vec<SectionBinding>,
+    /// The `hero` widget's authored block; absent for every other widget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero: Option<super::hero::HeroSpec>,
     #[serde(default)]
     pub refresh: Value,
     /// Shared renderer-neutral field controls. The complete mapping composes
@@ -1070,7 +1073,7 @@ pub struct TableHierarchyRow {
 /// `tail_first` flips a pathed value so the leaf leads and the namespace
 /// trails — the readable half survives right-truncation. Unknown or
 /// inapplicable presentations pass the cell through untouched.
-fn present_cell(
+pub(crate) fn present_cell(
     cell: &str,
     present: Option<&str>,
     now_ms: u64,

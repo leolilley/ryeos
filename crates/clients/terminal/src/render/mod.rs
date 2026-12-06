@@ -308,7 +308,8 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeosViewVm, now_
         RyeosViewVm::Rows { source_status, .. }
         | RyeosViewVm::Timeline { source_status, .. }
         | RyeosViewVm::Table { source_status, .. }
-        | RyeosViewVm::Document { source_status, .. } => source_status.as_ref(),
+        | RyeosViewVm::Document { source_status, .. }
+        | RyeosViewVm::Hero { source_status, .. } => source_status.as_ref(),
         _ => None,
     };
     if let Some(status) = status {
@@ -421,9 +422,14 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeosViewVm, now_
         draw_lines(surface, rect, &lines);
         return;
     }
+    if let RyeosViewVm::Hero { hero, .. } = view {
+        draw_lines(surface, rect, &widgets::hero::hero_lines(hero));
+        return;
+    }
     let mut lines = Vec::new();
     match view {
         RyeosViewVm::Field { .. } => unreachable!("field views return above"),
+        RyeosViewVm::Hero { .. } => unreachable!("hero views return above"),
         RyeosViewVm::Text { .. } => unreachable!("text views return above"),
         RyeosViewVm::Document { .. } => unreachable!("document views return above"),
         RyeosViewVm::Rows { .. } => unreachable!("rows views return above"),
