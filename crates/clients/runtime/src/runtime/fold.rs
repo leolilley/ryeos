@@ -8,7 +8,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     // -----------------------------------------------------------------
 
     /// Fold everything asynchronous work produced, in order, into the core.
-    pub fn drain(&mut self, core: &mut RyeOsCore) -> Drained {
+    pub fn drain(&mut self, core: &mut RyeosCore) -> Drained {
         let mut out = Drained::default();
         // Chosen behaviour: effects emitted before a turnover in this drain are
         // still submitted, under the successor's tag; the core ignores their results.
@@ -29,18 +29,18 @@ impl<P: Platform + 'static> ClientRuntime<P> {
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_owned);
                     if let Some(kind) = kind {
-                        let effects = core.dispatch(RyeOsEvent::HintReceived { kind, payload });
+                        let effects = core.dispatch(RyeosEvent::HintReceived { kind, payload });
                         out.effects.extend(effects);
                         out.changed = true;
                     }
                 }
                 InboxPayload::HintFlush(kinds) => {
-                    let effects = core.dispatch(RyeOsEvent::HintFlushBatch { kinds });
+                    let effects = core.dispatch(RyeosEvent::HintFlushBatch { kinds });
                     out.effects.extend(effects);
                     out.changed = true;
                 }
                 InboxPayload::DaemonEvent(payload) => {
-                    let effects = core.dispatch(RyeOsEvent::DaemonEvent { payload });
+                    let effects = core.dispatch(RyeosEvent::DaemonEvent { payload });
                     out.effects.extend(effects);
                     out.changed = true;
                 }
@@ -54,7 +54,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
                     freshness,
                     observed_at_ms,
                 } => {
-                    let effects = core.dispatch(RyeOsEvent::TransportStateChanged {
+                    let effects = core.dispatch(RyeosEvent::TransportStateChanged {
                         channel,
                         freshness,
                         observed_at_ms: Some(observed_at_ms),
@@ -76,7 +76,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
                     if let Some((event_type, payload)) = focused_tail_payload(&frame, chain, thread)
                     {
                         let thread_id = thread.unwrap_or_default().to_owned();
-                        let effects = core.dispatch(RyeOsEvent::ThreadTail {
+                        let effects = core.dispatch(RyeosEvent::ThreadTail {
                             thread_id,
                             event_type,
                             payload,
@@ -102,12 +102,12 @@ impl<P: Platform + 'static> ClientRuntime<P> {
 
     pub(super) fn fold_effect_results(
         &mut self,
-        core: &mut RyeOsCore,
-        results: Vec<RyeOsEffectResult>,
+        core: &mut RyeosCore,
+        results: Vec<RyeosEffectResult>,
         out: &mut Drained,
     ) {
         let previous = session_id_of(core);
-        let mut follow: Vec<RyeOsEffect> = Vec::new();
+        let mut follow: Vec<RyeosEffect> = Vec::new();
         let mut replaced = false;
         for result in results {
             if replaced {
@@ -116,7 +116,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
                 continue;
             }
             let before = session_id_of(core);
-            let emitted = core.dispatch(RyeOsEvent::EffectResult { result });
+            let emitted = core.dispatch(RyeosEvent::EffectResult { result });
             if session_id_of(core) != before {
                 // Earlier follow-ups derived from the predecessor are
                 // discarded; only successor bootstrap work crosses the cut.
@@ -146,8 +146,8 @@ impl<P: Platform + 'static> ClientRuntime<P> {
     /// hints, tail and the live history reader.
     pub(super) fn turn_over(
         &mut self,
-        core: &mut RyeOsCore,
-        follow: &mut Vec<RyeOsEffect>,
+        core: &mut RyeosCore,
+        follow: &mut Vec<RyeosEffect>,
         out: &mut Drained,
     ) {
         self.hints_task = None;
@@ -187,7 +187,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         self.retag_streams();
         self.spawn_live(handoff.history, producer.clone());
         let next_engine_seq = self.shared.delivery.borrow().next_engine_seq;
-        follow.extend(core.dispatch(RyeOsEvent::PresentationProducerReady {
+        follow.extend(core.dispatch(RyeosEvent::PresentationProducerReady {
             producer,
             next_engine_seq,
         }));
@@ -197,7 +197,7 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         self.sync_tail(core);
     }
 
-    pub(super) fn fold_task(&mut self, core: &mut RyeOsCore, task: &TaskResult, out: &mut Drained) {
+    pub(super) fn fold_task(&mut self, core: &mut RyeosCore, task: &TaskResult, out: &mut Drained) {
         let Some(task) = task.take::<SeatTask<P>>() else {
             return;
         };

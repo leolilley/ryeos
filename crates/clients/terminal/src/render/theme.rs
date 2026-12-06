@@ -6,7 +6,7 @@
 
 use ryeos_client_base::text_surface::{Border, Color, Style};
 use ryeos_client_base::theme as palette;
-use ryeos_client_base::ui::view_model::RyeOsTone;
+use ryeos_client_base::ui::view_model::RyeosTone;
 
 pub const BG: Color = Color::Default;
 /// The highlighted-row ground: bright black.
@@ -24,17 +24,17 @@ pub const DANGER: Color = Color::Index(palette::DANGER_INDEX);
 // consistent across the input box, and tiles. There
 // is no distinct PANEL fill for content; PANEL stays only for overlays
 // overlay, which deliberately stands out against the dimmed scrim.
-pub fn tone_style(tone: RyeOsTone) -> Style {
+pub fn tone_style(tone: RyeosTone) -> Style {
     match tone {
-        RyeOsTone::Good => Style::new().fg(GOOD).bg(BG),
-        RyeOsTone::Warn => Style::new().fg(WARN).bg(BG),
-        RyeOsTone::Danger => Style::new().fg(DANGER).bg(BG),
-        RyeOsTone::Accent => Style::new().fg(ACCENT).bg(BG),
-        RyeOsTone::Neutral => style_fg(),
+        RyeosTone::Good => Style::new().fg(GOOD).bg(BG),
+        RyeosTone::Warn => Style::new().fg(WARN).bg(BG),
+        RyeosTone::Danger => Style::new().fg(DANGER).bg(BG),
+        RyeosTone::Accent => Style::new().fg(ACCENT).bg(BG),
+        RyeosTone::Neutral => style_fg(),
     }
 }
 
-pub fn tone_glyph(tone: RyeOsTone) -> &'static str {
+pub fn tone_glyph(tone: RyeosTone) -> &'static str {
     palette::tone_glyph(tone, true)
 }
 
@@ -65,7 +65,7 @@ pub fn mix_toward(from: Color, to: Color, t: f32) -> Color {
 }
 
 /// A row's foreground eases toward ACCENT for a moment after it changed,
-/// fading out over 1.2s — shared by every widget that draws `RyeOsRowVm`-like
+/// fading out over 1.2s — shared by every widget that draws `RyeosRowVm`-like
 /// rows so a changed row animates identically no matter which widget hosts it.
 pub(crate) fn shimmer_style(
     style: Style,
@@ -91,9 +91,9 @@ pub(crate) fn shimmer_style(
 /// - the shimmer above is a third voice: a one-shot flash for "this row
 ///   just changed", whatever its state;
 /// - terminal states (good/danger/neutral) hold still.
-pub(crate) fn active_pulse_style(style: Style, tone: RyeOsTone, now_ms: u64) -> Style {
+pub(crate) fn active_pulse_style(style: Style, tone: RyeosTone, now_ms: u64) -> Style {
     match tone {
-        RyeOsTone::Accent => {
+        RyeosTone::Accent => {
             let phase = (now_ms / 180) % 8;
             let wave = match phase {
                 0 | 7 => 0.12,
@@ -103,7 +103,7 @@ pub(crate) fn active_pulse_style(style: Style, tone: RyeOsTone, now_ms: u64) -> 
             };
             style.fg(mix_toward(style.fg, ACCENT, wave))
         }
-        RyeOsTone::Warn => {
+        RyeosTone::Warn => {
             let phase = (now_ms / 320) % 12;
             let wave = match phase {
                 0 | 11 => 0.04,
@@ -136,12 +136,12 @@ mod tests {
     #[test]
     fn a_tone_takes_the_terminals_named_colours() {
         let fg = |tone| tone_style(tone).fg;
-        assert_eq!(fg(RyeOsTone::Accent), ACCENT);
-        assert_eq!(fg(RyeOsTone::Good), Color::Index(2));
-        assert_eq!(fg(RyeOsTone::Warn), Color::Index(3));
-        assert_eq!(fg(RyeOsTone::Danger), Color::Index(1));
+        assert_eq!(fg(RyeosTone::Accent), ACCENT);
+        assert_eq!(fg(RyeosTone::Good), Color::Index(2));
+        assert_eq!(fg(RyeosTone::Warn), Color::Index(3));
+        assert_eq!(fg(RyeosTone::Danger), Color::Index(1));
         // No tone: the default ink, not a fifth colour.
-        assert_eq!(fg(RyeOsTone::Neutral), Color::Default);
+        assert_eq!(fg(RyeosTone::Neutral), Color::Default);
         assert_eq!(BG, Color::Default);
         assert_eq!(FG, Color::Default);
     }

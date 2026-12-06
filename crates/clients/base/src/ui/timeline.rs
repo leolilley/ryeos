@@ -4,15 +4,15 @@
 //! turn folds) by a signed definition; this module only maps those items onto the
 //! renderer contract and owns the client-side presentation state around them:
 //!
-//! - `RyeOsTimelineEntryVm` — the rendered entry shapes (clients render
-//!   these; the path stays `ui::view_model::RyeOsTimelineEntryVm` via a
+//! - `RyeosTimelineEntryVm` — the rendered entry shapes (clients render
+//!   these; the path stays `ui::view_model::RyeosTimelineEntryVm` via a
 //!   re-export so existing imports are unaffected).
 //! - `timeline_layout` — service items to entries, indents, detail sources
 //!   and collapsible sections.
 //! - `fold_timeline_window` — the windowed, fold-aware render projection.
-//! - `RyeOsLiveDelta` / `live_delta_entry` — the transient streamed cognition
+//! - `RyeosLiveDelta` / `live_delta_entry` — the transient streamed cognition
 //!   text shown as a trailing in-progress block. It is not durable.
-//! - `impl RyeOsCore { apply_thread_tail }` — the head thread's live tail:
+//! - `impl RyeosCore { apply_thread_tail }` — the head thread's live tail:
 //!   streamed text accumulates locally; anything else means the durable
 //!   timeline changed, so the timeline source is refetched.
 
@@ -21,10 +21,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::effect::RyeOsEffect;
-use super::event::RyeOsUiIntent;
-use super::model::RyeOsCore;
-use super::view_model::{RyeOsTone, tone_from_name};
+use super::effect::RyeosEffect;
+use super::event::RyeosUiIntent;
+use super::model::RyeosCore;
+use super::view_model::{RyeosTone, tone_from_name};
 
 pub use ryeos_timeline::TIMELINE_CONTRACT_VERSION;
 
@@ -56,7 +56,7 @@ pub(crate) struct TimelineEntrySource {
 /// Accumulated live cognition text for one head thread, shown as a
 /// trailing in-progress block until the durable timeline catches up.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct RyeOsLiveDelta {
+pub struct RyeosLiveDelta {
     pub thread: String,
     pub text: String,
 }
@@ -65,27 +65,27 @@ pub struct RyeOsLiveDelta {
 /// these variants; the VM is the contract boundary between core and renderers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsTimelineEntryVm {
+pub enum RyeosTimelineEntryVm {
     Block {
         text: String,
-        tone: RyeOsTone,
+        tone: RyeosTone,
     },
     Line {
         primary: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         meta: Option<String>,
-        tone: RyeOsTone,
+        tone: RyeosTone,
         /// What activating this entry (Enter on the point) does — e.g. a
         /// child-thread link aims the route at that child so the feed
         /// re-projects to its chain; an outcome with a reason inspects it.
         /// Most lines carry no intent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        intent: Option<RyeOsUiIntent>,
+        intent: Option<RyeosUiIntent>,
         /// A second, non-activating affordance on the line, surfaced through
         /// the commands overlay — e.g. retrying the failed turn an outcome
         /// reports. Most lines carry none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        secondary_intent: Option<RyeOsUiIntent>,
+        secondary_intent: Option<RyeosUiIntent>,
         /// The item's state in plain words (underscores as spaces), for the
         /// accessible label. Lines with no state carry none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,7 +95,7 @@ pub enum RyeOsTimelineEntryVm {
         summary: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         meta: Option<String>,
-        tone: RyeOsTone,
+        tone: RyeosTone,
         pending: bool,
         /// The item's state in plain words (underscores as spaces), for the
         /// accessible label.
@@ -130,7 +130,7 @@ fn state_words(entry: &Value) -> Option<String> {
         .filter(|state| !state.trim().is_empty())
 }
 
-impl RyeOsTimelineEntryVm {
+impl RyeosTimelineEntryVm {
     /// The entry's text as a screen reader or a copy receives it: the visible
     /// text flattened, without drawing decorations, and never empty (an entry
     /// with no text is named by its shape).
@@ -180,7 +180,7 @@ impl RyeOsTimelineEntryVm {
 /// What a timeline entry can be asked to do beyond its own activation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsTimelineEntryAction {
+pub enum RyeosTimelineEntryAction {
     /// Copy the entry's plain-text label.
     CopyText,
     /// Fetch the raw events behind the entry and copy them.
@@ -193,36 +193,36 @@ pub enum RyeOsTimelineEntryAction {
 /// words the definition's lane table gives. A renderer reserves its height
 /// whether or not a lane is present, so the transcript does not jump.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsTimelineLaneVm {
+pub struct RyeosTimelineLaneVm {
     pub label: String,
-    pub tone: RyeOsTone,
+    pub tone: RyeosTone,
 }
 
 /// A pending ask docked at the tail of the thread tile, directly above the
 /// composer. While pending the ask is drawn here only; once answered it is
 /// an ordinary entry in the flow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsTimelineDockVm {
+pub struct RyeosTimelineDockVm {
     /// The ask entry's id.
     pub id: String,
-    pub entry: RyeOsTimelineEntryVm,
+    pub entry: RyeosTimelineEntryVm,
     /// What the view lets the operator do with the ask. Empty where the
     /// surface does not admit answering, so an observation-only surface shows
     /// the ask without buttons.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub actions: Vec<RyeOsTimelineDockActionVm>,
+    pub actions: Vec<RyeosTimelineDockActionVm>,
 }
 
 /// One action on a docked ask: a view affordance eligible for the ask.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsTimelineDockActionVm {
+pub struct RyeosTimelineDockActionVm {
     pub label: String,
     /// The key cap the button shows: the label's initial.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// The affordance's invocation; absent when it is not enabled for this ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent: Option<RyeOsUiIntent>,
+    pub intent: Option<RyeosUiIntent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
 }
@@ -277,7 +277,7 @@ pub(crate) fn item_seq_range(item: &Value) -> Option<(i64, i64)> {
 /// section is folded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TimelineLayout {
-    pub entries: Vec<RyeOsTimelineEntryVm>,
+    pub entries: Vec<RyeosTimelineEntryVm>,
     /// Nesting depth per entry.
     pub indents: Vec<u8>,
     pub sources: Vec<Option<TimelineEntrySource>>,
@@ -344,14 +344,14 @@ fn slot<'a>(entry: &'a Value, name: &str) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-fn entry_tone(entry: &Value) -> RyeOsTone {
+fn entry_tone(entry: &Value) -> RyeosTone {
     if let Some(name) = entry.get("tone").and_then(Value::as_str) {
         return tone_from_name(Some(name));
     }
     match entry.get("state").and_then(Value::as_str) {
-        Some("running") => RyeOsTone::Accent,
-        Some("retrying") => RyeOsTone::Warn,
-        _ => RyeOsTone::Neutral,
+        Some("running") => RyeosTone::Accent,
+        Some("retrying") => RyeosTone::Warn,
+        _ => RyeosTone::Neutral,
     }
 }
 
@@ -367,7 +367,7 @@ fn join_meta(parts: &[Option<&str>]) -> Option<String> {
 
 /// Map one service entry onto the renderer contract by its type, state, tone
 /// and slots.
-fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
+fn entry_vm(entry: &Value) -> RyeosTimelineEntryVm {
     let kind = entry.get("type").and_then(Value::as_str).unwrap_or("");
     let state = entry.get("state").and_then(Value::as_str);
     let tone = entry_tone(entry);
@@ -380,18 +380,18 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
     let target = slot(entry, "target");
     match kind {
         // The operator's words are drawn whole: the bubble wraps them.
-        "message" => RyeOsTimelineEntryVm::Separator {
+        "message" => RyeosTimelineEntryVm::Separator {
             label: body.or(headline).unwrap_or("message").trim().to_string(),
         },
-        "prose" => RyeOsTimelineEntryVm::Block {
+        "prose" => RyeosTimelineEntryVm::Block {
             text: body.or(headline).unwrap_or_default().to_string(),
             tone,
         },
         // A thought is one quiet line; its text is the opened detail.
-        "thought" => RyeOsTimelineEntryVm::Line {
+        "thought" => RyeosTimelineEntryVm::Line {
             primary: headline.unwrap_or("Thought").to_string(),
             meta: None,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             intent: None,
             secondary_intent: None,
             state: None,
@@ -399,7 +399,7 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
         "activity" => {
             let summary = headline.or(tool).unwrap_or("activity");
             let tool_meta = if headline.is_some() { tool } else { None };
-            RyeOsTimelineEntryVm::Pair {
+            RyeosTimelineEntryVm::Pair {
                 summary: clip(first_line(summary), SUMMARY_MAX),
                 meta: join_meta(&[tool_meta, detail, badge]),
                 tone,
@@ -407,11 +407,11 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
                 state: state_words(entry),
             }
         }
-        "link" => RyeOsTimelineEntryVm::Line {
+        "link" => RyeosTimelineEntryVm::Line {
             primary: format!("↘ {}", headline.unwrap_or("child")),
             meta: target.map(|thread| format!("child thread {thread}")),
             tone,
-            intent: target.map(|thread| RyeOsUiIntent::DrillThread {
+            intent: target.map(|thread| RyeosUiIntent::DrillThread {
                 thread_id: thread.to_string(),
                 chain_root_id: thread.to_string(),
                 label: headline.map(str::to_string),
@@ -431,11 +431,11 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
                 None => label.to_string(),
             };
             // The inspector's title still names the state beside the reason.
-            let intent = reason.map(|reason| RyeOsUiIntent::InspectSummary {
+            let intent = reason.map(|reason| RyeosUiIntent::InspectSummary {
                 title: format!("{label} — {}", clip(first_line(reason), SUMMARY_MAX)),
                 detail: entry.clone(),
             });
-            RyeOsTimelineEntryVm::Line {
+            RyeosTimelineEntryVm::Line {
                 primary,
                 meta: join_meta(&[headline.filter(|text| Some(*text) != Some(label)), detail]),
                 tone,
@@ -444,7 +444,7 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
                 state: reason.and_then(|_| state_words(entry)),
             }
         }
-        "marker" => RyeOsTimelineEntryVm::Line {
+        "marker" => RyeosTimelineEntryVm::Line {
             primary: clip(
                 first_line(headline.or(detail).or(body).unwrap_or("marker")),
                 SUMMARY_MAX,
@@ -455,7 +455,7 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
             secondary_intent: None,
             state: state_words(entry),
         },
-        "ask" => RyeOsTimelineEntryVm::Line {
+        "ask" => RyeosTimelineEntryVm::Line {
             primary: clip(
                 first_line(headline.or(body).or(detail).unwrap_or("ask")),
                 SUMMARY_MAX,
@@ -464,13 +464,13 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
             tone: if entry.get("tone").is_some() {
                 tone
             } else {
-                RyeOsTone::Accent
+                RyeosTone::Accent
             },
             intent: None,
             secondary_intent: None,
             state: state_words(entry),
         },
-        other => RyeOsTimelineEntryVm::Line {
+        other => RyeosTimelineEntryVm::Line {
             primary: if other.is_empty() { "item" } else { other }.to_string(),
             meta: join_meta(&[headline, detail]),
             tone,
@@ -485,10 +485,10 @@ fn entry_vm(entry: &Value) -> RyeOsTimelineEntryVm {
 /// pre-filled continuation of its own thread, for the operator to review and
 /// resubmit. The definition decides which entries carry the slot; the client
 /// names no event type.
-fn retry_intent(entry: &Value, chain_root_id: &str) -> Option<RyeOsUiIntent> {
+fn retry_intent(entry: &Value, chain_root_id: &str) -> Option<RyeosUiIntent> {
     let input = slot(entry, "retry_input")?;
     let thread_id = entry.get("thread").and_then(Value::as_str)?;
-    (!chain_root_id.is_empty()).then(|| RyeOsUiIntent::PrefillRetryTurn {
+    (!chain_root_id.is_empty()).then(|| RyeosUiIntent::PrefillRetryTurn {
         thread_id: thread_id.to_string(),
         chain_root_id: chain_root_id.to_string(),
         input: input.to_string(),
@@ -529,11 +529,11 @@ pub(crate) fn usage_text(response: &Value) -> Option<String> {
 
 /// The "N older" line that opens a windowed timeline. Activating it runs
 /// `intent`, when the view declares how to widen the window.
-fn older_entry(older: u64, intent: Option<RyeOsUiIntent>) -> RyeOsTimelineEntryVm {
-    RyeOsTimelineEntryVm::Line {
+fn older_entry(older: u64, intent: Option<RyeosUiIntent>) -> RyeosTimelineEntryVm {
+    RyeosTimelineEntryVm::Line {
         primary: format!("{older} older"),
         meta: None,
-        tone: RyeOsTone::Neutral,
+        tone: RyeosTone::Neutral,
         intent,
         secondary_intent: None,
         state: None,
@@ -554,7 +554,7 @@ fn window_entries<'a>(items: &'a [Value], out: &mut Vec<&'a Value>) {
 
 /// The status lane a response names, with the tone of the entry it matched
 /// when that entry is in the window.
-pub(crate) fn timeline_lane(response: &Value, items: &[Value]) -> Option<RyeOsTimelineLaneVm> {
+pub(crate) fn timeline_lane(response: &Value, items: &[Value]) -> Option<RyeosTimelineLaneVm> {
     let lane = response.get("lane").filter(|lane| lane.is_object())?;
     let label = lane
         .get("label")
@@ -566,8 +566,8 @@ pub(crate) fn timeline_lane(response: &Value, items: &[Value]) -> Option<RyeOsTi
     let tone = entries
         .into_iter()
         .find(|entry| id.is_some() && entry.get("id").and_then(Value::as_str) == id)
-        .map_or(RyeOsTone::Accent, entry_tone);
-    Some(RyeOsTimelineLaneVm {
+        .map_or(RyeosTone::Accent, entry_tone);
+    Some(RyeosTimelineLaneVm {
         label: label.to_string(),
         tone,
     })
@@ -581,10 +581,10 @@ pub(crate) fn timeline_lane(response: &Value, items: &[Value]) -> Option<RyeOsTi
 /// not admit is already absent from the binding.
 fn dock_actions(
     binding: &super::content::ViewBinding,
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
+    instance_key: &crate::ids::RyeosViewInstanceKey,
     view_ref: &str,
     record: &Value,
-) -> Vec<RyeOsTimelineDockActionVm> {
+) -> Vec<RyeosTimelineDockActionVm> {
     let activate = super::view_model::activate_affordance(binding);
     binding
         .affordances
@@ -604,7 +604,7 @@ fn dock_actions(
                 .and_then(Value::as_str)
                 .unwrap_or(id)
                 .to_string();
-            Some(RyeOsTimelineDockActionVm {
+            Some(RyeosTimelineDockActionVm {
                 key: label
                     .chars()
                     .next()
@@ -612,7 +612,7 @@ fn dock_actions(
                 label,
                 intent: eligibility
                     .enabled
-                    .then(|| RyeOsUiIntent::InvokeAffordance {
+                    .then(|| RyeosUiIntent::InvokeAffordance {
                         instance_key: instance_key.clone(),
                         view_ref: view_ref.to_string(),
                         affordance_id: id.to_string(),
@@ -630,16 +630,16 @@ pub(crate) fn pending_asks(
     binding: &super::content::ViewBinding,
     response: &Value,
     items: &[Value],
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
+    instance_key: &crate::ids::RyeosViewInstanceKey,
     view_ref: &str,
-) -> Vec<RyeOsTimelineDockVm> {
+) -> Vec<RyeosTimelineDockVm> {
     let mut entries = Vec::new();
     window_entries(items, &mut entries);
     let chain_root_id = response
         .get("chain_root_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let mut asks: Vec<RyeOsTimelineDockVm> = entries
+    let mut asks: Vec<RyeosTimelineDockVm> = entries
         .into_iter()
         .filter(|entry| is_docked(entry))
         .map(|entry| {
@@ -666,7 +666,7 @@ pub(crate) fn pending_asks(
                 }
                 _ => Vec::new(),
             };
-            RyeOsTimelineDockVm {
+            RyeosTimelineDockVm {
                 id: entry
                     .get("id")
                     .and_then(Value::as_str)
@@ -798,7 +798,7 @@ impl LayoutBuilder {
 
     fn push(
         &mut self,
-        entry: RyeOsTimelineEntryVm,
+        entry: RyeosTimelineEntryVm,
         indent: u8,
         source: Option<TimelineEntrySource>,
         section: usize,
@@ -842,7 +842,7 @@ impl LayoutBuilder {
         let indent = self.indent_for(entry, base);
         let key = entry.get("id").and_then(Value::as_str).unwrap_or("");
         let mut vm = entry_vm(entry);
-        if let RyeOsTimelineEntryVm::Line {
+        if let RyeosTimelineEntryVm::Line {
             secondary_intent, ..
         } = &mut vm
         {
@@ -889,10 +889,10 @@ impl LayoutBuilder {
         };
         let key = item.get("id").and_then(Value::as_str).unwrap_or("");
         self.push(
-            RyeOsTimelineEntryVm::Line {
+            RyeosTimelineEntryVm::Line {
                 primary,
                 meta,
-                tone: RyeOsTone::Neutral,
+                tone: RyeosTone::Neutral,
                 intent: None,
                 secondary_intent: None,
                 state: None,
@@ -918,10 +918,10 @@ impl LayoutBuilder {
     /// and whose members list each event type with its count.
     fn notice(&mut self, notice: &SystemEvents) {
         let section = self.new_section(None, true, Some(SYSTEM_EVENTS_KEY.to_string()), true);
-        let line = |primary: String, meta: Option<String>| RyeOsTimelineEntryVm::Line {
+        let line = |primary: String, meta: Option<String>| RyeosTimelineEntryVm::Line {
             primary,
             meta,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             intent: None,
             secondary_intent: None,
             state: None,
@@ -977,7 +977,7 @@ fn item_members(item: &Value) -> &[Value] {
 pub(crate) fn timeline_layout(
     items: &[Value],
     chain_root_id: &str,
-    lead: Vec<RyeOsTimelineEntryVm>,
+    lead: Vec<RyeosTimelineEntryVm>,
 ) -> TimelineLayout {
     build_layout(items, chain_root_id, lead, None, false)
 }
@@ -987,7 +987,7 @@ pub(crate) fn timeline_layout(
 fn build_layout(
     items: &[Value],
     chain_root_id: &str,
-    lead: Vec<RyeOsTimelineEntryVm>,
+    lead: Vec<RyeosTimelineEntryVm>,
     notice: Option<&SystemEvents>,
     hide_docked: bool,
 ) -> TimelineLayout {
@@ -1013,9 +1013,9 @@ fn older_intent(
     binding: &super::content::ViewBinding,
     response: &Value,
     older: u64,
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
+    instance_key: &crate::ids::RyeosViewInstanceKey,
     view_ref: &str,
-) -> Option<RyeOsUiIntent> {
+) -> Option<RyeosUiIntent> {
     let next_limit = response.get("next_limit").and_then(Value::as_u64)?;
     let affordance_id = super::view_model::activate_affordance(binding)?;
     let record = serde_json::json!({ "older": older, "next_limit": next_limit });
@@ -1025,7 +1025,7 @@ fn older_intent(
         .find(|item| item.get("id").and_then(Value::as_str) == Some(affordance_id.as_str()))?;
     super::content::affordance_eligibility(affordance, &record)
         .enabled
-        .then(|| RyeOsUiIntent::InvokeAffordance {
+        .then(|| RyeosUiIntent::InvokeAffordance {
             instance_key: instance_key.clone(),
             view_ref: view_ref.to_string(),
             affordance_id,
@@ -1038,7 +1038,7 @@ fn older_intent(
 pub(crate) fn timeline_layout_for(
     binding: &super::content::ViewBinding,
     response: &Value,
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
+    instance_key: &crate::ids::RyeosViewInstanceKey,
     view_ref: &str,
 ) -> TimelineLayout {
     let older = response.get("older").and_then(Value::as_u64).unwrap_or(0);
@@ -1105,7 +1105,7 @@ pub(crate) fn merge_window(stored: Option<&Value>, mut update: Value) -> Option<
 
 /// A timeline with folds applied, as a bounded render window.
 pub(crate) struct FoldedTimeline {
-    pub entries: Vec<RyeOsTimelineEntryVm>,
+    pub entries: Vec<RyeosTimelineEntryVm>,
     /// Section index per *visible* entry (parallel to `entries`).
     pub sections: Vec<usize>,
     /// Nesting depth per *visible* entry (parallel to `entries`).
@@ -1125,19 +1125,19 @@ pub(crate) struct FoldedTimelineWindow {
 }
 
 /// Mark a folded section's header so it reads as collapsed.
-fn folded_header(entry: &RyeOsTimelineEntryVm) -> RyeOsTimelineEntryVm {
+fn folded_header(entry: &RyeosTimelineEntryVm) -> RyeosTimelineEntryVm {
     match entry {
-        RyeOsTimelineEntryVm::Separator { label } => RyeOsTimelineEntryVm::Separator {
+        RyeosTimelineEntryVm::Separator { label } => RyeosTimelineEntryVm::Separator {
             label: format!("{label} ▸"),
         },
-        RyeOsTimelineEntryVm::Line {
+        RyeosTimelineEntryVm::Line {
             primary,
             meta,
             tone,
             intent,
             secondary_intent,
             state,
-        } => RyeOsTimelineEntryVm::Line {
+        } => RyeosTimelineEntryVm::Line {
             primary: format!("{primary} ▸"),
             meta: meta.clone(),
             tone: *tone,
@@ -1161,7 +1161,7 @@ fn folded_header(entry: &RyeOsTimelineEntryVm) -> RyeOsTimelineEntryVm {
 /// `tail_entry` (the live cognition block) extends the last section.
 pub(crate) fn fold_timeline_window(
     layout: &TimelineLayout,
-    tail_entry: Option<RyeOsTimelineEntryVm>,
+    tail_entry: Option<RyeosTimelineEntryVm>,
     overrides: &BTreeMap<String, bool>,
     cursor_from_bottom: usize,
     window: usize,
@@ -1322,16 +1322,16 @@ pub(crate) fn fold_timeline_window(
 /// cursor so it reads as in-progress; it disappears once the durable
 /// timeline is refetched. Whether work is in progress is the status lane's
 /// to say, not this block's.
-pub(crate) fn live_delta_entry(core: &RyeOsCore) -> Option<RyeOsTimelineEntryVm> {
+pub(crate) fn live_delta_entry(core: &RyeosCore) -> Option<RyeosTimelineEntryVm> {
     let head = core.focused_input_route().thread?;
     let buf = core.data.live_delta.as_ref()?;
-    (!buf.text.is_empty() && buf.thread == head).then(|| RyeOsTimelineEntryVm::Block {
+    (!buf.text.is_empty() && buf.thread == head).then(|| RyeosTimelineEntryVm::Block {
         text: format!("{}▍", buf.text),
-        tone: RyeOsTone::Accent,
+        tone: RyeosTone::Accent,
     })
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     /// Apply one frame from the head thread's live tail. The semantics live
     /// here (not in any client) so the terminal SSE loop and the web
     /// `EventSource` share one code path. A frame carrying streamed text
@@ -1343,7 +1343,7 @@ impl RyeOsCore {
         &mut self,
         thread_id: &str,
         payload: &Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if let Some(text) = live_text(event_payload(payload)) {
             if !text.is_empty() {
                 self.ingest_live_text(thread_id, text);
@@ -1364,7 +1364,7 @@ impl RyeOsCore {
         match self.data.live_delta.as_mut() {
             Some(buf) if buf.thread == thread => buf.text.push_str(text),
             _ => {
-                self.data.live_delta = Some(RyeOsLiveDelta {
+                self.data.live_delta = Some(RyeosLiveDelta {
                     thread: thread.to_string(),
                     text: text.to_string(),
                 });
@@ -1404,7 +1404,7 @@ pub(crate) struct TimelineKeyState {
 
 /// The timeline entry under the point in the focused view.
 struct TimelineFocus {
-    instance: crate::ids::RyeOsViewInstanceKey,
+    instance: crate::ids::RyeosViewInstanceKey,
     view_ref: String,
     label: String,
     /// The service item behind the entry, when it has one.
@@ -1417,18 +1417,18 @@ struct TimelineFocus {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PendingTimelineRaw {
     pub source_key: String,
-    pub action: RyeOsTimelineEntryAction,
+    pub action: RyeosTimelineEntryAction,
 }
 
 const RAW_ROLE: &str = "timeline_raw";
 
-impl RyeOsCore {
+impl RyeosCore {
     /// The point of the focused timeline, read from the same view model the
     /// renderers draw, so a key acts on exactly what is highlighted.
     fn focused_timeline(&self) -> Option<TimelineFocus> {
         let instance = self.focused_view_instance_key()?;
         let view_ref = self.mounted_view_ref(&instance)?.to_string();
-        let super::view_model::RyeOsViewVm::Timeline {
+        let super::view_model::RyeosViewVm::Timeline {
             entries,
             entry_ids,
             selected,
@@ -1443,7 +1443,7 @@ impl RyeOsCore {
         let binding = self.binding_for_instance(&instance, &view_ref)?;
         let channel = binding.primary_source()?.0;
         let source_key =
-            super::source_key::RyeOsSourceInstanceKey::named(instance.clone(), channel).encode();
+            super::source_key::RyeosSourceInstanceKey::named(instance.clone(), channel).encode();
         let item = entry_ids
             .get(selected)
             .and_then(|id| id.strip_prefix("timeline-entry:"))
@@ -1493,7 +1493,7 @@ impl RyeOsCore {
     /// the section is not foldable.
     pub(crate) fn timeline_section_fold(
         &self,
-        instance: &crate::ids::RyeOsViewInstanceKey,
+        instance: &crate::ids::RyeosViewInstanceKey,
         section: usize,
     ) -> Option<(String, bool)> {
         let view_ref = self.mounted_view_ref(instance)?.to_string();
@@ -1503,7 +1503,7 @@ impl RyeOsCore {
         }
         let channel = binding.primary_source()?.0;
         let source_key =
-            super::source_key::RyeOsSourceInstanceKey::named(instance.clone(), channel).encode();
+            super::source_key::RyeosSourceInstanceKey::named(instance.clone(), channel).encode();
         let fold_of = |layout: &TimelineLayout| {
             let key = layout.section_keys.get(section)?.clone()?;
             Some((key, layout.starts_collapsed.contains(&section)))
@@ -1526,17 +1526,17 @@ impl RyeOsCore {
         let Some(vm) = super::view_model::view_vm_for_instance(self, &instance) else {
             return TimelineKeyState::default();
         };
-        use super::view_model::RyeOsViewVm;
+        use super::view_model::RyeosViewVm;
         let status = match &vm {
-            RyeOsViewVm::Rows { source_status, .. }
-            | RyeOsViewVm::Timeline { source_status, .. }
-            | RyeOsViewVm::Table { source_status, .. }
-            | RyeOsViewVm::Document { source_status, .. } => source_status.as_ref(),
+            RyeosViewVm::Rows { source_status, .. }
+            | RyeosViewVm::Timeline { source_status, .. }
+            | RyeosViewVm::Table { source_status, .. }
+            | RyeosViewVm::Document { source_status, .. } => source_status.as_ref(),
             _ => None,
         };
         let source_failed = status.is_some_and(|status| status.state == "failed");
         match vm {
-            RyeOsViewVm::Timeline {
+            RyeosViewVm::Timeline {
                 selected,
                 fold_section,
                 dock,
@@ -1561,11 +1561,11 @@ impl RyeOsCore {
     /// Answer the focused timeline's first pending ask with the action whose
     /// key cap is `ch`. Only the first ask's actions carry key caps, so a
     /// key never answers a card further down the dock.
-    pub(crate) fn answer_dock_ask(&mut self, ch: char) -> Vec<RyeOsEffect> {
+    pub(crate) fn answer_dock_ask(&mut self, ch: char) -> Vec<RyeosEffect> {
         let Some(instance) = self.focused_view_instance_key() else {
             return Vec::new();
         };
-        let Some(super::view_model::RyeOsViewVm::Timeline { dock, .. }) =
+        let Some(super::view_model::RyeosViewVm::Timeline { dock, .. }) =
             super::view_model::view_vm_for_instance(self, &instance)
         else {
             return Vec::new();
@@ -1584,7 +1584,7 @@ impl RyeOsCore {
     }
 
     /// Fold or unfold the cluster under the point in the focused timeline.
-    pub(crate) fn toggle_timeline_fold(&mut self) -> Vec<RyeOsEffect> {
+    pub(crate) fn toggle_timeline_fold(&mut self) -> Vec<RyeosEffect> {
         let Some(TimelineFocus {
             instance,
             fold: Some((section, folded)),
@@ -1603,22 +1603,22 @@ impl RyeOsCore {
     /// events behind it to copy or inspect.
     pub(crate) fn timeline_entry_action(
         &mut self,
-        action: RyeOsTimelineEntryAction,
-    ) -> Vec<RyeOsEffect> {
+        action: RyeosTimelineEntryAction,
+    ) -> Vec<RyeosEffect> {
         let Some(focus) = self.focused_timeline() else {
             return Vec::new();
         };
-        if action == RyeOsTimelineEntryAction::CopyText {
+        if action == RyeosTimelineEntryAction::CopyText {
             return vec![
-                self.emit(super::effect::RyeOsEffectKind::CopyToClipboard { text: focus.label }),
+                self.emit(super::effect::RyeosEffectKind::CopyToClipboard { text: focus.label }),
             ];
         }
         let Some((from, to)) = focus.item.as_ref().and_then(item_seq_range) else {
-            self.notice("This entry has no raw events.", RyeOsTone::Warn);
+            self.notice("This entry has no raw events.", RyeosTone::Warn);
             return Vec::new();
         };
         let Some(chain_root) = self.route_for_instance(&focus.instance).chain_root else {
-            self.notice("No chain is bound to this view.", RyeOsTone::Warn);
+            self.notice("No chain is bound to this view.", RyeosTone::Warn);
             return Vec::new();
         };
         let params = serde_json::json!({
@@ -1629,10 +1629,10 @@ impl RyeOsCore {
         let Some(fetch) =
             self.fetch_view_source_role(focus.instance.clone(), &focus.view_ref, RAW_ROLE, params)
         else {
-            self.notice("Raw events are not available here.", RyeOsTone::Warn);
+            self.notice("Raw events are not available here.", RyeosTone::Warn);
             return Vec::new();
         };
-        if let super::effect::RyeOsEffectKind::FetchSource { tile_id, .. } = &fetch.kind {
+        if let super::effect::RyeosEffectKind::FetchSource { tile_id, .. } = &fetch.kind {
             self.data.pending_timeline_raw = Some(PendingTimelineRaw {
                 source_key: tile_id.clone(),
                 action,
@@ -1647,7 +1647,7 @@ impl RyeOsCore {
         &mut self,
         source_key: &str,
         data: &Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self
             .data
             .pending_timeline_raw
@@ -1664,15 +1664,15 @@ impl RyeOsCore {
         if data.get("truncated").and_then(Value::as_bool) == Some(true) {
             self.notice(
                 "The range holds more events than one fetch returns; showing the first part.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
         }
         match pending.action {
-            RyeOsTimelineEntryAction::CopyRaw => {
+            RyeosTimelineEntryAction::CopyRaw => {
                 let text = serde_json::to_string_pretty(&events).unwrap_or_default();
-                vec![self.emit(super::effect::RyeOsEffectKind::CopyToClipboard { text })]
+                vec![self.emit(super::effect::RyeosEffectKind::CopyToClipboard { text })]
             }
-            RyeOsTimelineEntryAction::InspectRaw => self.apply_ui_affordance(
+            RyeosTimelineEntryAction::InspectRaw => self.apply_ui_affordance(
                 super::seat::KEY_SELECTION.to_string(),
                 Some(serde_json::json!({ "summary": {
                     "title": format!(
@@ -1686,14 +1686,14 @@ impl RyeOsCore {
                 None,
                 false,
             ),
-            RyeOsTimelineEntryAction::CopyText => Vec::new(),
+            RyeosTimelineEntryAction::CopyText => Vec::new(),
         }
     }
 }
 
 /// One timeline line drawn as plain text: the entry's accessible label, its
 /// nesting depth and its tone. A terminal, a screen reader and a copy all read
-/// the same text because they all read [`RyeOsTimelineEntryVm::label`].
+/// the same text because they all read [`RyeosTimelineEntryVm::label`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimelineTextLine {
     /// Stable identity of the line across responses: the item id behind it.
@@ -1701,7 +1701,7 @@ pub struct TimelineTextLine {
     /// Nesting depth; a cluster's or recap's members sit one level below it.
     pub indent: u8,
     pub text: String,
-    pub tone: RyeOsTone,
+    pub tone: RyeosTone,
     /// What the line is: its entry type, or `cluster` / `recap` for the line
     /// that heads a group (the lead lines are `summary` and `older`).
     pub role: String,
@@ -1719,12 +1719,12 @@ pub struct TimelineText {
     pub lines: Vec<TimelineTextLine>,
 }
 
-impl RyeOsTimelineEntryVm {
+impl RyeosTimelineEntryVm {
     /// The entry's tone; a separator is neutral.
-    pub fn tone(&self) -> RyeOsTone {
+    pub fn tone(&self) -> RyeosTone {
         match self {
             Self::Block { tone, .. } | Self::Line { tone, .. } | Self::Pair { tone, .. } => *tone,
-            Self::Separator { .. } => RyeOsTone::Neutral,
+            Self::Separator { .. } => RyeosTone::Neutral,
         }
     }
 }
@@ -1733,7 +1733,7 @@ impl RyeOsTimelineEntryVm {
 /// [`merge_timeline_window`]) as plain text lines.
 pub fn timeline_text(response: &Value) -> TimelineText {
     let line =
-        |id: &str, entry: &RyeOsTimelineEntryVm, indent: u8, role: String, text_streamed: bool| {
+        |id: &str, entry: &RyeosTimelineEntryVm, indent: u8, role: String, text_streamed: bool| {
             TimelineTextLine {
                 id: id.to_string(),
                 indent,
@@ -1745,10 +1745,10 @@ pub fn timeline_text(response: &Value) -> TimelineText {
         };
     let mut lead = Vec::new();
     if let Some(usage) = usage_text(response) {
-        let entry = RyeOsTimelineEntryVm::Line {
+        let entry = RyeosTimelineEntryVm::Line {
             primary: usage,
             meta: None,
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             intent: None,
             secondary_intent: None,
             state: None,
@@ -1811,8 +1811,8 @@ pub fn merge_timeline_window(stored: Option<&Value>, update: Value) -> Option<Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::effect::RyeOsEffectKind;
-    use crate::ui::event::RyeOsEvent;
+    use crate::ui::effect::RyeosEffectKind;
+    use crate::ui::event::RyeosEvent;
     use crate::ui::reducer::test_support::{core as test_core, session_with_surface};
     use serde_json::json;
 
@@ -1858,7 +1858,7 @@ mod tests {
             0,
         );
         match &presented.entries[0] {
-            RyeOsTimelineEntryVm::Pair { summary, meta, .. } => {
+            RyeosTimelineEntryVm::Pair { summary, meta, .. } => {
                 assert_eq!(summary, "https://example.com/a");
                 assert_eq!(meta.as_deref(), Some("web_fetch · text · 80 B"));
             }
@@ -1877,7 +1877,7 @@ mod tests {
             0,
         );
         match &plain.entries[0] {
-            RyeOsTimelineEntryVm::Pair { summary, meta, .. } => {
+            RyeosTimelineEntryVm::Pair { summary, meta, .. } => {
                 assert_eq!(summary, "web_fetch");
                 assert_eq!(meta.as_deref(), Some("{\"url\":\"u\"}"));
             }
@@ -1885,7 +1885,7 @@ mod tests {
         }
     }
 
-    fn instance() -> crate::ids::RyeOsViewInstanceKey {
+    fn instance() -> crate::ids::RyeosViewInstanceKey {
         timeline_core()
             .mounted_instances()
             .next()
@@ -1941,40 +1941,40 @@ mod tests {
         let built = layout(items, 0).entries;
         assert_eq!(
             built[0],
-            RyeOsTimelineEntryVm::Separator {
+            RyeosTimelineEntryVm::Separator {
                 label: "do the thing\nplease".into()
             }
         );
         assert_eq!(
             built[1],
-            RyeOsTimelineEntryVm::Block {
+            RyeosTimelineEntryVm::Block {
                 text: "answer".into(),
-                tone: RyeOsTone::Neutral
+                tone: RyeosTone::Neutral
             }
         );
         assert!(matches!(
             &built[2],
-            RyeOsTimelineEntryVm::Line { primary, meta: None, state: None, .. }
+            RyeosTimelineEntryVm::Line { primary, meta: None, state: None, .. }
                 if primary == "Thought"
         ));
         assert_eq!(
             built[3],
-            RyeOsTimelineEntryVm::Pair {
+            RyeosTimelineEntryVm::Pair {
                 summary: "read".into(),
                 meta: Some("42 B".into()),
-                tone: RyeOsTone::Neutral,
+                tone: RyeosTone::Neutral,
                 pending: false,
                 state: Some("done".into()),
             }
         );
         assert!(matches!(
             &built[4],
-            RyeOsTimelineEntryVm::Pair { summary, tone: RyeOsTone::Accent, pending: true, .. }
+            RyeosTimelineEntryVm::Pair { summary, tone: RyeosTone::Accent, pending: true, .. }
                 if summary == "tool:demo"
         ));
         assert!(matches!(
             &built[5],
-            RyeOsTimelineEntryVm::Line { primary, intent: None, .. } if primary == "continued: limit"
+            RyeosTimelineEntryVm::Line { primary, intent: None, .. } if primary == "continued: limit"
         ));
     }
 
@@ -1999,7 +1999,7 @@ mod tests {
         );
         let built = layout(vec![failed.clone()], 0).entries;
         match &built[0] {
-            RyeOsTimelineEntryVm::Line {
+            RyeosTimelineEntryVm::Line {
                 primary,
                 meta,
                 tone,
@@ -2010,10 +2010,10 @@ mod tests {
                 assert_eq!(primary, "boom");
                 assert_eq!(state.as_deref(), Some("failed"));
                 assert_eq!(meta.as_deref(), Some("boom_code"));
-                assert_eq!(*tone, RyeOsTone::Danger);
+                assert_eq!(*tone, RyeosTone::Danger);
                 assert!(matches!(
                     intent,
-                    Some(RyeOsUiIntent::InspectSummary { title, detail })
+                    Some(RyeosUiIntent::InspectSummary { title, detail })
                         if title == "failed — boom" && *detail == failed
                 ));
             }
@@ -2026,7 +2026,7 @@ mod tests {
         );
         assert!(matches!(
             &layout(vec![done], 0).entries[0],
-            RyeOsTimelineEntryVm::Line { primary, intent: None, .. } if primary == "completed"
+            RyeosTimelineEntryVm::Line { primary, intent: None, .. } if primary == "completed"
         ));
     }
 
@@ -2034,7 +2034,7 @@ mod tests {
     fn a_long_message_is_kept_whole_for_the_bubble_to_wrap() {
         let body = ["Keep the tiling behaviour as it is."; 8].join(" ");
         let built = layout(vec![entry("m", "message", json!({ "body": body }))], 0).entries;
-        assert_eq!(built[0], RyeOsTimelineEntryVm::Separator { label: body });
+        assert_eq!(built[0], RyeosTimelineEntryVm::Separator { label: body });
     }
 
     #[test]
@@ -2054,7 +2054,7 @@ mod tests {
         );
         assert!(matches!(
             &layout(vec![link], 0).entries[0],
-            RyeOsTimelineEntryVm::Line { state: Some(state), .. } if state == "done · $0.21"
+            RyeosTimelineEntryVm::Line { state: Some(state), .. } if state == "done · $0.21"
         ));
     }
 
@@ -2067,11 +2067,11 @@ mod tests {
         );
         assert_eq!(
             layout(vec![link], 0).entries[0],
-            RyeOsTimelineEntryVm::Line {
+            RyeosTimelineEntryVm::Line {
                 primary: "↘ study".into(),
                 meta: Some("child thread T-child".into()),
-                tone: RyeOsTone::Neutral,
-                intent: Some(RyeOsUiIntent::DrillThread {
+                tone: RyeosTone::Neutral,
+                intent: Some(RyeosUiIntent::DrillThread {
                     thread_id: "T-child".into(),
                     chain_root_id: "T-child".into(),
                     label: Some("study".into()),
@@ -2127,7 +2127,7 @@ mod tests {
         assert_eq!(built.entries.len(), 5);
         assert!(matches!(
             &built.entries[1],
-            RyeOsTimelineEntryVm::Line { primary, .. } if primary == "3 operations"
+            RyeosTimelineEntryVm::Line { primary, .. } if primary == "3 operations"
         ));
         assert_eq!(built.indents, vec![0, 0, 1, 1, 0]);
         // Exchange section 1 heads at the message; the cluster is its own
@@ -2142,7 +2142,7 @@ mod tests {
         assert_eq!(folded.entries.len(), 3);
         assert!(matches!(
             &folded.entries[1],
-            RyeOsTimelineEntryVm::Line { primary, .. } if primary == "3 operations ▸"
+            RyeosTimelineEntryVm::Line { primary, .. } if primary == "3 operations ▸"
         ));
         // Opening the cluster shows its members.
         let opened = BTreeMap::from([("item:c1".to_string(), false)]);
@@ -2150,7 +2150,7 @@ mod tests {
         assert_eq!(folded.entries.len(), 5);
         assert!(matches!(
             &folded.entries[1],
-            RyeOsTimelineEntryVm::Line { primary, .. } if primary == "3 operations"
+            RyeosTimelineEntryVm::Line { primary, .. } if primary == "3 operations"
         ));
         // Folding the exchange hides everything but its header, cluster too.
         let shut = BTreeMap::from([("exchange:x1".to_string(), true)]);
@@ -2158,7 +2158,7 @@ mod tests {
         assert_eq!(folded.entries.len(), 1);
         assert!(matches!(
             &folded.entries[0],
-            RyeOsTimelineEntryVm::Separator { label } if label == "go ▸"
+            RyeosTimelineEntryVm::Separator { label } if label == "go ▸"
         ));
     }
 
@@ -2193,7 +2193,7 @@ mod tests {
         assert_eq!(line.id, "item:f");
         assert_eq!(line.role, "activity");
         assert_eq!(line.indent, 0);
-        assert_eq!(line.tone, RyeOsTone::Danger);
+        assert_eq!(line.tone, RyeosTone::Danger);
         // The same string the accessible label gives.
         assert_eq!(line.text, "fetch, failed: 404");
     }
@@ -2271,7 +2271,7 @@ mod tests {
         let built = layout(items, 0);
         assert!(matches!(
             &built.entries[1],
-            RyeOsTimelineEntryVm::Line { primary, meta, .. }
+            RyeosTimelineEntryVm::Line { primary, meta, .. }
                 if primary == "Worked for 1m15s" && meta.as_deref() == Some("3 steps")
         ));
         assert_eq!(built.indents, vec![0, 0, 1, 1, 2, 2, 0]);
@@ -2288,7 +2288,7 @@ mod tests {
         let built = layout(vec![entry("p", "prose", json!({"body": "x"}))], 37);
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line { primary, intent: None, .. } if primary == "37 older"
+            RyeosTimelineEntryVm::Line { primary, intent: None, .. } if primary == "37 older"
         ));
         assert!(built.sources[0].is_none());
         assert_eq!(built.entries.len(), 2);
@@ -2347,9 +2347,9 @@ mod tests {
         );
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line {
+            RyeosTimelineEntryVm::Line {
                 primary,
-                intent: Some(RyeOsUiIntent::InvokeAffordance {
+                intent: Some(RyeosUiIntent::InvokeAffordance {
                     view_ref, affordance_id, record, ..
                 }),
                 ..
@@ -2369,12 +2369,12 @@ mod tests {
         );
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line { intent: None, .. }
+            RyeosTimelineEntryVm::Line { intent: None, .. }
         ));
         let built = timeline_layout_for(&window_binding(None), &response, &instance(), "view:t");
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line { intent: None, .. }
+            RyeosTimelineEntryVm::Line { intent: None, .. }
         ));
     }
 
@@ -2410,7 +2410,7 @@ mod tests {
         let built = timeline_layout_for(&binding, &older, &instance(), "view:t");
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line { primary, .. } if primary == "5 older"
+            RyeosTimelineEntryVm::Line { primary, .. } if primary == "5 older"
         ));
         let bare = json!({ "items": [] });
         assert!(
@@ -2452,7 +2452,7 @@ mod tests {
         );
         assert!(matches!(
             &docked[0].entry,
-            RyeOsTimelineEntryVm::Line { primary, tone: RyeOsTone::Warn, .. }
+            RyeosTimelineEntryVm::Line { primary, tone: RyeosTone::Warn, .. }
                 if primary == "approval requested: write"
         ));
         // A docked ask is not also a row in the feed; an answered one is.
@@ -2557,7 +2557,7 @@ mod tests {
             ["Approve", "Decline"]
         );
         match &actions[0].intent {
-            Some(RyeOsUiIntent::InvokeAffordance {
+            Some(RyeosUiIntent::InvokeAffordance {
                 view_ref,
                 affordance_id,
                 record,
@@ -2684,11 +2684,11 @@ mod tests {
         let response = json!({"lane": {"label": "Retrying", "entry": "act:1"}});
         let lane = timeline_lane(&response, &items).expect("a lane");
         assert_eq!(lane.label, "Retrying");
-        assert_eq!(lane.tone, RyeOsTone::Warn);
+        assert_eq!(lane.tone, RyeosTone::Warn);
         // An entry outside the window still names the lane; it is drawn
         // accented.
         let lane = timeline_lane(&json!({"lane": {"label": "Working", "entry": "gone"}}), &[]);
-        assert_eq!(lane.map(|lane| lane.tone), Some(RyeOsTone::Accent));
+        assert_eq!(lane.map(|lane| lane.tone), Some(RyeosTone::Accent));
         // A status row names no entry; the lane still draws, accented.
         let lane = timeline_lane(
             &json!({"lane": {"label": "Working", "entry": null}}),
@@ -2696,9 +2696,9 @@ mod tests {
         );
         assert_eq!(
             lane,
-            Some(RyeOsTimelineLaneVm {
+            Some(RyeosTimelineLaneVm {
                 label: "Working".to_string(),
-                tone: RyeOsTone::Accent
+                tone: RyeosTone::Accent
             })
         );
         assert_eq!(timeline_lane(&json!({"lane": null}), &items), None);
@@ -2722,16 +2722,16 @@ mod tests {
         assert_eq!(built.entries.len(), 4);
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line { primary, .. } if primary == "3 system events"
+            RyeosTimelineEntryVm::Line { primary, .. } if primary == "3 system events"
         ));
         assert!(matches!(
             &built.entries[1],
-            RyeOsTimelineEntryVm::Line { primary, meta, .. }
+            RyeosTimelineEntryVm::Line { primary, meta, .. }
                 if primary == "vendor.alpha" && meta.as_deref() == Some("2")
         ));
         assert!(matches!(
             &built.entries[2],
-            RyeOsTimelineEntryVm::Line { primary, meta, .. }
+            RyeosTimelineEntryVm::Line { primary, meta, .. }
                 if primary == "vendor.beta" && meta.as_deref() == Some("1")
         ));
         assert_eq!(built.indents, vec![0, 1, 1, 0]);
@@ -2758,7 +2758,7 @@ mod tests {
         );
         assert!(matches!(
             &built.entries[0],
-            RyeOsTimelineEntryVm::Line { primary, .. } if primary == "1 system event"
+            RyeosTimelineEntryVm::Line { primary, .. } if primary == "1 system event"
         ));
     }
 
@@ -2791,7 +2791,7 @@ mod tests {
             |items: Vec<Value>, chain: &str| match &timeline_layout(&items, chain, Vec::new())
                 .entries[0]
             {
-                RyeOsTimelineEntryVm::Line {
+                RyeosTimelineEntryVm::Line {
                     secondary_intent, ..
                 } => secondary_intent.clone(),
                 other => panic!("expected a line, got {other:?}"),
@@ -2806,7 +2806,7 @@ mod tests {
                 )],
                 "R-1"
             ),
-            Some(RyeOsUiIntent::PrefillRetryTurn {
+            Some(RyeosUiIntent::PrefillRetryTurn {
                 thread_id: "T-1".into(),
                 chain_root_id: "R-1".into(),
                 input: "run the thing".into(),
@@ -2852,7 +2852,7 @@ mod tests {
         assert_eq!(merge_window(Some(&stored), whole.clone()), Some(whole));
     }
 
-    fn timeline_core() -> RyeOsCore {
+    fn timeline_core() -> RyeosCore {
         test_core(session_with_surface(json!({
             "name": "t",
             "tiles": ["view:test/timeline"],
@@ -2886,7 +2886,7 @@ mod tests {
     fn any_other_tail_frame_refetches_the_timeline_and_drops_the_live_text() {
         let mut core = timeline_core();
         core.apply_thread_tail("T-1", &json!({"delta": "Hel"}));
-        let effects = core.dispatch(RyeOsEvent::ThreadTail {
+        let effects = core.dispatch(RyeosEvent::ThreadTail {
             thread_id: "T-1".to_string(),
             event_type: "opaque".to_string(),
             payload: json!({"payload": {"anything": 1}}),
@@ -2895,7 +2895,7 @@ mod tests {
         assert!(
             effects
                 .iter()
-                .any(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. })),
+                .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. })),
             "a durable tail frame must refetch the timeline source; got {effects:?}"
         );
     }
@@ -2948,10 +2948,10 @@ mod tests {
 
     #[test]
     fn labels_flatten_the_visible_text_without_drawing_decorations() {
-        let pair = RyeOsTimelineEntryVm::Pair {
+        let pair = RyeosTimelineEntryVm::Pair {
             summary: "tool fetch".into(),
             meta: Some("3.2 KiB".into()),
-            tone: RyeOsTone::Neutral,
+            tone: RyeosTone::Neutral,
             pending: true,
             state: None,
         };

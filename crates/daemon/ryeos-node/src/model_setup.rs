@@ -1,14 +1,10 @@
-use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::DecodePrivateKey;
-use zeroize::Zeroizing;
 
 const MANAGED_MARKER: &str = "# ryeos:onboarding-managed-model-route:v1";
 const MAX_MODEL_ROUTE_BYTES: u64 = 64 * 1024;
-const MAX_OPERATOR_KEY_BYTES: u64 = 32 * 1024;
 
 /// The tier every managed route must carry: the model the person picked.
 pub const DEFAULT_MODEL_TIER: &str = "general";
@@ -49,19 +45,9 @@ pub fn persist_default_model_route(
         .join("config")
         .join("ryeos-runtime")
         .join("model_routing.yaml");
-    let key_path =
-        ryeos_engine::roots::RuntimeRoot::new(options.app_root.clone()).operator_signing_key_path();
-    let key_metadata = fs::symlink_metadata(&key_path)
-        .with_context(|| format!("inspect operator key {}", key_path.display()))?;
-    if key_metadata.file_type().is_symlink() || !key_metadata.is_file() {
-        bail!("refusing unsafe operator key path {}", key_path.display());
-    }
-    let pem = Zeroizing::new(String::from_utf8(
-        lillux::read_regular_file_bounded_no_follow(&key_path, MAX_OPERATOR_KEY_BYTES)
-            .with_context(|| format!("read operator key {}", key_path.display()))?,
-    )?);
-    let signing_key = lillux::crypto::SigningKey::from_pkcs8_pem(pem.as_str())
-        .with_context(|| format!("parse operator key {}", key_path.display()))?;
+    // The operator key this process acts with: the selected key (an active
+    // operator signer), otherwise the key on the node's volume.
+    let signing_key = ryeos_engine::trust::load_acting_operator_key(&options.app_root)?;
     let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
     let parent_path = path.parent().expect("model route has a parent");
     let parent = lillux::PinnedDirectory::open_or_create(parent_path)
@@ -211,7 +197,9 @@ fn yaml_scalar(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lillux::crypto::DecodePrivateKey;
     use lillux::crypto::EncodePrivateKey;
+    use std::fs;
 
     fn app_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().expect("temporary app root");

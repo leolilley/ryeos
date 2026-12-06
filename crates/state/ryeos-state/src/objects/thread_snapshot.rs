@@ -30,7 +30,9 @@ use super::validate_object_kind;
 /// admitted execution namespace as the symlink boundary.
 /// v15: a terminal snapshot records the run's `recording_depth`: the depth its
 /// admitted protocol declared against what the daemon observed at settle.
-pub const THREAD_SNAPSHOT_SCHEMA_VERSION: u32 = 15;
+/// v16: a terminal snapshot records the run's `turn_metrics`: the daemon's
+/// own elapsed time, paused time, step count and compaction count.
+pub const THREAD_SNAPSHOT_SCHEMA_VERSION: u32 = 16;
 
 /// Maximum compact-JSON bytes retained across a terminal snapshot's result and
 /// error values. Terminal content has its own bounded contract: it is not an
@@ -728,6 +730,8 @@ impl std::fmt::Display for ThreadStatus {
 ///   "budget": { ... },
 ///   "artifacts": [ ... ],
 ///   "managed_runtime_terminal": null,
+///   "recording_depth": null,
+///   "turn_metrics": null,
 ///   "facets": { ... },
 ///   "last_event_hash": "<hash>",
 ///   "last_chain_seq": 7,
@@ -756,6 +760,97 @@ pub struct RecordingDepthRecord {
     /// `opaque`, `captured`, `signalled` or `structured`.
     pub declared: String,
     pub observed: RecordingObservation,
+}
+
+/// Why `checks` is null: no event type or producer records a check yet.
+pub const TURN_CHECKS_NOT_RECORDED: &str = "check_not_recorded";
+/// Why `context_left_out` is null: no runtime reports a context budget yet.
+pub const TURN_CONTEXT_BUDGET_NOT_REPORTED: &str = "context_budget_not_reported";
+
+/// What the daemon measured of one run's turn when it settled. Written once,
+/// with the terminal status, on every thread, whether or not it has a
+/// `ThreadUsage`. Every count is the daemon's own, from its stored events and
+/// its own clock; none is a runtime's report.
+///
+/// All times are whole seconds multiplied by 1000: the daemon's timestamps
+/// have second resolution, so a value is exact to the second and never finer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnMetrics {
+    /// The settle instant minus `started_at` (`created_at` when the thread
+    /// never recorded a start), in milliseconds, a multiple of 1000. The
+    /// settle instant is `finished_at`, except that the chain moves a stamp
+    /// forward, never back, after a wall-clock rollback; the record is not
+    /// recomputed then and decode does not cross-check it.
+    pub elapsed_ms: u64,
+    /// Time the run waited on a person's approval, inside the elapsed time:
+    /// from the hosted approval request to the person's recorded decision or
+    /// to the approval's expiry, whichever came first. A run with no approval
+    /// mechanism records 0.
+    pub paused_ms: u64,
+    /// True when an approval was still open at settle; its wait is counted
+    /// to `finished_at` in `paused_ms`.
+    pub pause_open_at_settle: bool,
+    /// The run's steps: the stored `tool_call_start` and `graph_step_started`
+    /// events. Model turns are not steps; they stay in `completed_turns`.
+    pub steps: u64,
+    /// The stored `cognition_compaction` events.
+    pub compactions: u64,
+    /// Checks the run made. Null while no producer records them.
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub checks: Option<u64>,
+    /// Why `checks` is null; null exactly when `checks` is present.
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub checks_reason: Option<String>,
+    /// Context left out because the run was over its context budget. Null
+    /// while no runtime reports one.
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub context_left_out: Option<u64>,
+    /// Why `context_left_out` is null; null exactly when it is present.
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub context_left_out_reason: Option<String>,
+}
+
+impl TurnMetrics {
+    /// The record this release writes: `checks` and `context_left_out` stay
+    /// null with their stated reasons.
+    pub fn new(
+        elapsed_ms: u64,
+        paused_ms: u64,
+        pause_open_at_settle: bool,
+        steps: u64,
+        compactions: u64,
+    ) -> Self {
+        Self {
+            elapsed_ms,
+            paused_ms,
+            pause_open_at_settle,
+            steps,
+            compactions,
+            checks: None,
+            checks_reason: Some(TURN_CHECKS_NOT_RECORDED.to_owned()),
+            context_left_out: None,
+            context_left_out_reason: Some(TURN_CONTEXT_BUDGET_NOT_REPORTED.to_owned()),
+        }
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if self.paused_ms > self.elapsed_ms {
+            anyhow::bail!("turn_metrics paused_ms exceeds elapsed_ms");
+        }
+        if !self.elapsed_ms.is_multiple_of(1000) || !self.paused_ms.is_multiple_of(1000) {
+            anyhow::bail!("turn_metrics times are whole seconds");
+        }
+        if self.checks.is_some() == self.checks_reason.is_some() {
+            anyhow::bail!("turn_metrics checks_reason is present exactly when checks is null");
+        }
+        if self.context_left_out.is_some() == self.context_left_out_reason.is_some() {
+            anyhow::bail!(
+                "turn_metrics context_left_out_reason is present exactly when context_left_out is null"
+            );
+        }
+        Ok(())
+    }
 }
 
 impl RecordingDepthRecord {
@@ -856,6 +951,11 @@ pub struct ThreadSnapshot {
     /// no protocol (schema 15).
     #[serde(deserialize_with = "deserialize_required_option")]
     pub recording_depth: Option<RecordingDepthRecord>,
+    /// The daemon's measure of the run's turn, set once at terminal settle;
+    /// explicit null before then and for a thread that ended without a
+    /// finalize (schema 16).
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub turn_metrics: Option<TurnMetrics>,
     /// Key-value facets (e.g. cost annotations). Uses BTreeMap for deterministic serialization.
     #[serde(
         serialize_with = "serialize_btreemap",
@@ -1034,6 +1134,12 @@ impl ThreadSnapshot {
         }
         if let Some(usage) = &self.budget {
             usage.validate()?;
+        }
+        if let Some(metrics) = &self.turn_metrics {
+            if !self.status.is_terminal() {
+                anyhow::bail!("turn_metrics requires a terminal snapshot");
+            }
+            metrics.validate()?;
         }
         let (result_bytes, error_bytes) =
             validate_thread_result_content(self.result.as_ref(), self.error.as_ref())?;
@@ -1246,6 +1352,7 @@ pub struct ThreadSnapshotBuilder {
     artifacts: Vec<serde_json::Value>,
     managed_runtime_terminal: Option<ManagedRuntimeTerminalSupplement>,
     recording_depth: Option<RecordingDepthRecord>,
+    turn_metrics: Option<TurnMetrics>,
     facets: BTreeMap<String, String>,
     last_event_hash: Option<String>,
     last_chain_seq: u64,
@@ -1295,6 +1402,7 @@ impl ThreadSnapshotBuilder {
             artifacts: Vec::new(),
             managed_runtime_terminal: None,
             recording_depth: None,
+            turn_metrics: None,
             facets: BTreeMap::new(),
             last_event_hash: None,
             last_chain_seq: 0,
@@ -1474,6 +1582,7 @@ impl ThreadSnapshotBuilder {
             artifacts: self.artifacts,
             managed_runtime_terminal: self.managed_runtime_terminal,
             recording_depth: self.recording_depth,
+            turn_metrics: self.turn_metrics,
             facets: self.facets,
             last_event_hash: self.last_event_hash,
             last_chain_seq: self.last_chain_seq,
@@ -2039,6 +2148,7 @@ mod tests {
             "error",
             "budget",
             "managed_runtime_terminal",
+            "turn_metrics",
             "last_event_hash",
         ] {
             let mut value = serde_json::to_value(child_snapshot()).unwrap();
@@ -2048,6 +2158,107 @@ mod tests {
                 "missing {field} was accepted"
             );
         }
+    }
+
+    /// A completed snapshot that started at 12:00:03 and settled at 12:00:10, so
+    /// 7 s elapsed.
+    fn settled_snapshot(metrics: Option<TurnMetrics>) -> ThreadSnapshot {
+        let mut snapshot = ThreadSnapshotBuilder::new(
+            "T-child",
+            "T-root",
+            "agent",
+            "directive:test",
+            "native:directive-runtime",
+        )
+        .created_at("2026-04-21T12:00:00Z".to_string())
+        .updated_at("2026-04-21T12:00:10Z".to_string())
+        .status(ThreadStatus::Completed)
+        .build();
+        snapshot.started_at = Some("2026-04-21T12:00:03Z".to_string());
+        snapshot.finished_at = Some("2026-04-21T12:00:10Z".to_string());
+        snapshot.turn_metrics = metrics;
+        snapshot
+    }
+
+    #[test]
+    fn turn_metrics_round_trip_through_the_current_decoder() {
+        let metrics = TurnMetrics::new(7_000, 2_000, true, 5, 1);
+        let snapshot = settled_snapshot(Some(metrics.clone()));
+        snapshot.validate().unwrap();
+        let decoded = ThreadSnapshot::from_current_value(snapshot.to_value()).unwrap();
+        assert_eq!(decoded.turn_metrics, Some(metrics));
+        let wire = snapshot.to_value();
+        let written = &wire["turn_metrics"];
+        assert_eq!(written["elapsed_ms"], 7_000);
+        assert_eq!(written["paused_ms"], 2_000);
+        assert_eq!(written["pause_open_at_settle"], true);
+        assert_eq!(written["steps"], 5);
+        assert_eq!(written["compactions"], 1);
+        assert!(written["checks"].is_null());
+        assert_eq!(written["checks_reason"], "check_not_recorded");
+        assert!(written["context_left_out"].is_null());
+        assert_eq!(
+            written["context_left_out_reason"],
+            "context_budget_not_reported"
+        );
+        // A running thread has none; the key is still written, as null.
+        assert!(child_snapshot().to_value()["turn_metrics"].is_null());
+    }
+
+    #[test]
+    fn turn_metrics_refuse_unknown_and_missing_fields() {
+        let snapshot = settled_snapshot(Some(TurnMetrics::new(7_000, 0, false, 0, 0)));
+        let mut extra = snapshot.to_value();
+        extra["turn_metrics"]["tokens_per_second"] = serde_json::json!(1);
+        assert!(ThreadSnapshot::from_current_value(extra).is_err());
+        for field in [
+            "elapsed_ms",
+            "paused_ms",
+            "pause_open_at_settle",
+            "steps",
+            "compactions",
+            "checks",
+            "checks_reason",
+            "context_left_out",
+            "context_left_out_reason",
+        ] {
+            let mut value = snapshot.to_value();
+            value["turn_metrics"].as_object_mut().unwrap().remove(field);
+            assert!(
+                ThreadSnapshot::from_current_value(value).is_err(),
+                "missing {field} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn turn_metrics_must_agree_with_themselves_and_need_a_terminal_snapshot() {
+        // Paused time sits inside elapsed time and is whole seconds.
+        assert!(
+            settled_snapshot(Some(TurnMetrics::new(7_000, 8_000, false, 0, 0)))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            settled_snapshot(Some(TurnMetrics::new(7_000, 1_500, false, 0, 0)))
+                .validate()
+                .is_err()
+        );
+        // A null needs its reason and a value takes it away.
+        let mut metrics = TurnMetrics::new(7_000, 0, false, 0, 0);
+        metrics.checks_reason = None;
+        assert!(settled_snapshot(Some(metrics)).validate().is_err());
+        let mut metrics = TurnMetrics::new(7_000, 0, false, 0, 0);
+        metrics.context_left_out = Some(3);
+        assert!(settled_snapshot(Some(metrics)).validate().is_err());
+        let mut metrics = TurnMetrics::new(7_000, 0, false, 0, 0);
+        metrics.context_left_out = Some(3);
+        metrics.context_left_out_reason = None;
+        settled_snapshot(Some(metrics)).validate().unwrap();
+        // Only a terminal snapshot carries them.
+        let mut running = child_snapshot();
+        running.turn_metrics = Some(TurnMetrics::new(0, 0, false, 0, 0));
+        assert!(running.validate().is_err());
     }
 
     #[test]

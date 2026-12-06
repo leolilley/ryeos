@@ -2,18 +2,18 @@
 //!
 //! This mirrors the browser RyeOs key handling so renderers do not grow
 //! divergent product behavior. Platform adapters convert local key events into
-//! `RyeOsKeyEvent`; this module returns semantic RyeOs commands/events.
+//! `RyeosKeyEvent`; this module returns semantic RyeOs commands/events.
 
 use serde::{Deserialize, Serialize};
 
-use super::event::{FieldStepDirection, RyeOsStackMoveDirection, RyeOsUiEvent, RyeOsUiIntent};
-use super::timeline::RyeOsTimelineEntryAction;
+use super::event::{FieldStepDirection, RyeosStackMoveDirection, RyeosUiEvent, RyeosUiIntent};
+use super::timeline::RyeosTimelineEntryAction;
 use crate::view_set::FocusDirection;
 
 /// Descriptive help for this module's semantic matcher, not another keyboard registry.
-pub fn shortcut_entries() -> Vec<super::view_model::RyeOsShortcutEntryVm> {
+pub fn shortcut_entries() -> Vec<super::view_model::RyeosShortcutEntryVm> {
     let entry =
-        |category: &str, keys: &str, description: &str| super::view_model::RyeOsShortcutEntryVm {
+        |category: &str, keys: &str, description: &str| super::view_model::RyeosShortcutEntryVm {
             category: category.to_string(),
             keys: keys.to_string(),
             description: description.to_string(),
@@ -102,7 +102,7 @@ pub fn shortcut_entries() -> Vec<super::view_model::RyeOsShortcutEntryVm> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsKey {
+pub enum RyeosKey {
     Char(char),
     ArrowUp,
     ArrowDown,
@@ -115,7 +115,7 @@ pub enum RyeOsKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct RyeOsKeyModifiers {
+pub struct RyeosKeyModifiers {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
@@ -123,13 +123,13 @@ pub struct RyeOsKeyModifiers {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsKeyEvent {
-    pub key: RyeOsKey,
-    pub modifiers: RyeOsKeyModifiers,
+pub struct RyeosKeyEvent {
+    pub key: RyeosKey,
+    pub modifiers: RyeosKeyModifiers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct RyeOsKeyContext {
+pub struct RyeosKeyContext {
     /// The attention overlay is open and takes the keys.
     pub overlay_open: bool,
     pub dialog_open: bool,
@@ -185,11 +185,11 @@ pub struct RyeOsKeyContext {
     /// Capabilities of the focused semantic field, if the focused instance is
     /// one. The keymap consumes capabilities rather than widget names or
     /// project roles, so every renderer gets the same actions.
-    pub field: Option<RyeOsFieldKeyContext>,
+    pub field: Option<RyeosFieldKeyContext>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct RyeOsFieldKeyContext {
+pub struct RyeosFieldKeyContext {
     pub query_editing: bool,
     pub query_has_text: bool,
     pub group_collapsible: bool,
@@ -207,10 +207,10 @@ pub struct RyeOsFieldKeyContext {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsKeyCommand {
+pub enum RyeosKeyCommand {
     CloseFocusedDialog,
     Ui {
-        event: RyeOsUiEvent,
+        event: RyeosUiEvent,
     },
     MoveFocusedRowOrFocus {
         delta: i32,
@@ -249,7 +249,7 @@ pub enum RyeOsKeyCommand {
 /// table sits beside the matcher and a test feeds every hint's keys through
 /// [`ryeos_key_command`], so a hint cannot drift from the binding it names.
 /// With retained lens frames the two back hints lead.
-pub fn key_hints(retained_lens_frames: bool) -> Vec<super::view_model::RyeOsKeyHintVm> {
+pub fn key_hints(retained_lens_frames: bool) -> Vec<super::view_model::RyeosKeyHintVm> {
     let back: &[(&str, &str)] = if retained_lens_frames {
         &[("⌫", "back"), ("alt+←", "back")]
     } else {
@@ -266,7 +266,7 @@ pub fn key_hints(retained_lens_frames: bool) -> Vec<super::view_model::RyeOsKeyH
     back.iter()
         .chain(always)
         .take(MAX_KEY_HINTS)
-        .map(|(keys, word)| super::view_model::RyeOsKeyHintVm {
+        .map(|(keys, word)| super::view_model::RyeosKeyHintVm {
             keys: (*keys).to_string(),
             word: (*word).to_string(),
         })
@@ -274,7 +274,7 @@ pub fn key_hints(retained_lens_frames: bool) -> Vec<super::view_model::RyeOsKeyH
 }
 
 /// The key hints for the overlay sheet footer: move, open, acknowledge, close.
-pub fn overlay_key_hints() -> Vec<super::view_model::RyeOsKeyHintVm> {
+pub fn overlay_key_hints() -> Vec<super::view_model::RyeosKeyHintVm> {
     [
         ("↑/↓", "move"),
         ("enter", "open"),
@@ -282,7 +282,7 @@ pub fn overlay_key_hints() -> Vec<super::view_model::RyeOsKeyHintVm> {
         ("esc", "close"),
     ]
     .into_iter()
-    .map(|(keys, word)| super::view_model::RyeOsKeyHintVm {
+    .map(|(keys, word)| super::view_model::RyeosKeyHintVm {
         keys: keys.to_string(),
         word: word.to_string(),
     })
@@ -292,99 +292,99 @@ pub fn overlay_key_hints() -> Vec<super::view_model::RyeOsKeyHintVm> {
 /// The most hints the status bar carries.
 pub const MAX_KEY_HINTS: usize = 7;
 
-pub fn ryeos_key_command(event: RyeOsKeyEvent, context: RyeOsKeyContext) -> RyeOsKeyCommand {
+pub fn ryeos_key_command(event: RyeosKeyEvent, context: RyeosKeyContext) -> RyeosKeyCommand {
     // The overlay key works over any Surface, in any state, whatever edges the
     // Surface hides.
-    if let RyeOsKey::Char(ch) = event.key
+    if let RyeosKey::Char(ch) = event.key
         && ch.eq_ignore_ascii_case(&'o')
         && event.modifiers.alt_only()
     {
-        return ui(RyeOsUiEvent::ToggleOverlay);
+        return ui(RyeosUiEvent::ToggleOverlay);
     }
     if context.overlay_open {
         return match event.key {
-            RyeOsKey::Escape if event.modifiers.none() => ui(RyeOsUiEvent::ToggleOverlay),
-            RyeOsKey::ArrowUp if event.modifiers.none() => {
-                ui(RyeOsUiEvent::MoveOverlay { delta: -1 })
+            RyeosKey::Escape if event.modifiers.none() => ui(RyeosUiEvent::ToggleOverlay),
+            RyeosKey::ArrowUp if event.modifiers.none() => {
+                ui(RyeosUiEvent::MoveOverlay { delta: -1 })
             }
-            RyeOsKey::ArrowDown if event.modifiers.none() => {
-                ui(RyeOsUiEvent::MoveOverlay { delta: 1 })
+            RyeosKey::ArrowDown if event.modifiers.none() => {
+                ui(RyeosUiEvent::MoveOverlay { delta: 1 })
             }
-            RyeOsKey::Enter if event.modifiers.none() => ui(RyeOsUiEvent::ActivateOverlay),
-            RyeOsKey::Char('c') if event.modifiers.ctrl_only() => RyeOsKeyCommand::Quit,
-            RyeOsKey::Char(ch) if event.modifiers.none_or_shift() => {
-                ui(RyeOsUiEvent::ActivateOverlayKey { ch })
+            RyeosKey::Enter if event.modifiers.none() => ui(RyeosUiEvent::ActivateOverlay),
+            RyeosKey::Char('c') if event.modifiers.ctrl_only() => RyeosKeyCommand::Quit,
+            RyeosKey::Char(ch) if event.modifiers.none_or_shift() => {
+                ui(RyeosUiEvent::ActivateOverlayKey { ch })
             }
-            _ => RyeOsKeyCommand::Ignore,
+            _ => RyeosKeyCommand::Ignore,
         };
     }
     if context.rename_open {
         return match event.key {
-            RyeOsKey::Escape if event.modifiers.none() => {
-                ui(RyeOsUiEvent::ResolveRename { title: None })
+            RyeosKey::Escape if event.modifiers.none() => {
+                ui(RyeosUiEvent::ResolveRename { title: None })
             }
-            RyeOsKey::Enter if event.modifiers.none() => ui(RyeOsUiEvent::CommitRename),
-            RyeOsKey::Backspace if event.modifiers.none() => ui(RyeOsUiEvent::RenameBackspace),
-            RyeOsKey::Char('c') if event.modifiers.ctrl_only() => RyeOsKeyCommand::Quit,
-            RyeOsKey::Char(ch) if event.modifiers.none_or_shift() => {
-                ui(RyeOsUiEvent::RenameInsert { ch })
+            RyeosKey::Enter if event.modifiers.none() => ui(RyeosUiEvent::CommitRename),
+            RyeosKey::Backspace if event.modifiers.none() => ui(RyeosUiEvent::RenameBackspace),
+            RyeosKey::Char('c') if event.modifiers.ctrl_only() => RyeosKeyCommand::Quit,
+            RyeosKey::Char(ch) if event.modifiers.none_or_shift() => {
+                ui(RyeosUiEvent::RenameInsert { ch })
             }
-            _ => RyeOsKeyCommand::Ignore,
+            _ => RyeosKeyCommand::Ignore,
         };
     }
-    if context.dialog_open && event.key == RyeOsKey::Escape && event.modifiers.none() {
-        return RyeOsKeyCommand::CloseFocusedDialog;
+    if context.dialog_open && event.key == RyeosKey::Escape && event.modifiers.none() {
+        return RyeosKeyCommand::CloseFocusedDialog;
     }
     // With the launcher's places showing, their keys choose one instead of
     // typing into the find line.
     if context.launcher_places_open
         && event.modifiers.none_or_shift()
-        && let RyeOsKey::Char(ch) = event.key
+        && let RyeosKey::Char(ch) = event.key
         && matches!(ch.to_ascii_lowercase(), 't' | 's')
     {
-        return ui(RyeOsUiEvent::ChooseLauncherPlace {
+        return ui(RyeosUiEvent::ChooseLauncherPlace {
             key: ch.to_ascii_lowercase(),
         });
     }
     // Shell navigation remains available while a focused field edits its
     // query; that field owns ordinary characters, not the launcher chord.
-    if let RyeOsKey::Char(ch) = event.key
+    if let RyeosKey::Char(ch) = event.key
         && ch.eq_ignore_ascii_case(&'k')
         && (event.modifiers.ctrl_only() || event.modifiers.alt_only())
     {
-        return ui(RyeOsUiEvent::OpenLauncher);
+        return ui(RyeosUiEvent::OpenLauncher);
     }
     if let Some(field) = context.field.filter(|field| field.query_editing) {
         return match event.key {
-            RyeOsKey::Escape if event.modifiers.none() => RyeOsKeyCommand::EndFocusedFieldQuery,
-            RyeOsKey::Enter if event.modifiers.none_or_shift() => {
-                RyeOsKeyCommand::EndFocusedFieldQuery
+            RyeosKey::Escape if event.modifiers.none() => RyeosKeyCommand::EndFocusedFieldQuery,
+            RyeosKey::Enter if event.modifiers.none_or_shift() => {
+                RyeosKeyCommand::EndFocusedFieldQuery
             }
-            RyeOsKey::ArrowUp if event.modifiers.none() => {
-                RyeOsKeyCommand::MoveFocusedFieldSearchMatch { delta: -1 }
+            RyeosKey::ArrowUp if event.modifiers.none() => {
+                RyeosKeyCommand::MoveFocusedFieldSearchMatch { delta: -1 }
             }
-            RyeOsKey::ArrowDown if event.modifiers.none() => {
-                RyeOsKeyCommand::MoveFocusedFieldSearchMatch { delta: 1 }
+            RyeosKey::ArrowDown if event.modifiers.none() => {
+                RyeosKeyCommand::MoveFocusedFieldSearchMatch { delta: 1 }
             }
-            RyeOsKey::Backspace if event.modifiers.none() && field.query_has_text => {
-                RyeOsKeyCommand::DeleteFocusedFieldQueryChar
+            RyeosKey::Backspace if event.modifiers.none() && field.query_has_text => {
+                RyeosKeyCommand::DeleteFocusedFieldQueryChar
             }
-            RyeOsKey::Backspace if event.modifiers.none() => RyeOsKeyCommand::EndFocusedFieldQuery,
-            RyeOsKey::Char(ch)
+            RyeosKey::Backspace if event.modifiers.none() => RyeosKeyCommand::EndFocusedFieldQuery,
+            RyeosKey::Char(ch)
                 if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.meta =>
             {
-                RyeOsKeyCommand::InsertFocusedFieldQueryChar { ch }
+                RyeosKeyCommand::InsertFocusedFieldQueryChar { ch }
             }
-            RyeOsKey::Char('c') if event.modifiers.ctrl_only() => RyeOsKeyCommand::Quit,
-            _ => RyeOsKeyCommand::Ignore,
+            RyeosKey::Char('c') if event.modifiers.ctrl_only() => RyeosKeyCommand::Quit,
+            _ => RyeosKeyCommand::Ignore,
         };
     }
 
     match event.key {
-        RyeOsKey::Char('n') if event.modifiers.alt_only() => intent(RyeOsUiIntent::NewViewSet),
+        RyeosKey::Char('n') if event.modifiers.alt_only() => intent(RyeosUiIntent::NewViewSet),
         // Alt+R renames the view set in front; with Shift, the Surface.
-        RyeOsKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'r') => {
-            ui(RyeOsUiEvent::RenameActive {
+        RyeosKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'r') => {
+            ui(RyeosUiEvent::RenameActive {
                 surface: event.modifiers.shift || c.is_uppercase(),
             })
         }
@@ -392,354 +392,354 @@ pub fn ryeos_key_command(event: RyeOsKeyEvent, context: RyeOsKeyContext) -> RyeO
         // terminals and tmux pass straight through. Alt+K is kept for
         // environments that deliver it, but Alt/ESC combos are eaten by
         // tmux, so Ctrl+K is what we advertise.
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if (event.modifiers.ctrl_only() || event.modifiers.alt_only())
                 && c.eq_ignore_ascii_case(&'k') =>
         {
-            ui(RyeOsUiEvent::OpenLauncher)
+            ui(RyeosUiEvent::OpenLauncher)
         }
-        RyeOsKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'q') => {
-            intent(RyeOsUiIntent::CloseFocused)
+        RyeosKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'q') => {
+            intent(RyeosUiIntent::CloseFocused)
         }
-        RyeOsKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'m') => {
-            intent(RyeOsUiIntent::ToggleFocusedMaster)
+        RyeosKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'m') => {
+            intent(RyeosUiIntent::ToggleFocusedMaster)
         }
-        RyeOsKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'t') => {
-            intent(RyeOsUiIntent::ToggleTopStatusBar)
+        RyeosKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'t') => {
+            intent(RyeosUiIntent::ToggleTopStatusBar)
         }
-        RyeOsKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'b') => {
-            intent(RyeOsUiIntent::ToggleBottomStatusBar)
+        RyeosKey::Char(c) if event.modifiers.alt_only() && c.eq_ignore_ascii_case(&'b') => {
+            intent(RyeosUiIntent::ToggleBottomStatusBar)
         }
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if event.modifiers.none()
                 && c.eq_ignore_ascii_case(&'i')
                 && context.input_visible
                 && !context.input_focused =>
         {
-            ui(RyeOsUiEvent::FocusInput)
+            ui(RyeosUiEvent::FocusInput)
         }
         // Timeline entry actions act on the point, never while typing.
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if context.focused_timeline_entry
                 && !context.input_focused
                 && event.modifiers.none_or_shift()
                 && c.eq_ignore_ascii_case(&'y') =>
         {
             let raw = event.modifiers.shift || c.is_uppercase();
-            ui(RyeOsUiEvent::TimelineEntry {
+            ui(RyeosUiEvent::TimelineEntry {
                 action: if raw {
-                    RyeOsTimelineEntryAction::CopyRaw
+                    RyeosTimelineEntryAction::CopyRaw
                 } else {
-                    RyeOsTimelineEntryAction::CopyText
+                    RyeosTimelineEntryAction::CopyText
                 },
             })
         }
-        RyeOsKey::Char('v')
+        RyeosKey::Char('v')
             if context.focused_timeline_entry
                 && !context.input_focused
                 && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::TimelineEntry {
-                action: RyeOsTimelineEntryAction::InspectRaw,
+            ui(RyeosUiEvent::TimelineEntry {
+                action: RyeosTimelineEntryAction::InspectRaw,
             })
         }
-        RyeOsKey::Char('f')
+        RyeosKey::Char('f')
             if context.focused_timeline_foldable
                 && !context.input_focused
                 && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::ToggleTimelineFold)
+            ui(RyeosUiEvent::ToggleTimelineFold)
         }
-        RyeOsKey::Char('r')
+        RyeosKey::Char('r')
             if context.focused_source_failed
                 && !context.input_focused
                 && event.modifiers.none() =>
         {
-            intent(RyeOsUiIntent::Refresh)
+            intent(RyeosUiIntent::Refresh)
         }
         // The key caps on a docked ask's buttons answer it; never while typing.
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if context.focused_dock_answer
                 && !context.input_focused
                 && event.modifiers.none_or_shift()
                 && c.is_alphanumeric() =>
         {
-            ui(RyeOsUiEvent::AnswerDockAsk { ch: c })
+            ui(RyeosUiEvent::AnswerDockAsk { ch: c })
         }
-        RyeOsKey::ArrowUp if event.modifiers.ctrl_only() => {
-            move_focused_tile(RyeOsStackMoveDirection::Up)
+        RyeosKey::ArrowUp if event.modifiers.ctrl_only() => {
+            move_focused_tile(RyeosStackMoveDirection::Up)
         }
-        RyeOsKey::ArrowDown if event.modifiers.ctrl_only() => {
-            move_focused_tile(RyeOsStackMoveDirection::Down)
+        RyeosKey::ArrowDown if event.modifiers.ctrl_only() => {
+            move_focused_tile(RyeosStackMoveDirection::Down)
         }
-        RyeOsKey::ArrowLeft if event.modifiers.ctrl_only() => {
-            cycle_tab(RyeOsStackMoveDirection::Up)
+        RyeosKey::ArrowLeft if event.modifiers.ctrl_only() => {
+            cycle_tab(RyeosStackMoveDirection::Up)
         }
-        RyeOsKey::ArrowRight if event.modifiers.ctrl_only() => {
-            cycle_tab(RyeOsStackMoveDirection::Down)
+        RyeosKey::ArrowRight if event.modifiers.ctrl_only() => {
+            cycle_tab(RyeosStackMoveDirection::Down)
         }
-        RyeOsKey::Char('[') if event.modifiers.alt_only() => intent(RyeOsUiIntent::CycleViewTab {
-            direction: RyeOsStackMoveDirection::Up,
+        RyeosKey::Char('[') if event.modifiers.alt_only() => intent(RyeosUiIntent::CycleViewTab {
+            direction: RyeosStackMoveDirection::Up,
         }),
-        RyeOsKey::Char(']') if event.modifiers.alt_only() => intent(RyeOsUiIntent::CycleViewTab {
-            direction: RyeOsStackMoveDirection::Down,
+        RyeosKey::Char(']') if event.modifiers.alt_only() => intent(RyeosUiIntent::CycleViewTab {
+            direction: RyeosStackMoveDirection::Down,
         }),
-        RyeOsKey::ArrowLeft if event.modifiers.alt_only() => ui(RyeOsUiEvent::PopLens),
+        RyeosKey::ArrowLeft if event.modifiers.alt_only() => ui(RyeosUiEvent::PopLens),
         // Esc leaves a focused input first.
-        RyeOsKey::Escape if event.modifiers.none() && context.input_focused => {
-            ui(RyeOsUiEvent::BlurInput)
+        RyeosKey::Escape if event.modifiers.none() && context.input_focused => {
+            ui(RyeosUiEvent::BlurInput)
         }
         // Otherwise Esc interrupts a running head thread (chat convention); else it
         // closes the focused tile.
-        RyeOsKey::Escape if event.modifiers.none() && context.head_thread_running => {
-            ui(RyeOsUiEvent::InterruptHead)
+        RyeosKey::Escape if event.modifiers.none() && context.head_thread_running => {
+            ui(RyeosUiEvent::InterruptHead)
         }
-        RyeOsKey::Escape if event.modifiers.none() => intent(RyeOsUiIntent::CloseFocused),
+        RyeosKey::Escape if event.modifiers.none() => intent(RyeosUiIntent::CloseFocused),
         // Alt+Enter submits as a forceful INTERRUPT (cut the running thread's
         // in-flight cognition and redirect); plain Enter steers. Checked first so
         // the modifier wins over the plain-submit arm below.
-        RyeOsKey::Enter
+        RyeosKey::Enter
             if context.input_focused
                 && context.input_has_text
                 && !context.input_is_live_filter
                 && event.modifiers.alt_only() =>
         {
-            ui(RyeOsUiEvent::SubmitInputInterrupt)
+            ui(RyeosUiEvent::SubmitInputInterrupt)
         }
         // Plain Enter submits when you're typing in the input (chat
         // convention); Shift+Enter also submits where the terminal can
         // send it. An empty input lets plain Enter activate a row — as does a
         // live filter (it applies live; Enter opens the narrowed selection).
-        RyeOsKey::Enter
+        RyeosKey::Enter
             if context.input_focused
                 && context.input_has_text
                 && !context.input_is_live_filter
                 && (event.modifiers.none() || event.modifiers.shift_only()) =>
         {
-            ui(RyeOsUiEvent::SubmitInput)
+            ui(RyeosUiEvent::SubmitInput)
         }
-        RyeOsKey::Enter
+        RyeosKey::Enter
             if context.input_focused
                 && !context.input_is_live_filter
                 && event.modifiers.shift_only() =>
         {
-            ui(RyeOsUiEvent::SubmitInput)
+            ui(RyeosUiEvent::SubmitInput)
         }
-        RyeOsKey::Enter if event.modifiers.none() => ui(RyeOsUiEvent::ActivateFocused),
-        RyeOsKey::ArrowUp if event.modifiers.none() => RyeOsKeyCommand::MoveFocusedRowOrFocus {
+        RyeosKey::Enter if event.modifiers.none() => ui(RyeosUiEvent::ActivateFocused),
+        RyeosKey::ArrowUp if event.modifiers.none() => RyeosKeyCommand::MoveFocusedRowOrFocus {
             delta: -1,
             fallback_direction: FocusDirection::Up,
         },
-        RyeOsKey::ArrowDown if event.modifiers.none() => RyeOsKeyCommand::MoveFocusedRowOrFocus {
+        RyeosKey::ArrowDown if event.modifiers.none() => RyeosKeyCommand::MoveFocusedRowOrFocus {
             delta: 1,
             fallback_direction: FocusDirection::Down,
         },
-        RyeOsKey::ArrowRight
+        RyeosKey::ArrowRight
             if event.modifiers.none()
                 && context
                     .field
                     .is_some_and(|field| field.group_collapsible && field.group_collapsed) =>
         {
-            RyeOsKeyCommand::SetFocusedFieldGroupCollapsed { collapsed: false }
+            RyeosKeyCommand::SetFocusedFieldGroupCollapsed { collapsed: false }
         }
-        RyeOsKey::ArrowLeft
+        RyeosKey::ArrowLeft
             if event.modifiers.none()
                 && context
                     .field
                     .is_some_and(|field| field.group_collapsible && !field.group_collapsed) =>
         {
-            RyeOsKeyCommand::SetFocusedFieldGroupCollapsed { collapsed: true }
+            RyeosKeyCommand::SetFocusedFieldGroupCollapsed { collapsed: true }
         }
-        RyeOsKey::ArrowLeft
+        RyeosKey::ArrowLeft
             if event.modifiers.none() && context.field.is_some_and(|field| field.has_parent) =>
         {
-            RyeOsKeyCommand::MoveFocusedFieldHierarchy { parent: true }
+            RyeosKeyCommand::MoveFocusedFieldHierarchy { parent: true }
         }
-        RyeOsKey::ArrowRight
+        RyeosKey::ArrowRight
             if event.modifiers.none() && context.field.is_some_and(|field| field.has_child) =>
         {
-            RyeOsKeyCommand::MoveFocusedFieldHierarchy { parent: false }
+            RyeosKeyCommand::MoveFocusedFieldHierarchy { parent: false }
         }
-        RyeOsKey::Char('[')
+        RyeosKey::Char('[')
             if event.modifiers.none()
                 && context.field.is_some_and(|field| field.replay_previous) =>
         {
-            RyeOsKeyCommand::StepFocusedFieldCursor {
+            RyeosKeyCommand::StepFocusedFieldCursor {
                 direction: FieldStepDirection::Previous,
             }
         }
-        RyeOsKey::Char(']')
+        RyeosKey::Char(']')
             if event.modifiers.none() && context.field.is_some_and(|field| field.replay_next) =>
         {
-            RyeOsKeyCommand::StepFocusedFieldCursor {
+            RyeosKeyCommand::StepFocusedFieldCursor {
                 direction: FieldStepDirection::Next,
             }
         }
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if event.modifiers.none()
                 && c.eq_ignore_ascii_case(&'l')
                 && context.field.is_some_and(|field| field.replay_live) =>
         {
-            RyeOsKeyCommand::StepFocusedFieldCursor {
+            RyeosKeyCommand::StepFocusedFieldCursor {
                 direction: FieldStepDirection::Live,
             }
         }
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if event.modifiers.none()
                 && c.eq_ignore_ascii_case(&'p')
                 && context
                     .field
                     .is_some_and(|field| field.replay_playing || field.replay_next) =>
         {
-            RyeOsKeyCommand::ToggleFocusedFieldPlayback
+            RyeosKeyCommand::ToggleFocusedFieldPlayback
         }
-        RyeOsKey::Char('/') if event.modifiers.none() && context.field.is_some() => {
-            RyeOsKeyCommand::BeginFocusedFieldQuery
+        RyeosKey::Char('/') if event.modifiers.none() && context.field.is_some() => {
+            RyeosKeyCommand::BeginFocusedFieldQuery
         }
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if event.modifiers.none_or_shift()
                 && c.eq_ignore_ascii_case(&'n')
                 && context.field.is_some_and(|field| field.search_matches) =>
         {
-            RyeOsKeyCommand::MoveFocusedFieldSearchMatch {
+            RyeosKeyCommand::MoveFocusedFieldSearchMatch {
                 delta: if event.modifiers.shift { -1 } else { 1 },
             }
         }
-        RyeOsKey::Char(' ')
+        RyeosKey::Char(' ')
             if event.modifiers.none() && context.field.is_some_and(|field| field.compare) =>
         {
-            RyeOsKeyCommand::ToggleFocusedFieldCompare
+            RyeosKeyCommand::ToggleFocusedFieldCompare
         }
-        RyeOsKey::Char(c)
+        RyeosKey::Char(c)
             if event.modifiers.none()
                 && c.eq_ignore_ascii_case(&'e')
                 && context.field.is_some_and(|field| field.expand) =>
         {
-            RyeOsKeyCommand::ExpandFocusedField
+            RyeosKeyCommand::ExpandFocusedField
         }
-        RyeOsKey::Char(c) if event.modifiers.ctrl_only() && c.eq_ignore_ascii_case(&'u') => {
-            RyeOsKeyCommand::MoveFocusedRowPage { direction: -1 }
+        RyeosKey::Char(c) if event.modifiers.ctrl_only() && c.eq_ignore_ascii_case(&'u') => {
+            RyeosKeyCommand::MoveFocusedRowPage { direction: -1 }
         }
-        RyeOsKey::Char(c) if event.modifiers.ctrl_only() && c.eq_ignore_ascii_case(&'d') => {
-            RyeOsKeyCommand::MoveFocusedRowPage { direction: 1 }
+        RyeosKey::Char(c) if event.modifiers.ctrl_only() && c.eq_ignore_ascii_case(&'d') => {
+            RyeosKeyCommand::MoveFocusedRowPage { direction: 1 }
         }
-        RyeOsKey::ArrowRight
+        RyeosKey::ArrowRight
             if event.modifiers.none()
                 && context.focused_tree_collapsible
                 && context.focused_tree_collapsed =>
         {
-            ui(RyeOsUiEvent::SetTreeRowCollapsed { collapsed: false })
+            ui(RyeosUiEvent::SetTreeRowCollapsed { collapsed: false })
         }
-        RyeOsKey::ArrowRight
+        RyeosKey::ArrowRight
             if event.modifiers.none()
                 && context.focused_row_expandable
                 && !context.focused_row_expanded =>
         {
-            ui(RyeOsUiEvent::ExpandSelectedRow { expand: true })
+            ui(RyeosUiEvent::ExpandSelectedRow { expand: true })
         }
-        RyeOsKey::ArrowLeft
+        RyeosKey::ArrowLeft
             if event.modifiers.none()
                 && context.focused_row_expandable
                 && context.focused_row_expanded =>
         {
-            ui(RyeOsUiEvent::ExpandSelectedRow { expand: false })
+            ui(RyeosUiEvent::ExpandSelectedRow { expand: false })
         }
-        RyeOsKey::ArrowLeft
+        RyeosKey::ArrowLeft
             if event.modifiers.none()
                 && context.focused_tree_collapsible
                 && !context.focused_tree_collapsed =>
         {
-            ui(RyeOsUiEvent::SetTreeRowCollapsed { collapsed: true })
+            ui(RyeosUiEvent::SetTreeRowCollapsed { collapsed: true })
         }
-        RyeOsKey::ArrowLeft if event.modifiers.none() => focus(FocusDirection::Left),
-        RyeOsKey::ArrowRight if event.modifiers.none() => focus(FocusDirection::Right),
-        RyeOsKey::Backspace
+        RyeosKey::ArrowLeft if event.modifiers.none() => focus(FocusDirection::Left),
+        RyeosKey::ArrowRight if event.modifiers.none() => focus(FocusDirection::Right),
+        RyeosKey::Backspace
             if context.input_focused && context.input_has_text && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::DeleteInputChar)
+            ui(RyeosUiEvent::DeleteInputChar)
         }
         // Backspace with no text to edit steps back up the execution-drill
         // stack — the "return" from a step-in. A no-op at the top of the tree.
-        RyeOsKey::Backspace if event.modifiers.none() => ui(RyeOsUiEvent::PopLens),
+        RyeosKey::Backspace if event.modifiers.none() => ui(RyeosUiEvent::PopLens),
         // A live filter with multiple target fields owns Tab to cycle the field
         // (it has no completion or route-target, so Tab is otherwise free here).
-        RyeOsKey::Tab
+        RyeosKey::Tab
             if context.input_focused && context.input_filter_fields && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::CycleFilterField { forward: true })
+            ui(RyeosUiEvent::CycleFilterField { forward: true })
         }
-        RyeOsKey::Tab
+        RyeosKey::Tab
             if context.input_focused
                 && context.input_filter_fields
                 && event.modifiers.shift_only() =>
         {
-            ui(RyeOsUiEvent::CycleFilterField { forward: false })
+            ui(RyeosUiEvent::CycleFilterField { forward: false })
         }
         // Tab precedence (central interaction policy, capability + buffer
         // state — never a per-view keybinding):
         //   1. completion that can accept now (`/foo⇥`) wins;
         //   2. else route-chain targeting cycles (Tab fwd, Shift+Tab back);
         //   3. else a declared-but-not-acceptable completion is the fallback.
-        RyeOsKey::Tab
+        RyeosKey::Tab
             if context.input_focused
                 && context.input_can_accept_completion
                 && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::CompleteInput)
+            ui(RyeosUiEvent::CompleteInput)
         }
-        RyeOsKey::Tab
+        RyeosKey::Tab
             if context.input_focused
                 && context.input_target_cycle.is_some()
                 && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::CycleInputTarget { forward: true })
+            ui(RyeosUiEvent::CycleInputTarget { forward: true })
         }
-        RyeOsKey::Tab
+        RyeosKey::Tab
             if context.input_focused
                 && context.input_target_cycle.is_some()
                 && event.modifiers.shift_only() =>
         {
-            ui(RyeOsUiEvent::CycleInputTarget { forward: false })
+            ui(RyeosUiEvent::CycleInputTarget { forward: false })
         }
-        RyeOsKey::Tab
+        RyeosKey::Tab
             if context.input_focused && context.input_has_completion && event.modifiers.none() =>
         {
-            ui(RyeOsUiEvent::CompleteInput)
+            ui(RyeosUiEvent::CompleteInput)
         }
-        RyeOsKey::Char('c') if event.modifiers.ctrl_only() => RyeOsKeyCommand::Quit,
-        RyeOsKey::Char(ch)
+        RyeosKey::Char('c') if event.modifiers.ctrl_only() => RyeosKeyCommand::Quit,
+        RyeosKey::Char(ch)
             if context.input_focused
                 && !event.modifiers.ctrl
                 && !event.modifiers.alt
                 && !event.modifiers.meta =>
         {
-            ui(RyeOsUiEvent::InsertInputChar { ch })
+            ui(RyeosUiEvent::InsertInputChar { ch })
         }
-        _ => RyeOsKeyCommand::Ignore,
+        _ => RyeosKeyCommand::Ignore,
     }
 }
 
-fn ui(event: RyeOsUiEvent) -> RyeOsKeyCommand {
-    RyeOsKeyCommand::Ui { event }
+fn ui(event: RyeosUiEvent) -> RyeosKeyCommand {
+    RyeosKeyCommand::Ui { event }
 }
 
-fn intent(intent: RyeOsUiIntent) -> RyeOsKeyCommand {
-    ui(RyeOsUiEvent::Activate { intent })
+fn intent(intent: RyeosUiIntent) -> RyeosKeyCommand {
+    ui(RyeosUiEvent::Activate { intent })
 }
 
-fn focus(direction: FocusDirection) -> RyeOsKeyCommand {
-    ui(RyeOsUiEvent::FocusDirection { direction })
+fn focus(direction: FocusDirection) -> RyeosKeyCommand {
+    ui(RyeosUiEvent::FocusDirection { direction })
 }
 
-fn move_focused_tile(direction: RyeOsStackMoveDirection) -> RyeOsKeyCommand {
-    intent(RyeOsUiIntent::MoveFocusedTile { direction })
+fn move_focused_tile(direction: RyeosStackMoveDirection) -> RyeosKeyCommand {
+    intent(RyeosUiIntent::MoveFocusedTile { direction })
 }
 
-fn cycle_tab(direction: RyeOsStackMoveDirection) -> RyeOsKeyCommand {
-    intent(RyeOsUiIntent::CycleTab { direction })
+fn cycle_tab(direction: RyeosStackMoveDirection) -> RyeosKeyCommand {
+    intent(RyeosUiIntent::CycleTab { direction })
 }
 
-impl RyeOsKeyModifiers {
+impl RyeosKeyModifiers {
     fn none(self) -> bool {
         !self.ctrl && !self.alt && !self.meta && !self.shift
     }
@@ -761,19 +761,19 @@ impl RyeOsKeyModifiers {
     }
 }
 
-impl super::model::RyeOsCore {
+impl super::model::RyeosCore {
     /// Apply a resolved shared-keymap command to the core. This is the ONE
-    /// interpretation of `RyeOsKeyCommand` — the row-cursor walk, the
+    /// interpretation of `RyeosKeyCommand` — the row-cursor walk, the
     /// focus fallback, and the overlay query edits live here so renderers
     /// cannot drift on what a command does. Platform adapters translate
-    /// their native key events into `RyeOsKeyEvent`, call
+    /// their native key events into `RyeosKeyEvent`, call
     /// [`ryeos_key_command`], and hand the command straight in; `Quit` is
     /// interpreted by the platform (terminal exits, browser leaves the key
     /// native) and is a no-op here, like `Ignore`.
-    pub fn apply_key_command(&mut self, command: RyeOsKeyCommand) -> Vec<super::RyeOsEffect> {
-        use super::{RyeOsEvent, RyeOsUiEvent};
+    pub fn apply_key_command(&mut self, command: RyeosKeyCommand) -> Vec<super::RyeosEffect> {
+        use super::{RyeosEvent, RyeosUiEvent};
         match command {
-            RyeOsKeyCommand::CloseFocusedDialog => {
+            RyeosKeyCommand::CloseFocusedDialog => {
                 let Some(instance_key) = self.focused_view_instance_key() else {
                     return Vec::new();
                 };
@@ -783,16 +783,16 @@ impl super::model::RyeOsCore {
                 }
                 self.close_dialog(&instance_key)
             }
-            RyeOsKeyCommand::Ui { event } => self.dispatch(RyeOsEvent::Ui { event }),
-            RyeOsKeyCommand::MoveFocusedRowOrFocus {
+            RyeosKeyCommand::Ui { event } => self.dispatch(RyeosEvent::Ui { event }),
+            RyeosKeyCommand::MoveFocusedRowOrFocus {
                 delta,
                 fallback_direction,
             } => self.move_focused_row_or_focus(delta, fallback_direction),
-            RyeOsKeyCommand::MoveFocusedRowPage { direction } => {
+            RyeosKeyCommand::MoveFocusedRowPage { direction } => {
                 let page = (self.runtime.viewport.height as i32 / 2).max(6);
                 self.move_focused_row(direction.signum() * page).1
             }
-            RyeOsKeyCommand::SetFocusedFieldGroupCollapsed { collapsed } => {
+            RyeosKeyCommand::SetFocusedFieldGroupCollapsed { collapsed } => {
                 let Some((instance_key, field)) = focused_field(self) else {
                     return Vec::new();
                 };
@@ -801,15 +801,15 @@ impl super::model::RyeOsCore {
                 else {
                     return Vec::new();
                 };
-                self.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::SetFieldGroupCollapsed {
+                self.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::SetFieldGroupCollapsed {
                         instance_key,
                         group_id,
                         collapsed,
                     },
                 })
             }
-            RyeOsKeyCommand::MoveFocusedFieldHierarchy { parent } => {
+            RyeosKeyCommand::MoveFocusedFieldHierarchy { parent } => {
                 let Some((instance_key, field)) = focused_field(self) else {
                     return Vec::new();
                 };
@@ -828,36 +828,36 @@ impl super::model::RyeOsCore {
                 let Some(entity_id) = entity_id else {
                     return Vec::new();
                 };
-                self.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::SetFieldSelection {
+                self.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::SetFieldSelection {
                         instance_key,
                         entity_id: Some(entity_id),
                     },
                 })
             }
-            RyeOsKeyCommand::StepFocusedFieldCursor { direction } => {
+            RyeosKeyCommand::StepFocusedFieldCursor { direction } => {
                 let Some(instance_key) = focused_field_instance(self) else {
                     return Vec::new();
                 };
-                self.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::StepFieldCursor {
+                self.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::StepFieldCursor {
                         instance_key,
                         direction,
                     },
                 })
             }
-            RyeOsKeyCommand::ToggleFocusedFieldPlayback => {
+            RyeosKeyCommand::ToggleFocusedFieldPlayback => {
                 let Some((instance_key, field)) = focused_field(self) else {
                     return Vec::new();
                 };
-                self.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::SetFieldPlayback {
+                self.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::SetFieldPlayback {
                         instance_key,
                         playing: !field.replay.playing,
                     },
                 })
             }
-            RyeOsKeyCommand::BeginFocusedFieldQuery => {
+            RyeosKeyCommand::BeginFocusedFieldQuery => {
                 let Some(instance_key) = focused_field_instance(self) else {
                     return Vec::new();
                 };
@@ -867,46 +867,46 @@ impl super::model::RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsKeyCommand::EndFocusedFieldQuery => {
+            RyeosKeyCommand::EndFocusedFieldQuery => {
                 if self.field_query_editing.take().is_some() {
                     self.bump_generation();
                 }
                 Vec::new()
             }
-            RyeOsKeyCommand::InsertFocusedFieldQueryChar { ch } => {
+            RyeosKeyCommand::InsertFocusedFieldQueryChar { ch } => {
                 self.edit_focused_field_query(|query| query.push(ch))
             }
-            RyeOsKeyCommand::DeleteFocusedFieldQueryChar => {
+            RyeosKeyCommand::DeleteFocusedFieldQueryChar => {
                 self.edit_focused_field_query(|query| {
                     query.pop();
                 })
             }
-            RyeOsKeyCommand::MoveFocusedFieldSearchMatch { delta } => {
+            RyeosKeyCommand::MoveFocusedFieldSearchMatch { delta } => {
                 let Some(instance_key) = focused_field_instance(self) else {
                     return Vec::new();
                 };
-                self.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::MoveFieldSearchMatch {
+                self.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::MoveFieldSearchMatch {
                         instance_key,
                         delta,
                     },
                 })
             }
-            RyeOsKeyCommand::ToggleFocusedFieldCompare => {
+            RyeosKeyCommand::ToggleFocusedFieldCompare => {
                 let Some((instance_key, field)) = focused_field(self) else {
                     return Vec::new();
                 };
                 let Some(entity_id) = field.selected else {
                     return Vec::new();
                 };
-                self.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::ToggleFieldCompare {
+                self.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::ToggleFieldCompare {
                         instance_key,
                         entity_id,
                     },
                 })
             }
-            RyeOsKeyCommand::ExpandFocusedField => {
+            RyeosKeyCommand::ExpandFocusedField => {
                 let Some((instance_key, field)) = focused_field(self) else {
                     return Vec::new();
                 };
@@ -921,29 +921,29 @@ impl super::model::RyeOsCore {
                     .find(|item| item.source == source && item.root_id == root_id);
                 let event = match expansion {
                     Some(expansion) if expansion.can_continue => {
-                        RyeOsUiEvent::ContinueFieldExpansion {
+                        RyeosUiEvent::ContinueFieldExpansion {
                             instance_key,
                             source,
                             root_id,
                         }
                     }
                     Some(_) => return Vec::new(),
-                    None => RyeOsUiEvent::RequestFieldExpansion {
+                    None => RyeosUiEvent::RequestFieldExpansion {
                         instance_key,
                         source,
                         root_id,
                     },
                 };
-                self.dispatch(RyeOsEvent::Ui { event })
+                self.dispatch(RyeosEvent::Ui { event })
             }
-            RyeOsKeyCommand::Quit | RyeOsKeyCommand::Ignore => Vec::new(),
+            RyeosKeyCommand::Quit | RyeosKeyCommand::Ignore => Vec::new(),
         }
     }
 
     fn edit_focused_field_query(
         &mut self,
         edit: impl FnOnce(&mut String),
-    ) -> Vec<super::RyeOsEffect> {
+    ) -> Vec<super::RyeosEffect> {
         let Some((instance_key, field)) = focused_field(self) else {
             return Vec::new();
         };
@@ -952,8 +952,8 @@ impl super::model::RyeOsCore {
         }
         let mut query = field.search.query;
         edit(&mut query);
-        self.dispatch(super::RyeOsEvent::Ui {
-            event: super::RyeOsUiEvent::SetFieldQuery {
+        self.dispatch(super::RyeosEvent::Ui {
+            event: super::RyeosUiEvent::SetFieldQuery {
                 instance_key,
                 query,
             },
@@ -966,21 +966,21 @@ impl super::model::RyeOsCore {
         &mut self,
         delta: i32,
         fallback_direction: FocusDirection,
-    ) -> Vec<super::RyeOsEffect> {
-        use super::{RyeOsEvent, RyeOsUiEvent};
+    ) -> Vec<super::RyeosEffect> {
+        use super::{RyeosEvent, RyeosUiEvent};
         let (handled, effects) = self.move_focused_row(delta);
         if handled {
             effects
         } else {
-            self.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::FocusDirection {
+            self.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::FocusDirection {
                     direction: fallback_direction,
                 },
             })
         }
     }
 
-    pub(crate) fn move_focused_row(&mut self, delta: i32) -> (bool, Vec<super::RyeOsEffect>) {
+    pub(crate) fn move_focused_row(&mut self, delta: i32) -> (bool, Vec<super::RyeosEffect>) {
         let Some(instance_key) = self.focused_view_instance_key() else {
             return (false, Vec::new());
         };
@@ -999,8 +999,8 @@ impl super::model::RyeOsCore {
             view_local_for_instance(self, &target.instance_key),
             Some(crate::view_set::ViewLocalState::Field(_))
         ) {
-            let effects = self.dispatch(super::RyeOsEvent::Ui {
-                event: super::RyeOsUiEvent::MoveFieldSelection {
+            let effects = self.dispatch(super::RyeosEvent::Ui {
+                event: super::RyeosUiEvent::MoveFieldSelection {
                     instance_key: target.instance_key,
                     delta,
                 },
@@ -1032,14 +1032,14 @@ impl super::model::RyeOsCore {
     /// The focused view-instance's stored list cursor (row index, or feed
     /// distance-from-bottom). Both renderers store it the same way; the meaning
     /// is per-widget.
-    fn stored_cursor_for(&self, instance_key: &crate::ids::RyeOsViewInstanceKey) -> usize {
+    fn stored_cursor_for(&self, instance_key: &crate::ids::RyeosViewInstanceKey) -> usize {
         match view_local_for_instance(self, instance_key) {
             Some(crate::view_set::ViewLocalState::GenericList { cursor, .. }) => *cursor,
             _ => 0,
         }
     }
 
-    fn set_cursor_for(&mut self, instance_key: &crate::ids::RyeOsViewInstanceKey, index: usize) {
+    fn set_cursor_for(&mut self, instance_key: &crate::ids::RyeosViewInstanceKey, index: usize) {
         let Some(local) = view_local_for_instance_mut(self, instance_key) else {
             return;
         };
@@ -1054,8 +1054,8 @@ impl super::model::RyeOsCore {
 }
 
 pub(crate) fn focused_field_key_context(
-    core: &super::model::RyeOsCore,
-) -> Option<RyeOsFieldKeyContext> {
+    core: &super::model::RyeosCore,
+) -> Option<RyeosFieldKeyContext> {
     let (instance_key, field) = focused_field(core)?;
     let selected = selected_field_entity(&field);
     let group = selected
@@ -1084,7 +1084,7 @@ pub(crate) fn focused_field_key_context(
             .find(|item| item.source == entity.source && item.root_id == entity.id)
             .is_none_or(|item| item.can_continue)
     });
-    Some(RyeOsFieldKeyContext {
+    Some(RyeosFieldKeyContext {
         query_editing: core.field_query_editing.as_ref() == Some(&instance_key),
         query_has_text: !field.search.query.is_empty(),
         group_collapsible: group.is_some(),
@@ -1102,8 +1102,8 @@ pub(crate) fn focused_field_key_context(
 }
 
 fn selected_field_entity(
-    field: &super::field::RyeOsFieldVm,
-) -> Option<&super::field::RyeOsFieldEntityVm> {
+    field: &super::field::RyeosFieldVm,
+) -> Option<&super::field::RyeosFieldEntityVm> {
     field
         .selected
         .as_deref()
@@ -1111,16 +1111,16 @@ fn selected_field_entity(
 }
 
 fn focused_field(
-    core: &super::model::RyeOsCore,
-) -> Option<(crate::ids::RyeOsViewInstanceKey, super::field::RyeOsFieldVm)> {
+    core: &super::model::RyeosCore,
+) -> Option<(crate::ids::RyeosViewInstanceKey, super::field::RyeosFieldVm)> {
     let instance_key = focused_field_instance(core)?;
     let (_, field) = super::view_model::field_vm_for_instance(core, &instance_key)?;
     Some((instance_key, field))
 }
 
 fn focused_field_instance(
-    core: &super::model::RyeOsCore,
-) -> Option<crate::ids::RyeOsViewInstanceKey> {
+    core: &super::model::RyeosCore,
+) -> Option<crate::ids::RyeosViewInstanceKey> {
     let instance_key = core.focused_view_instance_key()?;
     matches!(
         view_local_for_instance(core, &instance_key),
@@ -1130,19 +1130,19 @@ fn focused_field_instance(
 }
 
 struct FocusedRowsTarget {
-    instance_key: crate::ids::RyeOsViewInstanceKey,
+    instance_key: crate::ids::RyeosViewInstanceKey,
     count_and_feed: (usize, bool),
 }
 
 fn view_local_for_instance<'a>(
-    core: &'a super::model::RyeOsCore,
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
+    core: &'a super::model::RyeosCore,
+    instance_key: &crate::ids::RyeosViewInstanceKey,
 ) -> Option<&'a crate::view_set::ViewLocalState> {
     core.mounted_local_state(instance_key)
 }
 fn view_local_for_instance_mut<'a>(
-    core: &'a mut super::model::RyeOsCore,
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
+    core: &'a mut super::model::RyeosCore,
+    instance_key: &crate::ids::RyeosViewInstanceKey,
 ) -> Option<&'a mut crate::view_set::ViewLocalState> {
     let local = core.mounted_local_state_mut(instance_key)?;
     if matches!(local, crate::view_set::ViewLocalState::None) {
@@ -1163,21 +1163,21 @@ fn initial_list_local_state() -> crate::view_set::ViewLocalState {
     }
 }
 
-fn selectable_of(view: &super::view_model::RyeOsViewVm) -> (usize, bool) {
-    use super::view_model::RyeOsViewVm;
+fn selectable_of(view: &super::view_model::RyeosViewVm) -> (usize, bool) {
+    use super::view_model::RyeosViewVm;
     match view {
-        RyeOsViewVm::Rows {
+        RyeosViewVm::Rows {
             rows, total_rows, ..
         } => ((*total_rows).max(rows.len()), false),
-        RyeOsViewVm::Table {
+        RyeosViewVm::Table {
             rows, total_rows, ..
         } => ((*total_rows).max(rows.len()), false),
-        RyeOsViewVm::Timeline { entries, .. } => (entries.len(), true),
-        RyeOsViewVm::Field { field } => (field.traversal.len(), false),
+        RyeosViewVm::Timeline { entries, .. } => (entries.len(), true),
+        RyeosViewVm::Field { field } => (field.traversal.len(), false),
         // The point walks a flat top-down list: an expanded section's rows,
         // or a collapsed section's single header (so it stays re-expandable)
         // — matching the flat cursor the resolver projects selection from.
-        RyeOsViewVm::Sections { sections, .. } => {
+        RyeosViewVm::Sections { sections, .. } => {
             let points = sections
                 .iter()
                 .map(|section| {
@@ -1198,25 +1198,25 @@ fn selectable_of(view: &super::view_model::RyeOsViewVm) -> (usize, bool) {
 mod tests {
     use super::*;
 
-    fn key(key: RyeOsKey) -> RyeOsKeyEvent {
-        RyeOsKeyEvent {
+    fn key(key: RyeosKey) -> RyeosKeyEvent {
+        RyeosKeyEvent {
             key,
-            modifiers: RyeOsKeyModifiers::default(),
+            modifiers: RyeosKeyModifiers::default(),
         }
     }
 
-    fn ctrl(ch: char) -> RyeOsKeyEvent {
-        RyeOsKeyEvent {
-            key: RyeOsKey::Char(ch),
-            modifiers: RyeOsKeyModifiers {
+    fn ctrl(ch: char) -> RyeosKeyEvent {
+        RyeosKeyEvent {
+            key: RyeosKey::Char(ch),
+            modifiers: RyeosKeyModifiers {
                 ctrl: true,
                 ..Default::default()
             },
         }
     }
 
-    fn context(dialog_open: bool, input_visible: bool) -> RyeOsKeyContext {
-        RyeOsKeyContext {
+    fn context(dialog_open: bool, input_visible: bool) -> RyeosKeyContext {
+        RyeosKeyContext {
             dialog_open,
             input_visible,
             ..Default::default()
@@ -1225,12 +1225,12 @@ mod tests {
 
     /// Parse a hint's display keys (`ctrl+k`, `alt+t/b`, `ctrl+←/→`, `⌫`) into
     /// the events it names; `/` separates alternatives for the last key.
-    fn events_of_hint(keys: &str) -> Vec<RyeOsKeyEvent> {
+    fn events_of_hint(keys: &str) -> Vec<RyeosKeyEvent> {
         let (mods, last) = match keys.rsplit_once('+') {
             Some((mods, last)) => (mods, last),
             None => ("", keys),
         };
-        let mut modifiers = RyeOsKeyModifiers::default();
+        let mut modifiers = RyeosKeyModifiers::default();
         for modifier in mods.split('+').filter(|part| !part.is_empty()) {
             match modifier {
                 "ctrl" => modifiers.ctrl = true,
@@ -1241,19 +1241,19 @@ mod tests {
         last.split('/')
             .map(|name| {
                 let key = match name {
-                    "←" => RyeOsKey::ArrowLeft,
-                    "→" => RyeOsKey::ArrowRight,
-                    "↑" => RyeOsKey::ArrowUp,
-                    "↓" => RyeOsKey::ArrowDown,
-                    "⌫" => RyeOsKey::Backspace,
-                    "enter" => RyeOsKey::Enter,
-                    "esc" => RyeOsKey::Escape,
+                    "←" => RyeosKey::ArrowLeft,
+                    "→" => RyeosKey::ArrowRight,
+                    "↑" => RyeosKey::ArrowUp,
+                    "↓" => RyeosKey::ArrowDown,
+                    "⌫" => RyeosKey::Backspace,
+                    "enter" => RyeosKey::Enter,
+                    "esc" => RyeosKey::Escape,
                     single if single.chars().count() == 1 => {
-                        RyeOsKey::Char(single.chars().next().unwrap())
+                        RyeosKey::Char(single.chars().next().unwrap())
                     }
                     other => panic!("unknown key {other:?} in hint {keys:?}"),
                 };
-                RyeOsKeyEvent { key, modifiers }
+                RyeosKeyEvent { key, modifiers }
             })
             .collect()
     }
@@ -1267,8 +1267,8 @@ mod tests {
             for hint in hints {
                 for event in events_of_hint(&hint.keys) {
                     assert_ne!(
-                        ryeos_key_command(event, RyeOsKeyContext::default()),
-                        RyeOsKeyCommand::Ignore,
+                        ryeos_key_command(event, RyeosKeyContext::default()),
+                        RyeosKeyCommand::Ignore,
                         "hint {:?} ({}) names a key the matcher ignores",
                         hint.keys,
                         hint.word
@@ -1280,49 +1280,49 @@ mod tests {
 
     #[test]
     fn dock_keys_answer_only_when_a_pending_ask_is_docked_and_nothing_is_typed() {
-        let docked = RyeOsKeyContext {
+        let docked = RyeosKeyContext {
             focused_dock_answer: true,
             ..Default::default()
         };
         for ch in ['a', 'd', 'A', 'D'] {
-            let event = RyeOsKeyEvent {
-                key: RyeOsKey::Char(ch),
-                modifiers: RyeOsKeyModifiers::default(),
+            let event = RyeosKeyEvent {
+                key: RyeosKey::Char(ch),
+                modifiers: RyeosKeyModifiers::default(),
             };
             assert_eq!(
                 ryeos_key_command(event, docked),
-                ui(RyeOsUiEvent::AnswerDockAsk { ch })
+                ui(RyeosUiEvent::AnswerDockAsk { ch })
             );
             assert_eq!(
-                ryeos_key_command(event, RyeOsKeyContext::default()),
-                RyeOsKeyCommand::Ignore
+                ryeos_key_command(event, RyeosKeyContext::default()),
+                RyeosKeyCommand::Ignore
             );
-            let typing = RyeOsKeyContext {
+            let typing = RyeosKeyContext {
                 input_focused: true,
                 ..docked
             };
             assert_eq!(
                 ryeos_key_command(event, typing),
-                ui(RyeOsUiEvent::InsertInputChar { ch })
+                ui(RyeosUiEvent::InsertInputChar { ch })
             );
         }
         // Ctrl+D keeps paging the rows.
-        let page = RyeOsKeyEvent {
-            key: RyeOsKey::Char('d'),
-            modifiers: RyeOsKeyModifiers {
+        let page = RyeosKeyEvent {
+            key: RyeosKey::Char('d'),
+            modifiers: RyeosKeyModifiers {
                 ctrl: true,
                 ..Default::default()
             },
         };
         assert_eq!(
             ryeos_key_command(page, docked),
-            RyeOsKeyCommand::MoveFocusedRowPage { direction: 1 }
+            RyeosKeyCommand::MoveFocusedRowPage { direction: 1 }
         );
     }
 
     #[test]
     fn every_overlay_hint_maps_to_a_command_while_the_overlay_is_open() {
-        let open = RyeOsKeyContext {
+        let open = RyeosKeyContext {
             overlay_open: true,
             ..Default::default()
         };
@@ -1333,7 +1333,7 @@ mod tests {
             for event in events_of_hint(&hint.keys) {
                 assert_ne!(
                     ryeos_key_command(event, open),
-                    RyeOsKeyCommand::Ignore,
+                    RyeosKeyCommand::Ignore,
                     "overlay hint {:?} ({}) names a key the matcher ignores",
                     hint.keys,
                     hint.word
@@ -1344,44 +1344,44 @@ mod tests {
 
     #[test]
     fn the_overlay_key_toggles_in_any_context_and_takes_the_keys_while_open() {
-        let alt_o = RyeOsKeyEvent {
-            key: RyeOsKey::Char('o'),
-            modifiers: RyeOsKeyModifiers {
+        let alt_o = RyeosKeyEvent {
+            key: RyeosKey::Char('o'),
+            modifiers: RyeosKeyModifiers {
                 alt: true,
                 ..Default::default()
             },
         };
-        let toggle = RyeOsKeyCommand::Ui {
-            event: RyeOsUiEvent::ToggleOverlay,
+        let toggle = RyeosKeyCommand::Ui {
+            event: RyeosUiEvent::ToggleOverlay,
         };
         for context in [
-            RyeOsKeyContext::default(),
-            RyeOsKeyContext {
+            RyeosKeyContext::default(),
+            RyeosKeyContext {
                 dialog_open: true,
                 ..Default::default()
             },
-            RyeOsKeyContext {
+            RyeosKeyContext {
                 overlay_open: true,
                 ..Default::default()
             },
         ] {
             assert_eq!(ryeos_key_command(alt_o, context), toggle);
         }
-        let open = RyeOsKeyContext {
+        let open = RyeosKeyContext {
             overlay_open: true,
             ..Default::default()
         };
-        assert_eq!(ryeos_key_command(key(RyeOsKey::Escape), open), toggle);
+        assert_eq!(ryeos_key_command(key(RyeosKey::Escape), open), toggle);
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::ArrowDown), open),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::MoveOverlay { delta: 1 }
+            ryeos_key_command(key(RyeosKey::ArrowDown), open),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::MoveOverlay { delta: 1 }
             }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Enter), open),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::ActivateOverlay
+            ryeos_key_command(key(RyeosKey::Enter), open),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::ActivateOverlay
             }
         );
     }
@@ -1412,11 +1412,11 @@ mod tests {
     fn ctrl_u_and_ctrl_d_jump_rows_by_page() {
         assert_eq!(
             ryeos_key_command(ctrl('u'), context(false, true)),
-            RyeOsKeyCommand::MoveFocusedRowPage { direction: -1 }
+            RyeosKeyCommand::MoveFocusedRowPage { direction: -1 }
         );
         assert_eq!(
             ryeos_key_command(ctrl('d'), context(false, true)),
-            RyeOsKeyCommand::MoveFocusedRowPage { direction: 1 }
+            RyeosKeyCommand::MoveFocusedRowPage { direction: 1 }
         );
     }
 
@@ -1426,18 +1426,18 @@ mod tests {
         collapsed.focused_tree_collapsible = true;
         collapsed.focused_tree_collapsed = true;
         assert!(matches!(
-            ryeos_key_command(key(RyeOsKey::ArrowRight), collapsed),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::SetTreeRowCollapsed { collapsed: false }
+            ryeos_key_command(key(RyeosKey::ArrowRight), collapsed),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::SetTreeRowCollapsed { collapsed: false }
             }
         ));
 
         let mut expanded = context(false, false);
         expanded.focused_tree_collapsible = true;
         assert!(matches!(
-            ryeos_key_command(key(RyeOsKey::ArrowLeft), expanded),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::SetTreeRowCollapsed { collapsed: true }
+            ryeos_key_command(key(RyeosKey::ArrowLeft), expanded),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::SetTreeRowCollapsed { collapsed: true }
             }
         ));
     }
@@ -1445,7 +1445,7 @@ mod tests {
     #[test]
     fn field_keys_resolve_to_renderer_neutral_semantic_commands() {
         let mut ctx = context(false, false);
-        ctx.field = Some(RyeOsFieldKeyContext {
+        ctx.field = Some(RyeosFieldKeyContext {
             group_collapsible: true,
             replay_previous: true,
             replay_next: true,
@@ -1456,65 +1456,65 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::ArrowLeft), ctx),
-            RyeOsKeyCommand::SetFocusedFieldGroupCollapsed { collapsed: true }
+            ryeos_key_command(key(RyeosKey::ArrowLeft), ctx),
+            RyeosKeyCommand::SetFocusedFieldGroupCollapsed { collapsed: true }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('[')), ctx),
-            RyeOsKeyCommand::StepFocusedFieldCursor {
+            ryeos_key_command(key(RyeosKey::Char('[')), ctx),
+            RyeosKeyCommand::StepFocusedFieldCursor {
                 direction: FieldStepDirection::Previous
             }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char(']')), ctx),
-            RyeOsKeyCommand::StepFocusedFieldCursor {
+            ryeos_key_command(key(RyeosKey::Char(']')), ctx),
+            RyeosKeyCommand::StepFocusedFieldCursor {
                 direction: FieldStepDirection::Next
             }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('l')), ctx),
-            RyeOsKeyCommand::StepFocusedFieldCursor {
+            ryeos_key_command(key(RyeosKey::Char('l')), ctx),
+            RyeosKeyCommand::StepFocusedFieldCursor {
                 direction: FieldStepDirection::Live
             }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('/')), ctx),
-            RyeOsKeyCommand::BeginFocusedFieldQuery
+            ryeos_key_command(key(RyeosKey::Char('/')), ctx),
+            RyeosKeyCommand::BeginFocusedFieldQuery
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char(' ')), ctx),
-            RyeOsKeyCommand::ToggleFocusedFieldCompare
+            ryeos_key_command(key(RyeosKey::Char(' ')), ctx),
+            RyeosKeyCommand::ToggleFocusedFieldCompare
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('e')), ctx),
-            RyeOsKeyCommand::ExpandFocusedField
+            ryeos_key_command(key(RyeosKey::Char('e')), ctx),
+            RyeosKeyCommand::ExpandFocusedField
         );
     }
 
     #[test]
     fn field_query_editor_owns_text_and_match_navigation_until_closed() {
         let mut ctx = context(false, false);
-        ctx.field = Some(RyeOsFieldKeyContext {
+        ctx.field = Some(RyeosFieldKeyContext {
             query_editing: true,
             query_has_text: true,
             search_matches: true,
             ..Default::default()
         });
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('x')), ctx),
-            RyeOsKeyCommand::InsertFocusedFieldQueryChar { ch: 'x' }
+            ryeos_key_command(key(RyeosKey::Char('x')), ctx),
+            RyeosKeyCommand::InsertFocusedFieldQueryChar { ch: 'x' }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Backspace), ctx),
-            RyeOsKeyCommand::DeleteFocusedFieldQueryChar
+            ryeos_key_command(key(RyeosKey::Backspace), ctx),
+            RyeosKeyCommand::DeleteFocusedFieldQueryChar
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::ArrowDown), ctx),
-            RyeOsKeyCommand::MoveFocusedFieldSearchMatch { delta: 1 }
+            ryeos_key_command(key(RyeosKey::ArrowDown), ctx),
+            RyeosKeyCommand::MoveFocusedFieldSearchMatch { delta: 1 }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Escape), ctx),
-            RyeOsKeyCommand::EndFocusedFieldQuery
+            ryeos_key_command(key(RyeosKey::Escape), ctx),
+            RyeosKeyCommand::EndFocusedFieldQuery
         );
     }
 
@@ -1525,9 +1525,9 @@ mod tests {
         ctx.focused_row_expandable = true;
         ctx.focused_row_expanded = true;
         assert!(matches!(
-            ryeos_key_command(key(RyeOsKey::ArrowLeft), ctx),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::ExpandSelectedRow { expand: false }
+            ryeos_key_command(key(RyeosKey::ArrowLeft), ctx),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::ExpandSelectedRow { expand: false }
             }
         ));
     }
@@ -1535,9 +1535,9 @@ mod tests {
     #[test]
     fn i_focuses_input_from_view_mode() {
         assert!(matches!(
-            ryeos_key_command(key(RyeOsKey::Char('i')), context(false, true)),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::FocusInput
+            ryeos_key_command(key(RyeosKey::Char('i')), context(false, true)),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::FocusInput
             }
         ));
     }
@@ -1547,9 +1547,9 @@ mod tests {
         let mut ctx = context(false, true);
         ctx.input_focused = true;
         assert!(matches!(
-            ryeos_key_command(key(RyeOsKey::Escape), ctx),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::BlurInput
+            ryeos_key_command(key(RyeosKey::Escape), ctx),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::BlurInput
             }
         ));
     }
@@ -1559,9 +1559,9 @@ mod tests {
         let mut ctx = context(false, true);
         ctx.input_focused = true;
         assert!(matches!(
-            ryeos_key_command(key(RyeOsKey::Char('?')), ctx),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::InsertInputChar { ch: '?' }
+            ryeos_key_command(key(RyeosKey::Char('?')), ctx),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::InsertInputChar { ch: '?' }
             }
         ));
     }
@@ -1569,8 +1569,8 @@ mod tests {
     #[test]
     fn question_mark_does_not_type_when_input_is_not_focused() {
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('?')), context(false, true)),
-            RyeOsKeyCommand::Ignore
+            ryeos_key_command(key(RyeosKey::Char('?')), context(false, true)),
+            RyeosKeyCommand::Ignore
         );
     }
 
@@ -1578,24 +1578,24 @@ mod tests {
     fn configured_launcher_has_one_semantic_shortcut() {
         assert!(matches!(
             ryeos_key_command(ctrl('k'), context(false, false)),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::OpenLauncher
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::OpenLauncher
             }
         ));
         assert_eq!(
             ryeos_key_command(ctrl('p'), context(false, false)),
-            RyeOsKeyCommand::Ignore
+            RyeosKeyCommand::Ignore
         );
         let mut editing = context(false, false);
-        editing.field = Some(RyeOsFieldKeyContext {
+        editing.field = Some(RyeosFieldKeyContext {
             query_editing: true,
             query_has_text: true,
             ..Default::default()
         });
         assert!(matches!(
             ryeos_key_command(ctrl('k'), editing),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::OpenLauncher
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::OpenLauncher
             }
         ));
     }
@@ -1615,51 +1615,51 @@ mod tests {
         );
         assert_eq!(
             ryeos_key_command(
-                key(RyeOsKey::Escape),
-                RyeOsKeyContext {
+                key(RyeosKey::Escape),
+                RyeosKeyContext {
                     dialog_open: true,
                     ..Default::default()
                 }
             ),
-            RyeOsKeyCommand::CloseFocusedDialog
+            RyeosKeyCommand::CloseFocusedDialog
         );
         assert!(matches!(
             ryeos_key_command(
-                key(RyeOsKey::Escape),
-                RyeOsKeyContext {
+                key(RyeosKey::Escape),
+                RyeosKeyContext {
                     head_thread_running: true,
                     ..Default::default()
                 }
             ),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::InterruptHead
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::InterruptHead
             }
         ));
         assert!(matches!(
             ryeos_key_command(
-                key(RyeOsKey::Enter),
-                RyeOsKeyContext {
+                key(RyeosKey::Enter),
+                RyeosKeyContext {
                     input_focused: true,
                     input_has_text: true,
                     ..Default::default()
                 }
             ),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::SubmitInput
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::SubmitInput
             }
         ));
         assert!(matches!(
             ryeos_key_command(
-                key(RyeOsKey::Enter),
-                RyeOsKeyContext {
+                key(RyeosKey::Enter),
+                RyeosKeyContext {
                     input_focused: true,
                     input_has_text: true,
                     input_is_live_filter: true,
                     ..Default::default()
                 }
             ),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::ActivateFocused
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::ActivateFocused
             }
         ));
     }
@@ -1667,18 +1667,18 @@ mod tests {
     #[test]
     fn dialog_escape_is_exact_core_close_not_a_catalogue_command() {
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Escape), context(true, false)),
-            RyeOsKeyCommand::CloseFocusedDialog
+            ryeos_key_command(key(RyeosKey::Escape), context(true, false)),
+            RyeosKeyCommand::CloseFocusedDialog
         );
         assert!(!matches!(
-            ryeos_key_command(key(RyeOsKey::ArrowDown), context(true, false)),
-            RyeOsKeyCommand::CloseFocusedDialog
+            ryeos_key_command(key(RyeosKey::ArrowDown), context(true, false)),
+            RyeosKeyCommand::CloseFocusedDialog
         ));
     }
 
     #[test]
     fn place_keys_choose_only_while_the_launcher_shows_its_places() {
-        let places = RyeOsKeyContext {
+        let places = RyeosKeyContext {
             dialog_open: true,
             input_focused: true,
             input_is_live_filter: true,
@@ -1686,34 +1686,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('t')), places),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::ChooseLauncherPlace { key: 't' }
+            ryeos_key_command(key(RyeosKey::Char('t')), places),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::ChooseLauncherPlace { key: 't' }
             }
         );
         assert_eq!(
-            ryeos_key_command(key(RyeOsKey::Char('S')), places),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::ChooseLauncherPlace { key: 's' }
+            ryeos_key_command(key(RyeosKey::Char('S')), places),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::ChooseLauncherPlace { key: 's' }
             }
         );
-        let typing = RyeOsKeyContext {
+        let typing = RyeosKeyContext {
             launcher_places_open: false,
             ..places
         };
         assert!(!matches!(
-            ryeos_key_command(key(RyeOsKey::Char('t')), typing),
-            RyeOsKeyCommand::Ui {
-                event: RyeOsUiEvent::ChooseLauncherPlace { .. }
+            ryeos_key_command(key(RyeosKey::Char('t')), typing),
+            RyeosKeyCommand::Ui {
+                event: RyeosUiEvent::ChooseLauncherPlace { .. }
             }
         ));
     }
 
     #[test]
     fn alt_r_renames_the_view_set_and_alt_shift_r_the_surface() {
-        let alt = |ch: char, shift: bool| RyeOsKeyEvent {
-            key: RyeOsKey::Char(ch),
-            modifiers: RyeOsKeyModifiers {
+        let alt = |ch: char, shift: bool| RyeosKeyEvent {
+            key: RyeosKey::Char(ch),
+            modifiers: RyeosKeyModifiers {
                 alt: true,
                 shift,
                 ..Default::default()
@@ -1721,9 +1721,9 @@ mod tests {
         };
         for (event, surface) in [(alt('r', false), false), (alt('R', true), true)] {
             assert_eq!(
-                ryeos_key_command(event, RyeOsKeyContext::default()),
-                RyeOsKeyCommand::Ui {
-                    event: RyeOsUiEvent::RenameActive { surface }
+                ryeos_key_command(event, RyeosKeyContext::default()),
+                RyeosKeyCommand::Ui {
+                    event: RyeosUiEvent::RenameActive { surface }
                 }
             );
         }

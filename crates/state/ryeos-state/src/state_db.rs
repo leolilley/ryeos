@@ -6249,6 +6249,24 @@ impl StateDb {
         .map(|head| head.target_hash))
     }
 
+    /// The snapshot hash every project head owned by `owner` targets, in a
+    /// stable order. Only heads in `owner`'s own namespace are returned; the
+    /// owner is never matched by name or path.
+    pub fn project_head_targets_of_owner(
+        &self,
+        owner: &crate::principal_id::PrincipalId,
+    ) -> anyhow::Result<Vec<String>> {
+        let owner_component = owner.storage_component();
+        Ok(crate::refs::list_verified_project_head_refs_in_directory(
+            &self._refs_directory,
+            self.trust_store.as_ref(),
+        )?
+        .into_iter()
+        .filter(|head| head.principal_key == owner_component)
+        .map(|head| head.signed_ref.target_hash)
+        .collect())
+    }
+
     /// Write a principal-scoped project head ref.
     pub fn write_project_head_ref(
         &self,

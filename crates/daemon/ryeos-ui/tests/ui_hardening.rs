@@ -67,6 +67,7 @@ fn mint_launch_session(
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn browser_boot_sequence_endpoints_accept_same_session() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let (ctx, attachment) = mint_session(&state, None);
     let state = Arc::new(state);
@@ -91,22 +92,22 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
         .expect("the session reports its root attachment");
     assert_eq!(root["root_ref"], "surface:ryeos/ui/base");
 
-    let items = ryeos_ui::seat_auth::with_compiled_ui_attachment(
-        attachment.clone(),
-        (ryeos_ui::handlers::ui_items::ITEMS_LIST_DESCRIPTOR.handler)(
-            json!({
-                "kind": "surface",
-                "query": "ryeos/ui/base",
-                "limit": 16
-            }),
-            ctx.clone(),
-            state.clone(),
-        ),
+    // The core item list reads as the seat's own reader, as the compiled
+    // dispatch attaches it.
+    let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment).expect("the seat's reader");
+    let items = (ryeos_api::handlers::items_list::DESCRIPTOR.handler)(
+        json!({
+            "kind": "surface",
+            "query": "ryeos/ui/base",
+            "limit": 16
+        }),
+        ctx.clone().with_seat_reader(reader),
+        state.clone(),
     )
     .await
     .expect("items list should succeed");
     assert!(
-        items["items"]
+        items["rows"]
             .as_array()
             .unwrap()
             .iter()
@@ -338,6 +339,7 @@ async fn files_list_truncates_large_directories() {
 
 #[tokio::test]
 async fn item_inspect_raw_is_bounded_and_lossy() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let project = tempfile::TempDir::new().unwrap();
     let tool_dir = project.path().join(".ryeos/tools/test");
@@ -374,29 +376,28 @@ async fn item_inspect_raw_is_bounded_and_lossy() {
 
 #[tokio::test]
 async fn items_list_applies_filters_and_accepts_include_shadowed() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let (ctx, attachment) = mint_session(&state, None);
-    let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
-        attachment.clone(),
-        (ryeos_ui::handlers::ui_items::ITEMS_LIST_DESCRIPTOR.handler)(
-            json!({
-                "kind": "tool",
-                "space": "bundle",
-                "query": "core/sign",
-                "limit": 1,
-                "include_shadowed": true
-            }),
-            ctx,
-            Arc::new(state),
-        ),
+    let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment).expect("the seat's reader");
+    let result = (ryeos_api::handlers::items_list::DESCRIPTOR.handler)(
+        json!({
+            "kind": "tool",
+            "space": "bundle",
+            "query": "core/fetch",
+            "limit": 1,
+            "include_shadowed": true
+        }),
+        ctx.with_seat_reader(reader),
+        Arc::new(state),
     )
     .await
     .expect("items.list should succeed");
 
-    let items = result["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "summary: {:?}", &result["counts"]);
-    assert_eq!(items[0]["canonical_ref"], "tool:ryeos/core/sign");
-    assert_eq!(items[0]["item_kind"], "tool");
+    let items = result["rows"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "coverage: {:?}", &result["coverage"]);
+    assert_eq!(items[0]["canonical_ref"], "tool:ryeos/core/fetch");
+    assert_eq!(items[0]["kind"], "tool");
     assert_eq!(items[0]["space"], "bundle");
 }
 

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T23:27:00Z:94faa170e61717d7c75e41b1319cf7f76e3f0dce1e0373f339682d2871005f89:EQZm6cQqG+Hbb+8xhp7djWqdhfwQB2g4DeCDDaNL5sMT1zSAeiZzv8NRYfv9J0S6w0NGKWXRGiOdUYcakBCvCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T18:30:52Z:641d24b1f4a682fe1b09b436166ca76314abc00c7574da720ca7048ab3e2fe21:/GeVDZXLeob4KMok8kaqJCyzFN+QtCd+PlAnsX7U8plq7LJXTZJiLDwQuWq4lWKIQdtVnOSNj04uA1MZ4xeJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"
@@ -139,7 +139,9 @@ removes that subtree's authority.
   provider contact and shares one allowance across all paid descendants.
   Routes without a proven bound reject a finite hard limit at launch.
   Conservative reserved-maximum charges are reported distinctly from
-  provider-reported cost.
+  provider-reported cost. A limit below one attempt's reservation refuses the
+  first attempt with `budget_exceeded` before the provider is contacted. See
+  [What one attempt reserves](#what-one-attempt-reserves).
 - `limits.duration_seconds` — wall-clock limit that applies per process. The
   node itself enforces it (not the runtime): at the limit the node kills that
   process and the run's status is `timed_out`. Each resume or continuation
@@ -422,6 +424,42 @@ A gateway may accept the field and ignore it. A reply with no call on a forced
 turn is then handled like any reply with no call: the finish check runs again.
 Whether a given gateway honours the field is something to measure on it, not
 something the request can promise.
+
+## What one attempt reserves
+
+On a route with a signed tariff, each provider attempt reserves its worst case
+before the request is sent:
+
+- the model's context window at the input rate, plus
+- the output ceiling (`max_provider_output_tokens_per_turn`) at the output
+  rate, plus
+- any per-request rate the tariff covers.
+
+A tariff that covers cache or reasoning tokens bounds them the same way (cache
+dimensions by the context window, reasoning by the output ceiling). Each term
+is rounded up.
+
+For example, Claude Haiku 4.5 in the shipped `anthropic.yaml` has a 200000-token
+context window, $1 per million input tokens and $5 per million output tokens
+(`pricing_generation: anthropic-2026-07`, read 6 December 2026). At the default
+output ceiling of 32768 one attempt reserves $0.2 + $0.16384 = **$0.36384**,
+however short the prompt is. The charge settled afterwards is for what the
+attempt used.
+
+So choose `spend_usd` from the reservation, not from the expected cost:
+
+- A limit below one reservation refuses the first attempt with
+  `budget_exceeded` before the provider is contacted.
+- A fan-out that runs N children at once needs room for N reservations on top
+  of what the run has already spent. With less, the extra children are refused,
+  and the cohort stops launching at exhaustion (see
+  [follow](../graphs/follow.md)).
+
+To reserve less, lower `max_provider_output_tokens_per_turn` in the project's
+`.ryeos/config/ryeos-runtime/execution.yaml`. It applies to every directive
+launched in that project; a directive has no setting of its own for it. A
+project can lower the ceiling but not raise it, and `0` takes the ceiling. The
+default is 32768.
 
 ## Pinned context and continuation
 

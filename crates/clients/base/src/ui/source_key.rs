@@ -4,23 +4,23 @@
 //! decoding live here so lifecycle code never parses tile, dialog, or section
 //! suffixes independently.
 
-use crate::ids::{PresentationId, RyeOsViewInstanceKey, SurfaceInstanceId};
+use crate::ids::{PresentationId, RyeosViewInstanceKey, SurfaceInstanceId};
 
 const PREFIX: &str = "rsk1";
 
 /// A source authored on a Surface root, rather than on a mounted View.
 /// The owning membership is explicit; a Config root is never its substitute.
-/// Its prefix is disjoint from `RyeOsSourceInstanceKey`, so a platform
+/// Its prefix is disjoint from `RyeosSourceInstanceKey`, so a platform
 /// `FetchSource.tile_id` remains one complete source coordinate across both
 /// source families (including startup deduplication).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RyeOsSurfaceSourceKey {
+pub struct RyeosSurfaceSourceKey {
     pub presentation_id: PresentationId,
     pub surface_instance_id: SurfaceInstanceId,
     pub channel: String,
 }
 
-impl RyeOsSurfaceSourceKey {
+impl RyeosSurfaceSourceKey {
     pub fn encode(&self) -> String {
         format!(
             "surface-source/{}/{}/{}",
@@ -45,51 +45,51 @@ impl RyeOsSurfaceSourceKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RyeOsSourceChannel {
+pub enum RyeosSourceChannel {
     Named(String),
     Mention(String),
     Completion(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RyeOsSourceInstanceKey {
-    pub view_instance: RyeOsViewInstanceKey,
-    pub channel: RyeOsSourceChannel,
+pub struct RyeosSourceInstanceKey {
+    pub view_instance: RyeosViewInstanceKey,
+    pub channel: RyeosSourceChannel,
 }
 
-impl RyeOsSourceInstanceKey {
-    pub fn new(view_instance: RyeOsViewInstanceKey, channel: RyeOsSourceChannel) -> Self {
+impl RyeosSourceInstanceKey {
+    pub fn new(view_instance: RyeosViewInstanceKey, channel: RyeosSourceChannel) -> Self {
         Self {
             view_instance,
             channel,
         }
     }
 
-    pub fn named(view_instance: RyeOsViewInstanceKey, channel: impl Into<String>) -> Self {
-        Self::new(view_instance, RyeOsSourceChannel::Named(channel.into()))
+    pub fn named(view_instance: RyeosViewInstanceKey, channel: impl Into<String>) -> Self {
+        Self::new(view_instance, RyeosSourceChannel::Named(channel.into()))
     }
 
-    pub fn mention(view_instance: RyeOsViewInstanceKey, input_id: impl Into<String>) -> Self {
-        Self::new(view_instance, RyeOsSourceChannel::Mention(input_id.into()))
+    pub fn mention(view_instance: RyeosViewInstanceKey, input_id: impl Into<String>) -> Self {
+        Self::new(view_instance, RyeosSourceChannel::Mention(input_id.into()))
     }
 
-    pub fn completion(view_instance: RyeOsViewInstanceKey, input_id: impl Into<String>) -> Self {
+    pub fn completion(view_instance: RyeosViewInstanceKey, input_id: impl Into<String>) -> Self {
         Self::new(
             view_instance,
-            RyeOsSourceChannel::Completion(input_id.into()),
+            RyeosSourceChannel::Completion(input_id.into()),
         )
     }
 
     pub fn encode(&self) -> String {
         let host = encode_component(self.view_instance.as_str());
         match &self.channel {
-            RyeOsSourceChannel::Named(channel) => {
+            RyeosSourceChannel::Named(channel) => {
                 format!("{PREFIX}/{host}/source/{}", encode_component(channel))
             }
-            RyeOsSourceChannel::Mention(input_id) => {
+            RyeosSourceChannel::Mention(input_id) => {
                 format!("{PREFIX}/{host}/mention/{}", encode_component(input_id))
             }
-            RyeOsSourceChannel::Completion(input_id) => {
+            RyeosSourceChannel::Completion(input_id) => {
                 format!("{PREFIX}/{host}/completion/{}", encode_component(input_id))
             }
         }
@@ -101,12 +101,12 @@ impl RyeOsSourceInstanceKey {
             return None;
         }
         let host = decode_component(parts.get(1)?)?;
-        let view_instance = RyeOsViewInstanceKey::from_canonical(&host)?;
+        let view_instance = RyeosViewInstanceKey::from_canonical(&host)?;
         let channel = match parts.as_slice() {
-            [_, _, "source", channel] => RyeOsSourceChannel::Named(decode_component(channel)?),
-            [_, _, "mention", input_id] => RyeOsSourceChannel::Mention(decode_component(input_id)?),
+            [_, _, "source", channel] => RyeosSourceChannel::Named(decode_component(channel)?),
+            [_, _, "mention", input_id] => RyeosSourceChannel::Mention(decode_component(input_id)?),
             [_, _, "completion", input_id] => {
-                RyeOsSourceChannel::Completion(decode_component(input_id)?)
+                RyeosSourceChannel::Completion(decode_component(input_id)?)
             }
             _ => return None,
         };
@@ -114,7 +114,7 @@ impl RyeOsSourceInstanceKey {
         (key.encode() == encoded).then_some(key)
     }
 
-    pub fn belongs_to(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn belongs_to(&self, instance: &RyeosViewInstanceKey) -> bool {
         &self.view_instance == instance
     }
 }
@@ -167,18 +167,18 @@ mod tests {
     fn codec_round_trips_every_current_channel_without_collisions() {
         let presentation = PresentationId::try_new("presentation-one").unwrap();
         let surface = SurfaceInstanceId::try_new("surface-one").unwrap();
-        let tile = RyeOsViewInstanceKey::surface_tile(&presentation, &surface, TileId::new(7));
-        let dialog = RyeOsViewInstanceKey::shared_dialog(&presentation, "left").unwrap();
+        let tile = RyeosViewInstanceKey::surface_tile(&presentation, &surface, TileId::new(7));
+        let dialog = RyeosViewInstanceKey::shared_dialog(&presentation, "left").unwrap();
         let keys = [
-            RyeOsSourceInstanceKey::named(tile.clone(), "default"),
-            RyeOsSourceInstanceKey::named(tile.clone(), "project"),
-            RyeOsSourceInstanceKey::named(tile, "execution/selected"),
-            RyeOsSourceInstanceKey::mention(dialog.clone(), "line/with space"),
-            RyeOsSourceInstanceKey::completion(dialog, "line/with space"),
+            RyeosSourceInstanceKey::named(tile.clone(), "default"),
+            RyeosSourceInstanceKey::named(tile.clone(), "project"),
+            RyeosSourceInstanceKey::named(tile, "execution/selected"),
+            RyeosSourceInstanceKey::mention(dialog.clone(), "line/with space"),
+            RyeosSourceInstanceKey::completion(dialog, "line/with space"),
         ];
         let encoded = keys
             .iter()
-            .map(RyeOsSourceInstanceKey::encode)
+            .map(RyeosSourceInstanceKey::encode)
             .collect::<Vec<_>>();
         assert_eq!(
             encoded
@@ -188,7 +188,7 @@ mod tests {
             keys.len()
         );
         for (key, encoded) in keys.iter().zip(encoded) {
-            assert_eq!(RyeOsSourceInstanceKey::decode(&encoded).as_ref(), Some(key));
+            assert_eq!(RyeosSourceInstanceKey::decode(&encoded).as_ref(), Some(key));
         }
     }
 
@@ -201,24 +201,24 @@ mod tests {
             "rsk1/dialog%3A/default",
             "rsk1/tile%3A7/mention/%2f",
         ] {
-            assert!(RyeOsSourceInstanceKey::decode(value).is_none(), "{value}");
+            assert!(RyeosSourceInstanceKey::decode(value).is_none(), "{value}");
         }
     }
 
     #[test]
     fn surface_channels_retain_exact_owner_and_channel_remainder() {
-        let key = RyeOsSurfaceSourceKey {
+        let key = RyeosSurfaceSourceKey {
             presentation_id: PresentationId::try_new("presentation-one").unwrap(),
             surface_instance_id: SurfaceInstanceId::try_new("surface-one").unwrap(),
             channel: "execution/selected".into(),
         };
         let encoded = key.encode();
-        assert_eq!(RyeOsSurfaceSourceKey::decode(&encoded), Some(key.clone()));
+        assert_eq!(RyeosSurfaceSourceKey::decode(&encoded), Some(key.clone()));
         assert!(!encoded.starts_with("rsk1/"));
         assert_ne!(
             encoded,
-            RyeOsSourceInstanceKey::named(
-                RyeOsViewInstanceKey::shared_dialog(&key.presentation_id, "left").unwrap(),
+            RyeosSourceInstanceKey::named(
+                RyeosViewInstanceKey::shared_dialog(&key.presentation_id, "left").unwrap(),
                 key.channel.clone(),
             )
             .encode()
@@ -232,7 +232,7 @@ mod tests {
             "surface-source/presentation-one//channel",
             "surface/channel",
         ] {
-            assert!(RyeOsSurfaceSourceKey::decode(value).is_none(), "{value}");
+            assert!(RyeosSurfaceSourceKey::decode(value).is_none(), "{value}");
         }
     }
 }

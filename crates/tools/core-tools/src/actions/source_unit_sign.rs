@@ -242,13 +242,13 @@ fn preflight_plan(
         let projected_bytes = if already_valid {
             validated_content.len() as u64
         } else {
-            lillux::signature::sign_content_with_options(
+            lillux::signature::try_sign_content_with_options(
                 &canonical_body,
                 signing_key,
                 &format.signature.prefix,
                 format.signature.suffix.as_deref(),
                 format.signature.after_shebang,
-            )
+            )?
             .len() as u64
         };
         if projected_bytes > max_file_bytes {
@@ -503,6 +503,7 @@ mod tests {
             standing_endorsement: Default::default(),
             activation: Default::default(),
             version: None,
+            display_name: None,
         }
     }
 

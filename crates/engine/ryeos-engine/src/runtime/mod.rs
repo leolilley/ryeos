@@ -1019,6 +1019,7 @@ mod tests {
 
     #[test]
     fn logical_execution_root_templates_do_not_grant_project_lookup_authority() {
+        crate::skip_without_live_bundles!();
         struct AssertNoProjectLookup;
         impl RuntimeHandler for AssertNoProjectLookup {
             fn key(&self) -> &'static str {

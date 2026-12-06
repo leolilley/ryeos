@@ -36,14 +36,41 @@ pub fn client_signing_key_path(app_root: &Path) -> Result<PathBuf, TransportErro
     client_key_from(std::env::var_os(CLIENT_KEY_ENV).as_deref(), app_root)
 }
 
-fn client_key_from(
+/// The key file an explicit `--signing-key` names, under the same rules a
+/// selected client key meets: an absolute path to a regular file readable by
+/// its owner only, and not inside any node's state or installed bundles. It
+/// never falls back to the operator key and never consults `RYEOS_CLIENT_KEY`.
+/// With no app root to compare against, the node-state rule is by path alone.
+pub fn explicit_signing_key_path(path: &Path) -> Result<PathBuf, TransportError> {
+    validate_selected_key(path, None)
+}
+
+/// [`client_signing_key_path`] with the selection passed in instead of read
+/// from the environment.
+pub fn client_key_from(
     selected: Option<&std::ffi::OsStr>,
     app_root: &Path,
 ) -> Result<PathBuf, TransportError> {
     let Some(selected) = selected else {
         return Ok(operator_signing_key_path(app_root));
     };
-    let path = PathBuf::from(selected);
+    validate_selected_key(Path::new(selected), Some(app_root))
+}
+
+/// Whether `path` has a `.ryeos/node` or `.ryeos/bundles` segment pair: a
+/// node's own state or installed bundles, wherever that node's app root is.
+pub fn names_node_zone(path: &Path) -> bool {
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str()).collect();
+    parts
+        .windows(2)
+        .any(|pair| pair[0] == ".ryeos" && (pair[1] == "node" || pair[1] == "bundles"))
+}
+
+fn validate_selected_key(
+    selected: &Path,
+    app_root: Option<&Path>,
+) -> Result<PathBuf, TransportError> {
+    let path = selected.to_path_buf();
     let unreadable = |detail: String| TransportError::ClientKeyUnreadable {
         path: path.clone(),
         detail,
@@ -52,14 +79,21 @@ fn client_key_from(
         return Err(unreadable("the path must be absolute".to_owned()));
     }
     let real = std::fs::canonicalize(&path).map_err(|error| unreadable(error.to_string()))?;
-    let node_state = app_root.join(".ryeos").join("node");
-    if let Ok(node_state) = std::fs::canonicalize(&node_state)
-        && real.starts_with(&node_state)
-    {
-        return Err(unreadable(format!(
-            "the key is inside the node's own state {}",
-            node_state.display()
-        )));
+    if names_node_zone(&real) {
+        return Err(unreadable(
+            "the key is inside a node's own state or installed bundles".to_owned(),
+        ));
+    }
+    if let Some(app_root) = app_root {
+        let node_state = app_root.join(".ryeos").join("node");
+        if let Ok(node_state) = std::fs::canonicalize(&node_state)
+            && real.starts_with(&node_state)
+        {
+            return Err(unreadable(format!(
+                "the key is inside the node's own state {}",
+                node_state.display()
+            )));
+        }
     }
     match lillux::regular_file_is_owner_only(&path) {
         Ok(true) => Ok(path),
@@ -275,6 +309,25 @@ mod tests {
             directory.starts_with("client_key_unreadable"),
             "{directory}"
         );
+    }
+
+    #[test]
+    fn a_key_inside_any_nodes_state_or_bundles_is_refused_whatever_the_app_root() {
+        let other_node = tempfile::tempdir().unwrap();
+        for zone in [".ryeos/node/operator/signing", ".ryeos/bundles/core"] {
+            let directory = other_node.path().join(zone);
+            std::fs::create_dir_all(&directory).unwrap();
+            let inside = private_key(&directory, "k.pem");
+            let error = explicit_signing_key_path(&inside).unwrap_err().to_string();
+            assert!(
+                error.starts_with("client_key_unreadable"),
+                "{zone}: {error}"
+            );
+            assert!(error.contains("node's own state"), "{zone}: {error}");
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        let outside = private_key(elsewhere.path(), "k.pem");
+        assert_eq!(explicit_signing_key_path(&outside).unwrap(), outside);
     }
 
     #[test]
