@@ -3363,7 +3363,7 @@ mod tests {
         let running = pending.release_after_attachment().unwrap();
         assert_eq!(running.scope_recovery(), Some(&recovery));
         for _ in 0..100 {
-            if marker.exists() {
+            if std::fs::read(&marker).is_ok_and(|bytes| !bytes.is_empty()) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));

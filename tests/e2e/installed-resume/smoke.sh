@@ -146,12 +146,20 @@ daemon_environment_check() {
     return 1
   }
   echo "--- the unit's main process $main_pid environment names: $(cut -d= -f1 <<<"$main_environ" | tr '\n' ' ')" >&2
-  # An empty read of the daemon is believed only when the same root read of
-  # the unit's main process returns systemd's fixed set: the read works, so
-  # the daemon really holds nothing. Both reads fail closed otherwise.
-  if [[ -z "$environ" && -z "$main_environ" ]]; then
-    ryeos_term_fail "both environment reads were empty, so the check proves nothing"
-    return 1
+  # An empty read is believed only when the same root read mechanism returns
+  # a non-empty environment for a control process (the sudo shell itself), so
+  # an empty daemon environment is the daemon holding nothing, not a read that
+  # proves nothing.
+  if [[ -z "$environ" ]]; then
+    local control
+    control="$(sudo -n sh -c 'cat /proc/$$/environ' | tr '\0' '\n')" || {
+      ryeos_term_fail "the control read of a root process environment failed"
+      return 1
+    }
+    [[ -n "$control" ]] || {
+      ryeos_term_fail "the control root read returned an empty environment, so an empty daemon read proves nothing"
+      return 1
+    }
   fi
   while read -r name; do
     [[ -n "$name" ]] || continue
