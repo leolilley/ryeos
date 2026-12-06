@@ -2229,6 +2229,10 @@ pub fn refresh_keys_error(binding: &ViewBinding) -> Option<String> {
 /// the one daemon path.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AffordanceInvoke {
+    /// Move to the next (or previous) view set of the active set's sequence.
+    Step {
+        forward: bool,
+    },
     OpenSavedViewSet {
         template: Value,
     },
@@ -2307,6 +2311,13 @@ pub fn resolve_affordance_invoke(
                 // Presence selects the closed composition-operation grammar.
                 // Malformed operations must not fall through to facet writes.
                 let operation = operation.as_str()?;
+                // A step names no value: it moves within the active set's
+                // sequence, in the Surface's list order.
+                match operation {
+                    "step_forward" => return Some(AffordanceInvoke::Step { forward: true }),
+                    "step_back" => return Some(AffordanceInvoke::Step { forward: false }),
+                    _ => {}
+                }
                 let template = invoke.get("value")?;
                 if has_unresolved_placeholder(template, payload) {
                     return None;

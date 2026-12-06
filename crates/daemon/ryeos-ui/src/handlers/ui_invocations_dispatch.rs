@@ -1341,6 +1341,7 @@ fn resolve_binding_request(
                     json!({"project_path": project_root, "tokens": tokens, "arguments": args})
                 }
                 ryeos_client_base::ui::content::AffordanceInvoke::Ui { .. }
+                | ryeos_client_base::ui::content::AffordanceInvoke::Step { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::OpenSavedViewSet { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveActiveViewSet { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveParticularViewSet {

@@ -498,6 +498,67 @@ pub struct RyeosViewTabVm {
     pub active: bool,
 }
 
+/// Where the active view set stands in its sequence: the sets of the
+/// Surface that name the same `sequence`, in the Surface's list order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RyeosStepVm {
+    pub sequence: String,
+    /// Zero-based.
+    pub index: usize,
+    pub total: usize,
+    pub can_back: bool,
+    pub can_forward: bool,
+}
+
+impl RyeosStepVm {
+    /// The position text a hero's eyebrow carries: `01 / 03`. Digits, not
+    /// wording.
+    pub fn position(&self) -> String {
+        format!("{:02} / {:02}", self.index + 1, self.total)
+    }
+}
+
+/// The step the `active` set is in, when it names a sequence.
+pub fn step_of(
+    sets: &[crate::view_set::ViewSet],
+    active: &crate::view_set::ViewSet,
+) -> Option<RyeosStepVm> {
+    let sequence = active.sequence.as_ref()?;
+    let steps: Vec<_> = sets
+        .iter()
+        .filter(|set| set.sequence.as_ref() == Some(sequence))
+        .collect();
+    let index = steps.iter().position(|set| set.id == active.id)?;
+    Some(RyeosStepVm {
+        sequence: sequence.clone(),
+        index,
+        total: steps.len(),
+        can_back: index > 0,
+        can_forward: index + 1 < steps.len(),
+    })
+}
+
+/// The id of the set one step forward (or back) from `active` in its
+/// sequence, if there is one.
+pub fn step_neighbour(
+    sets: &[crate::view_set::ViewSet],
+    active: &crate::view_set::ViewSet,
+    forward: bool,
+) -> Option<crate::ids::ViewSetId> {
+    let sequence = active.sequence.as_ref()?;
+    let steps: Vec<_> = sets
+        .iter()
+        .filter(|set| set.sequence.as_ref() == Some(sequence))
+        .collect();
+    let index = steps.iter().position(|set| set.id == active.id)?;
+    let target = if forward {
+        index.checked_add(1)?
+    } else {
+        index.checked_sub(1)?
+    };
+    steps.get(target).map(|set| set.id.clone())
+}
+
 /// Static authored material alongside a view's projected records. Nothing
 /// here grants actions or claims a live task state; observations still belong to named sources.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1935,11 +1996,16 @@ fn bound_view_vm_keyed(
         };
         let records = response.map(|response| super::content::source_collection(binding, response));
         let record = records.as_ref().and_then(|records| records.first());
+        let step = core
+            .active_surface_view_sets()
+            .zip(core.active_view_set())
+            .and_then(|(sets, active)| step_of(sets, active));
+        let position = step.as_ref().map(RyeosStepVm::position);
         let mut hero = super::hero::build_hero(
             spec,
             record,
             &binding.affordances,
-            None,
+            position.as_deref(),
             core.runtime.now_ms,
         );
         hero.view_ref = view_ref.to_string();
