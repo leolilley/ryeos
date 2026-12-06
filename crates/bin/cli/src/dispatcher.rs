@@ -4463,6 +4463,15 @@ mod unlock_install_tests {
     fn init_and_start_install_their_own_unlock() {
         assert!(!registers_lazy_unlock(&["init".to_owned()]));
         assert!(!registers_lazy_unlock(&["start".to_owned()]));
+        // Host setup, stop and doctor read node config and take the lazy unlock.
+        for verb in [
+            &["node", "host", "setup"][..],
+            &["stop"],
+            &["node", "doctor"],
+        ] {
+            let rest: Vec<String> = verb.iter().map(|token| (*token).to_owned()).collect();
+            assert!(registers_lazy_unlock(&rest), "{verb:?}");
+        }
         assert!(registers_lazy_unlock(&[
             "thread".to_owned(),
             "list".to_owned()
