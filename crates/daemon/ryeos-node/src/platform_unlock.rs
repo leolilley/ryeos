@@ -255,6 +255,23 @@ pub fn declined_offer_refusal() -> anyhow::Error {
     )
 }
 
+/// Install the platform unlock a command-line process opens the local node's
+/// keys with, when the node has one: the source the environment names, else
+/// the file path recorded beside the node identity. With neither, nothing is
+/// installed and `false` is returned; nothing prompts. The same source checks
+/// as at start run, and a source that fails them is refused typed.
+pub fn install_local_unlock_if_available(app_root: &Path) -> Result<bool> {
+    let source = match resolve_source(None, None)? {
+        Some(source) => source,
+        None => match recorded_source(app_root)? {
+            Some(record) => PlatformUnlockSource::File(record.path),
+            None => return Ok(false),
+        },
+    };
+    install_for_start(&source, app_root)?;
+    Ok(true)
+}
+
 /// Read the source and install it as the daemon's process unlock. The same
 /// source failures refuse `platform_unlock_source_refused` (or
 /// `platform_unlock_source_weak`) before any key is opened.
