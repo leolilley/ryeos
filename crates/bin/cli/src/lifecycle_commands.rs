@@ -4894,7 +4894,7 @@ async fn key_classes_check(
         .and_then(|snapshot| {
             snapshot
                 .require::<ryeos_node_runtime::node_policy::sections::key_custody::KeyCustodyPolicy>()
-                .map(|policy| policy.clone())
+                .cloned()
         });
     let (status, judgement) = match &policy {
         Ok(policy) => match ryeos_node::key_classes::require_policy_met(policy, &achieved) {
