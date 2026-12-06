@@ -1,11 +1,11 @@
-<!-- ryeos:signed:2026-12-01T05:07:05Z:6599675e617392520cc41fb210f0aba173e9483b2acfbc647c5bdaf7238bb2cd:YED32q3jR6p4w6DyNfAjd9DMWjGiuGfDJsJuF1MAVQk4QrvlGA5l35FOfq6yJUXbA2tOQzEq7z4Hwsn7kjhcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T23:57:13Z:27b81af14ee035378ae3178a9d82cf7624e5e12faa7f7b13512dd73cc79c1a73:YpOewWocM6OmLs8cVoCrjAcBdiYHKeV0CHxmdtQrhIR/ihwx0k5/n5ErJXCQ64P5Ckqet9viA54UqeJFqhqBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
 title: "RyeOS UI Frame Contract v2"
 description: "The closed widget-primitive set and view-binding schema renderers implement; content composes against this, never against client source"
 entry_type: reference
-version: "2.6.0"
+version: "2.7.0"
 ```
 
 # RyeOS UI Frame Contract v2
@@ -33,10 +33,16 @@ mode flag.
 | Widget | Renders | Record shape |
 |---|---|---|
 | `rows` | selectable list | `{primary, meta?, tone?, raw}` |
+| `table` | columned rows | records read through `projections.columns` |
+| `sections` | titled groups of rows, one per section | each section's collection of its source channel |
 | `key_value` | field/value detail | `[(key, value)]` |
 | `text` | text body | string/detail fallback |
 | `timeline` | the daemon-folded timeline | items of the timeline contract: `{item: entry\|cluster\|recap, ...}` |
 | `field` | multi-source entity/relation evidence field | `ryeos.ui.field.facts.v1` documents |
+| `document` | one file's text | projected `path`, `content`, `truncated?` |
+
+The view kind schema closes `widget` to these eight: a view naming any other
+widget is refused when it is read.
 
 Engine chrome (not content-targetable in v1): notice, tile chrome.
 Navigation is not chrome: a list of destinations is an ordinary view placed in
@@ -48,7 +54,7 @@ block below), and a view's `completion` source drives the suggestion rows.
 ## View binding schema (`view:` items)
 
 ```yaml
-widget: rows | table | sections | key_value | text | timeline | field
+widget: rows | table | sections | key_value | text | timeline | field | document
 sources:
   default:                    # channel name; multi-source views use additional named channels
     ref: <service ref>        # substrate services; never session-gated wrappers
@@ -556,8 +562,11 @@ compile out and they list sources only. No Surface may name
 
 - Projections are flat field paths; no logic — anything conditional
   belongs in the source service.
-- Unknown widgets, kinds, keys, and absent projections DEGRADE (raw +
-  provenance), never error.
+- An unknown widget is refused when its view is read (the kind schema
+  closes the set); the Surface opens without that view, which the binding
+  holds as unavailable with its reason.
+- Unknown kinds, keys, and absent projections DEGRADE (raw + provenance),
+  never error.
 - Sources are substrate services invoked through the one daemon path.
 - Surface-wide and view-local sources use the same compiled binding lane.
   A browser cookie is transport identity only and cannot call a source route
