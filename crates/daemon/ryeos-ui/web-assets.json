@@ -37,7 +37,7 @@
         "/ui/assets/rune_pipelines.js",
         "/ui/assets/rune_platform.js",
         "/ui/assets/rune_image_from_url.js",
-        "/ui/assets/rune_spell_web.js",
+        "/ui/assets/rune_cpu_canvas.js",
         "/ui/assets/rune_text_browser_platform.js",
         "/ui/assets/rune_text_platform_text.js",
         "/ui/assets/rune_text_web.js",
@@ -96,8 +96,8 @@
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_spell_web.js",
-      "filename": "rune_spell_web.js",
+      "route": "/ui/assets/rune_cpu_canvas.js",
+      "filename": "rune_cpu_canvas.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
       "sha256": "635f08a57a6a25c0d0e63742a3a3e0e92efeea1e95a7309a388422f2156030ca",
