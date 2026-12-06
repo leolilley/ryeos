@@ -67,7 +67,7 @@ use crate::error::CliError;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-struct ReportedLocalFailure(String);
+pub(crate) struct ReportedLocalFailure(pub(crate) String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalCommandDescriptor {
@@ -137,6 +137,16 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["node", "allow-restart"],
         summary: "Clear a node's restart inhibition after resolving why it stopped itself",
         category: "lifecycle",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "upgrade"],
+        summary: "Plan the upgrade of an existing node to newly installed binaries and bundles: read-only detectors, the ordered commands, and a plan digest",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "substrate-digest"],
+        summary: "Print the identity digest (sha256:<hex>) of the native ryeosd and ryeos binaries in a directory; touches no node",
+        category: "meta",
     },
     LocalCommandDescriptor {
         tokens: &["node", "capacity", "reissue"],
@@ -516,6 +526,16 @@ pub async fn try_dispatch(
         }
         ("node", Some("allow-restart")) => {
             run_node_allow_restart_command(&argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("upgrade")) => {
+            crate::node_upgrade::run_node_upgrade_command(&argv[2..], console)
+                .await
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("substrate-digest")) => {
+            run_node_substrate_digest_command(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("capacity")) if argv.get(2).map(String::as_str) == Some("reissue") => {
@@ -960,7 +980,7 @@ fn host_provision_arguments(
 /// unit: binary `KiB`, `MiB`, `GiB`, `TiB` or decimal `KB`, `MB`, `GB`, `TB`
 /// (`B` for bytes). Case-sensitive, one optional space, no fractions, and a
 /// value that overflows 64 bits is refused.
-fn parse_byte_size(text: &str) -> std::result::Result<u64, String> {
+pub(crate) fn parse_byte_size(text: &str) -> std::result::Result<u64, String> {
     let trimmed = text.trim();
     let split = trimmed
         .find(|c: char| !c.is_ascii_digit())
@@ -1018,6 +1038,7 @@ fn run_node_host_setup_command(argv: &[String], console: &crate::tty::Console) -
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let next = next_after_host_setup(args.app_root.as_deref());
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&existing.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
@@ -1070,7 +1091,7 @@ fn bundle_source_beside(binary: &Path) -> Result<PathBuf> {
 
 /// The explicit `--source`, or the bundle tree beside the running binary.
 /// A default that does not exist is refused here, naming the path and the flag.
-fn resolve_bundle_source(explicit: Option<PathBuf>) -> Result<PathBuf> {
+pub(crate) fn resolve_bundle_source(explicit: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(source) = explicit {
         return Ok(source);
     }
@@ -1117,6 +1138,7 @@ fn host_retire_arguments(args: &NodeHostRetireArgs) -> Result<Vec<std::ffi::OsSt
         return Ok(vec!["host-retire".into(), "--orphaned".into()]);
     }
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
     Ok(vec![
         "host-retire".into(),
         "--app-root".into(),
@@ -1363,6 +1385,9 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    // Refused up front, before the source is read or the prospective
+    // generation is computed, while another process applies an upgrade.
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
     let policy =
         crate::offline_apply::read_input(&args.source, "policy source", POLICY_SOURCE_MAX_BYTES)?;
     // The request pins the generation it will publish. Computing it writes
@@ -2554,6 +2579,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         return Ok(());
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
 
     // Before anything is written: a host below the floor is refused by name.
     require_host_floor()?;
@@ -3007,6 +3033,31 @@ fn run_node_allow_restart_command(argv: &[String], console: &crate::tty::Console
         banner
     };
     console.status(&status)?;
+    Ok(())
+}
+
+// ── ryeos node substrate-digest ─────────────────────────────────────
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node substrate-digest",
+    about = "Print the identity digest of the native substrate installed in a directory: \
+             `sha256:<hex>` over the `ryeosd` and `ryeos` binaries it holds. Pass it to \
+             `ryeos init --substrate-image-digest` with `--substrate-protocol 1`. Needs no node.",
+    no_binary_name = true
+)]
+struct NodeSubstrateDigestArgs {
+    /// Directory holding the installed `ryeosd` and `ryeos` binaries.
+    #[arg(long)]
+    bin_dir: PathBuf,
+}
+
+fn run_node_substrate_digest_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeSubstrateDigestArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let digest = ryeos_node::native_substrate::native_substrate_image_digest(&args.bin_dir)?;
+    crate::tty::write_raw(&digest)?;
     Ok(())
 }
 
@@ -3647,6 +3698,18 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     } else {
         checks.push(check(
             "node_policy",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+
+    // The same read-only check as `ryeos node upgrade --dry-run`: warns with
+    // the first thing the upgrade would change.
+    if initialized {
+        checks.push(upgrade_check(&config.app_root).await);
+    } else {
+        checks.push(check(
+            "upgrade",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -7397,6 +7460,66 @@ fn host_floor_check(
     }
 }
 
+/// Doctor row for a pending upgrade: OK when `ryeos node upgrade --dry-run`
+/// would change nothing; otherwise WARN with the first finding and the cure.
+async fn upgrade_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    // An apply by another process is between its steps: the node is half
+    // upgraded, and what a plan would say now is not the apply's last word.
+    match ryeos_node::upgrade_lock::upgrade_in_progress_elsewhere(app_root) {
+        Ok(Some(held)) => {
+            return check(
+                "upgrade",
+                WARN,
+                serde_json::json!({
+                    "code": held.code(),
+                    "reason": "an upgrade apply is in progress",
+                    "pid": held.pid,
+                    "steps_done": held.steps_done,
+                    "fix": "wait for `ryeos node upgrade --confirm` to finish, then run `ryeos node doctor` again",
+                }),
+            );
+        }
+        Ok(None) => {}
+        Err(error) => {
+            return check(
+                "upgrade",
+                WARN,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    }
+    let pending = match LocalLifecycleEnv::load(Some(app_root.to_path_buf())) {
+        Ok(env) => {
+            crate::node_upgrade::pending_upgrade(&env, crate::node_upgrade::UpgradeCheck::Doctor)
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    match pending {
+        Ok(None) => check("upgrade", OK, serde_json::json!({})),
+        Ok(Some(finding)) => check(
+            "upgrade",
+            WARN,
+            serde_json::json!({
+                "title": finding.title,
+                "reason": finding.reason,
+                "fix": crate::node_upgrade::dry_run_command(app_root),
+            }),
+        ),
+        Err(error) => check(
+            "upgrade",
+            WARN,
+            serde_json::json!({
+                "error": format!("{error:#}"),
+                "fix": crate::node_upgrade::dry_run_command(app_root),
+            }),
+        ),
+    }
+}
+
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
@@ -7605,6 +7728,12 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
     let Ok(config) = ryeos_node::NodeConfig::load_local(app_root) else {
         return;
     };
+    if let Err(error) = ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root) {
+        let _ = console.warning(&crate::tty::Diagnostic::warning(format!(
+            "offline-operations: not applied: {error:#}"
+        )));
+        return;
+    }
     let options = ryeos_node::offline_operation::ApplyOptions {
         lock_timeout: std::time::Duration::from_millis(200),
         ..Default::default()
@@ -7631,9 +7760,21 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     let Some(args) = parse_or_render_help::<StartArgs>(argv, console)? else {
         return Ok(());
     };
+    // A half-applied upgrade leaves the node between its steps: no start.
+    let config = ryeos_node::NodeConfig::load_local(args.app_root.clone())?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root)?;
+    // Operator-signed requests queued for start apply first: one of them may
+    // be the cure for what the check below would find.
     apply_offline_operations_before_start(args.app_root.clone(), console);
     let next = next_after_start(args.app_root.as_deref());
-    let env = LocalLifecycleEnv::load(args.app_root)?;
+    let env = LocalLifecycleEnv::load(args.app_root.clone())?;
+    // The same read-only check as `ryeos node upgrade --dry-run`, before the
+    // daemon launches: a node that needs the upgrade is refused once, with the
+    // one cure, instead of failing later on whichever stale piece the daemon
+    // meets first.
+    if let Some(refusal) = crate::node_upgrade::upgrade_required(&env).await? {
+        return Err(crate::node_upgrade::report_refusal(console, &refusal));
+    }
     require_host_service_adapter_for_node(&env.config().app_root)?;
     let controller = LifecycleController::from_env(env);
     let endpoints = ryeos_node::StartEndpointConfiguration {
@@ -10096,5 +10237,55 @@ mod tests {
                 .unwrap()
                 .contains("ryeos renew-key")
         );
+    }
+
+    /// The error chain of a verb refused by another process's upgrade apply.
+    fn is_upgrade_in_progress(error: &anyhow::Error) -> bool {
+        error
+            .downcast_ref::<ryeos_node::upgrade_lock::UpgradeInProgress>()
+            .is_some_and(|held| held.code() == ryeos_node::upgrade_lock::CODE_UPGRADE_IN_PROGRESS)
+    }
+
+    #[test]
+    fn start_and_policy_apply_are_refused_while_an_upgrade_apply_is_paused_and_pass_after() {
+        let root = tempfile::tempdir().unwrap();
+        // A holder this process did not register as its own apply: another
+        // process holding the lock between two steps looks the same.
+        let held = lillux::ExactExclusiveFileLock::acquire(&ryeos_node::upgrade_lock::lock_path(
+            root.path(),
+        ))
+        .unwrap();
+        let console = crate::tty::Console::new(crate::tty::TerminalCapabilities::plain(80));
+        let app_root = root.path().to_str().unwrap().to_owned();
+        let start_argv: Vec<String> = vec!["--app-root".to_owned(), app_root.clone()];
+        let apply_argv: Vec<String> = vec![
+            "external_content".to_owned(),
+            root.path()
+                .join("missing-policy.yaml")
+                .display()
+                .to_string(),
+            "--app-root".to_owned(),
+            app_root,
+        ];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let error = runtime
+            .block_on(run_start_command(&start_argv, &console))
+            .unwrap_err();
+        assert!(is_upgrade_in_progress(&error), "{error:#}");
+        let error = run_node_policy_apply_command(&apply_argv, &console).unwrap_err();
+        assert!(is_upgrade_in_progress(&error), "{error:#}");
+
+        drop(held);
+        // The verbs may still fail on an empty root; the upgrade check no
+        // longer refuses them.
+        if let Err(error) = runtime.block_on(run_start_command(&start_argv, &console)) {
+            assert!(!is_upgrade_in_progress(&error), "{error:#}");
+        }
+        let error = run_node_policy_apply_command(&apply_argv, &console).unwrap_err();
+        assert!(!is_upgrade_in_progress(&error), "{error:#}");
     }
 }

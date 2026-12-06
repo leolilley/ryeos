@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T21:08:12Z:53ce8047f580c64c54363cbbb351eecb7ee41d77822419db582ffbd27e8b6212:hQoG5EPvu1Y/mw1lCYfa3X0SmAwUufr9vH0Gw3s+NO3nDywmcFv+x+85ZXVMjkE2SQH/tkbe90cW6dTSb8XIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T02:25:57Z:da80d5a54234b653d431bc1db18419e52004b2a00a91d47b4a8f5d6f2a740bfb:5AzMle93cWePGW77u7XEBhzp9TW8XdGavwnT3hM5/hR5lopMb72m6HhaR4rJ/IOJFDee7pkHYNS1Gftptvn5DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -924,17 +924,12 @@ installed_user_bins=("${required_bins[@]}")
 installed_user_bins+=("${host_support_bins[@]}")
 
 native_substrate_digest() {
-    local binary digest
-    command -v sha256sum >/dev/null 2>&1 || return 1
-    {
-        printf '%s\n' 'ryeos/native-substrate/v1'
-        for binary in "${required_bins[@]}"; do
-            [[ -f "$target_dir/$binary" && ! -L "$target_dir/$binary" ]] || return 1
-            digest="$(sha256sum -- "$target_dir/$binary")" || return 1
-            digest="${digest%% *}"
-            printf '%s %s\n' "$binary" "$digest"
-        done
-    } | sha256sum | cut -d' ' -f1
+    # The digest recipe lives in the installed ryeos binary; print the hex only.
+    local digest
+    [[ -x "$target_dir/ryeos" && ! -L "$target_dir/ryeos" ]] || return 1
+    digest="$("$target_dir/ryeos" node substrate-digest --bin-dir "$target_dir")" || return 1
+    [[ "$digest" == sha256:* ]] || return 1
+    printf '%s\n' "${digest#sha256:}"
 }
 
 if [[ $run_populate -eq 1 && $install_transaction_active -eq 0 ]]; then
