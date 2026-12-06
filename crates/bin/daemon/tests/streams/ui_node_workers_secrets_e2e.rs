@@ -11,8 +11,8 @@
 //! exist. The same key's hosted-lane seat (the launch names the operator as
 //! the hosted principal) is refused 403 `service_refused` on the
 //! operator-only reads, the answer a non-operator is given, and is never
-//! handed the value either. The Decline's legs are their own test, ignored
-//! until the ruling on recorded acts from a browser seat lands.
+//! handed the value either. The operator seat's Decline is its own test: it
+//! runs under explicit projectless authority and reaches the approval service.
 //!
 //! The in-process tests in `ryeos-ui` (node_workers_secrets.rs) cover the
 //! member whose class admits the Surface and the linked device's key; this
@@ -332,13 +332,10 @@ async fn the_hosted_lane_decline_is_refused_and_runs_nothing() -> anyhow::Result
 }
 
 /// The Node Surface's Decline from the operator's own seat over HTTP: past
-/// the operator check, an unknown chain answers `not_found`. Ignored until
-/// U-114 (ruling 1.254 item 7) lands: today the dispatch requires
-/// `ryeos.write.project.live` for every recorded act, which a projectless seat
-/// lacks, so the act is refused `capability_required` before the approval
-/// service runs.
+/// the operator check, an unknown chain answers `not_found`. The seat has no
+/// project binding, so the recorded act runs under explicit projectless
+/// authority (ruling 1.254) and reaches the approval service.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "until U-114 (ruling 1.254 item 7): a projectless seat's recorded service act runs under explicit projectless authority"]
 async fn the_node_surfaces_decline_passes_the_operator_check_over_http() -> anyhow::Result<()> {
     let (harness, _fixture) = DaemonHarness::start_fast_with(
         |state_path: &Path, _user: &Path, fixture: &FastFixture| {
