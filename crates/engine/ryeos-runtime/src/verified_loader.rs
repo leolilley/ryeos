@@ -1282,6 +1282,7 @@ mod tests {
             label: "test".to_string(),
             scope,
             endorsements: None,
+            retired: None,
         }
     }
 
@@ -1980,68 +1981,132 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_launched_runtime_refuses_a_retired_publishers_item() {
-        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerStatus, TrustStore};
-        let tmp = tempfile::tempdir().unwrap();
+    /// A daemon store with a retired publisher that held `held_body`'s
+    /// signed config, a retired authoring-role key, and the project launch
+    /// list it sends a runtime.
+    fn retired_launch(
+        held_body: &str,
+        retired_publisher: &SigningKey,
+        retired_author: &SigningKey,
+    ) -> Vec<TrustedSignerEntry> {
+        use ryeos_engine::contracts::SignatureEnvelope;
+        use ryeos_engine::trust::{
+            RetiredHoldings, SignerRecord, SignerRole, SignerStatus, TrustStore,
+            held_content_digests,
+        };
         let node = SigningKey::from_bytes(&[1u8; 32]);
-        let retired = SigningKey::from_bytes(&[5u8; 32]);
-        let active = SigningKey::from_bytes(&[6u8; 32]);
-        let record = |key: &SigningKey, label: &str, status: SignerStatus| {
+        let record = |key: &SigningKey, role: SignerRole, label: &str| {
             let mut record = SignerRecord::new(
                 &key.verifying_key(),
                 label,
-                SignerRole::Publisher,
+                role,
                 SignerScope::everywhere(),
-                status,
+                SignerStatus::Retired,
             );
             record.event = "e".repeat(64);
             record
         };
+        let envelope = SignatureEnvelope {
+            prefix: "#".to_string(),
+            suffix: None,
+            after_shebang: false,
+        };
+        let held = sign_yaml(held_body, retired_publisher);
+        let publisher_fp =
+            lillux::signature::compute_fingerprint(&retired_publisher.verifying_key());
         let trust = TrustStore::from_registry(
             node.verifying_key(),
             vec![
-                record(&retired, "retired publisher", SignerStatus::Retired),
-                record(&active, "active publisher", SignerStatus::Active),
+                record(
+                    retired_publisher,
+                    SignerRole::Publisher,
+                    "retired publisher",
+                ),
+                record(retired_author, SignerRole::ProjectAuthor, "retired author"),
             ],
         )
-        .unwrap();
-        // The list every project launch carries.
-        let entries = trust.launch_signer_entries(&trust, &ryeos_engine::trust::NO_PROJECT);
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &publisher_fp,
+            held_content_digests(&held, &envelope),
+        ));
+        trust.launch_signer_entries(&trust, &ryeos_engine::trust::NO_PROJECT)
+    }
+
+    #[test]
+    fn a_launched_runtime_judges_retired_signers_as_the_daemon_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let publisher = SigningKey::from_bytes(&[5u8; 32]);
+        let author = SigningKey::from_bytes(&[6u8; 32]);
+        let held_body = "base_url: https://example.com/v1\n";
+        let entries = retired_launch(held_body, &publisher, &author);
 
         let bundle = tmp.path().join("bundle");
-        let body = "base_url: https://example.com/v1\n";
         create_file(
             &bundle,
-            ".ryeos/config/ryeos-runtime/retired.yaml",
-            &sign_yaml(body, &retired),
+            ".ryeos/config/ryeos-runtime/held.yaml",
+            &sign_yaml(held_body, &publisher),
         );
         create_file(
             &bundle,
-            ".ryeos/config/ryeos-runtime/active.yaml",
-            &sign_yaml(body, &active),
+            ".ryeos/config/ryeos-runtime/unheld.yaml",
+            &sign_yaml("base_url: https://example.com/v2\n", &publisher),
+        );
+        create_file(
+            &bundle,
+            ".ryeos/config/ryeos-runtime/authored.yaml",
+            &sign_yaml("base_url: https://example.com/v3\n", &author),
         );
         let loader =
             VerifiedLoader::new(tmp.path().join("project"), vec![bundle], &entries).unwrap();
 
-        let refused = loader
-            .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/retired")
-            .expect_err("a retired publisher's item is not trusted in a launched runtime");
-        let msg = format!("{refused:#}");
-        assert!(msg.contains("not trusted"), "{msg}");
         assert!(
-            msg.contains(&lillux::signature::compute_fingerprint(
-                &retired.verifying_key()
-            )),
+            loader
+                .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/held")
+                .unwrap()
+                .is_some(),
+            "content the retired publisher held still loads"
+        );
+        let refused = loader
+            .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/unheld")
+            .expect_err("content the retired publisher did not hold is refused");
+        let msg = format!("{refused:#}");
+        assert!(
+            msg.contains("trust_signer_retired_unheld")
+                || msg.contains(&lillux::signature::compute_fingerprint(
+                    &publisher.verifying_key()
+                )),
             "{msg}"
         );
         assert!(
             loader
-                .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/active")
+                .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/authored")
                 .unwrap()
                 .is_some(),
-            "the active publisher's item loads"
+            "a retired key whose retirement binds no holdings still loads what it signed"
         );
+    }
+
+    #[test]
+    fn a_signer_list_whose_holdings_were_changed_after_sealing_is_refused() {
+        let publisher = SigningKey::from_bytes(&[5u8; 32]);
+        let author = SigningKey::from_bytes(&[6u8; 32]);
+        let entries = retired_launch("base_url: https://example.com/v1\n", &publisher, &author);
+        let mut roots = ryeos_engine::launch_envelope_types::EnvelopeRoots::new(
+            PathBuf::from("/p"),
+            vec![],
+            entries,
+        );
+        roots.validate_trusted_signers().unwrap();
+        let tampered = roots
+            .trusted_signers
+            .iter_mut()
+            .filter_map(|entry| entry.retired.as_mut())
+            .find(|retired| retired.binds_holdings)
+            .expect("a binding retired entry");
+        tampered.holdings.insert("f".repeat(64));
+        let err = roots.validate_trusted_signers().unwrap_err();
+        assert!(err.contains("sealed digest"), "{err}");
     }
 
     #[test]

@@ -15,8 +15,7 @@
           "payload": {
             "kind": "source_parameters",
             "params": {
-              "limit": 500,
-              "project_path": "@session:project_root"
+              "limit": 500
             }
           }
         },
@@ -230,7 +229,7 @@
         "title": "Items",
         "type": "tile",
         "view": {
-          "message": "loading service:ui/ryeos-ui/items/list …",
+          "message": "loading service:items/list …",
           "title": "Items",
           "type": "placeholder"
         }

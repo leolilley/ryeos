@@ -1,10 +1,10 @@
 //! Local composition operations. Persistence always uses the signed companion
 //! affordance; a client-produced template never supplies execution authority.
 
-use super::effect::RyeOsEffect;
-use super::model::RyeOsCore;
-use super::view_model::RyeOsTone;
-use crate::ids::RyeOsViewInstanceKey;
+use super::effect::RyeosEffect;
+use super::model::RyeosCore;
+use super::view_model::RyeosTone;
+use crate::ids::RyeosViewInstanceKey;
 use crate::surface::view_sets::{
     ParticularProjectRef, ParticularViewSetContext, ParticularViewSetResume, ParticularWorkRef,
     SavedViewSelectionSource, SavedViewSetTemplate, validate_particular_view_set_resumes,
@@ -45,7 +45,7 @@ struct ParticularSurfaceSaveContext {
     particular_view_sets: Vec<ParticularViewSetResume>,
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(crate) fn saved_surface_project(
         subject: &crate::ui::binding::UiBindingSubject,
     ) -> Result<Option<ParticularProjectRef>, String> {
@@ -62,7 +62,7 @@ impl RyeOsCore {
 
     fn capture_saved_surface(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Result<
         (
             crate::surface::saved_surfaces::SavedSurfaceOrigin,
@@ -151,11 +151,11 @@ impl RyeOsCore {
 
     fn persist_saved_surface(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
         persist_id: &str,
         prepared: Result<Value, String>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let companion = self
             .binding_for_instance(instance, view_ref)
             .and_then(|binding| {
@@ -177,7 +177,7 @@ impl RyeOsCore {
         }) {
             self.notice(
                 "Surface persistence is not admitted by this View.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -202,7 +202,7 @@ impl RyeOsCore {
         match attempt {
             Ok(record) => self.invoke_affordance(instance, view_ref, persist_id, &record),
             Err(error) => {
-                self.notice(format!("Cannot save Surface: {error}"), RyeOsTone::Warn);
+                self.notice(format!("Cannot save Surface: {error}"), RyeosTone::Warn);
                 Vec::new()
             }
         }
@@ -210,11 +210,11 @@ impl RyeOsCore {
 
     pub(crate) fn save_surface_record(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
         persist_id: &str,
         value: Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         use crate::surface::saved_surfaces::{
             ReusableSurfaceRecord, validate_saved_surface_libraries,
         };
@@ -273,11 +273,11 @@ impl RyeOsCore {
 
     pub(crate) fn save_particular_surface_record(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
         persist_id: &str,
         value: Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         use crate::surface::saved_surfaces::{
             ParticularSurfaceRecord, validate_saved_surface_libraries,
         };
@@ -370,7 +370,7 @@ impl RyeOsCore {
     /// focus changes. Shared mounts have no inferred current-tab destination.
     pub(crate) fn composition_destination(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Result<crate::ui::presentation_state::PresentationInsertionDestination, String> {
         let composition = self
             .presentation
@@ -398,10 +398,10 @@ impl RyeOsCore {
     }
     pub(crate) fn open_view_set_record(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         value: Value,
-    ) -> Vec<RyeOsEffect> {
-        let result = (|| -> Result<Vec<RyeOsEffect>, String> {
+    ) -> Vec<RyeosEffect> {
+        let result = (|| -> Result<Vec<RyeosEffect>, String> {
             // Shared library/dialog authority is not its insertion authority.
             // Keep the retained invoking destination even after tab/Surface
             // focus changes, and use that tab's exact admitted context.
@@ -452,7 +452,7 @@ impl RyeOsCore {
             Err(error) => {
                 self.notice(
                     format!("Cannot open saved view set: {error}"),
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
                 Vec::new()
             }
@@ -461,11 +461,11 @@ impl RyeOsCore {
 
     pub(crate) fn save_view_set_record(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
         persist_id: &str,
         value: Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         // The companion must be executable, never another local operation:
         // this prevents cycles and leaves its target solely in signed content.
         let companion = self
@@ -486,7 +486,7 @@ impl RyeOsCore {
         }) {
             self.notice(
                 "Saved-set persistence is not admitted by this view.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -538,21 +538,21 @@ impl RyeOsCore {
                 ) else {
                     self.notice(
                         "Cannot save view set: its admitted binding is unavailable.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 };
                 if let Err(error) = request.validate_bounds(bounds) {
                     self.notice(
                         format!("Cannot save view set through this session: {error:?}"),
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 }
                 self.invoke_affordance(instance, view_ref, persist_id, &record)
             }
             Err(error) => {
-                self.notice(format!("Cannot save view set: {error}"), RyeOsTone::Warn);
+                self.notice(format!("Cannot save view set: {error}"), RyeosTone::Warn);
                 Vec::new()
             }
         }
@@ -560,11 +560,11 @@ impl RyeOsCore {
 
     pub(crate) fn save_particular_view_set_record(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
         persist_id: &str,
         value: Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let companion = self
             .binding_for_instance(instance, view_ref)
             .and_then(|binding| {
@@ -586,7 +586,7 @@ impl RyeOsCore {
         }) {
             self.notice(
                 "Particular-set persistence is not admitted by this view.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -683,7 +683,7 @@ impl RyeOsCore {
                 ) else {
                     self.notice(
                         "Cannot retain particular view set: its admitted binding is unavailable.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 };
@@ -692,7 +692,7 @@ impl RyeOsCore {
                         format!(
                             "Cannot retain particular view set through this session: {error:?}"
                         ),
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 }
@@ -701,7 +701,7 @@ impl RyeOsCore {
             Err(error) => {
                 self.notice(
                     format!("Cannot retain particular view set: {error}"),
-                    RyeOsTone::Warn,
+                    RyeosTone::Warn,
                 );
                 Vec::new()
             }
@@ -713,13 +713,13 @@ impl RyeOsCore {
 mod tests {
     use super::*;
     use crate::ui::binding::{UiBindingCoordinate, UiBindingPayload};
-    use crate::ui::effect::RyeOsEffectKind;
-    use crate::ui::model::RyeOsCore;
+    use crate::ui::effect::RyeosEffectKind;
+    use crate::ui::model::RyeosCore;
     use crate::ui::reducer::test_support::core as test_support_core;
     use crate::ui::reducer::test_support::session_with_surface;
     use crate::ui::reducer::test_support::{claim_fixture_producer, settle_pending_prefix};
 
-    fn core() -> RyeOsCore {
+    fn core() -> RyeosCore {
         let session = session_with_surface(json!({
             "name": "test",
             "tiles": ["view:test/library"],
@@ -854,7 +854,7 @@ mod tests {
             json!({"expected_revision":9,"reusable_surfaces":[]}),
         );
         assert_eq!(effects.len(), 1);
-        let RyeOsEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
+        let RyeosEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
             panic!("signed companion")
         };
         let UiBindingPayload::Selection { record } = &request.payload else {
@@ -886,7 +886,7 @@ mod tests {
             }),
         );
         assert_eq!(effects.len(), 1);
-        let RyeOsEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
+        let RyeosEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
             panic!("signed invocation")
         };
         assert_eq!(
@@ -948,7 +948,7 @@ mod tests {
             "persist",
             json!({"expected_revision":7,"particular_view_sets":[]}),
         );
-        let RyeOsEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
+        let RyeosEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
             panic!("signed invocation")
         };
         let UiBindingPayload::Selection { record } = &request.payload else {
@@ -1226,7 +1226,7 @@ mod tests {
             "persist",
             json!({"expected_revision": 0, "saved_view_sets": []}),
         );
-        let RyeOsEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
+        let RyeosEffectKind::InvokeBinding { request, .. } = &effects[0].kind else {
             panic!("expected persistence request")
         };
         let exact_bytes = serde_json::to_vec(request).unwrap().len() as u64;

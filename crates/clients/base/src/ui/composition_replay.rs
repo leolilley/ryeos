@@ -20,7 +20,7 @@ use super::presentation_initialization::UiPresentationInitialization;
 use super::presentation_state::PresentationComposition;
 use super::seat::{KEY_ACTIVE_SURFACE, SeatEvent, SeatEventKind, UiSurfaceSelection};
 use super::transfer_reservation::UiTransferReservation;
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 
 /// Derived subject metadata is tied to the exact mounted payload. It does not
 /// replace explicit selection facets in the seat history (including null).
@@ -57,12 +57,12 @@ pub struct UiCompositionReplay {
     // read must not copy every previously settled operation. The owned
     // acknowledged fold normally has exclusive custody before insertion.
     pub settled: Arc<BTreeSet<String>>,
-    pub subjects: BTreeMap<RyeOsViewInstanceKey, UiCompositionMountSubject>,
+    pub subjects: BTreeMap<RyeosViewInstanceKey, UiCompositionMountSubject>,
     /// Exact local-key moves produced only by settled composition completions.
     /// The operation ID lets the live ACK owner apply a move once; historical
     /// replay never makes an old move into a new local instruction.
     pub(crate) completed_mount_remaps:
-        BTreeMap<String, BTreeMap<RyeOsViewInstanceKey, RyeOsViewInstanceKey>>,
+        BTreeMap<String, BTreeMap<RyeosViewInstanceKey, RyeosViewInstanceKey>>,
     /// Settled attachment rebinds by operation: the exact coordinates swapped
     /// and the successor descriptor. The live ACK owner migrates transient
     /// local state once from this; historical replay never re-applies it.
@@ -72,13 +72,13 @@ pub struct UiCompositionReplay {
         UiBindingAttachmentCoordinate,
     )>,
     pub lens_frames:
-        BTreeMap<RyeOsViewInstanceKey, Vec<super::composition_lens::RetainedLensFrame>>,
-    pub input_routes: BTreeMap<RyeOsViewInstanceKey, (u64, Option<serde_json::Value>)>,
+        BTreeMap<RyeosViewInstanceKey, Vec<super::composition_lens::RetainedLensFrame>>,
+    pub input_routes: BTreeMap<RyeosViewInstanceKey, (u64, Option<serde_json::Value>)>,
     /// Mapped signed MOVE drafts only. Core hydration remains a separate
     /// current-session operation and never derives admission from this map.
-    pub transfer_drafts: BTreeMap<super::model::InputBufferKey, super::model::RyeOsInputState>,
+    pub transfer_drafts: BTreeMap<super::model::InputBufferKey, super::model::RyeosInputState>,
     transfer_draft_keys: Arc<BTreeSet<super::model::InputBufferKey>>,
-    pub lens_labels: BTreeMap<RyeOsViewInstanceKey, Option<String>>,
+    pub lens_labels: BTreeMap<RyeosViewInstanceKey, Option<String>>,
     pub work_selections: BTreeMap<ViewSetId, serde_json::Value>,
     pub insertion_bindings: BTreeMap<ViewSetId, UiBindingAttachmentCoordinate>,
     pub template_ids: BTreeMap<ViewSetId, String>,
@@ -125,7 +125,7 @@ fn validate_transfer_subject(
     attachment: &super::attachment::SelectionAttachment,
     descriptor: &UiBindingAttachment,
     view_ref: &str,
-    instance: &RyeOsViewInstanceKey,
+    instance: &RyeosViewInstanceKey,
     composition: &PresentationComposition,
     max_bytes: u64,
 ) -> Result<(), String> {
@@ -812,7 +812,7 @@ impl UiCompositionReplay {
                         .tile_ids
                         .iter()
                         .map(|tile| {
-                            let instance = RyeOsViewInstanceKey::surface_tile(
+                            let instance = RyeosViewInstanceKey::surface_tile(
                                 &reservation.presentation_id,
                                 &manifest.surface_instance_id,
                                 *tile,
@@ -1345,7 +1345,7 @@ impl UiCompositionReplay {
                 SeatEventKind::Facet { key, .. } => {
                     let route_instance = key
                         .strip_prefix(&format!("{}\u{1f}", super::seat::KEY_INPUT_ROUTE))
-                        .and_then(RyeOsViewInstanceKey::from_canonical);
+                        .and_then(RyeosViewInstanceKey::from_canonical);
                     let draft_instance = super::model::InputBufferKey::from_storage_key(key)
                         .map(|key| key.view_instance_key);
                     route_instance
@@ -1935,7 +1935,7 @@ impl UiCompositionReplay {
             SeatEventKind::Facet { key, value } => {
                 if let Some(instance) = key
                     .strip_prefix(&format!("{}\u{1f}", super::seat::KEY_INPUT_ROUTE))
-                    .and_then(RyeOsViewInstanceKey::from_canonical)
+                    .and_then(RyeosViewInstanceKey::from_canonical)
                     .filter(|instance| self.composition.mount(instance).is_some())
                 {
                     for operation in self.pending.values() {
@@ -2044,7 +2044,7 @@ impl UiCompositionReplay {
         (
             super::composition_delta::UiCompositionDelta,
             Option<(
-                RyeOsViewInstanceKey,
+                RyeosViewInstanceKey,
                 Vec<super::composition_lens::RetainedLensFrame>,
                 Option<serde_json::Value>,
                 Option<String>,
@@ -2080,7 +2080,7 @@ impl UiCompositionReplay {
                 if let CompositionMutation::MoveViewAcrossSurfaces { source, .. } =
                     &request.mutation
                 {
-                    let old = RyeOsViewInstanceKey::surface_tile(
+                    let old = RyeosViewInstanceKey::surface_tile(
                         self.composition.id(),
                         &source.surface_instance_id,
                         source.tile_id,
@@ -2847,7 +2847,7 @@ mod tests {
             binding_generation: 2,
             binding_digest: "other-digest".into(),
         };
-        let instance = RyeOsViewInstanceKey::surface_tile(
+        let instance = RyeosViewInstanceKey::surface_tile(
             &crate::ids::PresentationId::try_new("source-presentation").unwrap(),
             &crate::ids::SurfaceInstanceId::try_new("source-surface").unwrap(),
             crate::ids::TileId::new(1),
@@ -3200,7 +3200,7 @@ mod tests {
         };
         replay.apply_ordered_event(&completed).unwrap();
         history.push(completed);
-        let new = RyeOsViewInstanceKey::surface_tile(replay.composition.id(), &second_id, tile_id);
+        let new = RyeosViewInstanceKey::surface_tile(replay.composition.id(), &second_id, tile_id);
         assert!(replay.composition.mount(&old).is_none());
         assert_eq!(replay.composition.mount(&new).unwrap().binding(), &binding);
         assert_eq!(replay.subjects[&new].attachment, pinned);
@@ -3439,7 +3439,7 @@ mod tests {
                 ))
                 .is_err()
         );
-        let other = RyeOsViewInstanceKey::surface_tile(
+        let other = RyeosViewInstanceKey::surface_tile(
             replay.composition.id(),
             &surface_id,
             TileId::new(u64::MAX),

@@ -5,13 +5,14 @@
 use rune::{El, Key, KeyEvent, ScrollSpec, col, el, row, text, text_input};
 use ryeos_client_base::layout::SplitBranch;
 use ryeos_client_base::layout_table::LAYOUT;
-use ryeos_client_base::ui::event::{RyeOsInputAction, RyeOsTransportFreshness};
+use ryeos_client_base::surface::view_sets::ViewSetPresentation;
+use ryeos_client_base::ui::event::{RyeosInputAction, RyeosTransportFreshness};
 use ryeos_client_base::ui::view_model::{
-    RyeOsChipMarkVm, RyeOsDialogVm, RyeOsEdgeVm, RyeOsInputVm, RyeOsLayoutNodeVm, RyeOsNoticeVm,
-    RyeOsSplitAxisVm, RyeOsSurfaceChoiceVm, RyeOsTileIntentVm, RyeOsTone, RyeOsTopBarVm,
-    RyeOsViewModel, RyeOsViewSetVm,
+    RyeosChipMarkVm, RyeosDialogVm, RyeosEdgeVm, RyeosInputVm, RyeosLayoutNodeVm, RyeosNoticeVm,
+    RyeosSplitAxisVm, RyeosSurfaceChoiceVm, RyeosTileIntentVm, RyeosTone, RyeosTopBarVm,
+    RyeosViewModel, RyeosViewSetVm,
 };
-use ryeos_client_base::ui::{RyeOsUiEvent, RyeOsUiIntent};
+use ryeos_client_base::ui::{RyeosUiEvent, RyeosUiIntent};
 
 use ryeos_client_runtime::documents::{DocumentOffer, DocumentState};
 
@@ -99,7 +100,7 @@ pub(crate) fn centered(content: El) -> El {
 
 /// The whole presentation.
 pub fn shell(
-    vm: &RyeOsViewModel,
+    vm: &RyeosViewModel,
     local: &Local,
     documents: &[(DocumentOffer, Option<String>)],
 ) -> El {
@@ -132,9 +133,9 @@ pub fn shell(
     // takes its own band, and hidden it takes nothing.
     let mut main = row().w_full().grow(1.0).min_h(0.0);
     main = match edges.switcher {
-        RyeOsEdgeVm::Left => main.child(el().w(room).h_full()).child(content),
-        RyeOsEdgeVm::Right => main.child(content).child(el().w(room).h_full()),
-        RyeOsEdgeVm::Top | RyeOsEdgeVm::Bottom | RyeOsEdgeVm::Hidden => main.child(content),
+        RyeosEdgeVm::Left => main.child(el().w(room).h_full()).child(content),
+        RyeosEdgeVm::Right => main.child(content).child(el().w(room).h_full()),
+        RyeosEdgeVm::Top | RyeosEdgeVm::Bottom | RyeosEdgeVm::Hidden => main.child(content),
     };
     let mut page = col()
         .w_full()
@@ -152,9 +153,9 @@ pub fn shell(
         page = page.child(status_bar(vm, edges, local.narrow()));
     }
     page = match edges.switcher {
-        RyeOsEdgeVm::Left | RyeOsEdgeVm::Right => page.child(system_bar(vm, local, edges)),
-        RyeOsEdgeVm::Top => page.child(switcher_band(vm, local)),
-        RyeOsEdgeVm::Bottom | RyeOsEdgeVm::Hidden => page,
+        RyeosEdgeVm::Left | RyeosEdgeVm::Right => page.child(system_bar(vm, local, edges)),
+        RyeosEdgeVm::Top => page.child(switcher_band(vm, local)),
+        RyeosEdgeVm::Bottom | RyeosEdgeVm::Hidden => page,
     };
     page = page
         .child(view_set_strip(&chrome.top_bar, local, edges))
@@ -191,14 +192,110 @@ pub fn shell(
     page
 }
 
+/// How the ground is drawn: a tiled view set softens the picture under its
+/// sheets; a page view set shows it sharp, as a hero, with the left third
+/// shaded for the type (the look study's home and working renders).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroundMode {
+    Tiled,
+    Hero,
+}
+
+impl GroundMode {
+    fn of(vm: &RyeosViewModel) -> Self {
+        Self::for_presentation(vm.view_set.as_ref().map(|set| set.presentation))
+    }
+
+    /// A page view set draws the hero ground; a tiled one, or none open,
+    /// the soft ground.
+    fn for_presentation(presentation: Option<ViewSetPresentation>) -> Self {
+        match presentation {
+            Some(ViewSetPresentation::Page) => GroundMode::Hero,
+            Some(ViewSetPresentation::Tiled) | None => GroundMode::Tiled,
+        }
+    }
+
+    /// The picture's opacity and blur sigma in this mode.
+    fn picture(self) -> (f32, f32) {
+        match self {
+            GroundMode::Tiled => (theme::GROUND_OPACITY, theme::GROUND_BLUR),
+            GroundMode::Hero => (theme::HERO_OPACITY, 0.0),
+        }
+    }
+
+    /// The `bg` layers drawn over the picture in this mode, bottom first.
+    fn layers(self, t: &Tokens, viewport: (f32, f32)) -> Vec<GroundLayer> {
+        match self {
+            GroundMode::Tiled => vec![GroundLayer::Linear {
+                angle: std::f32::consts::PI,
+                stops: vec![
+                    (0.0, t.bg_at(theme::GROUND_WASH_TOP)),
+                    (1.0, t.bg_at(theme::GROUND_WASH_BOTTOM)),
+                ],
+            }],
+            GroundMode::Hero => {
+                let (width, height) = viewport;
+                vec![
+                    GroundLayer::Radial {
+                        center: [0.62, 0.45],
+                        radius: [width * 0.62, height * 0.75],
+                        stops: vec![
+                            (0.0, t.bg_at(0.0)),
+                            (0.55, t.bg_at(0.0)),
+                            (1.0, t.bg_at(theme::HERO_VIGNETTE)),
+                        ],
+                    },
+                    GroundLayer::Linear {
+                        angle: std::f32::consts::FRAC_PI_2,
+                        stops: vec![
+                            (0.0, t.bg_at(theme::HERO_SHADE_LEFT)),
+                            (0.33, t.bg_at(theme::HERO_SHADE_THIRD)),
+                            (theme::HERO_SHADE_CLEAR, t.bg_at(0.0)),
+                        ],
+                    },
+                ]
+            }
+        }
+    }
+}
+
+/// One gradient of `bg` drawn over the ground's picture.
+#[derive(Clone, Debug, PartialEq)]
+enum GroundLayer {
+    Linear {
+        angle: f32,
+        stops: Vec<(f32, rune::Color)>,
+    },
+    Radial {
+        center: [f32; 2],
+        radius: [f32; 2],
+        stops: Vec<(f32, rune::Color)>,
+    },
+}
+
+impl GroundLayer {
+    fn el(&self) -> El {
+        let full = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+        match self {
+            GroundLayer::Linear { angle, stops } => full.linear_gradient(*angle, stops),
+            GroundLayer::Radial {
+                center,
+                radius,
+                stops,
+            } => full.radial_gradient(*center, *radius, stops),
+        }
+    }
+}
+
 /// The picture drawn behind the panels: the active Surface's ground in the
 /// theme in force, once the daemon's granted bytes are fetched and decoded.
-/// Dimmed and softened, with a vertical wash of the theme's ground colour so
-/// the words above it keep their contrast. Nothing is drawn when the theme
-/// names no ground for this Surface, when its binding failed
-/// (`picture_state: unavailable`), or while the picture is still arriving:
-/// the Surface is flat, and no other picture stands in.
-fn ground(vm: &RyeOsViewModel, local: &Local) -> Option<El> {
+/// Under a tiled view set it is dimmed and softened, with a vertical wash of
+/// the theme's ground colour so the words above it keep their contrast;
+/// under a page view set it is sharp, shaded at the left and vignetted.
+/// Nothing is drawn when the theme names no ground for this Surface, when its
+/// binding failed (`picture_state: unavailable`), or while the picture is
+/// still arriving: the Surface is flat, and no other picture stands in.
+fn ground(vm: &RyeosViewModel, local: &Local) -> Option<El> {
     let theme_ref = theme::current_theme_ref()?;
     let art = vm
         .presentation
@@ -209,29 +306,24 @@ fn ground(vm: &RyeOsViewModel, local: &Local) -> Option<El> {
         .as_ref()?;
     let image = local.pictures.image(&art.sha256)?;
     let t = Tokens::get();
+    let mode = GroundMode::of(vm);
+    let (opacity, blur) = mode.picture();
     // Keyed by picture, so a Surface with another ground fades one out and
     // the next in.
     let picture = el()
         .key(format!("ground-{}", art.sha256))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .opacity(theme::GROUND_OPACITY)
+        .opacity(opacity)
         .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
-        .blur(theme::GROUND_BLUR);
-    let wash = el()
+        .blur(blur);
+    let mut layer = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .linear_gradient(
-            std::f32::consts::PI,
-            [
-                (0.0, t.bg_at(theme::GROUND_WASH_TOP)),
-                (1.0, t.bg_at(theme::GROUND_WASH_BOTTOM)),
-            ],
-        );
-    Some(
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(t.bg)
-            .child(picture)
-            .child(wash),
-    )
+        .fill(t.bg)
+        .child(picture);
+    for over in mode.layers(&t, local.viewport.unwrap_or((1600.0, 1000.0))) {
+        layer = layer.child(over.el());
+    }
+    Some(layer)
 }
 
 /// Where the switcher and the status bar sit, as this frame draws them.
@@ -239,7 +331,7 @@ fn ground(vm: &RyeOsViewModel, local: &Local) -> Option<El> {
 struct Edges {
     /// The switcher's edge; `Bottom` is not a switcher edge and draws as
     /// hidden.
-    switcher: RyeOsEdgeVm,
+    switcher: RyeosEdgeVm,
     /// The status bar is drawn, at the top.
     status_top: bool,
     /// The status bar is drawn, at the bottom.
@@ -247,13 +339,13 @@ struct Edges {
 }
 
 impl Edges {
-    fn of(vm: &RyeOsViewModel) -> Self {
+    fn of(vm: &RyeosViewModel) -> Self {
         let bar = &vm.presentation.chrome.status_bar;
-        let shown = bar.visible && bar.edge != RyeOsEdgeVm::Hidden;
+        let shown = bar.visible && bar.edge != RyeosEdgeVm::Hidden;
         Edges {
             switcher: vm.presentation.chrome.switcher.edge,
-            status_top: shown && bar.edge == RyeOsEdgeVm::Top,
-            status_bottom: shown && bar.edge != RyeOsEdgeVm::Top,
+            status_top: shown && bar.edge == RyeosEdgeVm::Top,
+            status_bottom: shown && bar.edge != RyeosEdgeVm::Top,
         }
     }
 
@@ -261,9 +353,9 @@ impl Edges {
     /// that runs under it.
     fn side_room(self) -> (f32, f32) {
         match self.switcher {
-            RyeOsEdgeVm::Left => (theme::SWITCHER_ROOM, 0.0),
-            RyeOsEdgeVm::Right => (0.0, theme::SWITCHER_ROOM),
-            RyeOsEdgeVm::Top | RyeOsEdgeVm::Bottom | RyeOsEdgeVm::Hidden => (0.0, 0.0),
+            RyeosEdgeVm::Left => (theme::SWITCHER_ROOM, 0.0),
+            RyeosEdgeVm::Right => (0.0, theme::SWITCHER_ROOM),
+            RyeosEdgeVm::Top | RyeosEdgeVm::Bottom | RyeosEdgeVm::Hidden => (0.0, 0.0),
         }
     }
 }
@@ -271,7 +363,7 @@ impl Edges {
 /// The Surfaces switcher at a side: a column down the left or right edge, one
 /// chip per open Surface and a plus beneath. It floats over the frame's
 /// corner.
-fn system_bar(vm: &RyeOsViewModel, local: &Local, edges: Edges) -> El {
+fn system_bar(vm: &RyeosViewModel, local: &Local, edges: Edges) -> El {
     let t = Tokens::get();
     let session = &vm.session;
     // A rename needs the room for its field; the column widens for it.
@@ -344,7 +436,7 @@ fn system_bar(vm: &RyeOsViewModel, local: &Local, edges: Edges) -> El {
         } else {
             24.0
         };
-    let (left, right) = if edges.switcher == RyeOsEdgeVm::Right {
+    let (left, right) = if edges.switcher == RyeosEdgeVm::Right {
         (None, Some(theme::SWITCHER_INSET))
     } else {
         (Some(theme::SWITCHER_INSET), None)
@@ -372,19 +464,19 @@ fn system_bar(vm: &RyeOsViewModel, local: &Local, edges: Edges) -> El {
                         14.0,
                         t.ink_at(0.40),
                     ))
-                    .on_press(|app: &mut App| app.ui(RyeOsUiEvent::OpenLauncher)),
+                    .on_press(|app: &mut App| app.ui(RyeosUiEvent::OpenLauncher)),
             ),
         )
 }
 
 /// One open Surface as a chip in the switcher. The current one has the strong
 /// edge; any other selects on press. Pressing the current one twice renames it.
-fn surface_entry(surface: &RyeOsSurfaceChoiceVm, local: &Local) -> El {
+fn surface_entry(surface: &RyeosSurfaceChoiceVm, local: &Local) -> El {
     let t = Tokens::get();
     let key = format!("surface:{:?}", surface.surface_instance_id);
     let renaming = matches!(
         &local.rename,
-        Some(crate::Rename { target: RenameTarget::Surface(RyeOsUiIntent::RenameSurface { surface_instance_id, .. }), .. })
+        Some(crate::Rename { target: RenameTarget::Surface(RyeosUiIntent::RenameSurface { surface_instance_id, .. }), .. })
             if *surface_instance_id == surface.surface_instance_id
     );
     if renaming {
@@ -431,7 +523,7 @@ fn surface_entry(surface: &RyeOsSurfaceChoiceVm, local: &Local) -> El {
         }
     } else {
         entry = entry.hover(t.select_fill()).on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::Activate {
+            app.ui(RyeosUiEvent::Activate {
                 intent: select.clone(),
             });
         });
@@ -442,7 +534,7 @@ fn surface_entry(surface: &RyeOsSurfaceChoiceVm, local: &Local) -> El {
 /// The Surfaces switcher along the top: one 40 high band holding an island of
 /// 30, a pill per open Surface with its number and name, and the plus after
 /// the last.
-fn switcher_band(vm: &RyeOsViewModel, local: &Local) -> El {
+fn switcher_band(vm: &RyeosViewModel, local: &Local) -> El {
     let t = Tokens::get();
     let mut tags = row()
         .h_full()
@@ -486,7 +578,7 @@ fn switcher_band(vm: &RyeOsViewModel, local: &Local) -> El {
                         .label("Open a Surface")
                         .hover(t.select_fill())
                         .child(text("+").font(theme::ui(13.0)).color(t.ink_at(0.40)))
-                        .on_press(|app: &mut App| app.ui(RyeOsUiEvent::OpenLauncher)),
+                        .on_press(|app: &mut App| app.ui(RyeosUiEvent::OpenLauncher)),
                 ),
         )
 }
@@ -496,12 +588,12 @@ const TAG_HEIGHT: f32 = LAYOUT.px.shell.tag_height;
 
 /// One open Surface as a tag in the top switcher: number, name and its work
 /// dot. The current one is filled; pressing it twice renames it.
-fn surface_tag(surface: &RyeOsSurfaceChoiceVm, local: &Local) -> El {
+fn surface_tag(surface: &RyeosSurfaceChoiceVm, local: &Local) -> El {
     let t = Tokens::get();
     let key = format!("surface:{:?}", surface.surface_instance_id);
     let renaming = matches!(
         &local.rename,
-        Some(crate::Rename { target: RenameTarget::Surface(RyeOsUiIntent::RenameSurface { surface_instance_id, .. }), .. })
+        Some(crate::Rename { target: RenameTarget::Surface(RyeosUiIntent::RenameSurface { surface_instance_id, .. }), .. })
             if *surface_instance_id == surface.surface_instance_id
     );
     if renaming {
@@ -556,7 +648,7 @@ fn surface_tag(surface: &RyeOsSurfaceChoiceVm, local: &Local) -> El {
     } else {
         let select = surface.select_intent.clone();
         tag.hover(t.select_fill()).on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::Activate {
+            app.ui(RyeosUiEvent::Activate {
                 intent: select.clone(),
             });
         })
@@ -565,7 +657,7 @@ fn surface_tag(surface: &RyeOsSurfaceChoiceVm, local: &Local) -> El {
 
 /// What a Surface's chip shows: Home's grid, a node's key figure, or the
 /// title's first letter. The current Surface's mark is lit.
-fn chip_mark(surface: &RyeOsSurfaceChoiceVm) -> El {
+fn chip_mark(surface: &RyeosSurfaceChoiceVm) -> El {
     let t = Tokens::get();
     let (figure, initial) = if surface.active {
         (t.ink_at(0.95), t.ink_at(0.95))
@@ -573,18 +665,18 @@ fn chip_mark(surface: &RyeOsSurfaceChoiceVm) -> El {
         (t.ink_at(0.60), t.ink_at(0.55))
     };
     match surface.chip.mark {
-        RyeOsChipMarkVm::Grid => crate::marks::grid_mark(figure),
+        RyeosChipMarkVm::Grid => crate::marks::grid_mark(figure),
         // A node whose key is not known yet shows its initial.
-        RyeOsChipMarkVm::Key => match surface.chip.fingerprint.as_deref() {
+        RyeosChipMarkVm::Key => match surface.chip.fingerprint.as_deref() {
             Some(fingerprint) => crate::marks::key_mark(fingerprint, 14.0, figure),
             None => crate::marks::initial_mark(&surface.title, initial),
         },
-        RyeOsChipMarkVm::Initial => crate::marks::initial_mark(&surface.title, initial),
+        RyeosChipMarkVm::Initial => crate::marks::initial_mark(&surface.title, initial),
     }
 }
 
 /// The transport freshness as its wire name, uppercased.
-fn freshness_label(freshness: RyeOsTransportFreshness) -> String {
+fn freshness_label(freshness: RyeosTransportFreshness) -> String {
     serde_json::to_value(freshness)
         .ok()
         .and_then(|value| value.as_str().map(str::to_uppercase))
@@ -594,7 +686,7 @@ fn freshness_label(freshness: RyeOsTransportFreshness) -> String {
 /// The tabs band: bare words centred as a group, the current one set heavier
 /// with a line under it, and a plus after the last. Pressing the current tab
 /// twice renames it.
-fn view_set_strip(top_bar: &RyeOsTopBarVm, local: &Local, edges: Edges) -> El {
+fn view_set_strip(top_bar: &RyeosTopBarVm, local: &Local, edges: Edges) -> El {
     let t = Tokens::get();
     if !top_bar.visible {
         return el().h(0.0);
@@ -668,8 +760,8 @@ fn view_set_strip(top_bar: &RyeOsTopBarVm, local: &Local, edges: Edges) -> El {
                 });
             }
             slot.child(tab_row.on_press(move |app: &mut App| {
-                app.ui(RyeOsUiEvent::Activate {
-                    intent: RyeOsUiIntent::SelectViewSet { view_set_id },
+                app.ui(RyeosUiEvent::Activate {
+                    intent: RyeosUiIntent::SelectViewSet { view_set_id },
                 });
             }))
         };
@@ -677,7 +769,7 @@ fn view_set_strip(top_bar: &RyeOsTopBarVm, local: &Local, edges: Edges) -> El {
     }
     // Under a top switcher the band is the tabs' 44 alone; otherwise it is 50
     // with the words dropped 6 so they sit level with the switcher's chips.
-    let (height, top) = if edges.switcher == RyeOsEdgeVm::Top {
+    let (height, top) = if edges.switcher == RyeosEdgeVm::Top {
         (theme::TABS_HEIGHT - theme::TABS_TOP, 0.0)
     } else {
         (theme::TABS_HEIGHT, theme::TABS_TOP)
@@ -711,8 +803,8 @@ fn view_set_strip(top_bar: &RyeOsTopBarVm, local: &Local, edges: Edges) -> El {
                     t.ink_at(0.40),
                 ))
                 .on_press(|app: &mut App| {
-                    app.ui(RyeOsUiEvent::Activate {
-                        intent: RyeOsUiIntent::NewViewSet,
+                    app.ui(RyeosUiEvent::Activate {
+                        intent: RyeosUiIntent::NewViewSet,
                     });
                 })
         } else {
@@ -782,7 +874,7 @@ fn rename_form(local: &Local, trigger: String, label: &str, (save, cancel): (&st
 /// The body: the tiles, 16 from the frame's edges (a side switcher's room
 /// comes on top, on its side). Under the tabs band the tiles start 2 below it;
 /// above the status bar they stop 12 above it.
-fn body(vm: &RyeOsViewModel, local: &Local, edges: Edges) -> El {
+fn body(vm: &RyeosViewModel, local: &Local, edges: Edges) -> El {
     let chrome = &vm.presentation.chrome;
     let top = if chrome.top_bar.visible { 2.0 } else { 14.0 };
     let bottom = if edges.status_bottom { 12.0 } else { 14.0 };
@@ -793,15 +885,15 @@ fn body(vm: &RyeOsViewModel, local: &Local, edges: Edges) -> El {
         .min_h(0.0)
         .pt(top)
         .pb(bottom)
-        .pl(side(edges.switcher == RyeOsEdgeVm::Left))
-        .pr(side(edges.switcher == RyeOsEdgeVm::Right))
+        .pl(side(edges.switcher == RyeosEdgeVm::Left))
+        .pr(side(edges.switcher == RyeosEdgeVm::Right))
         .child(view_set(vm, local))
 }
 
-fn view_set(vm: &RyeOsViewModel, local: &Local) -> El {
+fn view_set(vm: &RyeosViewModel, local: &Local) -> El {
     let maximized = matches!(
         vm.view_set.as_ref().and_then(|set| set.root.as_ref()),
-        Some(RyeOsLayoutNodeVm::Tile {
+        Some(RyeosLayoutNodeVm::Tile {
             maximized: true,
             ..
         })
@@ -830,7 +922,7 @@ fn view_set(vm: &RyeOsViewModel, local: &Local) -> El {
 }
 
 /// The layout, or the bare backdrop when the set has none.
-fn center(view_set: Option<&RyeOsViewSetVm>, local: &Local) -> El {
+fn center(view_set: Option<&RyeosViewSetVm>, local: &Local) -> El {
     let content = match view_set.and_then(|set| set.root.as_ref().map(|root| (set, root))) {
         Some((set, root)) => {
             let splits = Splits {
@@ -838,6 +930,7 @@ fn center(view_set: Option<&RyeOsViewSetVm>, local: &Local) -> El {
                 min: set.split_min_ratio,
                 max: set.split_max_ratio,
                 sole: local.narrow() || tile_count(root) == 1,
+                page: set.presentation == ViewSetPresentation::Page,
             };
             layout(
                 root,
@@ -866,6 +959,9 @@ struct Splits<'a> {
     /// Whether the set shows one tile only: it has no other tile to be
     /// focused against.
     sole: bool,
+    /// The set is drawn as a page: its tiles carry no sheet or edge, so the
+    /// ground shows through, in the same places a tiled set puts them.
+    page: bool,
 }
 
 /// The room a window gives the tiles' row before the tiles: both sides'
@@ -879,29 +975,29 @@ const MIN_PANE: f32 = LAYOUT.px.shell.min_pane;
 
 /// The least width a layout node keeps: side by side, panes add up with the
 /// divider; stacked, the widest counts.
-fn pane_floor(node: &RyeOsLayoutNodeVm) -> f32 {
+fn pane_floor(node: &RyeosLayoutNodeVm) -> f32 {
     match node {
-        RyeOsLayoutNodeVm::Split {
+        RyeosLayoutNodeVm::Split {
             axis,
             first,
             second,
             ..
         } => {
-            if *axis == RyeOsSplitAxisVm::Horizontal {
+            if *axis == RyeosSplitAxisVm::Horizontal {
                 pane_floor(first) + DIVIDER + pane_floor(second)
             } else {
                 pane_floor(first).max(pane_floor(second))
             }
         }
-        RyeOsLayoutNodeVm::Tile { .. } => MIN_PANE,
+        RyeosLayoutNodeVm::Tile { .. } => MIN_PANE,
     }
 }
 
 /// How many tiles the layout holds.
-fn tile_count(node: &RyeOsLayoutNodeVm) -> usize {
+fn tile_count(node: &RyeosLayoutNodeVm) -> usize {
     match node {
-        RyeOsLayoutNodeVm::Split { first, second, .. } => tile_count(first) + tile_count(second),
-        RyeOsLayoutNodeVm::Tile { .. } => 1,
+        RyeosLayoutNodeVm::Split { first, second, .. } => tile_count(first) + tile_count(second),
+        RyeosLayoutNodeVm::Tile { .. } => 1,
     }
 }
 
@@ -923,21 +1019,21 @@ const SPLIT_STEP: f32 = LAYOUT.px.shell.split_step;
 /// The drag and keyboard handle between a split's panes. A drag previews
 /// the ratio and commits once on release; keys commit each step.
 fn divider(
-    axis: RyeOsSplitAxisVm,
+    axis: RyeosSplitAxisVm,
     key: &str,
     ratio: f32,
     path: &[SplitBranch],
     splits: &Splits<'_>,
 ) -> El {
     let p = Palette::get();
-    let horizontal = axis == RyeOsSplitAxisVm::Horizontal;
+    let horizontal = axis == RyeosSplitAxisVm::Horizontal;
     let (min, max) = (splits.min, splits.max);
     let commit = {
         let guard = splits.guard.to_owned();
         let path = path.to_vec();
         move |app: &mut App, ratio: f32| {
-            app.ui(RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::ResizeSplit {
+            app.ui(RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::ResizeSplit {
                     layout_guard: guard.clone(),
                     path: path.clone(),
                     ratio: ratio.clamp(min, max),
@@ -1015,22 +1111,22 @@ const DIVIDER: f32 = theme::GAP_TILE;
 const SPLIT_GAP: f32 = LAYOUT.px.shell.split_gap;
 
 /// Whether the set's current tile is under `node`.
-fn holds_focus(node: &RyeOsLayoutNodeVm) -> bool {
+fn holds_focus(node: &RyeosLayoutNodeVm) -> bool {
     match node {
-        RyeOsLayoutNodeVm::Split { first, second, .. } => holds_focus(first) || holds_focus(second),
-        RyeOsLayoutNodeVm::Tile { current, .. } => *current,
+        RyeosLayoutNodeVm::Split { first, second, .. } => holds_focus(first) || holds_focus(second),
+        RyeosLayoutNodeVm::Tile { current, .. } => *current,
     }
 }
 
 fn layout(
-    node: &RyeOsLayoutNodeVm,
+    node: &RyeosLayoutNodeVm,
     local: &Local,
     splits: &Splits<'_>,
     path: &mut Vec<SplitBranch>,
     width: f32,
 ) -> El {
     match node {
-        RyeOsLayoutNodeVm::Split { first, second, .. } if local.narrow() => {
+        RyeosLayoutNodeVm::Split { first, second, .. } if local.narrow() => {
             // One tile at a time: the focused leaf's branch, the authored tree
             // untouched.
             let into_first = holds_focus(first) || !holds_focus(second);
@@ -1049,7 +1145,7 @@ fn layout(
             path.pop();
             shown
         }
-        RyeOsLayoutNodeVm::Split {
+        RyeosLayoutNodeVm::Split {
             axis,
             ratio,
             first,
@@ -1060,7 +1156,7 @@ fn layout(
                 Some((preview_key, preview)) if *preview_key == key => *preview,
                 _ => ratio.clamp(splits.min, splits.max),
             };
-            let horizontal = *axis == RyeOsSplitAxisVm::Horizontal;
+            let horizontal = *axis == RyeosSplitAxisVm::Horizontal;
             // Side by side, the panes share the width less the divider.
             let (floor_first, floor_second) = if horizontal {
                 (pane_floor(first), pane_floor(second))
@@ -1108,7 +1204,7 @@ fn layout(
                 .child(handle)
                 .child(second)
         }
-        RyeOsLayoutNodeVm::Tile {
+        RyeosLayoutNodeVm::Tile {
             group_label,
             tabs,
             tile_id,
@@ -1144,6 +1240,7 @@ fn layout(
                     attachment: attachment_label.as_deref(),
                     focused: *focused,
                     sole: splits.sole,
+                    page: splits.page,
                     width,
                     transparent: *background_transparent,
                     chrome_hidden: *chrome_hidden,
@@ -1167,7 +1264,7 @@ fn layout(
             } else {
                 let target = tile_id.clone();
                 frame.on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::FocusChanged {
+                    app.ui(RyeosUiEvent::FocusChanged {
                         target: Some(target.clone()),
                     });
                 })
@@ -1178,14 +1275,14 @@ fn layout(
 
 /// The intents of the mounted tile whose actions menu key is `key`.
 pub(crate) fn menu_intents<'a>(
-    node: &'a RyeOsLayoutNodeVm,
+    node: &'a RyeosLayoutNodeVm,
     key: &str,
-) -> Option<&'a [RyeOsTileIntentVm]> {
+) -> Option<&'a [RyeosTileIntentVm]> {
     match node {
-        RyeOsLayoutNodeVm::Split { first, second, .. } => {
+        RyeosLayoutNodeVm::Split { first, second, .. } => {
             menu_intents(first, key).or_else(|| menu_intents(second, key))
         }
-        RyeOsLayoutNodeVm::Tile {
+        RyeosLayoutNodeVm::Tile {
             instance_key,
             intents,
             ..
@@ -1195,16 +1292,16 @@ pub(crate) fn menu_intents<'a>(
 
 /// The health dot's colour: a feed that is not current tints it warn
 /// whatever the health says.
-fn health_color(vm: &RyeOsViewModel) -> rune::Color {
+fn health_color(vm: &RyeosViewModel) -> rune::Color {
     let t = Tokens::get();
     // A node the client cannot reach (the feed lost, or the session expired or
     // revoked) is danger; a feed still connecting or catching up is warn.
     match vm.transport.freshness {
-        RyeOsTransportFreshness::Current => t.tone(vm.chrome.health_tone).unwrap_or(t.ink_dim()),
-        RyeOsTransportFreshness::Reconnecting | RyeOsTransportFreshness::ExpiredOrRevoked => {
+        RyeosTransportFreshness::Current => t.tone(vm.chrome.health_tone).unwrap_or(t.ink_dim()),
+        RyeosTransportFreshness::Reconnecting | RyeosTransportFreshness::ExpiredOrRevoked => {
             t.danger
         }
-        RyeOsTransportFreshness::Connecting | RyeOsTransportFreshness::GapResnapshotRequired => {
+        RyeosTransportFreshness::Connecting | RyeosTransportFreshness::GapResnapshotRequired => {
             t.warn
         }
     }
@@ -1212,7 +1309,7 @@ fn health_color(vm: &RyeOsViewModel) -> rune::Color {
 
 /// With the status bar hidden, a lone dot at the bottom-right keeps the
 /// node's health visible. No text, key, handler or focus.
-fn hidden_health_dot(vm: &RyeOsViewModel) -> Option<El> {
+fn hidden_health_dot(vm: &RyeosViewModel) -> Option<El> {
     let edges = Edges::of(vm);
     if edges.status_top || edges.status_bottom {
         return None;
@@ -1241,7 +1338,7 @@ fn hidden_health_dot(vm: &RyeOsViewModel) -> Option<El> {
 /// first in the right status island, or, with the status bar hidden, as a
 /// pill left of the lone health dot. `None` when the seat is bound to no
 /// project.
-fn project_chip(vm: &RyeOsViewModel) -> Option<El> {
+fn project_chip(vm: &RyeosViewModel) -> Option<El> {
     let t = Tokens::get();
     let chip = vm.session.project_chip.as_ref()?;
     let mut part = row()
@@ -1267,7 +1364,7 @@ fn project_chip(vm: &RyeOsViewModel) -> Option<El> {
 
 /// With the status bar hidden, the project chip as a pill at the bottom
 /// right, left of the lone health dot.
-fn hidden_project_chip(vm: &RyeOsViewModel) -> Option<El> {
+fn hidden_project_chip(vm: &RyeosViewModel) -> Option<El> {
     let edges = Edges::of(vm);
     if edges.status_top || edges.status_bottom {
         return None;
@@ -1299,7 +1396,7 @@ const PROJECT_PILL_RIGHT: f32 = 14.0 + 6.0 + 8.0;
 /// The floating status bar: two islands, the key hints at the left, the
 /// seat's project, the core's status segments and the node's health at the
 /// right.
-fn status_bar(vm: &RyeOsViewModel, edges: Edges, narrow: bool) -> El {
+fn status_bar(vm: &RyeosViewModel, edges: Edges, narrow: bool) -> El {
     let t = Tokens::get();
     let model = &vm.presentation.chrome.status_bar;
     if !edges.status_top && !edges.status_bottom {
@@ -1413,7 +1510,7 @@ fn status_bar(vm: &RyeOsViewModel, edges: Edges, narrow: bool) -> El {
 const NARROW_HINTS: usize = LAYOUT.px.shell.narrow_hints;
 
 fn notices(
-    notices: &[RyeOsNoticeVm],
+    notices: &[RyeosNoticeVm],
     documents: &[(DocumentOffer, Option<String>)],
     edges: Edges,
 ) -> El {
@@ -1423,7 +1520,7 @@ fn notices(
     } else {
         0.0
     };
-    let beside = if edges.switcher == RyeOsEdgeVm::Right {
+    let beside = if edges.switcher == RyeosEdgeVm::Right {
         theme::SWITCHER_ROOM
     } else {
         0.0
@@ -1440,7 +1537,7 @@ fn notices(
         stack = stack.child(
             row()
                 .key(format!("notice:{}", notice.id))
-                .role(if notice.tone == RyeOsTone::Danger {
+                .role(if notice.tone == RyeosTone::Danger {
                     "alert"
                 } else {
                     "status"
@@ -1466,7 +1563,7 @@ fn notices(
                         .role("button")
                         .label("Dismiss")
                         .on_press(move |app: &mut App| {
-                            app.ui(RyeOsUiEvent::DismissNotice { id: id.clone() });
+                            app.ui(RyeosUiEvent::DismissNotice { id: id.clone() });
                         }),
                 ),
         );
@@ -1483,19 +1580,19 @@ fn document_offer(offer: &DocumentOffer, link: Option<&str>) -> El {
     let (message, tone) = match &offer.state {
         DocumentState::Preparing => (
             "Preparing an independent presentation. No producer is claimed.".to_owned(),
-            RyeOsTone::Neutral,
+            RyeosTone::Neutral,
         ),
         DocumentState::Ready { .. } if link.is_some() => (
             "Ready. Open the prepared Surface when you choose.".to_owned(),
-            RyeOsTone::Good,
+            RyeosTone::Good,
         ),
         DocumentState::Ready { .. } => (
             "The prepared Surface has no address on this page.".to_owned(),
-            RyeOsTone::Warn,
+            RyeosTone::Warn,
         ),
         DocumentState::Unconfirmed { reason } => (
             format!("Preparation is not confirmed: {reason}. Retry repeats the same request."),
-            RyeOsTone::Warn,
+            RyeosTone::Warn,
         ),
     };
     let mut actions = row().gap(10.0).center_y();
@@ -1548,7 +1645,7 @@ fn document_offer(offer: &DocumentOffer, link: Option<&str>) -> El {
         )
 }
 
-fn dialog_layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
+fn dialog_layer(dialog: &RyeosDialogVm, local: &Local) -> El {
     if dialog.launcher {
         return crate::launcher::layer(dialog, local);
     }
@@ -1601,7 +1698,7 @@ fn dialog_layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
                 .role("button")
                 .label("Close")
                 .on_press(move |app: &mut App| {
-                    app.ui(RyeOsUiEvent::CloseDialog {
+                    app.ui(RyeosUiEvent::CloseDialog {
                         instance_key: close_button.clone(),
                     });
                 }),
@@ -1628,7 +1725,7 @@ fn dialog_layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
         .pb(if local.narrow() { 8.0 } else { 18.0 })
         .fill(t.bg_at(theme::SCRIM_FILL))
         .modal(true, move |app: &mut App| {
-            app.ui(RyeOsUiEvent::CloseDialog {
+            app.ui(RyeosUiEvent::CloseDialog {
                 instance_key: close.clone(),
             });
         })
@@ -1638,7 +1735,7 @@ fn dialog_layer(dialog: &RyeOsDialogVm, local: &Local) -> El {
 /// The text field bound to an input's buffer. With `place_keys` the keys that
 /// choose where a launcher view lands reach the core instead of the field.
 pub(crate) fn input_field(
-    input: &RyeOsInputVm,
+    input: &RyeosInputVm,
     local: &Local,
     field_font: rune::tok::TextStyle,
     place_keys: bool,
@@ -1661,14 +1758,14 @@ pub(crate) fn input_field(
                 return;
             };
             if !focused {
-                app.ui(RyeOsUiEvent::InputAt {
+                app.ui(RyeosUiEvent::InputAt {
                     address: change_address.clone(),
-                    action: RyeOsInputAction::Focus,
+                    action: RyeosInputAction::Focus,
                 });
             }
-            app.ui(RyeOsUiEvent::InputAt {
+            app.ui(RyeosUiEvent::InputAt {
                 address: change_address.clone(),
-                action: RyeOsInputAction::SetText { text, cursor },
+                action: RyeosInputAction::SetText { text, cursor },
             });
         })
         .on_input_key(move |app: &mut App, event: &KeyEvent, _tx| {
@@ -1682,11 +1779,11 @@ pub(crate) fn input_field(
             }
             let bare = !(mods.shift || mods.alt || mods.ctrl || mods.logo);
             let action = match &event.key {
-                Key::Up if live && bare => RyeOsInputAction::NavigateSelection { delta: -1 },
-                Key::Down if live && bare => RyeOsInputAction::NavigateSelection { delta: 1 },
-                Key::Enter if live => RyeOsInputAction::ActivateSelection,
+                Key::Up if live && bare => RyeosInputAction::NavigateSelection { delta: -1 },
+                Key::Down if live && bare => RyeosInputAction::NavigateSelection { delta: 1 },
+                Key::Enter if live => RyeosInputAction::ActivateSelection,
                 // Alt+Enter submits as an interrupt.
-                Key::Enter if !mods.shift && submit_enabled => RyeOsInputAction::Submit {
+                Key::Enter if !mods.shift && submit_enabled => RyeosInputAction::Submit {
                     interrupt: mods.alt,
                 },
                 // With nothing to submit, Return writes a line break, as
@@ -1697,17 +1794,17 @@ pub(crate) fn input_field(
                     let Some((text, cursor)) = app.edit_state(&edit_key) else {
                         return true;
                     };
-                    RyeOsInputAction::SetText { text, cursor }
+                    RyeosInputAction::SetText { text, cursor }
                 }
                 _ => return false,
             };
             if !focused {
-                app.ui(RyeOsUiEvent::InputAt {
+                app.ui(RyeosUiEvent::InputAt {
                     address: key_address.clone(),
-                    action: RyeOsInputAction::Focus,
+                    action: RyeosInputAction::Focus,
                 });
             }
-            app.ui(RyeOsUiEvent::InputAt {
+            app.ui(RyeosUiEvent::InputAt {
                 address: key_address.clone(),
                 action,
             });
@@ -1726,7 +1823,7 @@ fn is_place_key(event: &KeyEvent) -> bool {
 /// The input composer: route strip, the text field bound to the core's
 /// buffer, and the submit control. A live filter is the compact form above
 /// its view: Up and Down move the selection, Enter activates it.
-pub fn composer(input: &RyeOsInputVm, local: &Local) -> El {
+pub fn composer(input: &RyeosInputVm, local: &Local) -> El {
     let key = crate::input_key(&input.address);
     let button_address = input.address.clone();
     let live = input.live_filter;
@@ -1798,9 +1895,9 @@ pub fn composer(input: &RyeOsInputVm, local: &Local) -> El {
         .child(text("↑").font(theme::TYPE_LINE).color(t.bg));
     send = if submit_enabled {
         send.on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::InputAt {
+            app.ui(RyeosUiEvent::InputAt {
                 address: button_address.clone(),
-                action: RyeOsInputAction::Submit { interrupt: false },
+                action: RyeosInputAction::Submit { interrupt: false },
             });
         })
     } else {
@@ -1865,3 +1962,100 @@ const PENDING_BORDER: f32 = LAYOUT.px.shell.pending_border;
 const PENDING_DOT: f32 = LAYOUT.px.shell.pending_dot;
 /// The filter line's height.
 const FILTER_HEIGHT: f32 = LAYOUT.px.shell.filter_height;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const THEMES: [&str; 3] = ["night", "paper", "gruvbox"];
+
+    fn shade_at_left(layers: &[GroundLayer]) -> f32 {
+        layers
+            .iter()
+            .find_map(|layer| match layer {
+                GroundLayer::Linear { angle, stops } if *angle == std::f32::consts::FRAC_PI_2 => {
+                    stops.first().map(|(_, colour)| colour.a)
+                }
+                _ => None,
+            })
+            .expect("the hero ground shades the left")
+    }
+
+    #[test]
+    fn a_page_view_set_draws_the_hero_ground_and_a_tiled_one_the_soft_ground() {
+        assert_eq!(
+            GroundMode::for_presentation(Some(ViewSetPresentation::Page)),
+            GroundMode::Hero
+        );
+        assert_eq!(
+            GroundMode::for_presentation(Some(ViewSetPresentation::Tiled)),
+            GroundMode::Tiled
+        );
+    }
+
+    #[test]
+    fn an_absent_presentation_draws_the_tiled_ground_and_an_unknown_one_never_decodes() {
+        // No view set open, or one that names no presentation (the default).
+        assert_eq!(GroundMode::for_presentation(None), GroundMode::Tiled);
+        assert_eq!(
+            GroundMode::for_presentation(Some(ViewSetPresentation::default())),
+            GroundMode::Tiled
+        );
+        // The presentation is a closed set: an unknown word is refused when
+        // the view set is read, so it can never reach the ground.
+        assert!(
+            serde_json::from_value::<ViewSetPresentation>(serde_json::json!("poster")).is_err()
+        );
+    }
+
+    #[test]
+    fn the_tiled_ground_is_the_specs_picture_token_in_every_theme() {
+        // look-spec 0.3 `picture`: opacity 0.70, blur 10, a wash of bg 0.45 to 0.90.
+        assert_eq!(GroundMode::Tiled.picture(), (0.70, 10.0));
+        for id in THEMES {
+            let t = theme::embedded(id).expect("embedded theme");
+            let layers = GroundMode::Tiled.layers(&t, (1600.0, 1000.0));
+            assert_eq!(
+                layers,
+                vec![GroundLayer::Linear {
+                    angle: std::f32::consts::PI,
+                    stops: vec![(0.0, t.bg_at(0.45)), (1.0, t.bg_at(0.90))],
+                }],
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hero_ground_is_sharp_and_keeps_the_left_third_dark_in_every_theme() {
+        let (opacity, blur) = GroundMode::Hero.picture();
+        assert_eq!(blur, 0.0, "the hero picture is not blurred");
+        assert!(
+            opacity > theme::GROUND_OPACITY,
+            "the hero picture is stronger"
+        );
+        for id in THEMES {
+            let t = theme::embedded(id).expect("embedded theme");
+            let layers = GroundMode::Hero.layers(&t, (1600.0, 1000.0));
+            // The type at the left sits on bg at least 0.94 at the edge
+            // whatever the theme, so paper's light ground cannot leave dark
+            // type on a bright picture, nor night's light type on one.
+            let left = shade_at_left(&layers);
+            assert!(left >= 0.94 - 1e-3, "{id}: left shade {left}");
+            for layer in &layers {
+                let stops = match layer {
+                    GroundLayer::Linear { stops, .. } | GroundLayer::Radial { stops, .. } => stops,
+                };
+                for (_, colour) in stops {
+                    assert_eq!(
+                        (colour.r, colour.g, colour.b),
+                        (t.bg.r, t.bg.g, t.bg.b),
+                        "{id}: every layer is the theme's bg"
+                    );
+                }
+            }
+        }
+        const { assert!(theme::HERO_SHADE_LEFT > theme::HERO_SHADE_THIRD) };
+        const { assert!(theme::HERO_SHADE_CLEAR > 0.33 && theme::HERO_SHADE_CLEAR < 0.75) };
+    }
+}

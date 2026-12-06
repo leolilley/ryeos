@@ -195,10 +195,12 @@ async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_opera
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
     // The operator check's own refusal: a key that reached it was verified
-    // and admitted as a local client (an unknown key is refused before it).
+    // and admitted as a local client (an unknown key is refused before it),
+    // and is neither the configured operator key nor an Active Operator
+    // signer.
     assert_eq!(status, 403, "{reply:#}");
     assert!(
-        reply.to_string().contains("\"local_operator_required\""),
+        reply.to_string().contains("\"operator_key_required\""),
         "the refusal is not the operator check's: {reply:#}"
     );
     assert!(

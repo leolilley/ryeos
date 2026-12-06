@@ -21,7 +21,8 @@
 //!   panics) and the node's own capability report must show the per-scope
 //!   floor entries provided ([`assert_scope_capabilities_provided`]).
 //!
-//! The mode never weakens an authored profile. It needs an administrator
+//! The mode never weakens an authored floor; the one value it replaces is the
+//! trusted init's digest, with this host's. It needs an administrator
 //! test process, the node account named by [`SCOPE_ACCOUNT_ENV`] as
 //! `uid:gid`, and a host with a writable cgroup-v2 hierarchy; without them the
 //! start fails with the cause.
@@ -40,6 +41,8 @@ pub const SCOPE_ACCOUNT_ENV: &str = "RYEOS_TEST_SCOPE_ACCOUNT";
 
 const NODE_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const NODE_PROCESSES: u32 = 8192;
+/// The init the enclosure runs as its pid 1.
+pub(super) const ENCLOSURE_INIT: &str = "/usr/bin/tini";
 /// Administrator-owned directory holding the daemon image and bindings. The
 /// external controller refuses an image or binding whose directories are not
 /// owned by the administrator, so neither can sit in the test's temp tree.
@@ -292,7 +295,7 @@ fn enclosure_command(daemon: &Path, state_path: &Path) -> tokio::process::Comman
             "--kill-child",
             "--cgroup",
             "--mount-proc",
-            "tini",
+            ENCLOSURE_INIT,
             "--",
         ])
         .arg(daemon)

@@ -62,6 +62,48 @@ fn app_root() -> Option<PathBuf> {
         .or_else(|| dirs::data_dir().map(|dir| dir.join("ryeos")))
 }
 
+/// Where `ryeos init` writes the operator-signed genesis record beneath an app
+/// root, its schema, and the most of it read. The daemon reads the same file
+/// (its operator public identity); this read only chooses which mint body to
+/// send, and the daemon's mint and every dispatch judge the operator again.
+const OPERATOR_GENESIS: &str = ".ryeos/node/operator/genesis.json";
+const OPERATOR_GENESIS_SCHEMA: &str = "ryeos/operator-genesis/v1";
+const MAX_OPERATOR_GENESIS_BYTES: u64 = 64 * 1024;
+
+/// The configured local operator's principal (`fp:<fingerprint>`) beneath
+/// `app_root`, or nothing when the record is absent, unreadable, too large,
+/// of another schema or without a fingerprint.
+fn configured_operator_principal(app_root: &std::path::Path) -> Option<String> {
+    let bytes = lillux::read_regular_file_bounded_no_follow(
+        &app_root.join(OPERATOR_GENESIS),
+        MAX_OPERATOR_GENESIS_BYTES,
+    )
+    .ok()?;
+    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if document.get("schema").and_then(serde_json::Value::as_str) != Some(OPERATOR_GENESIS_SCHEMA) {
+        return None;
+    }
+    let fingerprint = document.get("operator_fingerprint")?.as_str()?;
+    Some(format!("fp:{fingerprint}"))
+}
+
+/// Whether the signer with `fingerprint` is the configured local operator of
+/// the node beneath `app_root`, compared as principals in the daemon's form.
+fn is_configured_local_operator(app_root: &std::path::Path, fingerprint: &str) -> bool {
+    configured_operator_principal(app_root)
+        .is_some_and(|operator| operator == format!("fp:{fingerprint}"))
+}
+
+/// The hosted principal a mint names: none on the local lane, else the
+/// signer's own principal (none without a signer).
+fn mint_user_principal(local_lane: bool, signer_fingerprint: Option<&str>) -> Option<String> {
+    if local_lane {
+        None
+    } else {
+        signer_fingerprint.map(|fingerprint| format!("fp:{fingerprint}"))
+    }
+}
+
 fn network(path: &str, what: &str, error: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::Network {
         path: path.to_owned(),
@@ -407,6 +449,10 @@ impl Transport for NativeTransport {
 pub struct NativeAuth {
     link: Rc<Link>,
     mint: Option<MintRequest>,
+    /// Mint the local lane (no hosted principal): the link is the daemon this
+    /// app root names and the signer is that node's configured local operator.
+    /// Decided once at connect; see [`is_configured_local_operator`].
+    local_lane: bool,
 }
 
 impl NativeAuth {
@@ -423,11 +469,16 @@ impl NativeAuth {
                 "this platform was built without a presentation to mint".to_owned(),
             )
         })?;
-        let user_principal_id = self
-            .link
-            .signer
-            .as_ref()
-            .map(|signer| format!("fp:{}", signer.fingerprint));
+        // The operator's own seat names no hosted principal; every other
+        // signer mints the hosted lane. A refused mint is reported, never
+        // retried with the other body.
+        let user_principal_id = mint_user_principal(
+            self.local_lane,
+            self.link
+                .signer
+                .as_ref()
+                .map(|signer| signer.fingerprint.as_str()),
+        );
         let body = encode_exact(&ryeos_client_base::presentation::launch_mint_body(
             &mint.config_ref,
             mint.project_path.as_deref(),
@@ -708,8 +759,15 @@ impl NativePlatform {
     /// none.
     pub async fn connect(mint: Option<MintRequest>) -> Result<Self, ConnectError> {
         let app_root = app_root().ok_or(ConnectError::NoSystemDir)?;
+        // The link is this app root's own daemon unless the URL is overridden,
+        // in which case it may reach any node.
+        let local_link = std::env::var_os("RYEOSD_URL").is_none();
         let mut base_url = resolve_daemon_url(&app_root).await?;
         let signer = Signer::resolve(&app_root).ok();
+        let local_lane = local_link
+            && signer
+                .as_ref()
+                .is_some_and(|signer| is_configured_local_operator(&app_root, &signer.fingerprint));
         // Discovery and signed requests share one normalized base and both
         // refuse redirects; the configured origin cannot move between them.
         let audience = if signer.is_some() {
@@ -730,7 +788,11 @@ impl NativePlatform {
             clock: NativeClock,
             spawner: NativeSpawner,
             transport: NativeTransport { link: link.clone() },
-            auth: NativeAuth { link, mint },
+            auth: NativeAuth {
+                link,
+                mint,
+                local_lane,
+            },
             store: FileStore {
                 root: app_root.join("ui-retention"),
             },
@@ -823,6 +885,93 @@ mod tests {
         assert!(!bounded_token(&"a".repeat(65)));
     }
 
+    /// A throwaway app root under the temp directory, removed when dropped.
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn new() -> Self {
+            let mut tag = [0u8; 8];
+            rand::rngs::OsRng.fill_bytes(&mut tag);
+            let path = std::env::temp_dir().join(format!(
+                "ryeos-native-auth-{}",
+                tag.iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn app_root_with_genesis(body: &str) -> TempRoot {
+        let root = TempRoot::new();
+        let path = root.path().join(OPERATOR_GENESIS);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+        root
+    }
+
+    #[test]
+    fn only_the_configured_operator_of_this_app_root_gets_the_local_lane() {
+        let fp = "ab".repeat(32);
+        let root = app_root_with_genesis(
+            &serde_json::json!({"schema": OPERATOR_GENESIS_SCHEMA, "operator_fingerprint": fp})
+                .to_string(),
+        );
+        assert!(is_configured_local_operator(root.path(), &fp));
+        // Another key, and the same key written another way: the daemon
+        // compares `fp:<fingerprint>` exactly, so this does too.
+        assert!(!is_configured_local_operator(root.path(), &"cd".repeat(32)));
+        assert!(!is_configured_local_operator(
+            root.path(),
+            &fp.to_uppercase()
+        ));
+    }
+
+    #[test]
+    fn a_missing_foreign_or_oversized_record_is_never_the_local_lane() {
+        let fp = "ab".repeat(32);
+        let empty = TempRoot::new();
+        assert!(!is_configured_local_operator(empty.path(), &fp));
+        let wrong_schema = app_root_with_genesis(
+            &serde_json::json!({"schema": "ryeos/operator-genesis/v0", "operator_fingerprint": fp})
+                .to_string(),
+        );
+        assert!(!is_configured_local_operator(wrong_schema.path(), &fp));
+        let no_field = app_root_with_genesis(
+            &serde_json::json!({"schema": OPERATOR_GENESIS_SCHEMA}).to_string(),
+        );
+        assert!(!is_configured_local_operator(no_field.path(), &fp));
+        let garbage = app_root_with_genesis("not json");
+        assert!(!is_configured_local_operator(garbage.path(), &fp));
+        let oversized = app_root_with_genesis(&format!(
+            "{{\"schema\":\"{OPERATOR_GENESIS_SCHEMA}\",\"operator_fingerprint\":\"{fp}\",\"pad\":\"{}\"}}",
+            "x".repeat(MAX_OPERATOR_GENESIS_BYTES as usize)
+        ));
+        assert!(!is_configured_local_operator(oversized.path(), &fp));
+    }
+
+    #[test]
+    fn the_local_lane_names_no_hosted_principal_and_every_other_mint_names_the_signer() {
+        let fp = "ab".repeat(32);
+        assert_eq!(mint_user_principal(true, Some(&fp)), None);
+        assert_eq!(
+            mint_user_principal(false, Some(&fp)),
+            Some(format!("fp:{fp}"))
+        );
+        assert_eq!(mint_user_principal(false, None), None);
+    }
+
     fn auth_for(base_url: &str) -> NativeAuth {
         NativeAuth {
             link: Rc::new(Link {
@@ -835,6 +984,7 @@ mod tests {
                 session: RefCell::new(None),
             }),
             mint: None,
+            local_lane: false,
         }
     }
 

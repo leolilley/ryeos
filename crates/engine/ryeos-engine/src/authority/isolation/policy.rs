@@ -1,7 +1,7 @@
 use ryeos_isolation_protocol::{FixedParentViewLimits, IsolationBackendSelection};
 use serde::{Deserialize, Serialize};
 
-pub const ISOLATION_POLICY_VERSION: u32 = 11;
+pub const ISOLATION_POLICY_VERSION: u32 = 12;
 /// Host class of the policy-free authoring and test boundary.
 pub const AUTHORING_HOST_CLASS: &str = "authoring";
 /// Required outright, together with the nested proc ceiling, this host
@@ -33,9 +33,9 @@ pub const MAX_HOST_CLASSES: usize = 8;
 pub struct IsolationPolicyDocument {
     pub version: u32,
     pub host_classes: std::collections::BTreeMap<String, IsolationHostClass>,
-    /// Executable names of inits trusted to exit when their only child
-    /// exits, sorted and unique, shared by every class.
-    pub enclosure_inits: Vec<String>,
+    /// Inits trusted to exit when their only child exits, each by executable
+    /// name and digest, sorted and unique, shared by every class.
+    pub enclosure_inits: Vec<lillux::process_control::TrustedEnclosureInit>,
     pub filesystem: IsolationSharedFilesystemPolicy,
     pub network: IsolationNetworkPolicy,
     pub environment: IsolationEnvironmentPolicy,
@@ -239,12 +239,12 @@ pub struct IsolationPolicy {
     /// names it. Names are open strings matched against the node capability
     /// report; a name this build cannot prove is refused, never ignored.
     pub requires_capabilities: Vec<lillux::process_control::CapabilityRequirement>,
-    /// Executable names of inits trusted to exit when their only child
-    /// exits, sorted and unique. When the node's parent is pid 1 and pid 1
-    /// is one of these, the node's exit is trusted to end its container
+    /// Inits trusted to exit when their only child exits, each by executable
+    /// name and digest, sorted and unique. When the node's parent is pid 1
+    /// and pid 1 matches one of these, the node's exit is trusted to end its container
     /// enclosure. This is the only enclosure proof: a node that is pid 1
     /// itself is refused, since process identity refuses pid 1.
-    pub enclosure_inits: Vec<String>,
+    pub enclosure_inits: Vec<lillux::process_control::TrustedEnclosureInit>,
     /// The hard lifetime the hosting provider imposes on this node's host
     /// class, when it imposes one. Nothing inside the host can measure it,
     /// so it is declared here, and a declared bound withholds

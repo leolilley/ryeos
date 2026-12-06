@@ -1,7 +1,7 @@
 //! Closed local composition requests. Shape validation does not admit authority.
 use super::binding::UiBindingAttachmentCoordinate;
 use crate::ids::{
-    PresentationId, RyeOsViewInstanceKey, SurfaceInstanceId, TileId, ViewGroupId, ViewSetId,
+    PresentationId, RyeosViewInstanceKey, SurfaceInstanceId, TileId, ViewGroupId, ViewSetId,
 };
 use crate::layout::{MAX_LAYOUT_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, SplitAxis, SplitBranch};
 use crate::surface::view_sets::{
@@ -171,7 +171,7 @@ impl UiCompositionRouteAssignment {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CompositionMutation {
     SetSubject {
-        mount: RyeOsViewInstanceKey,
+        mount: RyeosViewInstanceKey,
         attachment: super::attachment::SelectionAttachment,
     },
     InsertTab {
@@ -285,7 +285,7 @@ pub enum CompositionMutation {
         tile_id: TileId,
     },
     FocusView {
-        mount: RyeOsViewInstanceKey,
+        mount: RyeosViewInstanceKey,
     },
     IsolateView {
         tab_id: ViewSetId,
@@ -796,7 +796,7 @@ mod tests {
         assert!(serde_json::from_value::<UiCompositionRequest>(raw).is_err());
         let mut focus = request();
         focus.mutation = CompositionMutation::FocusView {
-            mount: RyeOsViewInstanceKey::shared_dialog(
+            mount: RyeosViewInstanceKey::shared_dialog(
                 &PresentationId::try_new("foreign-presentation").unwrap(),
                 "launcher",
             )
