@@ -305,6 +305,29 @@ pub fn lazy_local_unlock_provider(
     })
 }
 
+/// The provider `ryeos start` registers so its own pre-launch reads of node
+/// config (the upgrade check opens the node key) run under the node's
+/// platform unlock: the file the command was given, else the source the node
+/// recorded. A descriptor source is not installed here: it is read once and
+/// closed, and the spawned daemon still needs it. A source that cannot be
+/// installed is a warning on standard error, as for
+/// [`lazy_local_unlock_provider`].
+pub fn lazy_start_unlock_provider(
+    app_root: PathBuf,
+    explicit_file: Option<PathBuf>,
+) -> Box<dyn Fn() + Send + Sync> {
+    Box::new(move || {
+        let installed = match &explicit_file {
+            Some(path) => install_for_start(&PlatformUnlockSource::File(path.clone()), &app_root)
+                .map(|()| true),
+            None => install_local_unlock_if_available(&app_root),
+        };
+        if let Err(error) = installed {
+            eprintln!("{error:#}");
+        }
+    })
+}
+
 /// The result of the daemon's start-time source check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartSource {
