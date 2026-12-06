@@ -147,8 +147,8 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
-    /// `principal record`, `calibration platform evidence` or `private key
-    /// file`.
+    /// `principal record`, `calibration platform evidence`, `private key
+    /// file` or `queued offline-operation request`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2140,6 +2140,7 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
     found.extend(detect_plain_key_files(app_root)?);
+    found.extend(detect_queued_offline_requests(app_root)?);
     Ok(found)
 }
 
@@ -2433,6 +2434,41 @@ fn detect_plain_key_files(app_root: &Path) -> Observed<Vec<StoredRecordFinding>>
         }
     }
     Ok(found)
+}
+
+/// Reader 6: the signing domain of each queued offline-operation request.
+///
+/// A request names the domain its signature is framed under, and the node
+/// refuses one whose domain is missing or is not the one its operation calls
+/// for (`offline_request_domain_mismatch`), so a request queued by an earlier
+/// release is never run. The queue is read through the offline queue's own
+/// reader (`read_queued_requests`: the inbox listing, the bounded read and the
+/// request parse the node applies) and each request is judged by the same
+/// `domain_matches_operation` the node's signature check uses. An absent queue
+/// has no finding; a queue or request that cannot be read is an unobserved
+/// check.
+fn detect_queued_offline_requests(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let queued = ryeos_node::offline_operation::deliver::read_queued_requests(app_root)
+        .map_err(|error| format!("{error:#}"))?;
+    Ok(queued
+        .into_iter()
+        .filter(|queued| !queued.request.domain_matches_operation())
+        .map(|queued| {
+            let domain = &queued.request.domain;
+            StoredRecordFinding {
+                record_kind: "queued offline-operation request",
+                file: queued.file.display().to_string(),
+                found: if domain.is_empty() {
+                    "no signing domain".to_owned()
+                } else {
+                    domain.clone()
+                },
+                expected: queued.request.body.signing_domain().to_owned(),
+                cure: "the node refuses this request at startup (`offline_request_domain_mismatch`) and never runs it; the requester signs it again with this release's `ryeos node offline-operation sign` (or the verb that first queued it) and submits the new request. No verb drops a queued request; the node records the old one as refused"
+                    .to_owned(),
+            }
+        })
+        .collect())
 }
 
 /// Observe the node. `drift` runs the two detectors that compare the node
@@ -5662,6 +5698,123 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             !matches!(&observed, Ok(found) if !found.is_empty()),
             "the link target was read"
         );
+    }
+
+    fn queued_body(operation: &str) -> ryeos_node::offline_operation::contract::RequestBody {
+        ryeos_node::offline_operation::contract::RequestBody {
+            schema: ryeos_node::offline_operation::contract::REQUEST_SCHEMA.to_owned(),
+            node_fingerprint: "a".repeat(64),
+            signer_fingerprint: "b".repeat(64),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: operation.to_owned(),
+            arguments: json!({}),
+            inputs: std::collections::BTreeMap::new(),
+            expected_result: std::collections::BTreeMap::new(),
+            precondition: std::collections::BTreeMap::new(),
+            issued_at: "2026-10-28T00:00:00Z".to_owned(),
+            not_after: "2026-10-28T01:00:00Z".to_owned(),
+        }
+    }
+
+    /// Queue `document` in the node's inbox under the digest of its bytes and
+    /// return the file.
+    fn queue_document(app: &Path, document: &[u8]) -> PathBuf {
+        let inbox = ryeos_node::offline_operation::deliver::inbox_dir(app);
+        std::fs::create_dir_all(&inbox).unwrap();
+        let file = inbox.join(format!("{}.json", lillux::sha256_hex(document)));
+        std::fs::write(&file, document).unwrap();
+        file
+    }
+
+    /// A request document as an earlier release wrote it: no `domain` field.
+    fn undomained_request(operation: &str) -> Vec<u8> {
+        let request = ryeos_node::offline_operation::contract::SignedRequest {
+            body: queued_body(operation),
+            domain: String::new(),
+            signature: "AAAA".to_owned(),
+        };
+        let mut document = serde_json::to_value(request).unwrap();
+        assert!(document.as_object_mut().unwrap().remove("domain").is_some());
+        serde_json::to_vec(&document).unwrap()
+    }
+
+    #[test]
+    fn an_absent_offline_queue_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_queued_offline_requests(app.path()), Ok(Vec::new()));
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        std::fs::create_dir_all(ryeos_node::offline_operation::deliver::inbox_dir(
+            app.path(),
+        ))
+        .unwrap();
+        assert_eq!(detect_queued_offline_requests(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_queued_request_with_no_signing_domain_is_a_finding_naming_it() {
+        let app = tempfile::tempdir().unwrap();
+        let routine = queue_document(app.path(), &undomained_request("node.reset.replay-indexes"));
+        let authority = queue_document(
+            app.path(),
+            &undomained_request("node.reset.accounting-ledger"),
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found
+                .iter()
+                .all(|f| f.record_kind == "queued offline-operation request")
+        );
+        let by_file = |file: &Path| {
+            found
+                .iter()
+                .find(|f| f.file == file.display().to_string())
+                .unwrap_or_else(|| panic!("no finding names {}", file.display()))
+        };
+        assert_eq!(by_file(&routine).found, "no signing domain");
+        assert_eq!(
+            by_file(&routine).expected,
+            ryeos_node::offline_operation::contract::REQUEST_DOMAIN
+        );
+        assert_eq!(
+            by_file(&authority).expected,
+            ryeos_node::offline_operation::contract::AUTHORITY_REQUEST_DOMAIN
+        );
+        let cure = &by_file(&routine).cure;
+        assert!(cure.contains("offline_request_domain_mismatch"), "{cure}");
+        assert!(cure.contains("offline-operation sign"), "{cure}");
+    }
+
+    #[test]
+    fn a_queued_request_under_the_wrong_domain_is_a_finding_and_the_right_one_is_not() {
+        let app = tempfile::tempdir().unwrap();
+        let contract = ryeos_node::offline_operation::contract::SignedRequest::parse(
+            &undomained_request("node.reset.replay-indexes"),
+        )
+        .unwrap();
+        let mut right = contract.clone();
+        right.domain = right.body.signing_domain().to_owned();
+        queue_document(app.path(), &serde_json::to_vec(&right).unwrap());
+        assert_eq!(detect_queued_offline_requests(app.path()), Ok(Vec::new()));
+        let mut wrong = contract;
+        wrong.domain = ryeos_node::offline_operation::contract::AUTHORITY_REQUEST_DOMAIN.to_owned();
+        let file = queue_document(app.path(), &serde_json::to_vec(&wrong).unwrap());
+        let found = detect_queued_offline_requests(app.path()).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].file, file.display().to_string());
+        assert_eq!(
+            found[0].found,
+            ryeos_node::offline_operation::contract::AUTHORITY_REQUEST_DOMAIN
+        );
+    }
+
+    #[test]
+    fn a_damaged_queued_request_is_an_unobserved_check() {
+        let app = tempfile::tempdir().unwrap();
+        queue_document(app.path(), b"not a request");
+        assert!(detect_queued_offline_requests(app.path()).is_err());
+        assert!(detect_stored_records(app.path()).is_err());
     }
 
     fn evidence_section(evidence: serde_json::Value) -> serde_json::Value {

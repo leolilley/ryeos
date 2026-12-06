@@ -887,7 +887,8 @@ Operator steps:
 
 ### offline-request signing domains
 
-An offline-operation request now names the signing domain it is signed under (`ryeos-offline-operation-authority-request-v1` for an operation the table marks authority-bearing, `ryeos-offline-operation-request-v1` for the rest), and the signature covers that domain and the canonical body. A node refuses a request whose domain is missing or is not the one its operation calls for, `offline_request_domain_mismatch`. A request signed before this release has no domain and is refused the same way.
+An offline-operation request now names the signing domain it is signed under (`ryeos-offline-operation-authority-request-v1` for an operation the table marks authority-bearing, `ryeos-offline-operation-request-v1` for the rest), and the signature covers that domain and the canonical body. A node refuses a request whose domain is missing or is not the one its operation calls for, `offline_request_domain_mismatch`. A request signed before this release has no domain and is refused the same way: a request an earlier release left queued is not run, it is refused `offline_request_domain_mismatch`. `ryeos node upgrade` reads each queued request and reports every one that names no domain, or not the one its operation calls for, as a stored-record finding naming its file.
 
+Detector: D8
 Operator steps:
-- An old queued request is refused typed (`offline_request_domain_mismatch`); re-issue it with `ryeos node offline-operation sign` (or the verb that queued it) and queue the new one.
+- An old queued request is refused typed (`offline_request_domain_mismatch`) and never run; re-issue it with `ryeos node offline-operation sign` (or the verb that queued it) and queue the new one. No verb drops a queued request.
