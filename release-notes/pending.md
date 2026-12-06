@@ -215,7 +215,7 @@ Operator steps:
 1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
 2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
 3. The same rebuild applies this release's other profile change, the item-listing disclosure swap (`service:items/list` replaces `service:ui/ryeos-ui/items/list`). A policy of your own that discloses the old name must name `service:items/list` instead.
-4. The same rebuild also applies this release's Node Surface reads: the profile discloses `service:vault/list` and `service:credential-profiles/list` to UI seats (vault names filtered to what the seat's key may receive or write; credential profiles to the operator alone).
+4. The same rebuild also applies this release's Node Surface reads: the profile discloses `service:vault/list` and `service:credential-profiles/list` to UI seats and adds both reads' capabilities to the browser-session ceiling (vault names filtered to what the seat's key may receive or write; credential profiles to the operator alone).
 
 ### bundle-resign bundle-release
 Operator steps:
@@ -645,7 +645,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile central-host.yaml
 
@@ -654,7 +654,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile contained-workflow.yaml
 
@@ -663,7 +663,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile core-knowledge.yaml
 
@@ -672,7 +672,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile core-scheduling.yaml
 
@@ -681,7 +681,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile core-workflow.yaml
 
@@ -690,7 +690,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile core.yaml
 
@@ -699,7 +699,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile development.yaml
 
@@ -708,7 +708,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile hosted-controller.yaml
 
@@ -717,7 +717,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile hosted-node.yaml
 
@@ -726,7 +726,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile hosted-workflow.yaml
 
@@ -735,7 +735,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile local-inference.yaml
 
@@ -744,7 +744,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile member.yaml
 
@@ -753,7 +753,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile standard-central-auth.yaml
 
@@ -762,7 +762,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### node-policy profile standard.yaml
 
@@ -771,7 +771,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
-- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
+- The profile also discloses `service:vault/list` and `service:credential-profiles/list` to UI seats, for the Node Surface's new Workers and Secrets tabs, and its browser-session ceiling (`ui_browser_sessions.session_scopes`) gains `ryeos.execute.service.vault/list` and `ryeos.execute.service.credential-profiles/list`, so a browser seat's session holds them. Each read still answers only what the seat's own key may read: vault names filtered to what that key may receive or write, and credential profiles to the operator alone. The same re-init picks them up; a policy you wrote yourself shows those two tabs' data only once it names both reads.
 
 ### version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA
 

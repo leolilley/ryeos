@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:54:49Z:d08b32c57ade5411dbe41a5d8eda757c381cf898dc2881635eaeffdcae260d5d:wWgQTUjKjimQ6c3sxfc+8W0vJHwgk/4mleAu87UxgHKdJ9EdlVC1bELG4yRXYIXsj/iFDH4M482N2h9xcvZ2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T05:13:52Z:ff7e8f3f28e33c8765a654851e29f4cb70f11b4e0ff9bd9c238f1b3b29257ad3:hl9wBNReZFoIKXwEZFn7dIGTQn1Fx5X/EtImaYr/menpoHWrc7w97CABI9kOzr6yYrxFkWRFEkrHKggZu591Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -533,6 +533,8 @@ policies:
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
       - ryeos.execute.service.worker-executions/approvals
+      - ryeos.execute.service.vault/list
+      - ryeos.execute.service.credential-profiles/list
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get

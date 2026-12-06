@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:54:49Z:7eb4cd3c5ea29427af6fdf868924efa8083fd129c6ce9d11e045e0da8714b770:rZ4erlOcfu5O19aB/72VG5/9cn38lT8djvbP7w/ubvpFayAKrHhA2f4PhRaT+d8gxC+uYhH8DnCu/2/cIbNiAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T05:13:52Z:fa14dc7e521e950652f27bcb854dada4c40fe6a1480a28a9f2c606c6b1bcf3ad:EslasD+tgUmIr8BIyjQKlJ1m1ORopxts86VDmHTsk2isFZKZ+pFSb+3UEcr842du0/GvprV5u3LOPL/EtLlcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -525,6 +525,8 @@ policies:
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
       - ryeos.execute.service.worker-executions/approvals
+      - ryeos.execute.service.vault/list
+      - ryeos.execute.service.credential-profiles/list
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get

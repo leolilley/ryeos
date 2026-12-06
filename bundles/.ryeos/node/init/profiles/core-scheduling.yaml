@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:54:49Z:e23a5c3606f4836cdffca32ae4c6204006d2c17157e0d41793f12eb261601238:oBYyL0Azgrqgpu0WuVrb6o6wF21G3VFDMbyumnWsAHPI6JGbhuIRgJ9HeHBOhmXu1Aj3Nu23b50+X/kQD/7LCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T05:13:52Z:6c755df9cf22b2e9ec677819aaba291436be078db21bc27cf7fc4c57fec05da2:0BaK8hdmHfT/r2jBjveVWNptw+J+w7oW4pHL0xKjgOM8rx7JKOEhfadfZX9q3AR5aQpxaiRmeqh0036fHy9UDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -503,6 +503,8 @@ policies:
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
       - ryeos.execute.service.worker-executions/approvals
+      - ryeos.execute.service.vault/list
+      - ryeos.execute.service.credential-profiles/list
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get

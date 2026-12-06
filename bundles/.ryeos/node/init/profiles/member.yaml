@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:54:49Z:40dee07c44a43962d3389775be4e0470ec7679c79128e3b63c789f33964f9e8e:jy4qs8Z6YhVZNGAidWXnE8KJ+o0jf6ikO4BAszj1IGWzRzUgiPkU7BcuA38y50YfRxQCDKsw638niOUc2PbiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T05:13:52Z:7a32040529d819ebe1bcb8737f5633db1f80959299ace5e81fab5d92854a478e:e8CAxHhI1Srydc4su/Xh3WbfLaQ6ciJZB1KxZ+rKSjssv7EWEK15CxiSRr/N+ts8yu8bP14Yly9yE4aHRqiCCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -549,6 +549,8 @@ policies:
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
       - ryeos.execute.service.worker-executions/approvals
+      - ryeos.execute.service.vault/list
+      - ryeos.execute.service.credential-profiles/list
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get

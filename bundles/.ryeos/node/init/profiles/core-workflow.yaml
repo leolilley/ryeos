@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:54:49Z:fa27e0031ad9f11cdf17022f00960858c116d90e45956942c6f141bee5419ec8:8T3rfAQo1HeYodGyh8sSxt+XAUl9GqgnzZ9v3wzivhaJdKyiG7nGzEnhYOlIa5hoqj8jYJ9sOEM7jjXpCEgfBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T05:13:52Z:61bbc84aecb4657e9d2c7f2f414a9a176e6dfc35fd334d687ab5a84c3a16d1b8:g8EmzhtE4xNNrbs1dSojbhDib8rFrcETTyDu03uU6Jg0Jw0Smch73jFKpU26lLj6TUrh/UfPriLddQnMCYQsBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -503,6 +503,8 @@ policies:
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
       - ryeos.execute.service.worker-executions/approvals
+      - ryeos.execute.service.vault/list
+      - ryeos.execute.service.credential-profiles/list
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
