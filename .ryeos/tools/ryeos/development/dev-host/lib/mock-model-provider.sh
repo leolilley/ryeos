@@ -161,6 +161,7 @@ profiles:
         output_per_million: "2"
         covered_dimensions: [input_tokens, output_tokens]
 pricing:
+  unit: usd
   models:
     {model}:
       input_per_million: "1"

@@ -1,4 +1,4 @@
-//! Doctor row `default_route_spend`: whether a finite `spend_usd` can run on
+//! Doctor row `default_route_spend`: whether a finite `limits.spend` can run on
 //! the node's default (`general`) route.
 //!
 //! A finite spend limit is admitted only on a route whose signed provider
@@ -106,10 +106,10 @@ fn from_records(
             "model": route.model,
             "finite_spend": "refused",
             "note": format!(
-                "no signed spend tariff on {}/{}: a directive with a finite spend_usd on the general tier is refused",
+                "no signed spend tariff on {}/{}: a directive with a finite limits.spend on the general tier is refused",
                 route.provider, route.model
             ),
-            "fix": "run `ryeos setup` and choose a model with a signed tariff, or run without spend_usd",
+            "fix": "run `ryeos setup` and choose a model with a signed tariff, or run without limits.spend",
         }),
     )
 }

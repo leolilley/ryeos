@@ -55,7 +55,7 @@ pub fn plant_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyho
 }
 
 /// The stub provider with explicit-free pricing, or (`paid`) with a signed
-/// tariff spend authority so a finite `limits.spend_usd` reserves and charges
+/// tariff spend authority so a finite `limits.spend` reserves and charges
 /// money. At the default context window the reserved maximum per attempt is
 /// $0.72768 (727_680_000 nanos).
 pub fn plant_provider_priced(
@@ -113,6 +113,7 @@ pub fn plant_provider_full(
     let top_extra: String = top_extra.lines().map(|line| format!("{line}\n")).collect();
     let pricing = if paid && cache_tariff {
         r#"pricing:
+  unit: usd
   input_per_million: "2"
   output_per_million: "10"
 spend_authority:
@@ -131,6 +132,7 @@ spend_authority:
 "#
     } else if paid {
         r#"pricing:
+  unit: usd
   input_per_million: "2"
   output_per_million: "10"
 spend_authority:
@@ -147,6 +149,7 @@ spend_authority:
 "#
     } else {
         r#"pricing:
+  unit: usd
   explicitly_free: true
   input_per_million: "0"
   output_per_million: "0"
@@ -181,7 +184,7 @@ pub fn plant_named_provider(
         "",
         "",
         "",
-        "pricing:\n  explicitly_free: true\n  input_per_million: \"0\"\n  output_per_million: \"0\"\n",
+        "pricing:\n  unit: usd\n  explicitly_free: true\n  input_per_million: \"0\"\n  output_per_million: \"0\"\n",
     )
 }
 

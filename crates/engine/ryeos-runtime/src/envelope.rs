@@ -6,6 +6,7 @@
 //! `EnvelopeTarget` is gone — the runtime gets the root path / digest /
 //! kind / id from `LaunchEnvelope.resolution.root` directly.
 
+pub use ryeos_accounting::AmountSet;
 pub use ryeos_engine::launch_envelope_types::{
     AggregateExecutionLimits, COST_BASIS_ROLLUP, DeadlineLimits, EnvelopeAccountingScope,
     EnvelopeCallback, EnvelopePolicy, EnvelopeRequest, EnvelopeRoots, HardLimits, ItemDescriptor,
@@ -67,11 +68,14 @@ pub fn dedicated_session_terminal_result(
 ///
 /// The session projection carries `worker_result_cost`: the three JSON
 /// pointers the admitted profile declares for the result-marked notification,
-/// each applied to the projection's `worker_result` payload. Each pointer must
-/// select a non-negative integer; micro-dollars are exact multiples of the
-/// fixed-point nano-dollar unit. A projection with no declared pointers, a
-/// pointer that is absent or selects anything else, or a value that does not
-/// satisfy the shared cost contract reports no cost.
+/// each applied to the projection's `worker_result` payload, and the cost
+/// `unit` the profile declares as a literal. Each pointer must select a
+/// non-negative integer; micro-units are exact multiples of the fixed-point
+/// nano unit. The unit comes only from the admitted profile: a projection
+/// with no declared unit or an invalid one, no declared pointers, a pointer
+/// that is absent or selects anything else, or a value that does not satisfy
+/// the shared cost contract reports no cost. A unit is never defaulted. A
+/// zero cost reports no spend (a total omits zero units).
 pub fn worker_result_cost(session: &serde_json::Value) -> Option<RuntimeCost> {
     let declared = session.get("worker_result_cost")?.as_object()?;
     let payload = session.get("worker_result")?;
@@ -79,13 +83,19 @@ pub fn worker_result_cost(session: &serde_json::Value) -> Option<RuntimeCost> {
         |field: &str| -> Option<u64> { payload.pointer(declared.get(field)?.as_str()?)?.as_u64() };
     let input_tokens = select("input_tokens")?;
     let output_tokens = select("output_tokens")?;
+    let unit = declared.get("unit")?.as_str()?;
+    ryeos_accounting::validate_unit(unit).ok()?;
     let nanos = select("cost_micro_usd")?
         .checked_mul(1_000)
         .and_then(|nanos| i64::try_from(nanos).ok())?;
     let cost = RuntimeCost {
         input_tokens,
         output_tokens,
-        total_usd: UsdNanos::from_nanos(nanos).ok()?,
+        spend: if nanos == 0 {
+            ryeos_accounting::AmountSet::new()
+        } else {
+            ryeos_accounting::AmountSet::single(unit, UsdNanos::from_nanos(nanos).ok()?).ok()?
+        },
         basis: None,
         usage_status: Default::default(),
     };
@@ -838,7 +848,8 @@ mod tests {
         let cost = RuntimeCost {
             input_tokens: 3,
             output_tokens: 4,
-            total_usd: UsdNanos::from_nanos(5_000).unwrap(),
+            spend: ryeos_accounting::AmountSet::single("usd", UsdNanos::from_nanos(5_000).unwrap())
+                .unwrap(),
             basis: None,
             usage_status: Default::default(),
         };
@@ -853,7 +864,7 @@ mod tests {
             json!({
                 "child_thread_id":"T-child","status":"completed","outcome_kind":"completed",
                 "result":worker_result,
-                "cost":{"input_tokens":3,"output_tokens":4,"total_usd":"0.000005"},
+                "cost":{"input_tokens":3,"output_tokens":4,"spend":{"usd":"0.000005"}},
             })
         );
     }
@@ -907,6 +918,7 @@ mod tests {
             "input_tokens": "/result/usage/input_tokens",
             "output_tokens": "/result/usage/output_tokens",
             "cost_micro_usd": "/result/usage/cost_micro_usd",
+            "unit": "usd",
         })
     }
 
@@ -922,7 +934,10 @@ mod tests {
         let cost = result.cost.expect("usage maps to cost");
         assert_eq!(cost.input_tokens, 120);
         assert_eq!(cost.output_tokens, 34);
-        assert_eq!(cost.total_usd.to_canonical_string(), "0.0025");
+        assert_eq!(
+            cost.spend.get("usd").unwrap().to_canonical_string(),
+            "0.0025"
+        );
         assert_eq!(cost.basis, None);
     }
 
@@ -931,12 +946,43 @@ mod tests {
         let session = json!({
             "worker_result_cost": {
                 "input_tokens": "/u/in", "output_tokens": "/u/out",
-                "cost_micro_usd": "/u/micro"},
+                "cost_micro_usd": "/u/micro", "unit": "usd"},
             "worker_result": {"u": {"in": 7, "out": 8, "micro": 3}},
         });
         let cost = worker_result_cost(&session).expect("declared pointers map");
         assert_eq!((cost.input_tokens, cost.output_tokens), (7, 8));
-        assert_eq!(cost.total_usd.to_canonical_string(), "0.000003");
+        assert_eq!(
+            cost.spend.get("usd").unwrap().to_canonical_string(),
+            "0.000003"
+        );
+    }
+
+    #[test]
+    fn worker_result_cost_uses_the_declared_unit() {
+        let session = |unit: serde_json::Value| {
+            json!({
+                "worker_result_cost": {
+                    "input_tokens": "/u/in", "output_tokens": "/u/out",
+                    "cost_micro_usd": "/u/micro", "unit": unit},
+                "worker_result": {"u": {"in": 7, "out": 8, "micro": 3}},
+            })
+        };
+        let cost = worker_result_cost(&session(json!("eur"))).expect("declared unit");
+        assert_eq!(cost.spend.units(), vec!["eur"]);
+        assert!(cost.spend.get("usd").is_none());
+        // A missing, non-string or invalid unit is no cost, never a default.
+        assert!(worker_result_cost(&session(json!(null))).is_none());
+        assert!(worker_result_cost(&session(json!("USD"))).is_none());
+        let mut without = session(json!("usd"));
+        without["worker_result_cost"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unit");
+        assert!(worker_result_cost(&without).is_none());
+        // A zero cost omits the unit from the total.
+        let mut zero = session(json!("usd"));
+        zero["worker_result"]["u"]["micro"] = json!(0);
+        assert!(worker_result_cost(&zero).unwrap().spend.is_empty());
     }
 
     #[test]
@@ -1159,7 +1205,7 @@ mod tests {
                 "result": null,
                 "outputs": null,
                 "warnings": [],
-                "cost": {"input_tokens": 1, "total_usd": "0.01"},
+                "cost": {"input_tokens": 1, "spend": {"usd": "0.01"}},
             }),
         ] {
             assert!(!envelope_succeeded(&malformed));

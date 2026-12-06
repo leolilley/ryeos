@@ -21,10 +21,10 @@ const MAX_WAIT: Duration = Duration::from_secs(120);
 const RESERVED_MAX_NANOS: i64 = 727_680_000;
 
 /// Hard spend limit large enough for four reservations.
-const FINITE_BUDGET: &str = "limits:\n  spend_usd: \"3\"\n";
+const FINITE_BUDGET: &str = "limits:\n  spend: {usd: \"3\"}\n";
 
 fn repeatable_header() -> &'static str {
-    "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\n"
+    "provider_contact: repeatable\nlimits:\n  spend: {usd: \"3\"}\n"
 }
 
 fn once_header() -> &'static str {

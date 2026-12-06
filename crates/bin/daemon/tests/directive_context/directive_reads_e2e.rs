@@ -69,6 +69,7 @@ schemas:
     path: max_tokens
     semantics: provider_native_output_tokens
 pricing:
+  unit: usd
   input_per_million: "0.0"
   output_per_million: "0.0"
 "#

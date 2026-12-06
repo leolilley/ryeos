@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ryeos_accounting::UsdNanos;
+use ryeos_accounting::AmountSet;
 use ryeos_engine::execution_policy::{PolicySourceKind, ResolvedExecutionPolicy, Sourced};
 use ryeos_engine::runtime_registry::RuntimeLimitsDecl;
 use serde::{Deserialize, Serialize};
@@ -84,9 +84,11 @@ pub struct LimitValues {
     pub turns: u32,
     #[serde(default = "default_tokens")]
     pub tokens: u64,
-    /// Fixed-point USD as a canonical decimal string; `"0"` = unlimited.
-    #[serde(default = "default_spend")]
-    pub spend_usd: UsdNanos,
+    /// Per-unit spend caps, a unit-keyed map of canonical decimal strings
+    /// (`{usd: "4"}`). A unit that is absent has no cap; `"0"` present is an
+    /// explicit unlimited cap in that unit.
+    #[serde(default, skip_serializing_if = "AmountSet::is_empty")]
+    pub spend: AmountSet,
     #[serde(default = "default_spawns")]
     pub spawns: u32,
     #[serde(default = "default_depth")]
@@ -109,7 +111,7 @@ impl Default for LimitValues {
         Self {
             turns: default_turns(),
             tokens: default_tokens(),
-            spend_usd: default_spend(),
+            spend: AmountSet::new(),
             spawns: default_spawns(),
             depth: default_depth(),
             duration_seconds: default_duration(),
@@ -124,6 +126,7 @@ impl LimitValues {
     fn validate(&self, source: &str, declaration: &RuntimeLimitsDecl) -> anyhow::Result<()> {
         // `UsdNanos` is non-negative fixed point by construction; the old
         // finite/non-negative float validation is enforced by the type.
+        refuse_spend_usd_key(source, &self.runtime)?;
         validate_runtime_dimensions(source, &self.runtime, declaration)?;
         Ok(())
     }
@@ -135,8 +138,15 @@ pub struct LimitCaps {
     pub turns: Option<u32>,
     #[serde(default, deserialize_with = "present_cap")]
     pub tokens: Option<u64>,
-    #[serde(default, deserialize_with = "present_cap")]
-    pub spend_usd: Option<UsdNanos>,
+    /// Per-unit spend ceilings. A unit that is absent has no ceiling; `"0"`
+    /// present is an explicit unlimited ceiling in that unit. `spend: null`
+    /// is refused like every other null cap.
+    #[serde(
+        default,
+        deserialize_with = "present_spend_cap",
+        skip_serializing_if = "AmountSet::is_empty"
+    )]
+    pub spend: AmountSet,
     #[serde(default, deserialize_with = "present_cap")]
     pub spawns: Option<u32>,
     #[serde(default, deserialize_with = "present_cap")]
@@ -159,7 +169,7 @@ impl LimitCaps {
         LimitCaps {
             turns: clamp_cap(self.turns, ceiling.turns),
             tokens: clamp_cap(self.tokens, ceiling.tokens),
-            spend_usd: clamp_cap(self.spend_usd, ceiling.spend_usd),
+            spend: self.spend.min_per_unit(&ceiling.spend),
             spawns: clamp_cap(self.spawns, ceiling.spawns),
             depth: clamp_cap(self.depth, ceiling.depth),
             duration_seconds: clamp_cap(self.duration_seconds, ceiling.duration_seconds),
@@ -202,9 +212,22 @@ impl LimitCaps {
     }
 
     fn validate(&self, source: &str, declaration: &RuntimeLimitsDecl) -> anyhow::Result<()> {
+        refuse_spend_usd_key(source, &self.runtime)?;
         validate_runtime_dimensions(source, &self.runtime, declaration)?;
         Ok(())
     }
+}
+
+/// The retired `spend_usd` key names no runtime dimension: refuse it naming
+/// the replacement instead of the generic undeclared-dimension message.
+fn refuse_spend_usd_key(source: &str, values: &BTreeMap<String, u64>) -> anyhow::Result<()> {
+    if values.contains_key("spend_usd") {
+        anyhow::bail!(
+            "{source}.spend_usd is no longer a limit; state {source}.spend as a per-unit map, \
+             for example `spend: {{usd: \"4\"}}`"
+        );
+    }
+    Ok(())
 }
 
 fn validate_runtime_dimensions(
@@ -233,9 +256,6 @@ fn default_turns() -> u32 {
 fn default_tokens() -> u64 {
     0
 }
-fn default_spend() -> UsdNanos {
-    UsdNanos::ZERO
-}
 fn default_spawns() -> u32 {
     0
 }
@@ -263,10 +283,7 @@ pub fn compute_effective_limits(
     let mut hard = HardLimits {
         turns: sentinel_clamp(requested.turns, caps.turns.unwrap_or(0)),
         tokens: sentinel_clamp(requested.tokens, caps.tokens.unwrap_or(0)),
-        spend_usd: sentinel_clamp(
-            requested.spend_usd,
-            caps.spend_usd.unwrap_or(UsdNanos::ZERO),
-        ),
+        spend: requested.spend.min_per_unit(&caps.spend),
         spawns: sentinel_clamp(requested.spawns, caps.spawns.unwrap_or(0)),
         depth: sentinel_clamp(requested.depth, caps.depth.unwrap_or(0)),
         duration_seconds: sentinel_clamp(
@@ -313,7 +330,7 @@ pub fn compute_effective_limits(
         // A child can never exceed the parent that spawned it.
         hard.turns = sentinel_clamp(hard.turns, parent.turns);
         hard.tokens = sentinel_clamp(hard.tokens, parent.tokens);
-        hard.spend_usd = sentinel_clamp(hard.spend_usd, parent.spend_usd);
+        hard.spend = hard.spend.min_per_unit(&parent.spend);
         hard.spawns = sentinel_clamp(hard.spawns, parent.spawns);
         hard.depth = sentinel_clamp(hard.depth, parent.depth);
         hard.duration_seconds = sentinel_clamp(hard.duration_seconds, parent.duration_seconds);
@@ -345,7 +362,9 @@ pub fn clamp_to_schedule_ceiling(
 ) -> HardLimits {
     hard.turns = sentinel_clamp(hard.turns, ceiling.turns.unwrap_or(0));
     hard.tokens = sentinel_clamp(hard.tokens, ceiling.tokens.unwrap_or(0));
-    hard.spend_usd = sentinel_clamp(hard.spend_usd, ceiling.spend_usd.unwrap_or(UsdNanos::ZERO));
+    if let Some(spend) = &ceiling.spend {
+        hard.spend = hard.spend.min_per_unit(spend);
+    }
     hard.spawns = sentinel_clamp(hard.spawns, ceiling.spawns.unwrap_or(0));
     hard.depth = sentinel_clamp(hard.depth, ceiling.depth.unwrap_or(0));
     hard.duration_seconds =
@@ -396,6 +415,20 @@ where
     }
 }
 
+/// A spend cap set is a map or absent; an explicit null is refused for the
+/// same reason as any other null cap.
+fn present_spend_cap<'de, D>(deserializer: D) -> Result<AmountSet, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Option::<AmountSet>::deserialize(deserializer)? {
+        Some(value) => Ok(value),
+        None => Err(serde::de::Error::custom(
+            "a cap may not be null; omit the key for no cap",
+        )),
+    }
+}
+
 /// A cap clamped by a ceiling cap; `None` and the zero value both mean
 /// unlimited, and an unlimited result is `None`.
 fn clamp_cap<T: Copy + PartialOrd + Default>(value: Option<T>, ceiling: Option<T>) -> Option<T> {
@@ -440,6 +473,12 @@ pub fn merge_header_limits(
     let m = merged
         .as_object_mut()
         .expect("LimitValues always serializes to a JSON object");
+    if overlay.contains_key("spend_usd") {
+        anyhow::bail!(
+            "`limits.spend_usd` is no longer a limit; state `limits.spend` as a per-unit map, \
+             for example `spend: {{usd: \"4\"}}`"
+        );
+    }
     for (k, v) in overlay {
         if k == "aggregate" || k == "deadline" {
             let nested = v
@@ -625,6 +664,125 @@ pub fn apply_caller_limit_overrides(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ryeos_accounting::UsdNanos;
+
+    fn usd_cap(value: &str) -> AmountSet {
+        AmountSet::single("usd", UsdNanos::parse_canonical(value).unwrap()).unwrap()
+    }
+
+    fn cap_set(json: &str) -> AmountSet {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn limits_spend_inherits_min_per_unit() {
+        let caps = LimitCaps {
+            spend: cap_set(r#"{"usd":"2"}"#),
+            ..Default::default()
+        };
+        // A node cap clamps a larger request; a unit only in the request
+        // survives; a present cap beats a "0" (unlimited) request.
+        let requested = LimitValues {
+            spend: cap_set(r#"{"usd":"5","eur":"3"}"#),
+            ..Default::default()
+        };
+        let hard = compute_effective_limits(
+            Some(&requested),
+            &LimitValues::default(),
+            &caps,
+            None,
+            &runtime_declaration(),
+        );
+        assert_eq!(hard.spend, cap_set(r#"{"eur":"3","usd":"2"}"#));
+        let unlimited = LimitValues {
+            spend: cap_set(r#"{"usd":"0"}"#),
+            ..Default::default()
+        };
+        let hard = compute_effective_limits(
+            Some(&unlimited),
+            &LimitValues::default(),
+            &caps,
+            None,
+            &runtime_declaration(),
+        );
+        assert_eq!(hard.spend, usd_cap("2"));
+        // The parent clamps the child, per unit.
+        let parent = HardLimits {
+            spend: cap_set(r#"{"usd":"1"}"#),
+            ..Default::default()
+        };
+        let hard = compute_effective_limits(
+            Some(&requested),
+            &LimitValues::default(),
+            &LimitCaps::default(),
+            Some(&parent),
+            &runtime_declaration(),
+        );
+        assert_eq!(hard.spend, cap_set(r#"{"eur":"3","usd":"1"}"#));
+        // No cap anywhere: no unit on the wire.
+        let hard = compute_effective_limits(
+            None,
+            &LimitValues::default(),
+            &LimitCaps::default(),
+            None,
+            &runtime_declaration(),
+        );
+        assert!(hard.spend.is_empty());
+    }
+
+    #[test]
+    fn authored_spend_usd_is_refused_naming_the_key() {
+        let base = LimitValues::default();
+        for header in [
+            serde_json::json!({"spend_usd": "4"}),
+            serde_json::json!({"spend_usd": 4}),
+        ] {
+            let error = merge_header_limits(&base, &header, &runtime_declaration()).unwrap_err();
+            let message = error.to_string();
+            assert!(
+                message.contains("limits.spend_usd") && message.contains("limits.spend"),
+                "{message}"
+            );
+        }
+        // The node config spelling is refused too (the number spelling falls
+        // into the runtime-dimension check and is named; the string spelling
+        // fails the typed parse).
+        let numeric: LimitValues =
+            serde_json::from_value(serde_json::json!({"spend_usd": 4})).unwrap();
+        let error = numeric
+            .validate("limits.defaults", &runtime_declaration())
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("limits.defaults.spend"),
+            "{error}"
+        );
+        assert!(
+            serde_json::from_value::<LimitValues>(serde_json::json!({"spend_usd": "4"})).is_err()
+        );
+    }
+
+    #[test]
+    fn a_header_spend_map_replaces_the_base_map_whole() {
+        let base = LimitValues {
+            spend: cap_set(r#"{"usd":"1","eur":"2"}"#),
+            ..Default::default()
+        };
+        let merged = merge_header_limits(
+            &base,
+            &serde_json::json!({"spend": {"usd": "4"}}),
+            &runtime_declaration(),
+        )
+        .unwrap();
+        assert_eq!(merged.spend, usd_cap("4"));
+    }
+
+    #[test]
+    fn a_null_spend_cap_is_refused() {
+        assert!(serde_json::from_value::<LimitCaps>(serde_json::json!({"spend": null})).is_err());
+        let caps: LimitCaps =
+            serde_json::from_value(serde_json::json!({"spend": {"usd": "0"}})).unwrap();
+        assert_eq!(caps.spend, usd_cap("0"));
+    }
 
     fn runtime_values(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
         entries
@@ -701,7 +859,7 @@ mod tests {
         // Authoritative money never passes through JSON numbers at all.
         let err = merge_header_limits(
             &base,
-            &serde_json::json!({ "spend_usd": -1.0 }),
+            &serde_json::json!({ "spend": {"usd": -1.0} }),
             &runtime_declaration(),
         )
         .unwrap_err();
@@ -712,7 +870,7 @@ mod tests {
         // A signed decimal string is rejected by the canonical parser.
         let err = merge_header_limits(
             &base,
-            &serde_json::json!({ "spend_usd": "-1" }),
+            &serde_json::json!({ "spend": {"usd": "-1"} }),
             &runtime_declaration(),
         )
         .unwrap_err();
@@ -725,14 +883,14 @@ mod tests {
         // their caps, not just turns/duration.
         let requested = LimitValues {
             tokens: 0,
-            spend_usd: UsdNanos::ZERO,
+            spend: usd_cap("0"),
             spawns: 0,
             runtime: runtime_values(&[("actions", 0), ("payload_bytes", 0)]),
             ..Default::default()
         };
         let caps = LimitCaps {
             tokens: Some(1000),
-            spend_usd: Some(UsdNanos::parse_canonical("1.5").unwrap()),
+            spend: usd_cap("1.5"),
             spawns: Some(3),
             runtime: runtime_values(&[("actions", 8), ("payload_bytes", 32_768)]),
             ..Default::default()
@@ -747,7 +905,7 @@ mod tests {
         assert_eq!(hard.runtime_limit("actions"), 8);
         assert_eq!(hard.tokens, 1000);
         assert_eq!(hard.runtime_limit("payload_bytes"), 32_768);
-        assert_eq!(hard.spend_usd, UsdNanos::parse_canonical("1.5").unwrap());
+        assert_eq!(hard.spend, usd_cap("1.5"));
         assert_eq!(hard.spawns, 3);
     }
 
@@ -825,7 +983,7 @@ mod tests {
             turns: 100,
             tokens: 50_000,
             duration_seconds: 0,
-            spend_usd: UsdNanos::parse_canonical("5").unwrap(),
+            spend: usd_cap("5"),
             ..Default::default()
         };
         let caps = LimitCaps {
@@ -849,14 +1007,14 @@ mod tests {
             duration_seconds: Some(120),
             // Looser than the item request: the request stays.
             tokens: Some(1_000_000),
-            spend_usd: Some(UsdNanos::parse_canonical("0.5").unwrap()),
+            spend: Some(usd_cap("0.5")),
             ..Default::default()
         };
         let clamped = clamp_to_schedule_ceiling(hard, &ceiling);
         assert_eq!(clamped.turns, 5);
         assert_eq!(clamped.duration_seconds, 120);
         assert_eq!(clamped.tokens, 50_000);
-        assert_eq!(clamped.spend_usd, UsdNanos::parse_canonical("0.5").unwrap());
+        assert_eq!(clamped.spend, usd_cap("0.5"));
         // Dimensions the ceiling leaves out keep their computed value.
         assert_eq!(clamped.spawns, 0);
     }
@@ -1179,7 +1337,7 @@ mod tests {
     #[test]
     fn a_project_limits_file_cannot_raise_a_node_cap() {
         let key = limits_test_key();
-        let node_caps = "defaults: {}\ncaps:\n  turns: 10\n  spend_usd: \"2\"\n  actions: 6\n";
+        let node_caps = "defaults: {}\ncaps:\n  turns: 10\n  spend: {usd: \"2\"}\n  actions: 6\n";
         let resolve = |project_caps: &str| {
             let tmp = tempfile::tempdir().unwrap();
             let project = tmp.path().join("project");
@@ -1207,24 +1365,24 @@ mod tests {
             load_limits_config_from_loader(&loader, &runtime_declaration())
                 .map(|config| config.expect("both layers are present").caps)
         };
-        let two_dollars = UsdNanos::parse_canonical("2").unwrap();
+        let two_dollars = usd_cap("2");
 
-        let higher = resolve("  turns: 11\n  spend_usd: \"3\"\n  actions: 7\n").unwrap();
+        let higher = resolve("  turns: 11\n  spend: {usd: \"3\"}\n  actions: 7\n").unwrap();
         assert_eq!(
             higher.turns,
             Some(10),
             "a higher project cap is held to the node's"
         );
-        assert_eq!(higher.spend_usd, Some(two_dollars));
+        assert_eq!(higher.spend, two_dollars);
         assert_eq!(higher.runtime.get("actions"), Some(&6));
 
-        let unlimited = resolve("  turns: 0\n  spend_usd: \"0\"\n  actions: 0\n").unwrap();
+        let unlimited = resolve("  turns: 0\n  spend: {usd: \"0\"}\n  actions: 0\n").unwrap();
         assert_eq!(
             unlimited.turns,
             Some(10),
             "a project 0 never makes a node cap unlimited"
         );
-        assert_eq!(unlimited.spend_usd, Some(two_dollars));
+        assert_eq!(unlimited.spend, two_dollars);
         assert_eq!(unlimited.runtime.get("actions"), Some(&6));
 
         let missing = resolve("  spawns: 3\n").unwrap();
@@ -1233,14 +1391,11 @@ mod tests {
             Some(10),
             "a missing project key falls back to the node cap"
         );
-        assert_eq!(missing.spend_usd, Some(two_dollars));
+        assert_eq!(missing.spend, two_dollars);
 
-        let lower = resolve("  turns: 4\n  spend_usd: \"1\"\n  actions: 2\n").unwrap();
+        let lower = resolve("  turns: 4\n  spend: {usd: \"1\"}\n  actions: 2\n").unwrap();
         assert_eq!(lower.turns, Some(4), "a lower project cap takes effect");
-        assert_eq!(
-            lower.spend_usd,
-            Some(UsdNanos::parse_canonical("1").unwrap())
-        );
+        assert_eq!(lower.spend, usd_cap("1"));
         assert_eq!(lower.runtime.get("actions"), Some(&2));
 
         for (shape, project_caps) in [("null", "  turns: ~\n"), ("wrong type", "  turns: many\n")] {
@@ -1262,7 +1417,7 @@ mod tests {
         write_limits_config(
             &project,
             &lillux::signature::sign_content(
-                "defaults: {}\ncaps:\n  spend_usd: -1.0\n",
+                "defaults: {}\ncaps:\n  spend: {usd: -1.0}\n",
                 &key,
                 "#",
                 None,
@@ -1354,7 +1509,7 @@ mod tests {
         let defaults = LimitValues {
             tokens: 123_456,
             spawns: 42,
-            spend_usd: UsdNanos::parse_canonical("9").unwrap(),
+            spend: usd_cap("9"),
             ..Default::default()
         };
         let requested = apply_execution_policy_item_overrides(
@@ -1371,7 +1526,7 @@ mod tests {
         assert_eq!(requested.duration_seconds, 7200);
         assert_eq!(requested.tokens, 123_456);
         assert_eq!(requested.spawns, 42);
-        assert_eq!(requested.spend_usd, UsdNanos::parse_canonical("9").unwrap());
+        assert_eq!(requested.spend, usd_cap("9"));
     }
 
     #[test]

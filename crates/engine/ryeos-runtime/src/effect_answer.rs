@@ -191,7 +191,7 @@ mod tests {
                     "cost": {
                         "input_tokens": tokens,
                         "output_tokens": 1,
-                        "total_usd": "0.000000001"
+                        "spend": {"usd": "0.000000001"}
                     }
                 }
             })

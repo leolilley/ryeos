@@ -426,7 +426,8 @@ config:
   workload_client_delegation_caps: []
 limits:
   duration_seconds: 3660
-  spend_usd: "1"
+  spend:
+    usd: "1"
 requires:
   capabilities:
     declared:

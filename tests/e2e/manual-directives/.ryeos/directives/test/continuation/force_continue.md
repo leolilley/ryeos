@@ -9,7 +9,8 @@ model:
 limits:
   turns: 4
   tokens: 80000
-  spend_usd: "0.05"
+  spend:
+    usd: "0.05"
   depth: 2
 continuation:
   carry_turns: 1

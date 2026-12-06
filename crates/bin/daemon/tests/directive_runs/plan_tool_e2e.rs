@@ -243,7 +243,7 @@ async fn a_compaction_carries_the_latest_plan_as_one_pinned_input_from_origin_pl
 
 /// The plan header with a repeatable provider contact and a spend limit, so a
 /// call cut by a restart is retried rather than failed typed.
-const PLAN_RESTART_HEADER: &str = "plan:\n  max_steps: 4\n  max_step_bytes: 60\nprovider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\n";
+const PLAN_RESTART_HEADER: &str = "plan:\n  max_steps: 4\n  max_step_bytes: 60\nprovider_contact: repeatable\nlimits:\n  spend: {usd: \"3\"}\n";
 
 /// The plan call and its answer, as a request carries them: the assistant
 /// message holding the call and the tool message answering it.

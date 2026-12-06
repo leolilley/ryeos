@@ -111,6 +111,7 @@ profiles:
         output_per_million: "0.28"
         covered_dimensions: [output_tokens, cache_read_tokens, cache_miss_tokens]
 pricing:
+  unit: usd
   models:
     deepseek-v4-pro:
       input_per_million: "0.435"

@@ -2329,7 +2329,7 @@ mod tests {
         let r = json!({
             "name": "child",
             "extends": "parent",
-            "limits": { "spend_usd": 0.2 },
+            "limits": { "spend": { "usd": "0.2" } },
             "body": "child body"
         });
         let p = json!({
@@ -2337,7 +2337,7 @@ mod tests {
             "limits": {
                 "turns": 8,
                 "tokens": 65536,
-                "spend_usd": 0.1,
+                "spend": { "usd": "0.1", "eur": "0.3" },
                 "duration_seconds": 60
             },
             "body": "parent body"
@@ -2347,7 +2347,9 @@ mod tests {
 
         assert_eq!(view.composed["limits"]["turns"], 8);
         assert_eq!(view.composed["limits"]["tokens"], 65536);
-        assert_eq!(view.composed["limits"]["spend_usd"], 0.2);
+        // The merge is shallow: the child's `spend` map replaces the parent's
+        // whole map, so the parent's `eur` cap does not survive.
+        assert_eq!(view.composed["limits"]["spend"], json!({ "usd": "0.2" }));
         assert_eq!(view.composed["limits"]["duration_seconds"], 60);
     }
 

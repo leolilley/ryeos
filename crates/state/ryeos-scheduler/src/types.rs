@@ -122,7 +122,7 @@ pub enum ScheduleManagedBy {
 
 impl ScheduleSourceRecord {
     pub fn validate(&self, expected_id: Option<&str>) -> Result<()> {
-        if self.spec_version != 2 {
+        if self.spec_version != 3 {
             anyhow::bail!(
                 "schedule {} declares unsupported spec_version {}",
                 self.schedule_id,
@@ -471,7 +471,7 @@ mod tests {
         project_root: Option<&str>,
     ) -> ScheduleSourceRecord {
         ScheduleSourceRecord {
-            spec_version: 2,
+            spec_version: 3,
             schedule_id: "policy-lane".to_string(),
             item_ref: "directive:test/job".to_string(),
             ref_bindings: BTreeMap::new(),
@@ -500,6 +500,20 @@ mod tests {
             managed_by: None,
             paused_reason: None,
         }
+    }
+
+    #[test]
+    fn schedule_spec_2_is_refused_typed() {
+        let mut source = source_with_policy(
+            ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+                ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+            ),
+            None,
+        );
+        source.validate(None).unwrap();
+        source.spec_version = 2;
+        let error = source.validate(None).unwrap_err().to_string();
+        assert!(error.contains("unsupported spec_version 2"), "{error}");
     }
 
     #[test]

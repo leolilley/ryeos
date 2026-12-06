@@ -186,13 +186,13 @@ pub struct ProviderConfig {
     /// Routing tiers first-run setup writes for this provider, by tier name,
     /// beside the `general` tier the person picks. Every model named must
     /// match a profile whose signed spend authority bounds a finite spend, so
-    /// a tier setup writes never routes a finite `spend_usd` to a refusal.
+    /// a tier setup writes never routes a finite `limits.spend` to a refusal.
     /// Absent: setup writes only `general`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub setup_tiers: BTreeMap<String, String>,
 }
 
-/// What a finite `spend_usd` can rely on for one model of a provider, read
+/// What a finite `limits.spend` can rely on for one model of a provider, read
 /// from the same signed fields launch preparation seals into the route's
 /// financial authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +208,7 @@ pub enum FiniteSpendSupport {
     /// The signed config declares the route explicitly free.
     ExplicitlyFree,
     /// No signed spend authority bounds a finite spend on this model; a
-    /// finite `spend_usd` is refused at launch.
+    /// finite `limits.spend` is refused at launch.
     Unsupported,
 }
 
@@ -1006,14 +1006,20 @@ pub struct StreamPaths {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "PricingConfigWire")]
 pub struct PricingConfig {
+    /// The unit every rate below is stated in: an opaque label checked by
+    /// `validate_unit` and required to equal the route's tariff, charge-cap
+    /// and reported-cost units at config load. Required, with no default: a
+    /// unit-less rate block is an inferred unit and is refused.
+    pub unit: String,
     /// This route is intentionally zero-cost (for example, a local model).
     /// Without this declaration, zero fallback rates mean untracked pricing.
     #[serde(default)]
     pub explicitly_free: bool,
-    /// Canonical USD decimal strings per million units. JSON/YAML numbers are
-    /// rejected at this boundary: authoritative money never passes `f64`.
+    /// Canonical decimal strings, in `unit`, per million units. JSON/YAML
+    /// numbers are rejected at this boundary: authoritative money never
+    /// passes `f64`.
     #[serde(default)]
     pub input_per_million: Option<UsdNanos>,
     #[serde(default)]
@@ -1024,6 +1030,49 @@ pub struct PricingConfig {
     pub cache_miss_per_million: Option<UsdNanos>,
     #[serde(default)]
     pub models: HashMap<String, ModelPricing>,
+}
+
+/// Decode shape of [`PricingConfig`]: `unit` is read as optional so a missing
+/// one is refused with the step to take instead of a bare missing-field error.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PricingConfigWire {
+    #[serde(default)]
+    unit: Option<String>,
+    #[serde(default)]
+    explicitly_free: bool,
+    #[serde(default)]
+    input_per_million: Option<UsdNanos>,
+    #[serde(default)]
+    output_per_million: Option<UsdNanos>,
+    #[serde(default)]
+    cache_read_per_million: Option<UsdNanos>,
+    #[serde(default)]
+    cache_miss_per_million: Option<UsdNanos>,
+    #[serde(default)]
+    models: HashMap<String, ModelPricing>,
+}
+
+impl TryFrom<PricingConfigWire> for PricingConfig {
+    type Error = String;
+
+    fn try_from(wire: PricingConfigWire) -> std::result::Result<Self, String> {
+        let unit = wire.unit.ok_or_else(|| {
+            "pricing.unit is required: a pricing block without a unit is an inferred unit and is \
+             refused. Add `unit: <label>` under `pricing:` matching the route's tariff unit \
+             (for example `unit: usd`), then re-sign the provider config"
+                .to_string()
+        })?;
+        Ok(Self {
+            unit,
+            explicitly_free: wire.explicitly_free,
+            input_per_million: wire.input_per_million,
+            output_per_million: wire.output_per_million,
+            cache_read_per_million: wire.cache_read_per_million,
+            cache_miss_per_million: wire.cache_miss_per_million,
+            models: wire.models,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1136,6 +1185,40 @@ fn default_validation_timeout_seconds() -> u64 {
 }
 
 impl PricingConfig {
+    /// Check the pricing unit at config load: it is a unit, and it equals the
+    /// route's reported-cost unit when the provider declares one. Typed
+    /// refusals (`amount_unit_invalid`, `amount_unit_mismatch` at `config`)
+    /// stay in the error's cause chain. The tariff and charge-cap units are
+    /// compared in [`SpendAuthorityConfig::validate_documents`].
+    pub fn validate_unit(&self, provider: &ProviderConfig) -> Result<()> {
+        validate_unit(&self.unit)?;
+        let reported = provider
+            .schemas
+            .as_ref()
+            .and_then(|schemas| schemas.streaming.as_ref())
+            .and_then(|streaming| streaming.metadata.as_ref())
+            .and_then(|metadata| metadata.usage.as_ref())
+            .and_then(|usage| usage.reported_cost_unit.as_deref());
+        if let Some(reported) = reported {
+            require_same_unit(&self.unit, reported, RefusalAt::Config, None)?;
+        }
+        if let Some(authority) = &provider.spend_authority {
+            for declared in [
+                authority.tariff.as_ref().map(|tariff| tariff.unit.as_str()),
+                authority
+                    .request_charge_cap
+                    .as_ref()
+                    .map(|cap| cap.unit.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                require_same_unit(&self.unit, declared, RefusalAt::Config, None)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn for_model(&self, model_name: &str) -> Option<ModelPricing> {
         self.models.get(model_name).cloned().or_else(|| {
             Some(ModelPricing {
@@ -1223,6 +1306,19 @@ impl SpendAuthorityConfig {
             .and_then(|streaming| streaming.metadata.as_ref())
             .and_then(|metadata| metadata.usage.as_ref())
             .and_then(|usage| usage.reported_cost_unit.as_deref());
+        if let Some(pricing) = &provider.pricing {
+            for declared in [
+                self.tariff.as_ref().map(|tariff| tariff.unit.as_str()),
+                self.request_charge_cap
+                    .as_ref()
+                    .map(|cap| cap.unit.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                require_same_unit(&pricing.unit, declared, RefusalAt::Config, None)?;
+            }
+        }
         if let Some(reported) = reported_cost_unit {
             validate_unit(reported)?;
             for declared in [
@@ -1699,7 +1795,7 @@ impl ProviderConfig {
         })
     }
 
-    /// What a finite `spend_usd` can rely on when this provider serves
+    /// What a finite `limits.spend` can rely on when this provider serves
     /// `model_name`, in the order launch preparation seals the route's spend
     /// bound: explicitly free, then a provider-enforced charge cap, then a
     /// signed tariff with a non-zero rate.
@@ -1783,6 +1879,11 @@ impl ProviderConfig {
 
     pub fn validate(&self, context: &str) -> Result<()> {
         self.transport.validate(context)?;
+        if let Some(pricing) = &self.pricing {
+            pricing
+                .validate_unit(self)
+                .map_err(|error| provider_config_error(error, context))?;
+        }
         if let Some(image_input) = &self.image_input {
             image_input.validate(context)?;
         }
@@ -3465,6 +3566,7 @@ mod reasoning_tests {
             headers: HashMap::new(),
             schemas: None,
             pricing: Some(PricingConfig {
+                unit: "usd".to_string(),
                 explicitly_free: true,
                 input_per_million: None,
                 output_per_million: None,
@@ -3525,7 +3627,7 @@ mod reasoning_tests {
                     }
                 }
             },
-            "pricing": {"explicitly_free": true},
+            "pricing": {"unit": "usd", "explicitly_free": true},
             "body_template": {
                 "model": "{model}",
                 "messages": "{messages}",
@@ -4099,7 +4201,7 @@ mod reasoning_capture_config_tests {
                 },
                 "reasoning": reasoning
             },
-            "pricing": {"explicitly_free": true},
+            "pricing": {"unit": "usd", "explicitly_free": true},
             "body_template": {"model": "{model}", "messages": "{messages}", "stream": "{stream}"}
         }))
         .expect("provider fixture parses")
@@ -4640,6 +4742,66 @@ profiles:
         let error = with_tariff(COVERED, &reported_in("USD"))
             .validate("")
             .unwrap_err();
+        let invalid = ryeos_accounting::AmountUnitInvalid::find(&error).expect("typed refusal");
+        assert_eq!(invalid.unit.as_deref(), Some("USD"));
+    }
+
+    fn pricing_in(unit: &str) -> PricingConfig {
+        PricingConfig {
+            unit: unit.to_string(),
+            explicitly_free: false,
+            input_per_million: None,
+            output_per_million: None,
+            cache_read_per_million: None,
+            cache_miss_per_million: None,
+            models: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_pricing_unit_is_required_and_the_refusal_states_the_step() {
+        let error = serde_yaml::from_str::<PricingConfig>(
+            "input_per_million: \"1\"\noutput_per_million: \"2\"\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("pricing.unit is required"), "{error}");
+        assert!(error.contains("Add `unit: <label>`"), "{error}");
+        assert!(error.contains("re-sign"), "{error}");
+        let parsed: PricingConfig = serde_yaml::from_str(
+            "unit: usd\ninput_per_million: \"1\"\noutput_per_million: \"2\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.unit, "usd");
+        // An unknown field is still refused.
+        assert!(serde_yaml::from_str::<PricingConfig>("unit: usd\nextra: 1\n").is_err());
+        // The unit survives a serialize round trip.
+        let again: PricingConfig =
+            serde_json::from_value(serde_json::to_value(&parsed).unwrap()).unwrap();
+        assert_eq!(again.unit, "usd");
+    }
+
+    #[test]
+    fn a_pricing_unit_that_differs_from_the_tariff_or_reported_unit_is_a_config_mismatch() {
+        let mut provider = with_tariff(COVERED, "");
+        provider.pricing = Some(pricing_in("usd"));
+        provider.validate("").unwrap();
+        provider.pricing = Some(pricing_in("eur"));
+        let error = provider.validate("").unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.at, RefusalAt::Config);
+        assert_eq!(mismatch.left_unit, "eur");
+        assert_eq!(mismatch.right_unit, "usd");
+        // The reported-cost unit is compared too.
+        let mut provider = with_tariff(COVERED, &reported_in("usd"));
+        provider.pricing = Some(pricing_in("eur"));
+        let error = provider.validate("").unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.at, RefusalAt::Config);
+        // A pricing unit that is not a unit is refused typed.
+        let mut provider = with_tariff(COVERED, "");
+        provider.pricing = Some(pricing_in("USD"));
+        let error = provider.validate("").unwrap_err();
         let invalid = ryeos_accounting::AmountUnitInvalid::find(&error).expect("typed refusal");
         assert_eq!(invalid.unit.as_deref(), Some("USD"));
     }

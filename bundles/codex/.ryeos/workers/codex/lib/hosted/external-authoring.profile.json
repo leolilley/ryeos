@@ -1,5 +1,5 @@
 {
-  "schema_version": 13,
+  "schema_version": 14,
   "external_candidate": {
     "schema": 7,
     "runtime_authority": "captured_product",

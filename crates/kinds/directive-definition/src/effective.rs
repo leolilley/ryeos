@@ -522,8 +522,12 @@ pub struct LimitsSpec {
     pub tokens: Option<u64>,
     #[serde(default)]
     pub provider_request_body_bytes: Option<u64>,
+    /// Per-unit spend caps: a map from unit to canonical decimal string
+    /// (`spend: {usd: "4"}`). A unit that is absent has no cap; `"0"` is an
+    /// explicit unlimited cap in that unit. The retired `spend_usd` key is an
+    /// unknown field and is refused.
     #[serde(default)]
-    pub spend_usd: Option<ryeos_accounting::UsdNanos>,
+    pub spend: Option<ryeos_accounting::AmountSet>,
     #[serde(default)]
     pub spawns: Option<u32>,
     #[serde(default)]

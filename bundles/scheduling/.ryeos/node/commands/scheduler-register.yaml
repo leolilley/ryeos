@@ -8,7 +8,8 @@ description: >-
   misfire_policy, overlap_policy, lateness_grace_secs, enabled, capabilities, and
   execution_policy;
   execution_policy is required and project_root is optional only for projectless execution.
-  Optional bounds: limits (a per-fire ceiling of turns, tokens, spend_usd, spawns,
+  Optional bounds: limits (a per-fire ceiling of turns, tokens, spend (a map from
+  unit to amount, for example {usd: "0.25"}), spawns,
   depth, duration_seconds), max_fires and expires_at (an RFC 3339 instant). A schedule
   that reaches max_fires or expires_at pauses itself.
 arguments:

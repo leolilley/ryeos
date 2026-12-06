@@ -40,7 +40,7 @@ use ryeos_scheduler_contract::{NodeMaintenancePolicy, NodeMaintenanceSchedulePol
 /// Both fields must match before reconciliation may mutate or remove a spec.
 const MANAGED_BY_TYPE: &str = "node_maintenance_policy";
 const MANAGED_BY_SOURCE: &str = ryeos_scheduler::types::NODE_MAINTENANCE_POLICY_SOURCE;
-const MANAGED_SPEC_VERSION: u32 = 2;
+const MANAGED_SPEC_VERSION: u32 = 3;
 
 /// Materialize the mandatory node maintenance policy as signed schedule specs.
 pub fn ensure_maintenance_schedule(state: &AppState) -> Result<()> {
@@ -511,7 +511,7 @@ mod tests {
             "schedules",
             schedule_id,
             &serde_json::json!({
-                "spec_version": 2,
+                "spec_version": 3,
                 "schedule_id": schedule_id,
                 "item_ref": "service:operator/task",
                 "ref_bindings": {},
@@ -739,7 +739,7 @@ schedules:
             ("enabled", serde_json::json!("false")),
             ("registered_at", serde_json::json!(-1)),
             ("schedule_id", serde_json::json!("different-id")),
-            ("spec_version", serde_json::json!(3)),
+            ("spec_version", serde_json::json!(4)),
             (
                 "managed_by",
                 serde_json::json!({

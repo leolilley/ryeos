@@ -69,7 +69,10 @@ use transitions::resolve_next_on_error;
 /// v5: dispatch receipts carry the required daemon-authoritative result
 /// projection, so retained-effect answers cannot be reinterpreted as the
 /// dispatched kind's ordinary return contract.
-pub(crate) const GRAPH_CHECKPOINT_SCHEMA_VERSION: u32 = 5;
+///
+/// v6: cost rollups are per unit (`spend`, a unit-keyed map) instead of one
+/// unit-less `total_usd`; a v5 checkpoint is refused with `restart_required`.
+pub(crate) const GRAPH_CHECKPOINT_SCHEMA_VERSION: u32 = 6;
 pub(crate) const EXPRESSION_LANGUAGE: &str = "rye-expr/1";
 
 /// Follow-resume field keys for the checkpoint / resume-state payload. Shared by

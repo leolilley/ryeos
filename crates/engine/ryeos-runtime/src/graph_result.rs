@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn nested_records_keep_strict_decoding_and_optional_collections_round_trip() {
-        let cost = json!({"input_tokens": 1, "output_tokens": 2, "total_usd": "0.000000003"});
+        let cost = json!({"input_tokens": 1, "output_tokens": 2, "spend": {"usd": "0.000000003"}});
         let records = [
             (
                 "errors",

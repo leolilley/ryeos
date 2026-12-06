@@ -78,7 +78,7 @@ pub fn verify_prepared_spend_bound(
             "route accounting authority is advisory-only; it is ineligible for reservation \
              and the caller must not reserve for it. This route (provider `{}`, model `{}`) \
              has no signed spend tariff; choose a model with one in `ryeos setup`, or run \
-             without spend_usd",
+             without limits.spend",
             authority.provider_id,
             authority.model_name
         ),
@@ -760,6 +760,7 @@ mod tests {
         let authority = authority.sealed().unwrap();
         let mut provider = provider_with(None);
         provider.pricing = Some(ryeos_directive_definition::PricingConfig {
+            unit: "usd".to_string(),
             explicitly_free: true,
             input_per_million: None,
             output_per_million: None,

@@ -1,7 +1,7 @@
 //! The provider record the mock model provider helper writes loads through the
 //! same provider-record loader the shipped providers pass: it deserializes,
 //! validates for its model, projects as a `ryeos setup` tier with both tiers
-//! resolved, and carries a spend tariff that supports a finite `spend_usd`.
+//! resolved, and carries a spend tariff that supports a finite `limits.spend`.
 //! The helper is run in its `--bundle-only` mode, which starts nothing.
 
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ fn the_helper_writes_a_provider_the_shipped_loader_accepts_as_a_finite_spend_tie
         provider
             .finite_spend_support("mock-model")
             .supports_finite_spend(),
-        "the mock tariff does not support a finite spend_usd"
+        "the mock tariff does not support a finite limits.spend"
     );
     let projection = provider
         .setup_projection("mock-tariff")
@@ -89,7 +89,7 @@ fn the_helper_writes_a_provider_the_shipped_loader_accepts_as_a_finite_spend_tie
         assert_eq!(tier.model, "mock-model");
         assert!(
             tier.spend.supports_finite_spend(),
-            "the {wanted} tier does not support a finite spend_usd"
+            "the {wanted} tier does not support a finite limits.spend"
         );
     }
     let _ = std::fs::remove_dir_all(&work);

@@ -144,4 +144,4 @@ feature.
 ## Configuration absence
 
 `configuration_absence` already refuses a workspace that carries Claude Code
-project settings, hooks or MCP definitions. The profile is schema 13.
+project settings, hooks or MCP definitions. The profile is schema 14.

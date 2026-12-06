@@ -1216,7 +1216,7 @@ fn require_attaching_peer(peer: Option<&AuthenticatedUnixPeer>) -> Result<&Authe
 /// Runtime-supplied terminal completion received on `runtime.finalize_thread`.
 ///
 /// `cost` is the runtime's own cost JSON (`{input_tokens, output_tokens,
-/// total_usd}`); it is mapped into a [`FinalCost`] before finalization.
+/// spend}`, `spend` a unit-keyed map); it is mapped into a [`FinalCost`] before finalization.
 #[derive(Debug)]
 struct RuntimeFinalizeParams {
     thread_id: String,
@@ -1286,9 +1286,11 @@ impl<'de> serde::Deserialize<'de> for RuntimeFinalizeParams {
 struct RuntimeFinalizeCost {
     input_tokens: u64,
     output_tokens: u64,
-    /// Exact fixed-point USD (canonical decimal string on the callback wire);
-    /// a JSON number is rejected at decode, same as `RuntimeCost::total_usd`.
-    total_usd: ryeos_runtime::envelope::UsdNanos,
+    /// Exact fixed-point spend per unit (a unit-keyed map of canonical
+    /// decimal strings on the callback wire); a JSON number is rejected at
+    /// decode, same as `RuntimeCost::spend`. No spend writes no key.
+    #[serde(default, skip_serializing_if = "ryeos_accounting::AmountSet::is_empty")]
+    spend: ryeos_accounting::AmountSet,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     basis: Option<String>,
     #[serde(
@@ -1307,7 +1309,7 @@ fn final_cost_from_runtime(
     let runtime_cost = ryeos_runtime::envelope::RuntimeCost {
         input_tokens: cost.input_tokens,
         output_tokens: cost.output_tokens,
-        total_usd: cost.total_usd,
+        spend: cost.spend.clone(),
         basis: cost.basis.clone(),
         usage_status: cost.usage_status,
     };
@@ -3738,7 +3740,7 @@ mod tests {
                     "outcome_code": "success",
                     "result": "4",
                     "error": null,
-                    "cost": {"input_tokens": 10, "output_tokens": 2, "total_usd": "0.01"},
+                    "cost": {"input_tokens": 10, "output_tokens": 2, "spend": {"usd": "0.01"}},
                     "outputs": null,
                     "warnings": [],
                 }),
@@ -3846,16 +3848,18 @@ mod tests {
     #[test]
     fn runtime_finalize_cost_shape_is_strict() {
         for cost in [
-            json!({"input_tokens": 1, "total_usd": "0.01"}),
-            json!({"input_tokens": -1, "output_tokens": 2, "total_usd": "0.01"}),
+            json!({"input_tokens": 1, "spend": {"usd": "0.01"}}),
+            json!({"input_tokens": -1, "output_tokens": 2, "spend": {"usd": "0.01"}}),
             // Lossy JSON-number money is itself a shape violation.
-            json!({"input_tokens": 1, "output_tokens": 2, "total_usd": 0.01}),
+            json!({"input_tokens": 1, "output_tokens": 2, "spend": {"usd": 0.01}}),
+            // The retired scalar total is an unknown field.
+            json!({"input_tokens": 1, "output_tokens": 2, "total_usd": "0.01"}),
             // Signed money never decodes.
-            json!({"input_tokens": 1, "output_tokens": 2, "total_usd": "-0.01"}),
+            json!({"input_tokens": 1, "output_tokens": 2, "spend": {"usd": "-0.01"}}),
             json!({
                 "input_tokens": 1,
                 "output_tokens": 2,
-                "total_usd": "0.01",
+                "spend": {"usd": "0.01"},
                 "unexpected": true,
             }),
         ] {
@@ -3874,26 +3878,32 @@ mod tests {
     fn runtime_finalize_cost_rejects_invalid_values_and_storage_overflow() {
         // Negative and non-finite money are unrepresentable in `UsdNanos`,
         // so only basis and storage-range violations remain constructible.
-        let usd = |s: &str| ryeos_runtime::envelope::UsdNanos::parse_canonical(s).unwrap();
+        let usd = |s: &str| {
+            ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_runtime::envelope::UsdNanos::parse_canonical(s).unwrap(),
+            )
+            .unwrap()
+        };
         for cost in [
             RuntimeFinalizeCost {
                 input_tokens: 1,
                 output_tokens: 2,
-                total_usd: usd("0.01"),
+                spend: usd("0.01"),
                 basis: Some("estimate".to_string()),
                 usage_status: Default::default(),
             },
             RuntimeFinalizeCost {
                 input_tokens: i64::MAX as u64 + 1,
                 output_tokens: 2,
-                total_usd: usd("0.01"),
+                spend: usd("0.01"),
                 basis: None,
                 usage_status: Default::default(),
             },
             RuntimeFinalizeCost {
                 input_tokens: 1,
                 output_tokens: i64::MAX as u64 + 1,
-                total_usd: usd("0.01"),
+                spend: usd("0.01"),
                 basis: None,
                 usage_status: Default::default(),
             },
@@ -3906,7 +3916,42 @@ mod tests {
             serde_json::from_value::<RuntimeFinalizeCost>(serde_json::json!({
                 "input_tokens": 1,
                 "output_tokens": 2,
-                "total_usd": 0.01,
+                "spend": {"usd": 0.01},
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn callback_cost_accepts_spend_map_and_refuses_total_usd() {
+        let cost: RuntimeFinalizeCost = serde_json::from_value(json!({
+            "input_tokens": 1,
+            "output_tokens": 2,
+            "spend": {"eur": "0.01"},
+        }))
+        .unwrap();
+        let final_cost = final_cost_from_runtime(&cost).unwrap();
+        assert_eq!(final_cost.spend.units(), vec!["eur"]);
+        // No spend is a valid, free cost.
+        let free: RuntimeFinalizeCost = serde_json::from_value(json!({
+            "input_tokens": 1,
+            "output_tokens": 2,
+        }))
+        .unwrap();
+        assert!(final_cost_from_runtime(&free).unwrap().spend.is_empty());
+        // A zero entry in a total is refused by the shared cost contract.
+        let zero: RuntimeFinalizeCost = serde_json::from_value(json!({
+            "input_tokens": 1,
+            "output_tokens": 2,
+            "spend": {"usd": "0"},
+        }))
+        .unwrap();
+        assert!(final_cost_from_runtime(&zero).is_err());
+        assert!(
+            serde_json::from_value::<RuntimeFinalizeCost>(json!({
+                "input_tokens": 1,
+                "output_tokens": 2,
+                "total_usd": "0.01",
             }))
             .is_err()
         );
@@ -5496,7 +5541,7 @@ mod tests {
             "result": graph_result.clone(),
             "outputs": null,
             "warnings": ["w1"],
-            "cost": { "input_tokens": 5, "output_tokens": 1, "total_usd": "0.001" },
+            "cost": { "input_tokens": 5, "output_tokens": 1, "spend": {"usd": "0.001"} },
         });
         state
             .threads
@@ -5513,7 +5558,11 @@ mod tests {
                         turns: 0,
                         input_tokens: 5,
                         output_tokens: 1,
-                        spend: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.001").unwrap(),
+                        spend: ryeos_accounting::AmountSet::single(
+                            "usd",
+                            ryeos_runtime::envelope::UsdNanos::parse_canonical("0.001").unwrap(),
+                        )
+                        .unwrap(),
                         provider: None,
                         basis: None,
                         usage_status: Default::default(),
@@ -5612,7 +5661,7 @@ mod tests {
                     "error": null,
                     "outputs": null,
                     "warnings": ["w1"],
-                    "cost": { "input_tokens": 10, "output_tokens": 2, "total_usd": "0.01" },
+                    "cost": { "input_tokens": 10, "output_tokens": 2, "spend": {"usd": "0.01"} },
                 }),
             ),
             &state,

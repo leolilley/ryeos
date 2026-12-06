@@ -28,7 +28,7 @@ accounting authority mechanically proves one of:
 
 An operator-signed number without one of those proofs is a declared admission
 bound (`AdvisoryOnly`): usable for settled-mode reporting, ineligible for hard
-spend, and rejected at launch when a finite hard `spend_usd` limit is
+spend, and rejected at launch when a finite hard `limits.spend` limit is
 configured. A settled post-attempt threshold is never described as hard.
 
 Authoritative money is `UsdNanos` fixed point (1 USD = 1e9 nanos), entering

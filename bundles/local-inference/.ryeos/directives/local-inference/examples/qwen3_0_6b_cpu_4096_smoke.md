@@ -12,7 +12,7 @@ effects: recorded
 limits:
   turns: 1
   tokens: 512
-  spend_usd: "0.01"
+  spend: {usd: "0.01"}
 continuation: false
 ---
 

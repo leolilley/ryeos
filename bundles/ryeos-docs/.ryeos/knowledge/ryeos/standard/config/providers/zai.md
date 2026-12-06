@@ -38,8 +38,10 @@ that zero-priced model, matching the fast request shape used for latency
 measurement. Other advertised models retain Z.AI's normal reasoning behavior.
 
 The `pricing:` prices provide estimates and settlement presentation; they are
-not a hard spend certificate. Only `glm-5.2` carries a signed spend tariff
-(`spend_authority` on its profile), so a finite `spend_usd` runs on it and is
+not a hard spend certificate. The block states the `unit` its rates are in
+(`unit: usd`); the unit is required, is never inferred, and must equal the
+unit of the route's signed tariff. Only `glm-5.2` carries a signed spend tariff
+(`spend_authority` on its profile), so a finite `limits.spend` runs on it and is
 refused on every other Z.AI model. The `glm-4.7-flash` profile's tariff has
 zero rates, which bound no spend, so a finite limit is refused there too. Exact
 zero pricing for `glm-4.7-flash` must not be confused with the provider-wide

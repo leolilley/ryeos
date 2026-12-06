@@ -28,7 +28,7 @@ inference. The executable, its same-version code-mode host, its packaged
 model-command runtime resources, and App Server schemas are pinned by
 activation and source closure.
 
-The signed Codex worker profiles do not claim a finite RyeOS `spend_usd`
+The signed Codex worker profiles do not claim a finite RyeOS `limits.spend`
 allowance. The worker-execution runtime has no provider financial authority,
 and Codex does not expose authoritative ChatGPT-subscription charges to this
 contract. A worker under the authoring profile can still use the shared whole-tree duration,

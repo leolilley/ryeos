@@ -7317,11 +7317,15 @@ fn degraded_follow_envelope(
 ) -> Value {
     let status = ryeos_runtime::envelope::RuntimeResultStatus::Failed;
     let raw_cost = final_cost.map(|c| {
-        json!({
+        let mut cost = json!({
             "input_tokens": c.input_tokens,
             "output_tokens": c.output_tokens,
-            "total_usd": c.spend,
-        })
+        });
+        // A total with no spend writes no key.
+        if !c.spend.is_empty() {
+            cost["spend"] = json!(c.spend);
+        }
+        cost
     });
     // A child whose terminal error is already a valid runtime failure that
     // names this child (a refused launch records one) is reported as that
@@ -9784,7 +9788,8 @@ mod tests {
     fn managed_envelope_is_native_success_with_outputs_and_cost() {
         let result = json!("directive_return");
         let outputs = json!({ "answer": 42 });
-        let raw_cost = json!({ "input_tokens": 120, "output_tokens": 45, "total_usd": "0.0012" });
+        let raw_cost =
+            json!({ "input_tokens": 120, "output_tokens": 45, "spend": {"usd": "0.0012"} });
         let env = managed_runtime_envelope(
             "T-child",
             "completed",
@@ -9817,6 +9822,31 @@ mod tests {
         assert_eq!(env["result"]["child_status"], json!("completed"));
         assert_eq!(env["result"]["child_result"], child_result);
         assert_eq!(env["cost"], json!(null));
+    }
+
+    #[test]
+    fn follow_degraded_envelope_carries_spend_map() {
+        let cost = ryeos_engine::contracts::FinalCost {
+            turns: 1,
+            input_tokens: 4,
+            output_tokens: 5,
+            spend: serde_json::from_str(r#"{"eur":"0.5"}"#).unwrap(),
+            provider: None,
+            basis: None,
+            usage_status: Default::default(),
+            metadata: None,
+        };
+        let env = degraded_follow_envelope("T-child", "completed", None, None, Some(&cost));
+        assert_eq!(
+            env["cost"],
+            json!({"input_tokens": 4, "output_tokens": 5, "spend": {"eur": "0.5"}})
+        );
+        let free = ryeos_engine::contracts::FinalCost {
+            spend: Default::default(),
+            ..cost
+        };
+        let env = degraded_follow_envelope("T-child", "completed", None, None, Some(&free));
+        assert!(env["cost"].get("spend").is_none());
     }
 
     #[test]
@@ -9906,7 +9936,8 @@ mod tests {
         let cost = RuntimeCost {
             input_tokens: 7,
             output_tokens: 9,
-            total_usd: UsdNanos::from_nanos(1_000).unwrap(),
+            spend: ryeos_accounting::AmountSet::single("usd", UsdNanos::from_nanos(1_000).unwrap())
+                .unwrap(),
             basis: None,
             usage_status: Default::default(),
         };
@@ -9933,7 +9964,7 @@ mod tests {
         assert_eq!(payload["truncated"], json!(false));
         assert_eq!(
             payload["cost"],
-            json!({"input_tokens": 7, "output_tokens": 9, "total_usd": "0.000001"})
+            json!({"input_tokens": 7, "output_tokens": 9, "spend": {"usd": "0.000001"}})
         );
     }
 

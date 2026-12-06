@@ -31,7 +31,7 @@ const USAGE_INCLUDED: &str = "path: usage\ninput_tokens_path: prompt_tokens\nout
 /// The same schema where the input count excludes them.
 const USAGE_SEPARATE: &str = "path: usage\ninput_tokens_path: prompt_tokens\noutput_tokens_path: completion_tokens\ncache_read_tokens_path: cache_read_input_tokens\ncache_write_tokens_path: cache_creation_input_tokens\naggregation: latest_snapshot\n";
 
-const FINITE_BUDGET: &str = "limits:\n  spend_usd: \"3\"\n";
+const FINITE_BUDGET: &str = "limits:\n  spend: {usd: \"3\"}\n";
 
 fn image_input() -> String {
     "image_input:\n  accepts:\n    media_types: [image/png]\n    max_bytes_per_image: 4096\n    max_images_per_request: 4\n    text_part_template: {type: text, text: \"{text}\"}\n    image_part_template: {type: image_url, image_url: {url: \"{data_url}\"}}\n    tool_result_note: \"[{count} image(s) follow in the next message]\"\n    deferred_label: \"Image {index} from tool result {call_id}:\"\n    omitted_note: \"[earlier image omitted: {media_type} {width}x{height}]\"\n    cost: {pixels_per_token: 750, max_tokens: 1600, unknown_dimensions_tokens: 1600}\n".to_string()

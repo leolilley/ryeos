@@ -124,7 +124,8 @@ Three optional fields bound what a schedule may do. They are signed into the
 schedule's execution authority, and an absent field is no bound.
 
 - **`limits`** — a per-fire ceiling with any of `turns`, `tokens`,
-  `spend_usd` (a canonical decimal string), `spawns`, `depth` and
+  `spend` (a map from unit to canonical decimal string, for example
+  `{usd: "0.50"}`), `spawns`, `depth` and
   `duration_seconds`. Each fire's hard limits are computed from the item and
   node configuration as for any root, then clamped under these values. A
   ceiling can only tighten: it never raises an item's request or a node cap.
@@ -137,7 +138,7 @@ schedule's execution authority, and an absent field is no bound.
 ```yaml
 limits:
   turns: 20
-  spend_usd: "0.50"
+  spend: {usd: "0.50"}
   duration_seconds: 600
 max_fires: 30
 expires_at: "2027-01-01T00:00:00Z"

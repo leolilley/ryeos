@@ -990,7 +990,10 @@ pub mod budget_test_support {
             spend_limit,
         )?;
         let limits = ryeos_engine::launch_envelope_types::HardLimits {
-            spend_usd: spend_limit.unwrap_or(ryeos_accounting::UsdNanos::ZERO),
+            spend: match spend_limit {
+                Some(limit) => ryeos_accounting::AmountSet::single("usd", limit).unwrap(),
+                None => ryeos_accounting::AmountSet::new(),
+            },
             aggregate: ryeos_engine::launch_envelope_types::AggregateExecutionLimits {
                 duration_seconds: 60,
                 worker_executions: 1,

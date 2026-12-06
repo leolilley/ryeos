@@ -7,7 +7,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub const SCHEDULED_FIRE_CONTEXT_SCHEMA_VERSION: u32 = 1;
+pub const SCHEDULED_FIRE_CONTEXT_SCHEMA_VERSION: u32 = 2;
 
 /// Per-fire ceiling chosen by a schedule's owner.
 ///
@@ -23,9 +23,10 @@ pub struct ScheduleFireLimits {
     pub turns: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
-    /// Fixed-point USD as a canonical decimal string.
+    /// Per-unit spend ceiling: a unit-keyed map of canonical decimal strings
+    /// (`{"usd": "0.25"}`). Every entry is positive and the set is non-empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spend_usd: Option<ryeos_accounting::UsdNanos>,
+    pub spend: Option<ryeos_accounting::AmountSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawns: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,16 +40,24 @@ impl ScheduleFireLimits {
         let fields = [
             ("turns", self.turns.map(u64::from)),
             ("tokens", self.tokens),
-            (
-                "spend_usd",
-                self.spend_usd.map(|spend| spend.as_nanos().unsigned_abs()),
-            ),
             ("spawns", self.spawns.map(u64::from)),
             ("depth", self.depth.map(u64::from)),
             ("duration_seconds", self.duration_seconds),
         ];
-        if fields.iter().all(|(_, value)| value.is_none()) {
+        if self.spend.is_none() && fields.iter().all(|(_, value)| value.is_none()) {
             anyhow::bail!("schedule limits must set at least one ceiling");
+        }
+        if let Some(spend) = &self.spend {
+            if spend.is_empty() {
+                anyhow::bail!(
+                    "schedule limits.spend must name at least one unit; omit it to leave that dimension to the item and node caps"
+                );
+            }
+            if let Some((unit, _)) = spend.iter().find(|(_, nanos)| nanos.is_zero()) {
+                anyhow::bail!(
+                    "schedule limits.spend.{unit} must be positive; omit it to leave that unit to the item and node caps"
+                );
+            }
         }
         for (name, value) in fields {
             if value == Some(0) {
@@ -290,12 +299,19 @@ mod tests {
         let limited = context()
             .with_limits(Some(ScheduleFireLimits {
                 turns: Some(3),
-                spend_usd: Some(ryeos_accounting::UsdNanos::parse_canonical("0.25").unwrap()),
+                spend: Some(
+                    ryeos_accounting::AmountSet::single(
+                        "usd",
+                        ryeos_accounting::UsdNanos::parse_canonical("0.25").unwrap(),
+                    )
+                    .unwrap(),
+                ),
                 ..ScheduleFireLimits::default()
             }))
             .unwrap();
         let value = serde_json::to_value(&limited).unwrap();
-        assert_eq!(value["limits"]["spend_usd"], "0.25");
+        assert_eq!(value["limits"]["spend"], json!({"usd": "0.25"}));
+        assert!(value["limits"].get("spend_usd").is_none());
         let observed: ScheduledFireContext = serde_json::from_value(value).unwrap();
         assert_eq!(observed, limited);
 
@@ -306,7 +322,16 @@ mod tests {
         );
         let mut value = serde_json::to_value(context()).unwrap();
         value["limits"] = json!({"turns": 0});
-        assert!(serde_json::from_value::<ScheduledFireContext>(value).is_err());
+        assert!(serde_json::from_value::<ScheduledFireContext>(value.clone()).is_err());
+        // The old key is refused; a spend map is positive-only and non-empty.
+        for limits in [
+            json!({"spend_usd": "0.25"}),
+            json!({"spend": {"usd": "0"}}),
+            json!({"spend": {}}),
+        ] {
+            value["limits"] = limits;
+            assert!(serde_json::from_value::<ScheduledFireContext>(value.clone()).is_err());
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! A child refused at launch records its typed code, end to end.
 //!
 //! The mock route is priced at zero, so its sealed financial authority is
-//! `advisory_only`, and a directive that declares a hard `spend_usd` limit is
+//! `advisory_only`, and a directive that declares a hard `limits.spend` limit is
 //! refused at launch with `hard_spend_bound_ineligible`. The child thread must
 //! end failed with that code (origin platform) on its terminal event, and a
 //! graph that follows it must read the code in `state._outcome`. A detached
@@ -68,6 +68,7 @@ schemas:
     path: max_tokens
     semantics: provider_native_output_tokens
 pricing:
+  unit: usd
   input_per_million: "0.0"
   output_per_million: "0.0"
 "#
@@ -89,7 +90,7 @@ fn plant_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 fn plant_directive(project: &Path, signer: &SigningKey) {
     let dir = project.join(".ryeos/directives");
     std::fs::create_dir_all(&dir).expect("directives dir");
-    let body = "---\nname: refused\ncategory: \"\"\ndescription: \"declares a hard spend limit\"\nmodel:\n  tier: general\nlimits:\n  spend_usd: \"1\"\n---\nSay hello.\n";
+    let body = "---\nname: refused\ncategory: \"\"\ndescription: \"declares a hard spend limit\"\nmodel:\n  tier: general\nlimits:\n  spend: {usd: \"1\"}\n---\nSay hello.\n";
     let signed = lillux::signature::sign_content(body, signer, "<!--", Some("-->"));
     std::fs::write(dir.join("refused.md"), signed).expect("write directive");
 }

@@ -138,7 +138,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
 
     def test_profile_declares_every_required_top_level_key_and_nothing_else(self) -> None:
         self.assertEqual(set(self.profile), TOP_LEVEL_KEYS)
-        self.assertEqual(self.profile["schema_version"], 13)
+        self.assertEqual(self.profile["schema_version"], 14)
         self.assertEqual(self.profile["transport"], "stdio_jsonrpc")
         self.assertIsNone(self.profile["http_sse"])
         self.assertIsNone(self.profile["external_candidate"])

@@ -3,7 +3,7 @@
 
 Provider data for hosting Claude Code through RyeOS's generic
 structured-session bridge. The bridge is Core-owned; this bundle holds the
-adapter binary's contract: the signed workers, the schema-13 profile and its
+adapter binary's contract: the signed workers, the schema-14 profile and its
 route and notification schemas, the bounded-turn worker executions, the worker
 environments and a credential-profile command.
 
@@ -21,7 +21,7 @@ declares the activated `claude-code` tree, and the activation recipes under
 | Path | Content |
 |---|---|
 | `.ryeos/workers/claude-code/hosted.yaml`, `trusted-hosted.yaml` | `@subprocess` workers over the bridge; the executable is this bundle's own `bin:claude-code-adapter`, captured at admission and mounted in the execution runtime |
-| `.ryeos/workers/claude-code/lib/hosted/structured-session.profile.json` | schema-13 `stdio_jsonrpc` profile |
+| `.ryeos/workers/claude-code/lib/hosted/structured-session.profile.json` | schema-14 `stdio_jsonrpc` profile |
 | `.ryeos/workers/claude-code/lib/hosted/schema/` | one JSON schema per route request, response and notification |
 | `.ryeos/workers/claude-code/lib/hosted/settings.baseline.json` | the baseline written to `$CLAUDE_CONFIG_DIR/settings.json` |
 | `.ryeos/worker-executions/claude-code/` | `bounded-turn` (read-write), `bounded-turn-read-only`, `bounded-turn-recovery`, `bounded-turn-continue` (resumes a completed predecessor named by `continue_from`) |

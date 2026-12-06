@@ -266,7 +266,11 @@ mod tests {
             cost: Some(ryeos_runtime::envelope::RuntimeCost {
                 input_tokens: 100,
                 output_tokens: 20,
-                total_usd: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.001").unwrap(),
+                spend: ryeos_runtime::envelope::AmountSet::single(
+                    "usd",
+                    ryeos_runtime::envelope::UsdNanos::parse_canonical("0.001").unwrap(),
+                )
+                .unwrap(),
                 basis: None,
                 usage_status: Default::default(),
             }),

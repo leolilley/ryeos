@@ -2352,7 +2352,11 @@ mod integration_tests {
                 turns: 3,
                 input_tokens: 1500,
                 output_tokens: 500,
-                spend: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.05").unwrap(),
+                spend: ryeos_accounting::AmountSet::single(
+                    "usd",
+                    ryeos_runtime::envelope::UsdNanos::parse_canonical("0.05").unwrap(),
+                )
+                .unwrap(),
                 provider: None,
                 basis: None,
                 usage_status: Default::default(),

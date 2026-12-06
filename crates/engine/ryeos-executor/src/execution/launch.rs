@@ -32,6 +32,7 @@ use ryeos_app::callback_token::{
 use ryeos_app::state::AppState;
 use ryeos_app::thread_lifecycle::{ResolvedExecutionRequest, ThreadFinalizeParams};
 use ryeos_app::vault::VaultReadError;
+use ryeos_handler_protocol::LaunchDiagnosticScalarWire;
 use ryeos_runtime::RuntimeJsonArrayBudget;
 use ryeos_runtime::checkpoint::{
     FanoutItemStatus, checkpoint_shape_limits, validate_checkpoint_shape,
@@ -4263,10 +4264,130 @@ fn hard_spend_bound_ineligible(
             "hard spend limit {spend_limit} requires a mechanically proven spend bound; this \
              route's sealed financial authority is `{spend_bound}` and is ineligible for hard \
              spend. This route{route} has no signed spend tariff; choose a model with one in \
-             `ryeos setup`, or run without spend_usd"
+             `ryeos setup`, or run without limits.spend"
         ),
         binding: None,
     }
+}
+
+/// The finite caps of a spend cap set as `4 usd, 3 eur` text for a refusal
+/// message (sorted by unit; zero entries are explicit unlimited and omitted).
+fn describe_finite_spend(spend: &ryeos_accounting::AmountSet) -> String {
+    spend
+        .iter()
+        .filter(|(_, nanos)| !nanos.is_zero())
+        .map(|(unit, nanos)| format!("{} {unit}", nanos.to_canonical_string()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The one unit a sealed financial authority states money in: the first of
+/// `ProviderAccountingAuthority::units()` (paid certificate, then tariff).
+/// A free or advisory route with no tariff states none.
+fn financial_authority_unit(
+    authority: &ryeos_accounting::AdmittedFinancialAuthority,
+) -> anyhow::Result<Option<String>> {
+    let decoded: ryeos_accounting::ProviderAccountingAuthority =
+        serde_json::from_value(authority.authority.clone())
+            .context("admitted financial authority does not decode")?;
+    Ok(decoded.units().first().map(|unit| (*unit).to_owned()))
+}
+
+/// Resolve the unit this execution's hard spend is held in, before any
+/// provider contact.
+///
+/// - The directive caps only units other than the sealed authority's unit:
+///   refused `budget_unit_not_budgeted` at `budget_kind: "directive"` with the
+///   asker (never left uncapped by a `None` lookup).
+/// - Two finite units in the directive's `limits.spend`: refused
+///   `execution_unit_conflict` (one unit per execution in the first build).
+/// - Otherwise the unit is the authority's, or the single finite unit when the
+///   route states none. `None` when nothing is capped and no authority unit
+///   exists.
+///
+/// A pure function of sealed data: it holds no provider or ledger handle, so
+/// a refusal here structurally precedes any provider contact.
+fn resolve_hard_spend_unit(
+    spend: &ryeos_accounting::AmountSet,
+    authority_unit: Option<&str>,
+    asker_ref: &str,
+    asker_thread_id: &str,
+) -> Result<Option<String>, DispatchError> {
+    fn not_budgeted(
+        refusal: &ryeos_accounting::BudgetUnitNotBudgeted,
+        message: String,
+        asker: Option<(&str, &str)>,
+    ) -> DispatchError {
+        let string = |value: &str| LaunchDiagnosticScalarWire::String(value.to_owned());
+        let mut details = BTreeMap::from([
+            ("unit_required".to_owned(), string(&refusal.unit_required)),
+            ("budget_kind".to_owned(), string(&refusal.budget_kind)),
+            // Scalars only on this wire: the sorted units are comma-joined.
+            (
+                "units_budgeted".to_owned(),
+                string(&refusal.units_budgeted.join(",")),
+            ),
+        ]);
+        if let Some((asker_ref, asker_thread_id)) = asker {
+            details.insert("asker_kind".to_owned(), string("directive"));
+            details.insert("asker_ref".to_owned(), string(asker_ref));
+            details.insert("asker_thread_id".to_owned(), string(asker_thread_id));
+        }
+        DispatchError::LaunchPreparationFailed {
+            code: ryeos_accounting::BudgetUnitNotBudgeted::CODE.to_owned(),
+            message,
+            classification: "configuration".to_owned(),
+            binding: None,
+            details: Box::new(details),
+        }
+    }
+
+    let finite = spend.finite_units();
+    if let Some(unit) = authority_unit
+        && !finite.is_empty()
+        && !finite.contains(&unit)
+    {
+        let refusal = ryeos_accounting::BudgetUnitNotBudgeted {
+            unit_required: unit.to_owned(),
+            budget_kind: "directive".to_owned(),
+            units_budgeted: finite.iter().map(|unit| (*unit).to_owned()).collect(),
+        };
+        let message = format!(
+            "{refusal}; directive `{asker_ref}` caps spend only in [{}] but the route's sealed \
+             financial authority charges `{unit}`, and a cap in another unit does not bound that \
+             charge",
+            refusal.units_budgeted.join(", ")
+        );
+        return Err(not_budgeted(
+            &refusal,
+            message,
+            Some((asker_ref, asker_thread_id)),
+        ));
+    }
+    if let Err(conflict) = ryeos_accounting::ensure_single_unit(finite.iter().copied()) {
+        let string = |value: &str| LaunchDiagnosticScalarWire::String(value.to_owned());
+        return Err(DispatchError::LaunchPreparationFailed {
+            code: ryeos_accounting::ExecutionUnitConflict::CODE.to_owned(),
+            message: conflict.to_string(),
+            classification: "configuration".to_owned(),
+            binding: None,
+            details: Box::new(BTreeMap::from([
+                ("unit_held".to_owned(), string(&conflict.unit_held)),
+                ("unit_required".to_owned(), string(&conflict.unit_required)),
+            ])),
+        });
+    }
+    let unit = authority_unit.or_else(|| finite.first().copied());
+    // A route that states no unit leaves the cap's unit to the ledger: refuse
+    // one the ledger cannot hold rather than birth a usd account for it.
+    if authority_unit.is_none()
+        && let Some(unit) = unit
+        && let Err(refusal) = ryeos_app::accounting_db::require_ledger_unit(unit)
+    {
+        let message = refusal.to_string();
+        return Err(not_budgeted(&refusal, message, None));
+    }
+    Ok(unit.map(str::to_owned))
 }
 
 /// Resolve the immutable accounting scope for a launch whose runtime declares
@@ -8113,7 +8234,21 @@ async fn run_claimed_thread_row_inner(
     // An advisory-only route under a finite hard limit rejects before any
     // provider contact; a settled post-attempt threshold is never described
     // as hard.
-    if !hard_limits.spend_usd.is_zero() {
+    let authority_unit = prepared_launch
+        .financial_authority
+        .as_ref()
+        .map(financial_authority_unit)
+        .transpose()
+        .map_err(BuildAndLaunchError::Internal)?
+        .flatten();
+    let spend_unit = resolve_hard_spend_unit(
+        &hard_limits.spend,
+        authority_unit.as_deref(),
+        &resolved.item_ref.to_string(),
+        &thread_id,
+    )
+    .map_err(BuildAndLaunchError::from)?;
+    if !hard_limits.spend.finite_units().is_empty() {
         // A runtime that pays providers directly must hold a proven bound; a
         // non-paying runtime (graph/knowledge) may carry a finite limit that
         // its paid descendants enforce through the shared execution account —
@@ -8122,7 +8257,7 @@ async fn run_claimed_thread_row_inner(
             && !authority.spend_bound.hard_spend_eligible()
         {
             return Err(BuildAndLaunchError::from(hard_spend_bound_ineligible(
-                &hard_limits.spend_usd.to_canonical_string(),
+                &describe_finite_spend(&hard_limits.spend),
                 authority.spend_bound.as_str(),
                 authority.route_names(),
             )));
@@ -8131,7 +8266,7 @@ async fn run_claimed_thread_row_inner(
             return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
                 "hard spend limit {} requires the accounting ledger and a sealed accounting \
                  scope; refusing to launch",
-                hard_limits.spend_usd.to_canonical_string()
+                describe_finite_spend(&hard_limits.spend)
             )));
         }
     }
@@ -8157,7 +8292,12 @@ async fn run_claimed_thread_row_inner(
     let mut successor_end_at_ms = None;
     if let (Some(scope), Some(accounting)) = (accounting_scope.as_ref(), state.accounting.as_ref())
     {
-        let account_limit = (!hard_limits.spend_usd.is_zero()).then_some(hard_limits.spend_usd);
+        // The cap in the execution's own unit; unlimited is `None` (a NULL
+        // limit), never a unit literal.
+        let account_limit = spend_unit
+            .as_deref()
+            .and_then(|unit| hard_limits.spend.get(unit))
+            .filter(|limit| !limit.is_zero());
         // Journaled, crash-recoverable account birth. The scope is sealed in
         // launch metadata at thread birth, so a crash can land between seal
         // and birth; recovery may re-run birth ONLY while the identity has
@@ -13976,10 +14116,105 @@ mod tests {
             "provider `bundle-default`, model `some-model`",
             "this route",
             "has no signed spend tariff; choose a model with one in `ryeos setup`, or run \
-             without spend_usd",
+             without limits.spend",
         ] {
             assert!(message.contains(expected), "{expected}: {message}");
         }
+    }
+
+    fn spend_caps(json: &str) -> ryeos_accounting::AmountSet {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn scalar<'a>(details: &'a BTreeMap<String, LaunchDiagnosticScalarWire>, key: &str) -> &'a str {
+        match details.get(key) {
+            Some(LaunchDiagnosticScalarWire::String(value)) => value,
+            other => panic!("expected string detail `{key}`, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_cap_in_another_unit_than_the_route_is_refused_not_uncapped() {
+        // The directive caps only eur; the sealed authority charges usd.
+        // Resolution is a pure function of sealed data (no provider or ledger
+        // handle), so this refusal precedes any provider contact.
+        let error = resolve_hard_spend_unit(
+            &spend_caps(r#"{"eur":"3"}"#),
+            Some("usd"),
+            "directive:test/eur-capped",
+            "T-pre-minted",
+        )
+        .unwrap_err();
+        match error {
+            DispatchError::LaunchPreparationFailed {
+                code,
+                classification,
+                details,
+                ..
+            } => {
+                assert_eq!(code, "budget_unit_not_budgeted");
+                assert_eq!(classification, "configuration");
+                assert_eq!(scalar(&details, "unit_required"), "usd");
+                assert_eq!(scalar(&details, "budget_kind"), "directive");
+                assert_eq!(scalar(&details, "units_budgeted"), "eur");
+                assert_eq!(scalar(&details, "asker_kind"), "directive");
+                assert_eq!(scalar(&details, "asker_ref"), "directive:test/eur-capped");
+                assert_eq!(scalar(&details, "asker_thread_id"), "T-pre-minted");
+            }
+            other => panic!("expected a typed launch refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_finite_units_in_limits_are_an_execution_unit_conflict() {
+        let error = resolve_hard_spend_unit(
+            &spend_caps(r#"{"eur":"3","usd":"4"}"#),
+            Some("usd"),
+            "directive:test/two-units",
+            "T-x",
+        )
+        .unwrap_err();
+        match error {
+            DispatchError::LaunchPreparationFailed { code, details, .. } => {
+                assert_eq!(code, "execution_unit_conflict");
+                assert_eq!(scalar(&details, "unit_held"), "eur");
+                assert_eq!(scalar(&details, "unit_required"), "usd");
+            }
+            other => panic!("expected a typed launch refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn launch_account_limit_unit_is_the_authority_unit_with_no_usd_literal() {
+        // The authority's unit wins and its cap is the account limit.
+        let unit =
+            resolve_hard_spend_unit(&spend_caps(r#"{"usd":"4"}"#), Some("usd"), "d", "T").unwrap();
+        assert_eq!(unit.as_deref(), Some("usd"));
+        // A "0" cap is explicit unlimited: the unit is held, the limit is NULL.
+        let caps = spend_caps(r#"{"usd":"0"}"#);
+        let unit = resolve_hard_spend_unit(&caps, Some("usd"), "d", "T").unwrap();
+        assert_eq!(unit.as_deref(), Some("usd"));
+        assert!(
+            unit.as_deref()
+                .and_then(|unit| caps.get(unit))
+                .filter(|limit| !limit.is_zero())
+                .is_none()
+        );
+        // A free directive with no spend cap on a route that states a unit
+        // births a NULL-limit account in that unit.
+        let none = ryeos_accounting::AmountSet::new();
+        let unit = resolve_hard_spend_unit(&none, Some("usd"), "d", "T").unwrap();
+        assert_eq!(unit.as_deref(), Some("usd"));
+        assert!(none.get("usd").is_none());
+        // No authority unit: the single finite unit stands, if the ledger can
+        // hold it; a unit the ledger cannot hold is refused typed.
+        let unit = resolve_hard_spend_unit(&spend_caps(r#"{"usd":"1"}"#), None, "d", "T").unwrap();
+        assert_eq!(unit.as_deref(), Some("usd"));
+        assert!(resolve_hard_spend_unit(&spend_caps(r#"{"eur":"1"}"#), None, "d", "T").is_err());
+        assert_eq!(
+            resolve_hard_spend_unit(&none, None, "d", "T").unwrap(),
+            None
+        );
     }
 
     use crate::execution::limits::{LimitCaps, LimitValues};
@@ -16163,7 +16398,11 @@ mod tests {
         let parent_hard_limits = HardLimits {
             turns: 6,
             tokens: 1_000,
-            spend_usd: ryeos_accounting::UsdNanos::parse_canonical("0.25").unwrap(),
+            spend: ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_accounting::UsdNanos::parse_canonical("0.25").unwrap(),
+            )
+            .unwrap(),
             spawns: 2,
             depth: 3,
             duration_seconds: 45,
@@ -16190,7 +16429,11 @@ mod tests {
         let requested = LimitValues {
             turns: 20,
             tokens: 20_000,
-            spend_usd: ryeos_accounting::UsdNanos::parse_canonical("2").unwrap(),
+            spend: ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_accounting::UsdNanos::parse_canonical("2").unwrap(),
+            )
+            .unwrap(),
             spawns: 10,
             depth: 8,
             duration_seconds: 300,
@@ -16221,8 +16464,12 @@ mod tests {
         assert_eq!(hard.tokens, 1_000);
         assert_eq!(hard.runtime_limit("payload_bytes"), 8_192);
         assert_eq!(
-            hard.spend_usd,
-            ryeos_accounting::UsdNanos::parse_canonical("0.25").unwrap()
+            hard.spend,
+            ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_accounting::UsdNanos::parse_canonical("0.25").unwrap()
+            )
+            .unwrap()
         );
         assert_eq!(hard.spawns, 2);
         assert_eq!(hard.depth, 3);

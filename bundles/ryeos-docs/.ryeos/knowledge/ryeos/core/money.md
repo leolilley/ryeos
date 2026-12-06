@@ -14,10 +14,21 @@ description: >
 RyeOS has exactly one money representation: **`UsdNanos`** — non-negative
 fixed-point USD in integer nanos (`1 USD = 1_000_000_000` nanos), defined in
 `ryeos-accounting::money`. Every cost-bearing wire and persisted record uses
-it: `RuntimeCost.total_usd` (envelopes, stdout results, node receipts, graph
+it: `RuntimeCost.spend` (envelopes, stdout results, node receipts, graph
 checkpoint accounting), `FinalCost.spend` (terminal settlement), the finalize
 callback cost, and `ThreadUsage.spend_usd` (the signed thread snapshot and
 `thread_usage` events). There is no float money type anywhere on a wire.
+
+A cost total and a spend limit carry their unit. `RuntimeCost.spend`,
+`FinalCost.spend` and the finalize callback cost are a map from unit to
+canonical decimal string (`{"usd": "0.03"}`); a total with no spend writes no
+`spend` key and never a zero entry. `HardLimits.spend` and a directive's
+`limits.spend` are the same map as a cap set: a unit that is absent has no cap
+in that unit, and `"0"` present is an explicit unlimited cap in that unit.
+Units are never summed with each other: adding a cost in a second unit to a
+total that already holds one is refused `amount_unit_mismatch` at
+`arithmetic`. `ThreadUsage.spend_usd` stays a single unit-less figure for now;
+the unit travels in the terminal `cost.spend` facet.
 
 ## Wire form
 

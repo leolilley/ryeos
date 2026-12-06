@@ -367,7 +367,7 @@ polling without inventing a separate cron shim.
 Node schedule spec shape:
 
 ```yaml
-spec_version: 2
+spec_version: 3
 schedule_id: ryeos-email.process-send-queue
 item_ref: tool:ryeos-email/system/process_send_queue
 ref_bindings: {}

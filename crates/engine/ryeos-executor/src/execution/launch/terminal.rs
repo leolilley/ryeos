@@ -114,14 +114,14 @@ pub(super) fn reconcile_callback_finalization(
             if authority_cost.turns == 0
                 && authority_cost.input_tokens == runtime_cost.input_tokens
                 && authority_cost.output_tokens == runtime_cost.output_tokens
-                && authority_cost.spend == runtime_cost.total_usd
+                && authority_cost.spend == runtime_cost.spend
                 && authority_cost.provider.is_none()
                 && authority_cost.basis == runtime_cost.basis
                 && authority_cost.usage_status == runtime_cost.usage_status
                 && authority_cost.metadata.is_none()
                 && envelope_cost.input_tokens == runtime_cost.input_tokens
                 && envelope_cost.output_tokens == runtime_cost.output_tokens
-                && envelope_cost.total_usd == runtime_cost.total_usd
+                && envelope_cost.spend == runtime_cost.spend
                 && envelope_cost.basis == runtime_cost.basis
                 && envelope_cost.usage_status == runtime_cost.usage_status => {}
         _ => anyhow::bail!("runtime stdout cost contradicts callback-authoritative terminal cost"),
@@ -413,6 +413,14 @@ pub(super) fn deadline_ended_finalization(
 
 #[cfg(test)]
 mod tests {
+    fn usd_spend(value: &str) -> ryeos_accounting::AmountSet {
+        ryeos_accounting::AmountSet::single(
+            "usd",
+            ryeos_runtime::envelope::UsdNanos::parse_canonical(value).unwrap(),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn a_runtime_ended_at_its_deadline_settles_with_the_typed_deadline_result() {
         let runtime = RuntimeResult {
@@ -959,7 +967,7 @@ mod tests {
             let cost = ryeos_runtime::envelope::RuntimeCost {
                 input_tokens,
                 output_tokens,
-                total_usd: ryeos_runtime::envelope::UsdNanos::parse_canonical("1").unwrap(),
+                spend: usd_spend("1"),
                 basis: None,
                 usage_status: Default::default(),
             };
@@ -979,7 +987,7 @@ mod tests {
         with_cost.cost = Some(ryeos_runtime::envelope::RuntimeCost {
             input_tokens: 3,
             output_tokens: 5,
-            total_usd: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.02").unwrap(),
+            spend: usd_spend("0.02"),
             basis: None,
             usage_status: Default::default(),
         });
@@ -988,7 +996,7 @@ mod tests {
             turns: 0,
             input_tokens: 3,
             output_tokens: 5,
-            spend: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.02").unwrap(),
+            spend: usd_spend("0.02"),
             provider: None,
             basis: None,
             usage_status: Default::default(),
@@ -1001,12 +1009,12 @@ mod tests {
 
     #[test]
     fn callback_authority_rejects_a_usage_status_mismatch() {
-        let spend = ryeos_runtime::envelope::UsdNanos::parse_canonical("0.02").unwrap();
+        let spend = usd_spend("0.02");
         let mut result = runtime_result(RuntimeResultStatus::Completed);
         result.cost = Some(ryeos_runtime::envelope::RuntimeCost {
             input_tokens: 3,
             output_tokens: 5,
-            total_usd: spend,
+            spend,
             basis: None,
             usage_status: ryeos_runtime::envelope::UsageStatus::Partial,
         });
@@ -1044,7 +1052,7 @@ mod tests {
         cost_result.cost = Some(ryeos_runtime::envelope::RuntimeCost {
             input_tokens: 1,
             output_tokens: 2,
-            total_usd: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.01").unwrap(),
+            spend: usd_spend("0.01"),
             basis: None,
             usage_status: Default::default(),
         });

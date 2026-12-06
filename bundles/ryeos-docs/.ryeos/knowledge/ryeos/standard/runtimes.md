@@ -41,7 +41,7 @@ LLM thread with a prompt + tool loop.
    - If tool call: dispatches through the daemon callback channel,
      adds result to messages, continues loop
    - If text: returns as the directive result
-4. Enforces limits: `turns`, `tool_calls`, `tokens`, `spend_usd`,
+4. Enforces limits: `turns`, `tool_calls`, `tokens`, `spend`,
    `duration_seconds`
 5. Returns a `RuntimeResult` with the final output
 

@@ -30,7 +30,7 @@ fn add_cost(
         *aggregate = Some(RuntimeCost {
             input_tokens: cost.input_tokens,
             output_tokens: cost.output_tokens,
-            total_usd: cost.total_usd,
+            spend: cost.spend.clone(),
             basis: Some(ryeos_runtime::envelope::COST_BASIS_ROLLUP.to_string()),
             usage_status: Default::default(),
         });
@@ -1534,11 +1534,17 @@ mod tests {
 
     #[test]
     fn cost_rollup_rejects_invalid_values_without_mutating_the_prefix() {
-        let usd = |s: &str| ryeos_runtime::envelope::UsdNanos::parse_canonical(s).unwrap();
+        let usd = |s: &str| {
+            ryeos_runtime::envelope::AmountSet::single(
+                "usd",
+                ryeos_runtime::envelope::UsdNanos::parse_canonical(s).unwrap(),
+            )
+            .unwrap()
+        };
         let mut total = Some(RuntimeCost {
             input_tokens: i64::MAX as u64,
             output_tokens: 4,
-            total_usd: usd("0.25"),
+            spend: usd("0.25"),
             basis: Some(ryeos_runtime::envelope::COST_BASIS_ROLLUP.to_string()),
             usage_status: Default::default(),
         });
@@ -1548,7 +1554,7 @@ mod tests {
             Some(RuntimeCost {
                 input_tokens: 1,
                 output_tokens: 1,
-                total_usd: usd("0.5"),
+                spend: usd("0.5"),
                 basis: None,
                 usage_status: Default::default(),
             }),
@@ -1558,7 +1564,7 @@ mod tests {
         let total = total.expect("valid prefix remains available");
         assert_eq!(total.input_tokens, i64::MAX as u64);
         assert_eq!(total.output_tokens, 4);
-        assert_eq!(total.total_usd, usd("0.25"));
+        assert_eq!(total.spend, usd("0.25"));
 
         // Negative money is unrepresentable in `UsdNanos`; an invalid basis is
         // the remaining constructible validation failure on an empty rollup.
@@ -1568,7 +1574,7 @@ mod tests {
             Some(RuntimeCost {
                 input_tokens: 1,
                 output_tokens: 1,
-                total_usd: usd("0.5"),
+                spend: usd("0.5"),
                 basis: Some("estimated".to_string()),
                 usage_status: Default::default(),
             }),

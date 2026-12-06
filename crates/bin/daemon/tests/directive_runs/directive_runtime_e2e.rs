@@ -61,6 +61,7 @@ schemas:
     mode: delta_merge
   output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
 pricing:
+  unit: usd
   input_per_million: "0.0"
   output_per_million: "0.0"
 "#
@@ -1413,6 +1414,7 @@ schemas:
     mode: delta_merge
   output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
 pricing:
+  unit: usd
   input_per_million: "2"
   output_per_million: "10"
 spend_authority:
@@ -1476,7 +1478,8 @@ inputs:
     type: string
     required: true
 limits:
-  spend_usd: "5"
+  spend:
+    usd: "5"
 ---
 Answer ${inputs.name}.
 "#;
@@ -2307,7 +2310,8 @@ inputs:
 model:
   tier: {tier}
 limits:
-  spend_usd: "{spend_usd}"
+  spend:
+    usd: "{spend_usd}"
 ---
 {body_text}
 "#
@@ -3052,7 +3056,8 @@ description: "fan-out own-cap e2e child"
 model:
   tier: general
 limits:
-  spend_usd: "{spend_usd}"
+  spend:
+    usd: "{spend_usd}"
 ---
 Do the work.
 "#
@@ -3690,7 +3695,7 @@ fn doctor_default_route_spend(h: &DaemonHarness) -> serde_json::Value {
 
 /// Setup writes the node's managed route to a model with a signed tariff for
 /// `general` and `high`. Doctor reads the route the daemon launches with, a
-/// finite `spend_usd` then runs on both tiers, and a tier setup left on the
+/// finite `limits.spend` then runs on both tiers, and a tier setup left on the
 /// shipped untariffed default is refused with the route and the way out.
 fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     let pub_path = state_path

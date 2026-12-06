@@ -20,7 +20,7 @@ use common::DaemonHarness;
 use serde_json::json;
 
 /// Hard spend limit so the stub route is paid and attempts are reserved.
-const FINITE_BUDGET: &str = "limits:\n  spend_usd: \"3\"\n";
+const FINITE_BUDGET: &str = "limits:\n  spend: {usd: \"3\"}\n";
 
 /// `(state, budget_charge_usd_nanos)` of every provider attempt in the node's
 /// accounting ledger, in attempt order.

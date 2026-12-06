@@ -1,5 +1,5 @@
 {
-  "schema_version": 13,
+  "schema_version": 14,
   "external_candidate": null,
   "transport": "stdio_jsonrpc",
   "http_sse": null,

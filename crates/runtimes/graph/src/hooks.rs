@@ -133,7 +133,7 @@ mod tests {
             "cost": {
                 "input_tokens": 3,
                 "output_tokens": 5,
-                "total_usd": "0.25"
+                "spend": {"usd": "0.25"}
             }
         }))
         .unwrap();
@@ -141,8 +141,12 @@ mod tests {
         assert_eq!(cost.input_tokens, 3);
         assert_eq!(cost.output_tokens, 5);
         assert_eq!(
-            cost.total_usd,
-            ryeos_runtime::envelope::UsdNanos::parse_canonical("0.25").unwrap()
+            cost.spend,
+            ryeos_runtime::envelope::AmountSet::single(
+                "usd",
+                ryeos_runtime::envelope::UsdNanos::parse_canonical("0.25").unwrap()
+            )
+            .unwrap()
         );
     }
 
@@ -157,7 +161,7 @@ mod tests {
             "cost": {
                 "input_tokens": 7,
                 "output_tokens": 11,
-                "total_usd": "0.5"
+                "spend": {"usd": "0.5"}
             },
         });
         let output = normalize_hook_dispatch_result(env).unwrap();

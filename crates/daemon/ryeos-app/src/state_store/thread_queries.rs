@@ -48,6 +48,38 @@ pub(super) fn thread_detail_from_committed_snapshot(
     }
 }
 
+// INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+/// The per-unit spend of a terminal thread, read back from the terminal
+/// `cost.spend` facet (where the unit travels) and cross-checked against the
+/// unit-less snapshot figure. No facet means no spend: a non-zero snapshot
+/// figure with no facet has no unit and is refused, never defaulted. A facet
+/// that holds several units, or one amount that disagrees with the snapshot,
+/// is refused.
+fn final_cost_spend_from_facet(
+    facet: Option<&str>,
+    snapshot_spend: ryeos_accounting::UsdNanos,
+) -> Result<ryeos_accounting::AmountSet> {
+    let Some(raw) = facet else {
+        if snapshot_spend.is_zero() {
+            return Ok(ryeos_accounting::AmountSet::new());
+        }
+        bail!("terminal thread usage carries spend but no `cost.spend` facet naming its unit");
+    };
+    let spend: ryeos_accounting::AmountSet =
+        serde_json::from_str(raw).context("decode authoritative final cost spend")?;
+    if spend.is_empty() {
+        bail!("authoritative `cost.spend` facet is empty; a total with no spend omits the facet");
+    }
+    let total = spend
+        .single_unit_total()
+        .map_err(anyhow::Error::new)
+        .context("authoritative final cost spend cannot be read from unit-less thread usage")?;
+    if total != snapshot_spend {
+        bail!("authoritative `cost.spend` facet contradicts the thread usage spend figure");
+    }
+    Ok(spend)
+}
+
 impl StateStore {
     /// Record why the thread's launch failed, once, at the same StateStore
     /// linearization point as the other runtime writes. Returns whether this
@@ -318,7 +350,10 @@ impl StateStore {
                     turns: usage.completed_turns,
                     input_tokens: usage.input_tokens,
                     output_tokens: usage.output_tokens,
-                    spend: usage.spend_usd,
+                    spend: final_cost_spend_from_facet(
+                        facets.get("cost.spend").map(String::as_str),
+                        usage.spend_usd,
+                    )?,
                     provider: facets.get("cost.provider").cloned(),
                     basis: facets.get("cost.basis").cloned(),
                     usage_status: ryeos_engine::launch_envelope_types::UsageStatus::from_facet(
@@ -1567,5 +1602,34 @@ impl StateStore {
     pub fn current_graph_node(&self, thread_id: &str) -> Result<Option<(String, u32)>> {
         let g = self.lock()?;
         queries::current_graph_node(g.state_db.projection(), thread_id)
+    }
+}
+
+#[cfg(test)]
+mod facet_bridge_tests {
+    use super::final_cost_spend_from_facet;
+    use ryeos_accounting::UsdNanos;
+
+    // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+    #[test]
+    fn the_reverse_bridge_reads_the_unit_from_the_facet_and_never_invents_one() {
+        let three_cents = UsdNanos::parse_canonical("0.03").unwrap();
+        let spend = final_cost_spend_from_facet(Some(r#"{"eur":"0.03"}"#), three_cents).unwrap();
+        assert_eq!(spend.units(), vec!["eur"]);
+        assert!(
+            final_cost_spend_from_facet(None, UsdNanos::ZERO)
+                .unwrap()
+                .is_empty()
+        );
+        // Spend with no facet has no unit: refused, not read as usd.
+        assert!(final_cost_spend_from_facet(None, three_cents).is_err());
+        // A facet that disagrees with the snapshot figure, holds two units
+        // or is empty is refused.
+        assert!(final_cost_spend_from_facet(Some(r#"{"eur":"0.04"}"#), three_cents).is_err());
+        assert!(
+            final_cost_spend_from_facet(Some(r#"{"eur":"0.03","usd":"0.03"}"#), three_cents)
+                .is_err()
+        );
+        assert!(final_cost_spend_from_facet(Some("{}"), UsdNanos::ZERO).is_err());
     }
 }

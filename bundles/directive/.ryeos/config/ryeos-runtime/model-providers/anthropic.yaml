@@ -60,6 +60,7 @@ body_template:
 body_extra:
   max_tokens: 8192
 pricing:
+  unit: usd
   input_per_million: "0"
   output_per_million: "0"
   models:

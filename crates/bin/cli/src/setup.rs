@@ -260,7 +260,7 @@ pub(crate) fn build_setup_route_plan(
     })
 }
 
-/// What a finite `spend_usd` does on one route, in one line.
+/// What a finite `limits.spend` does on one route, in one line.
 pub(crate) fn spend_status_line(spend: &FiniteSpendSupport) -> String {
     match spend {
         FiniteSpendSupport::Tariff {
@@ -280,7 +280,7 @@ pub(crate) fn spend_status_line(spend: &FiniteSpendSupport) -> String {
             "spend limits work: the route is signed explicitly free".to_string()
         }
         FiniteSpendSupport::Unsupported => {
-            "no signed spend tariff: a directive with a finite spend_usd is refused on it"
+            "no signed spend tariff: a directive with a finite limits.spend is refused on it"
                 .to_string()
         }
     }
@@ -629,7 +629,7 @@ extra:
         let lines = setup_route_plan_lines(&plan);
         assert!(
             lines.iter().any(|line| line
-                == "  general: plain-1 - no signed spend tariff: a directive with a finite spend_usd is refused on it"),
+                == "  general: plain-1 - no signed spend tariff: a directive with a finite limits.spend is refused on it"),
             "{lines:#?}"
         );
         assert!(

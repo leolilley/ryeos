@@ -1127,7 +1127,7 @@ config:
         "status": "completed",
         "result": "directive_return",
         "outputs": {"recommendations": ["a", "b"]},
-        "cost": {"input_tokens": 100, "output_tokens": 20, "total_usd": "0.001"},
+        "cost": {"input_tokens": 100, "output_tokens": 20, "spend": {"usd": "0.001"}},
         "warnings": []
     });
     let w = make_walker(graph, vec![envelope]);
@@ -1180,7 +1180,7 @@ config:
             "status": "completed",
             "result": "directive_return",
             "outputs": {"ok": true},
-            "cost": {"input_tokens": i, "output_tokens": o, "total_usd": usd},
+            "cost": {"input_tokens": i, "output_tokens": o, "spend": {"usd": usd}},
             "warnings": []
         })
     };
@@ -1192,8 +1192,12 @@ config:
     assert_eq!(cost.input_tokens, 40);
     assert_eq!(cost.output_tokens, 12);
     assert_eq!(
-        cost.total_usd,
-        ryeos_runtime::envelope::UsdNanos::parse_canonical("0.003").unwrap()
+        cost.spend,
+        ryeos_runtime::envelope::AmountSet::single(
+            "usd",
+            ryeos_runtime::envelope::UsdNanos::parse_canonical("0.003").unwrap()
+        )
+        .unwrap()
     );
     assert_eq!(result.node_costs.len(), 2);
 }
@@ -1247,7 +1251,7 @@ fn native_envelope(success: bool, outputs: Value, cost: Option<(u64, u64, &str)>
         "cost": null,
     });
     if let Some((i, o, usd)) = cost {
-        env["cost"] = json!({"input_tokens": i, "output_tokens": o, "total_usd": usd});
+        env["cost"] = json!({"input_tokens": i, "output_tokens": o, "spend": {"usd": usd}});
     }
     env
 }
@@ -1487,7 +1491,7 @@ fn invalid_native_cost_envelope() -> Value {
         "cost": {
             "input_tokens": i64::MAX as u64 + 1,
             "output_tokens": 0,
-            "total_usd": "0.0"
+            "spend": {}
         }
     })
 }
@@ -3937,7 +3941,7 @@ async fn graph_completed_hook_cost_is_accounted_and_attributed() {
         "cost": {
             "input_tokens": 4,
             "output_tokens": 6,
-            "total_usd": "0.25"
+            "spend": {"usd": "0.25"}
         }
     });
     let (w, _rec) = make_recording_walker(graph, vec![hook_result], None);
@@ -3991,7 +3995,7 @@ async fn failed_hook_cost_is_retained_while_failure_remains_a_warning() {
         "cost": {
             "input_tokens": 7,
             "output_tokens": 2,
-            "total_usd": "0.5"
+            "spend": {"usd": "0.5"}
         }
     });
     let (w, _rec) = make_recording_walker(graph, vec![fail], None);
@@ -4024,7 +4028,7 @@ async fn malformed_hook_cost_fails_terminal_accounting() {
         "cost": {
             "input_tokens": i64::MAX as u64 + 1,
             "output_tokens": 0,
-            "total_usd": "0.0"
+            "spend": {}
         }
     });
     let (walker, _recorder) = make_recording_walker(graph, vec![malformed], None);
@@ -4066,7 +4070,7 @@ config:
             "cost": {
                 "input_tokens": input_tokens,
                 "output_tokens": 0,
-                "total_usd": "0.0"
+                "spend": {}
             }
         })
     };
@@ -4116,7 +4120,7 @@ config:
             "cost": {
                 "input_tokens": input_tokens,
                 "output_tokens": 0,
-                "total_usd": "0.0"
+                "spend": {}
             }
         })
     };
@@ -4166,7 +4170,7 @@ config:
         "total": {
             "input_tokens": 2,
             "output_tokens": 3,
-            "total_usd": "0.1",
+            "spend": {"usd": "0.1"},
             "basis": "rollup"
         },
         "nodes": [],
@@ -4176,7 +4180,7 @@ config:
             "cost": {
                 "input_tokens": 2,
                 "output_tokens": 3,
-                "total_usd": "0.1"
+                "spend": {"usd": "0.1"}
             }
         }]
     });
@@ -4577,7 +4581,8 @@ async fn follow_resume_success_accounts_cost() {
     // child cost in graph accounting, exactly like a live native dispatch.
     let graph = make_graph(FOLLOW_YAML);
     let mut envelope = follow_terminal_envelope(RuntimeResultStatus::Completed, json!("child_ok"));
-    envelope["cost"] = json!({"input_tokens": 120, "output_tokens": 45, "total_usd": "0.0012"});
+    envelope["cost"] =
+        json!({"input_tokens": 120, "output_tokens": 45, "spend": {"usd": "0.0012"}});
     let params = follow_resume_params(&graph, Some(envelope));
     let (w, rec) = make_recording_walker(graph, vec![], None);
     let result = w.execute(params, Some("gr-resume".to_string())).await;
@@ -4604,7 +4609,7 @@ async fn follow_resume_failure_routes_on_error() {
         RuntimeResultStatus::Failed,
         json!({"error": "model refused"}),
     );
-    envelope["cost"] = json!({"input_tokens": 80, "output_tokens": 0, "total_usd": "0.0008"});
+    envelope["cost"] = json!({"input_tokens": 80, "output_tokens": 0, "spend": {"usd": "0.0008"}});
     let params = follow_resume_params(&graph, Some(envelope));
     let (w, rec) = make_recording_walker(graph, vec![], None);
     let result = w.execute(params, Some("gr-resume".to_string())).await;
@@ -5207,7 +5212,7 @@ async fn follow_fanout_error_redirect_rolls_back_collected_candidate() {
                 "child_thread_id": "T-follow-child-1",
                 "status": RuntimeResultStatus::Completed,
                 "result": {"ok": 1},
-                "cost": {"input_tokens":3,"output_tokens":1,"total_usd": "0.1"},
+                "cost": {"input_tokens":3,"output_tokens":1,"spend": {"usd": "0.1"}},
             },
             {
                 "projection": ryeos_runtime::envelope::FOLLOW_ACTION_RESULT_PROJECTION,
@@ -5215,7 +5220,7 @@ async fn follow_fanout_error_redirect_rolls_back_collected_candidate() {
                 "child_thread_id": "T-follow-child-2",
                 "status": RuntimeResultStatus::Failed,
                 "result": {"error":"boom"},
-                "cost": {"input_tokens":4,"output_tokens":0,"total_usd": "0.2"},
+                "cost": {"input_tokens":4,"output_tokens":0,"spend": {"usd": "0.2"}},
             },
         ]
     });

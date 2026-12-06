@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 42;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 43;
 
 /// Per-thread daemon-owned state directory.
 ///
@@ -1809,6 +1809,34 @@ mod tests {
     }
 
     #[test]
+    fn launch_metadata_42_is_refused_and_43_round_trips() {
+        let old = RuntimeLaunchMetadata {
+            schema_version: 42,
+            ..RuntimeLaunchMetadata::default()
+        };
+        assert!(
+            old.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("schema 42 is not current schema 43")
+        );
+        // The stored parent hard-limits record carries the per-unit `spend`
+        // map; the retired `spend_usd` shape no longer decodes.
+        let retired = serde_json::json!({"turns": 6, "spend_usd": "0.25"});
+        assert!(
+            serde_json::from_value::<ryeos_engine::launch_envelope_types::HardLimits>(retired)
+                .is_err()
+        );
+        let current = serde_json::json!({"turns": 6, "spend": {"usd": "0.25"}});
+        let limits: ryeos_engine::launch_envelope_types::HardLimits =
+            serde_json::from_value(current).unwrap();
+        let back: ryeos_engine::launch_envelope_types::HardLimits =
+            serde_json::from_value(serde_json::to_value(&limits).unwrap()).unwrap();
+        assert_eq!(back.spend, limits.spend);
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 43);
+    }
+
+    #[test]
     fn launch_metadata_current_schema_requires_explicit_driver_and_in_process_authority_fields() {
         for field in [
             "launch_driver",
@@ -2035,7 +2063,7 @@ mod tests {
                 .live_root_identity
                 .is_none()
         );
-        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 42);
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 43);
     }
 
     fn remote_origin_product_resume_context() -> ResumeContext {

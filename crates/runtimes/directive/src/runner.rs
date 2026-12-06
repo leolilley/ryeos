@@ -1448,6 +1448,70 @@ struct CostBreakdown {
     source: PricingSource,
 }
 
+/// The unit a turn's cost is stated in: the route's pricing unit, else the
+/// unit its streaming metadata declares for a provider-reported charge. Both
+/// come from signed config; a unit is never defaulted or inferred from a
+/// provider name.
+fn provider_cost_unit(provider: &ProviderConfig) -> Option<&str> {
+    provider
+        .pricing
+        .as_ref()
+        .map(|pricing| pricing.unit.as_str())
+        .or_else(|| {
+            provider
+                .schemas
+                .as_ref()
+                .and_then(|schemas| schemas.streaming.as_ref())
+                .and_then(|streaming| streaming.metadata.as_ref())
+                .and_then(|metadata| metadata.usage.as_ref())
+                .and_then(|usage| usage.reported_cost_unit.as_deref())
+        })
+}
+
+/// Stamp a turn's exact cost with the route's unit. A zero cost is no spend
+/// (a total omits zero units); a non-zero cost on a route that states no unit
+/// is refused, never given one.
+fn stamp_spend(
+    provider: &ProviderConfig,
+    usd: ryeos_runtime::envelope::UsdNanos,
+) -> anyhow::Result<ryeos_accounting::AmountSet> {
+    if usd.is_zero() {
+        return Ok(ryeos_accounting::AmountSet::new());
+    }
+    let unit = provider_cost_unit(provider).ok_or_else(|| {
+        anyhow::anyhow!(
+            "a turn cost of {} has no unit: the route's pricing block and reported-cost \
+             declaration state none, and no unit is defaulted",
+            usd.to_canonical_string()
+        )
+    })?;
+    ryeos_accounting::AmountSet::single(unit, usd).map_err(anyhow::Error::new)
+}
+
+// INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+/// The unit-less `ThreadUsage.spend_usd` figure for a per-unit total: no spend
+/// is zero, exactly one unit is its amount, several units are refused
+/// `amount_unit_mismatch` at `arithmetic`. The unit itself is the route's
+/// (`provider_cost_unit`).
+fn thread_usage_spend(
+    spend: &ryeos_accounting::AmountSet,
+) -> anyhow::Result<ryeos_runtime::envelope::UsdNanos> {
+    if spend.is_empty() {
+        return Ok(ryeos_runtime::envelope::UsdNanos::ZERO);
+    }
+    spend.single_unit_total().map_err(anyhow::Error::new)
+}
+
+/// One-way display figures for a hook event: a unit-keyed map of floats.
+fn spend_display_map(spend: &ryeos_accounting::AmountSet) -> Value {
+    Value::Object(
+        spend
+            .iter()
+            .map(|(unit, nanos)| (unit.to_owned(), json!(nanos.display_usd_lossy())))
+            .collect(),
+    )
+}
+
 /// Decide whether a failed provider call should be retried, and if so, how long
 /// to back off first. Returns `None` when the error is not retryable or the
 /// retry budget (`execution.retries`) is spent.
@@ -2268,7 +2332,7 @@ impl Runner {
     }
 
     pub fn from_resume(resume: ResumeState, mut config: RunnerConfig) -> anyhow::Result<Self> {
-        let (input_tokens, output_tokens, spend_usd, retained_spawns, resumed_usage_status) =
+        let (input_tokens, output_tokens, resumed_spend_usd, retained_spawns, resumed_usage_status) =
             resume
                 .thread_usage
                 .as_ref()
@@ -2285,10 +2349,14 @@ impl Runner {
         let resumed_tokens = input_tokens
             .checked_add(output_tokens)
             .ok_or_else(|| anyhow::anyhow!("resume usage token count overflow"))?;
+        // The stored usage figure is unit-less; the execution's own unit is the
+        // route's, never invented.
+        let spend = stamp_spend(&config.provider_config, resumed_spend_usd)
+            .map_err(|error| anyhow::anyhow!("invalid resume usage: {error}"))?;
         RuntimeCost {
             input_tokens,
             output_tokens,
-            total_usd: spend_usd,
+            spend: spend.clone(),
             basis: None,
             usage_status: Default::default(),
         }
@@ -2296,7 +2364,12 @@ impl Runner {
         .map_err(|error| anyhow::anyhow!("invalid resume usage: {error}"))?;
         config
             .budget
-            .reseed(input_tokens, output_tokens, spend_usd, resumed_usage_status)
+            .reseed(
+                input_tokens,
+                output_tokens,
+                spend.clone(),
+                resumed_usage_status,
+            )
             .map_err(|error| anyhow::anyhow!("invalid resume budget: {error}"))?;
         let result_guard = resume.result_guard;
         let image_run = resume.images;
@@ -2405,7 +2478,7 @@ impl Runner {
         runner.harness.reseed(
             resume.turns_completed,
             resumed_tokens,
-            spend_usd,
+            spend,
             derived_spawns,
         );
         runner.harness.reseed_tool_calls(admitted_count);
@@ -7546,10 +7619,8 @@ impl Runner {
     fn continuation_hook_context(&self, live_context_tokens: u64, threshold_tokens: u64) -> Value {
         // One-way display floats: hook conditions compare numerically, and the
         // event payload is observability, not settlement authority.
-        let remaining_spend_usd = self
-            .budget
-            .remaining_spend_usd()
-            .map(|remaining| remaining.display_usd_lossy());
+        let cost = self.budget.cost();
+        let spend_unlimited = !self.budget.has_finite_spend_cap();
         json!({
             "event": {
                 "name": "continuation",
@@ -7560,13 +7631,13 @@ impl Runner {
                 // Hook conditions compare numerically: usage money is the
                 // one-way display float, matching `budget_remaining` below.
                 "usage": {
-                    "input_tokens": self.budget.cost().input_tokens,
-                    "output_tokens": self.budget.cost().output_tokens,
-                    "total_usd": self.budget.cost().total_usd.display_usd_lossy(),
+                    "input_tokens": cost.input_tokens,
+                    "output_tokens": cost.output_tokens,
+                    "spend": spend_display_map(&cost.spend),
                 },
                 "budget_remaining": {
-                    "spend_usd": remaining_spend_usd,
-                    "spend_unlimited": remaining_spend_usd.is_none(),
+                    "spend": spend_display_map(&self.budget.remaining_spend()),
+                    "spend_unlimited": spend_unlimited,
                 },
                 "declared_outputs": self.directive_outputs.clone().unwrap_or_default(),
             }
@@ -7583,10 +7654,11 @@ impl Runner {
         let (input_tokens, output_tokens) = usage
             .complete_token_counts()
             .ok_or_else(|| anyhow::anyhow!("provider token usage is incomplete"))?;
+        let spend = stamp_spend(&self.provider_config, usd)?;
         let turn_cost = RuntimeCost {
             input_tokens,
             output_tokens,
-            total_usd: usd,
+            spend: spend.clone(),
             basis: None,
             usage_status: Default::default(),
         };
@@ -7606,7 +7678,7 @@ impl Runner {
             completed_turns: self.harness.turns_used(),
             input_tokens: proposed_cost.input_tokens,
             output_tokens: proposed_cost.output_tokens,
-            spend_usd: proposed_cost.total_usd,
+            spend_usd: thread_usage_spend(&proposed_cost.spend)?,
             spawns_used: self.harness.spawns_used(),
             started_at: lillux::time::iso8601_now(),
             settled_at: lillux::time::iso8601_now(),
@@ -7624,10 +7696,10 @@ impl Runner {
             .record_tokens(input_tokens, output_tokens)
             .expect("provider token usage was prevalidated");
         self.harness
-            .record_spend(usd)
+            .record_spend(&spend)
             .expect("provider spend was prevalidated");
         self.budget
-            .report(input_tokens, output_tokens, usd)
+            .report(input_tokens, output_tokens, spend)
             .expect("provider budget usage was prevalidated");
         Ok(())
     }
@@ -8304,9 +8376,10 @@ impl Runner {
         let usd = ryeos_runtime::envelope::UsdNanos::quantize_reported_f64_round_up(usd)
             .map_err(|error| anyhow::anyhow!("provider-reported spend is invalid: {error}"))?
             .0;
+        let spend = stamp_spend(&self.provider_config, usd)?;
         let mut proposed_cost = self.budget.cost();
         proposed_cost
-            .checked_accumulate(&provider_reported_spend_runtime_cost(usd))
+            .checked_accumulate(&provider_reported_spend_runtime_cost(spend.clone()))
             .map_err(|error| {
                 anyhow::anyhow!("provider spend violates accounting bounds: {error}")
             })?;
@@ -8314,7 +8387,7 @@ impl Runner {
             completed_turns: self.harness.turns_used(),
             input_tokens: proposed_cost.input_tokens,
             output_tokens: proposed_cost.output_tokens,
-            spend_usd: proposed_cost.total_usd,
+            spend_usd: thread_usage_spend(&proposed_cost.spend)?,
             spawns_used: self.harness.spawns_used(),
             started_at: lillux::time::iso8601_now(),
             settled_at: lillux::time::iso8601_now(),
@@ -8327,10 +8400,10 @@ impl Runner {
         };
         self.emit_thread_usage_idempotent(&proposed_usage).await?;
         self.harness
-            .record_spend(usd)
+            .record_spend(&spend)
             .expect("provider spend was prevalidated");
         self.budget
-            .report(0, 0, usd)
+            .report(0, 0, spend)
             .expect("provider spend was prevalidated");
         Ok(())
     }
@@ -8532,7 +8605,7 @@ impl Runner {
             thread_id = %self.thread_id,
             turns = self.harness.turns_used(),
             tokens = self.harness.tokens_used(),
-            spend = format!("${}", self.harness.spend_used().to_canonical_string()),
+            spend = serde_json::to_string(self.harness.spend_used()).unwrap_or_default(),
             depth = self.harness.depth(),
             "directive completed"
         );
@@ -8555,11 +8628,11 @@ impl Runner {
 /// determine the charge: `None` is cost incurred by this thread and `rollup`
 /// is cost aggregated from children. The accounting ledger independently
 /// records the charge source as `ChargeBasis::ProviderReported`.
-fn provider_reported_spend_runtime_cost(usd: ryeos_runtime::envelope::UsdNanos) -> RuntimeCost {
+fn provider_reported_spend_runtime_cost(spend: ryeos_accounting::AmountSet) -> RuntimeCost {
     RuntimeCost {
         input_tokens: 0,
         output_tokens: 0,
-        total_usd: usd,
+        spend,
         basis: None,
         usage_status: Default::default(),
     }
@@ -8726,6 +8799,10 @@ mod tests {
 
     fn usd(canonical: &str) -> ryeos_accounting::UsdNanos {
         ryeos_accounting::UsdNanos::parse_canonical(canonical).unwrap()
+    }
+
+    fn usd_set(canonical: &str) -> ryeos_accounting::AmountSet {
+        ryeos_accounting::AmountSet::single("usd", usd(canonical)).unwrap()
     }
 
     fn tool_use_event(name: &str, malformed: Option<(usize, &str)>) -> StreamEvent {
@@ -9248,7 +9325,7 @@ mod tests {
     #[test]
     fn a_failed_callback_finalize_keeps_the_deadline_stop_timed_out() {
         let result = json!({"outcome": "deadline", "phase": "hard_stop"});
-        let cost = || provider_reported_spend_runtime_cost(usd("0.125"));
+        let cost = || provider_reported_spend_runtime_cost(usd_set("0.125"));
         let mut warnings = vec!["earlier".to_string()];
         let stopped = deadline_stop_result(
             "T-1",
@@ -9334,11 +9411,11 @@ mod tests {
 
     #[test]
     fn provider_reported_spend_is_own_runtime_cost_not_a_rollup_basis() {
-        let cost = provider_reported_spend_runtime_cost(usd("0.125"));
+        let cost = provider_reported_spend_runtime_cost(usd_set("0.125"));
         cost.validate().unwrap();
         assert_eq!(cost.input_tokens, 0);
         assert_eq!(cost.output_tokens, 0);
-        assert_eq!(cost.total_usd, usd("0.125"));
+        assert_eq!(cost.spend, usd_set("0.125"));
         assert_eq!(cost.basis, None);
     }
 
@@ -9478,6 +9555,7 @@ mod tests {
             headers: Default::default(),
             schemas: None,
             pricing: Some(PricingConfig {
+                unit: "usd".to_string(),
                 explicitly_free: false,
                 input_per_million: Some(usd("3")),
                 output_per_million: Some(usd("15")),
@@ -9505,7 +9583,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -9594,7 +9672,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -9659,7 +9737,7 @@ mod tests {
             system_prompt: Some("You are helpful".to_string()),
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -9728,7 +9806,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -9794,8 +9872,8 @@ mod tests {
             profiles: vec![],
             setup_tiers: Default::default(),
         };
-        let mut budget = BudgetTracker::new(usd("1"));
-        budget.report(10, 5, usd("0.25")).unwrap();
+        let mut budget = BudgetTracker::new(usd_set("1"));
+        budget.report(10, 5, usd_set("0.25")).unwrap();
         let runner = Runner::new(RunnerConfig {
             messages: vec![ProviderMessage::assistant_text("hello")],
             tools: vec![],
@@ -9840,7 +9918,8 @@ mod tests {
         assert!(context["event"]["messages"].is_array());
         assert_eq!(context["event"]["usage"]["input_tokens"], 10);
         assert_eq!(context["event"]["usage"]["output_tokens"], 5);
-        assert_eq!(context["event"]["budget_remaining"]["spend_usd"], 0.75);
+        assert_eq!(context["event"]["budget_remaining"]["spend"]["usd"], 0.75);
+        assert_eq!(context["event"]["usage"]["spend"]["usd"], 0.25);
         assert_eq!(
             context["event"]["budget_remaining"]["spend_unlimited"],
             false
@@ -9986,7 +10065,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -10043,6 +10122,7 @@ mod tests {
             headers: Default::default(),
             schemas: None,
             pricing: Some(PricingConfig {
+                unit: "usd".to_string(),
                 explicitly_free: false,
                 input_per_million: Some(usd("0")), // would yield $0 if used
                 output_per_million: Some(usd("0")),
@@ -10070,7 +10150,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("100")),
+            budget: BudgetTracker::new(usd_set("100")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -10124,6 +10204,7 @@ mod tests {
             headers: Default::default(),
             schemas: None,
             pricing: Some(PricingConfig {
+                unit: "usd".to_string(),
                 explicitly_free: false,
                 input_per_million: Some(usd("1")),
                 output_per_million: Some(usd("5")),
@@ -10151,7 +10232,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("100")),
+            budget: BudgetTracker::new(usd_set("100")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -10216,7 +10297,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: make_callback(),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -11472,7 +11553,7 @@ mod tests {
             system_prompt: None,
             harness: Harness::new(&policy, 0, None),
             continuation: ContinuationConfig::Flag(true),
-            budget: BudgetTracker::new(usd("1")),
+            budget: BudgetTracker::new(usd_set("1")),
             callback: CallbackClient::from_inner(mock, "T-test", "/project", "tat-test"),
             context_window: 200_000,
             context_threshold_ratio: 0.9,
@@ -12870,7 +12951,7 @@ mod frame_refusal_tests {
             "family": "chat_completions",
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": schemas,
-            "pricing": {"explicitly_free": true},
+            "pricing": {"unit": "usd", "explicitly_free": true},
             "body_template": {"model": "{model}", "messages": "{messages}", "stream": "{stream}"}
         }))
         .expect("provider fixture")
@@ -12897,7 +12978,7 @@ mod frame_refusal_tests {
     }
 
     fn cost() -> ryeos_runtime::envelope::RuntimeCost {
-        BudgetTracker::new(ryeos_accounting::UsdNanos::parse_canonical("1").unwrap()).cost()
+        BudgetTracker::new(usd_set("1")).cost()
     }
 
     async fn run(refuse: Option<Value>) -> (Option<anyhow::Result<RuntimeResult>>, Arc<Recorder>) {

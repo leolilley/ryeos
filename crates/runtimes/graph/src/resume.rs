@@ -810,13 +810,13 @@ config:
         first["cost"] = json!({
             "input_tokens": i64::MAX as u64,
             "output_tokens": 0,
-            "total_usd": "0",
+            "spend": {},
         });
         let mut second = follow_terminal(ryeos_runtime::envelope::RuntimeResultStatus::Completed);
         second["cost"] = json!({
             "input_tokens": 1,
             "output_tokens": 0,
-            "total_usd": "0",
+            "spend": {},
         });
         overflow_cohort[crate::walker::follow_keys::FOLLOW_RESULT] = json!({
             "fanout": true,
@@ -1091,13 +1091,13 @@ config:
             "cost": {
                 "input_tokens": 3,
                 "output_tokens": 5,
-                "total_usd": "0.25"
+                "spend": {"usd": "0.25"}
             }
         });
         let total = json!({
             "input_tokens": 3,
             "output_tokens": 5,
-            "total_usd": "0.25",
+            "spend": {"usd": "0.25"},
             "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
         });
 
@@ -1114,7 +1114,7 @@ config:
             "total": {
                 "input_tokens": 3,
                 "output_tokens": 5,
-                "total_usd": "0.02325533",
+                "spend": {"usd": "0.02325533"},
                 "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
             },
             "nodes": [{
@@ -1124,7 +1124,7 @@ config:
                 "cost": {
                     "input_tokens": 3,
                     "output_tokens": 5,
-                    "total_usd": "0.02325533"
+                    "spend": {"usd": "0.02325533"}
                 }
             }],
             "hooks": []
@@ -1133,7 +1133,7 @@ config:
 
         // Lossy JSON-number money is rejected outright.
         let mut numeric_usd = string_usd.clone();
-        numeric_usd["accounting"]["total"]["total_usd"] = json!(0.02325533);
+        numeric_usd["accounting"]["total"]["spend"]["usd"] = json!(0.02325533);
 
         let mut missing_total = checkpoint(&definition);
         missing_total["accounting"] = json!({"total": null, "nodes": [node], "hooks": []});
@@ -1149,7 +1149,7 @@ config:
         duplicate_cost_step["accounting"]["total"] = json!({
             "input_tokens": 6,
             "output_tokens": 10,
-            "total_usd": "0.5",
+            "spend": {"usd": "0.5"},
             "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
         });
 
@@ -1157,7 +1157,7 @@ config:
         unknown_cost_node["accounting"]["nodes"][0]["node"] = json!("removed");
 
         let mut negative_cost = valid.clone();
-        negative_cost["accounting"]["nodes"][0]["cost"]["total_usd"] = json!("-0.25");
+        negative_cost["accounting"]["nodes"][0]["cost"]["spend"]["usd"] = json!("-0.25");
 
         let mut future_error = checkpoint(&definition);
         future_error["suppressed_errors"] = json!([{"step": 4, "node": "wait", "error": "future"}]);
@@ -1189,6 +1189,95 @@ config:
                 .to_string();
             assert!(error.contains(RESTART_REQUIRED), "{error}");
         }
+    }
+
+    #[test]
+    fn graph_checkpoint_5_is_refused_typed_and_6_round_trips() {
+        let definition = definition();
+        let mut old = checkpoint(&definition);
+        old["schema_version"] = json!(crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION - 1);
+        let error = from_checkpoint_value(&old, &definition)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(RESTART_REQUIRED), "{error}");
+        assert!(
+            error.contains("checkpoint schema 5 does not match required schema 6"),
+            "{error}"
+        );
+        from_checkpoint_value(&checkpoint(&definition), &definition).unwrap();
+    }
+
+    fn accounting_with(nodes: &[(u64, &str, &str)]) -> Value {
+        let costs = nodes
+            .iter()
+            .map(|(step, unit, amount)| {
+                let mut spend = serde_json::Map::new();
+                spend.insert((*unit).to_string(), json!(amount));
+                json!({
+                    "node": "wait",
+                    "step": step,
+                    "item_id": "directive:test/work",
+                    "cost": {"input_tokens": 1, "output_tokens": 1, "spend": spend}
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({"total": null, "nodes": costs, "hooks": []})
+    }
+
+    #[test]
+    fn graph_rollup_spend_sums_per_unit_and_refuses_mixed_units() {
+        let definition = definition();
+        // Two usd nodes roll up to one usd figure.
+        let mut same = checkpoint(&definition);
+        same["accounting"] = accounting_with(&[(1, "usd", "0.25"), (2, "usd", "0.25")]);
+        same["accounting"]["total"] = json!({
+            "input_tokens": 2, "output_tokens": 2, "spend": {"usd": "0.5"},
+            "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
+        });
+        from_checkpoint_value(&same, &definition).unwrap();
+        // A usd node and a eur node are never summed: refused, typed.
+        let mut mixed = checkpoint(&definition);
+        mixed["accounting"] = accounting_with(&[(1, "usd", "0.25"), (2, "eur", "0.25")]);
+        mixed["accounting"]["total"] = json!({
+            "input_tokens": 2, "output_tokens": 2, "spend": {"usd": "0.25"},
+            "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
+        });
+        let error = from_checkpoint_value(&mixed, &definition)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(RESTART_REQUIRED), "{error}");
+        assert!(error.contains("amount_unit_mismatch"), "{error}");
+    }
+
+    #[test]
+    fn checkpoint_total_must_match_node_rollup_per_unit() {
+        let definition = definition();
+        let mut wrong_unit = checkpoint(&definition);
+        wrong_unit["accounting"] = accounting_with(&[(1, "usd", "0.25")]);
+        wrong_unit["accounting"]["total"] = json!({
+            "input_tokens": 1, "output_tokens": 1, "spend": {"eur": "0.25"},
+            "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
+        });
+        let error = from_checkpoint_value(&wrong_unit, &definition)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(RESTART_REQUIRED), "{error}");
+        assert!(error.contains("does not match"), "{error}");
+    }
+
+    #[test]
+    fn old_total_usd_in_a_checkpoint_is_refused() {
+        let definition = definition();
+        let mut old = checkpoint(&definition);
+        old["accounting"] = accounting_with(&[(1, "usd", "0.25")]);
+        old["accounting"]["total"] = json!({
+            "input_tokens": 1, "output_tokens": 1, "total_usd": "0.25",
+            "basis": ryeos_runtime::envelope::COST_BASIS_ROLLUP
+        });
+        let error = from_checkpoint_value(&old, &definition)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(RESTART_REQUIRED), "{error}");
     }
 
     #[test]

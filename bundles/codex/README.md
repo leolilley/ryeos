@@ -442,7 +442,7 @@ records live OpenAI inference using Codex-managed ChatGPT
 authentication; reported plan type is an observation, not proof of a
 subscription tier.
 
-The Codex worker profiles do not author a `spend_usd` limit. Their runtime has
+The Codex worker profiles do not author a `limits.spend` limit. Their runtime has
 no provider financial authority, and Codex does not expose authoritative
 ChatGPT-subscription charges to this contract, so a numeric allowance here
 would not be enforceable spend. A root can instead bound the exact

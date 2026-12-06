@@ -3573,10 +3573,12 @@ pub struct FinalCost {
     pub turns: u32,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// Exact fixed-point USD (canonical decimal string on the wire); a JSON
-    /// number is rejected at the contract boundary, matching
-    /// `RuntimeCost::total_usd`.
-    pub spend: ryeos_accounting::UsdNanos,
+    /// Exact fixed-point spend per unit (a unit-keyed map of canonical
+    /// decimal strings on the wire); a JSON number is rejected at the
+    /// contract boundary, matching `RuntimeCost::spend`. A total: zero units
+    /// are omitted and no spend writes no key.
+    #[serde(default, skip_serializing_if = "ryeos_accounting::AmountSet::is_empty")]
+    pub spend: ryeos_accounting::AmountSet,
     #[serde(default)]
     pub provider: Option<String>,
     /// Mirrors `RuntimeCost::basis`: `None` = spend this thread itself
@@ -3610,7 +3612,7 @@ impl FinalCost {
             turns,
             input_tokens: cost.input_tokens,
             output_tokens: cost.output_tokens,
-            spend: cost.total_usd,
+            spend: cost.spend.clone(),
             provider,
             basis: cost.basis.clone(),
             usage_status: cost.usage_status,
@@ -3623,7 +3625,7 @@ impl FinalCost {
         crate::launch_envelope_types::RuntimeCost {
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
-            total_usd: self.spend,
+            spend: self.spend.clone(),
             basis: self.basis.clone(),
             usage_status: self.usage_status,
         }
@@ -3636,12 +3638,36 @@ mod final_cost_tests {
     use serde_json::json;
 
     #[test]
+    fn final_cost_round_trips_spend_map() {
+        let cost: FinalCost = serde_json::from_value(json!({
+            "turns": 1,
+            "input_tokens": 2,
+            "output_tokens": 3,
+            "spend": {"usd": "0.03"},
+        }))
+        .unwrap();
+        let runtime = cost.to_runtime();
+        assert_eq!(runtime.spend, cost.spend);
+        let back = FinalCost::from_runtime(&runtime, 1, None, None);
+        assert_eq!(
+            serde_json::to_value(&back).unwrap()["spend"],
+            json!({"usd": "0.03"})
+        );
+        // No spend: the key is absent on the wire.
+        let free: FinalCost = serde_json::from_value(json!({
+            "turns": 1, "input_tokens": 0, "output_tokens": 0
+        }))
+        .unwrap();
+        assert!(serde_json::to_value(&free).unwrap().get("spend").is_none());
+    }
+
+    #[test]
     fn final_cost_wire_rejects_negative_and_oversized_counters() {
         let valid = json!({
             "turns": 1,
             "input_tokens": 2,
             "output_tokens": 3,
-            "spend": "0.01",
+            "spend": {"usd": "0.01"},
         });
         assert!(serde_json::from_value::<FinalCost>(valid.clone()).is_ok());
 
@@ -3652,8 +3678,9 @@ mod final_cost_tests {
             ("turns", json!(u64::from(u32::MAX) + 1)),
             // Money must be the canonical decimal string, never a lossy
             // JSON number and never signed.
-            ("spend", json!(0.01)),
-            ("spend", json!("-0.01")),
+            ("spend", json!({"usd": 0.01})),
+            ("spend", json!({"usd": "-0.01"})),
+            ("spend", json!("0.01")),
         ] {
             let mut invalid = valid.clone();
             invalid[field] = value;

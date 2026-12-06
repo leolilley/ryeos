@@ -10,7 +10,6 @@ effects: live
 limits:
   turns: 1
   tokens: 8
-  spend_usd: null
 continuation: false
 ---
 

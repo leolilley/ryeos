@@ -60,7 +60,7 @@ requires:
 limits:
   turns: 10
   tokens: 8000
-  spend_usd: "0.5"
+  spend: {usd: "0.5"}
   duration_seconds: 300
 ---
 
@@ -132,8 +132,14 @@ removes that subtree's authority.
   answer from results already gathered. `0` means unlimited.
 - `limits.tokens` — settled provider-native token threshold (checked after
   each attempt settles; not a pre-issue token reservation)
-- `limits.spend_usd` — hard USD budget as a canonical decimal string (e.g.
-  `"0.5"`; numeric values are rejected). A finite value requires the route to
+- `limits.spend` — hard spend budget as a map from unit to canonical decimal
+  string (e.g. `{usd: "0.5"}`; numeric values are rejected, and the retired
+  `spend_usd` key is refused). A unit that is absent has no cap, and `"0"` is an
+  explicit unlimited cap in that unit. The unit must be the one the route's
+  signed tariff charges in: a cap stated only in another unit is refused at
+  launch (`budget_unit_not_budgeted`, `budget_kind` `directive`) and never
+  leaves the run uncapped, and two finite units in one directive are refused
+  (`execution_unit_conflict`). A finite value requires the route to
   carry a mechanically proven spend bound (signed tariff or provider-enforced
   charge cap): the daemon reserves each attempt's worst-case charge before any
   provider contact and shares one allowance across all paid descendants.
@@ -446,7 +452,7 @@ output ceiling of 32768 one attempt reserves $0.2 + $0.16384 = **$0.36384**,
 however short the prompt is. The charge settled afterwards is for what the
 attempt used.
 
-So choose `spend_usd` from the reservation, not from the expected cost:
+So choose `limits.spend` from the reservation, not from the expected cost:
 
 - A limit below one reservation refuses the first attempt with
   `budget_exceeded` before the provider is contacted.

@@ -212,7 +212,7 @@ async fn a_rejected_finish_survives_a_mid_run_restart_and_completes() {
             header_extra: check_header!(
                 "verdict_once",
                 2,
-                "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\n"
+                "provider_contact: repeatable\nlimits:\n  spend: {usd: \"3\"}\n"
             ),
             exec_yaml: Some(restart_execution()),
             marker_sleep_seconds: 0,
@@ -261,7 +261,7 @@ async fn a_rejection_on_the_last_turn_under_a_spend_limit_ends_with_budget_excee
     let mut opts = options(check_header!(
         "verdict_never",
         2,
-        "limits:\n  spend_usd: \"0.72769\"\n"
+        "limits:\n  spend: {usd: \"0.72769\"}\n"
     ));
     opts.paid_provider = true;
     let (rig, id, status) = run(script, opts).await;
@@ -282,7 +282,7 @@ async fn a_rejection_on_the_last_turn_under_a_spend_limit_ends_with_budget_excee
 #[tokio::test(flavor = "multi_thread")]
 async fn a_notice_appears_in_the_next_request_body_is_bounded_and_survives_restart() {
     let script = "steps:\n  - tool_calls:\n      - name: noop\n        arguments: {}\n  - delay_ms: 600000\n    text: \"never delivered\"\n  - tool_calls:\n      - name: noop\n        arguments: {}\n  - text: done\n";
-    let header = "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\nhooks:\n  - id: remind\n    event: after_step\n    result: notice\n    steer:\n      limit: 1\n      texts:\n        remind: \"NOTICE_WORDS turn {turn} seq {attempt} left {remaining}\"\n    action:\n      primary: execute\n      item_id: \"tool:notice_always/notice_always\"\n      ref_bindings: {}\n      params: {}\n";
+    let header = "provider_contact: repeatable\nlimits:\n  spend: {usd: \"3\"}\nhooks:\n  - id: remind\n    event: after_step\n    result: notice\n    steer:\n      limit: 1\n      texts:\n        remind: \"NOTICE_WORDS turn {turn} seq {attempt} left {remaining}\"\n    action:\n      primary: execute\n      item_id: \"tool:notice_always/notice_always\"\n      ref_bindings: {}\n      params: {}\n";
     let mut rig = start_rig(
         script,
         RigOptions {
@@ -464,7 +464,7 @@ async fn the_forced_turn_after_a_rejection_survives_a_mid_call_restart() {
             header_extra: check_header!(
                 "verdict_once",
                 2,
-                "provider_contact: repeatable\nrequire_tool_after_rejection: true\nlimits:\n  spend_usd: \"3\"\n"
+                "provider_contact: repeatable\nrequire_tool_after_rejection: true\nlimits:\n  spend: {usd: \"3\"}\n"
             ),
             exec_yaml: Some(restart_execution()),
             marker_sleep_seconds: 0,

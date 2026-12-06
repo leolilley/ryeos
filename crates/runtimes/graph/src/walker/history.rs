@@ -65,7 +65,7 @@ pub(crate) fn validate_checkpoint_snapshots(
     let mut expected_total = RuntimeCost {
         input_tokens: 0,
         output_tokens: 0,
-        total_usd: ryeos_runtime::envelope::UsdNanos::ZERO,
+        spend: ryeos_runtime::envelope::AmountSet::new(),
         basis: Some(COST_BASIS_ROLLUP.to_string()),
         usage_status: Default::default(),
     };
@@ -172,7 +172,7 @@ pub(crate) fn validate_checkpoint_snapshots(
             }
             if total.input_tokens != expected_total.input_tokens
                 || total.output_tokens != expected_total.output_tokens
-                || total.total_usd != expected_total.total_usd
+                || total.spend != expected_total.spend
             {
                 anyhow::bail!(
                     "invalid checkpoint accounting: total does not match checked node/hook rollup"

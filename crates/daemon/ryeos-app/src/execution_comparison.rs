@@ -4,7 +4,7 @@
 //! signed thread state into a small typed cost sample after the caller has
 //! separately authorized the exact subject.
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use ryeos_engine::launch_envelope_types::UsageStatus;
 use serde::Serialize;
 
@@ -155,7 +155,9 @@ fn project_cost_sample(
         turns: Some(cost.turns),
         input_tokens: Some(cost.input_tokens),
         output_tokens: Some(cost.output_tokens),
-        spend: Some(cost.spend.to_canonical_string()),
+        // The per-unit spend as canonical JSON text (`{"usd":"0.125"}`); no
+        // spend is `{}`. Units are shown apart, never summed.
+        spend: Some(serde_json::to_string(&cost.spend).context("encode run cost spend")?),
         basis: Some(basis),
         usage_status: cost.usage_status,
         resource_status: CostSampleStatus::Unavailable,
@@ -177,7 +179,11 @@ mod tests {
             turns: 3,
             input_tokens: 11,
             output_tokens: 7,
-            spend: ryeos_accounting::UsdNanos::parse_canonical("0.125").unwrap(),
+            spend: ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_accounting::UsdNanos::parse_canonical("0.125").unwrap(),
+            )
+            .unwrap(),
             provider: Some("private-provider-label".to_string()),
             basis: None,
             usage_status: Default::default(),
@@ -200,7 +206,7 @@ mod tests {
         let direct = project_cost_sample(true, Some(&cost())).unwrap();
         assert_eq!(direct.status, CostSampleStatus::Available);
         assert_eq!(direct.basis, Some(CostBasis::Direct));
-        assert_eq!(direct.spend.as_deref(), Some("0.125"));
+        assert_eq!(direct.spend.as_deref(), Some(r#"{"usd":"0.125"}"#));
 
         let mut rollup = cost();
         rollup.basis = Some(ryeos_engine::launch_envelope_types::COST_BASIS_ROLLUP.to_string());
@@ -213,10 +219,10 @@ mod tests {
         zero.turns = 0;
         zero.input_tokens = 0;
         zero.output_tokens = 0;
-        zero.spend = ryeos_accounting::UsdNanos::ZERO;
+        zero.spend = ryeos_accounting::AmountSet::new();
         let zero = project_cost_sample(true, Some(&zero)).unwrap();
         assert_eq!(zero.turns, Some(0));
-        assert_eq!(zero.spend.as_deref(), Some("0"));
+        assert_eq!(zero.spend.as_deref(), Some("{}"));
 
         let encoded = serde_json::to_string(&direct).unwrap();
         assert!(!encoded.contains("private-provider-label"));

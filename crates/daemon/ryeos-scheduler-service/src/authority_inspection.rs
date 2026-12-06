@@ -259,7 +259,7 @@ mod tests {
             .unwrap()
             .expect("grant to pin");
             let record = ScheduleSourceRecord {
-                spec_version: 2,
+                spec_version: 3,
                 schedule_id: schedule_id.to_owned(),
                 item_ref: "tool:test/job".to_owned(),
                 ref_bindings: std::collections::BTreeMap::new(),

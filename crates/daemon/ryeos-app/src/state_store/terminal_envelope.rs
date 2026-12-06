@@ -97,7 +97,7 @@ pub(super) fn validate_managed_terminal_envelope(
         (Some(final_cost), Some(runtime_cost))
             if final_cost.input_tokens == runtime_cost.input_tokens
                 && final_cost.output_tokens == runtime_cost.output_tokens
-                && final_cost.spend == runtime_cost.total_usd
+                && final_cost.spend == runtime_cost.spend
                 && final_cost.basis == runtime_cost.basis
                 && final_cost.usage_status == runtime_cost.usage_status => {}
         (Some(_), Some(_)) => {
@@ -117,7 +117,11 @@ pub(super) fn validate_managed_terminal_envelope(
 pub(crate) fn validate_final_cost_for_settlement(
     cost: &ryeos_engine::contracts::FinalCost,
 ) -> Result<()> {
-    // `spend` is `UsdNanos`: finite and non-negative by construction.
+    // `spend` is a unit-keyed set of `UsdNanos`: finite and non-negative by
+    // construction; a total omits zero units.
+    if let Some((unit, _)) = cost.spend.iter().find(|(_, nanos)| nanos.is_zero()) {
+        bail!("final cost spend carries a zero entry for unit `{unit}`; a total omits zero units");
+    }
     if cost.input_tokens > i64::MAX as u64 {
         bail!("final cost input_tokens exceeds the settlement storage maximum");
     }
@@ -147,7 +151,15 @@ pub(super) fn terminal_facets(
             "cost.output_tokens".to_string(),
             cost.output_tokens.to_string(),
         );
-        facets.insert("cost.spend".to_string(), cost.spend.to_canonical_string());
+        // The unit-keyed spend as canonical JSON text; absent when there is no
+        // spend. This facet is where the unit travels while the snapshot's
+        // `spend_usd` stays unit-less (INTERIM: 2c).
+        if !cost.spend.is_empty() {
+            facets.insert(
+                "cost.spend".to_string(),
+                serde_json::to_string(&cost.spend).context("encode final cost spend")?,
+            );
+        }
         if let Some(provider) = cost.provider.as_ref() {
             facets.insert("cost.provider".to_string(), provider.clone());
         }
@@ -246,7 +258,13 @@ pub(super) fn follow_envelope_limit_reservation() -> Value {
     let maximum_cost = ryeos_runtime::envelope::RuntimeCost {
         input_tokens: i64::MAX as u64,
         output_tokens: i64::MAX as u64,
-        total_usd: ryeos_engine::launch_envelope_types::UsdNanos::MAX,
+        // The largest figure the envelope can carry: the longest unit and the
+        // largest amount, so the size reservation bounds every real cost.
+        spend: ryeos_accounting::AmountSet::single(
+            &"x".repeat(ryeos_accounting::MAX_UNIT_BYTES),
+            ryeos_engine::launch_envelope_types::UsdNanos::MAX,
+        )
+        .expect("the longest unit is a valid unit"),
         basis: Some(ryeos_engine::launch_envelope_types::COST_BASIS_ROLLUP.to_string()),
         usage_status: Default::default(),
     };
@@ -271,9 +289,26 @@ pub(super) fn validate_final_cost(
         completed_turns: cost.turns,
         input_tokens: cost.input_tokens,
         output_tokens: cost.output_tokens,
-        spend_usd: cost.spend,
+        spend_usd: spend_single_unit_total(&cost.spend)?,
         usage_status: cost.usage_status,
     })
+}
+
+// INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+/// The unit-less snapshot figure for a final cost's per-unit spend. No spend
+/// is zero; exactly one unit is that unit's amount; several units are refused
+/// `amount_unit_mismatch` at `arithmetic`, never summed. The unit itself
+/// travels in the terminal `cost.spend` facet.
+pub(super) fn spend_single_unit_total(
+    spend: &ryeos_accounting::AmountSet,
+) -> Result<ryeos_engine::launch_envelope_types::UsdNanos> {
+    if spend.is_empty() {
+        return Ok(ryeos_engine::launch_envelope_types::UsdNanos::ZERO);
+    }
+    spend
+        .single_unit_total()
+        .map_err(anyhow::Error::new)
+        .context("final cost spend cannot be carried by the unit-less thread usage")
 }
 
 pub(super) fn validated_follow_candidate_cost(
@@ -630,6 +665,40 @@ mod tests {
         compact_follow_terminal_envelope(waiter, "T-child", "T-child", candidate).unwrap()
     }
 
+    fn final_cost_with(spend: &str) -> ryeos_engine::contracts::FinalCost {
+        ryeos_engine::contracts::FinalCost {
+            turns: 1,
+            input_tokens: 2,
+            output_tokens: 3,
+            spend: serde_json::from_str(spend).unwrap(),
+            provider: None,
+            basis: None,
+            usage_status: Default::default(),
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn terminal_facet_cost_spend_is_canonical_json() {
+        let facets = terminal_facets(Some(&final_cost_with(r#"{"usd":"0.03"}"#))).unwrap();
+        assert_eq!(facets.get("cost.spend").unwrap(), r#"{"usd":"0.03"}"#);
+        // No spend: the facet is absent.
+        let facets = terminal_facets(Some(&final_cost_with("{}"))).unwrap();
+        assert!(!facets.contains_key("cost.spend"));
+    }
+
+    // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+    #[test]
+    fn the_thread_usage_bridge_carries_one_unit_and_refuses_two() {
+        let one = validate_final_cost(&final_cost_with(r#"{"eur":"0.03"}"#)).unwrap();
+        assert_eq!(one.spend_usd.to_canonical_string(), "0.03");
+        let none = validate_final_cost(&final_cost_with("{}")).unwrap();
+        assert!(none.spend_usd.is_zero());
+        let error = validate_final_cost(&final_cost_with(r#"{"eur":"1","usd":"2"}"#)).unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed mismatch");
+        assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Arithmetic);
+    }
+
     #[test]
     fn a_completed_worker_child_follows_as_its_outcome_record() {
         let worker_result = json!({"turn_id": "t1", "result": {"text": "ok", "truncated": false}});
@@ -641,7 +710,7 @@ mod tests {
                     "state": "terminal", "outcome_kind": "completed",
                     "worker_result": worker_result,
                 }}),
-                json!({"input_tokens": 1, "output_tokens": 2, "total_usd": "0.000003"}),
+                json!({"input_tokens": 1, "output_tokens": 2, "spend": {"usd": "0.000003"}}),
             ),
         );
         let decoded = ryeos_runtime::envelope::decode_follow_terminal_envelope(&envelope).unwrap();
@@ -653,7 +722,7 @@ mod tests {
                 "status": "completed",
                 "outcome_kind": "completed",
                 "result": worker_result,
-                "cost": {"input_tokens": 1, "output_tokens": 2, "total_usd": "0.000003"},
+                "cost": {"input_tokens": 1, "output_tokens": 2, "spend": {"usd": "0.000003"}},
             })
         );
         assert!(decoded.cost.is_some());
@@ -734,7 +803,11 @@ mod tests {
         let cost = |usage_status| ryeos_runtime::envelope::RuntimeCost {
             input_tokens: 3,
             output_tokens: 5,
-            total_usd: ryeos_runtime::envelope::UsdNanos::parse_canonical("0.02").unwrap(),
+            spend: ryeos_accounting::AmountSet::single(
+                "usd",
+                ryeos_runtime::envelope::UsdNanos::parse_canonical("0.02").unwrap(),
+            )
+            .unwrap(),
             basis: None,
             usage_status,
         };

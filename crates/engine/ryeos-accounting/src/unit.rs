@@ -508,6 +508,120 @@ impl AmountSet {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// A set holding exactly one amount.
+    pub fn single(unit: &str, nanos: UsdNanos) -> Result<Self, AmountUnitInvalid> {
+        validate_unit(unit)?;
+        Ok(Self(BTreeMap::from([(unit.to_string(), nanos)])))
+    }
+
+    /// Every unit in the set, sorted by bytes.
+    pub fn units(&self) -> Vec<&str> {
+        self.0.keys().map(String::as_str).collect()
+    }
+
+    /// The units whose entry is non-zero, sorted by bytes. For a cap set
+    /// these are the units with a finite cap.
+    pub fn finite_units(&self) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(_, nanos)| !nanos.is_zero())
+            .map(|(unit, _)| unit.as_str())
+            .collect()
+    }
+
+    /// The set without its zero entries: the canonical form of a total.
+    pub fn without_zero(self) -> Self {
+        Self(self.0.into_iter().filter(|(_, n)| !n.is_zero()).collect())
+    }
+
+    /// Add `other` into `self`, unit by unit. Zero entries of `other` are
+    /// ignored (a total omits zero units). The first build holds one unit per
+    /// execution (the single-unit gate, one function so lifting it later is
+    /// code only): when `self` is non-empty and `other` carries a non-zero
+    /// unit `self` lacks, the refusal is [`AmountUnitMismatch`] at
+    /// [`RefusalAt::Arithmetic`]. Transactional: `self` is unchanged on error.
+    pub fn checked_accumulate(&mut self, other: &AmountSet) -> Result<(), AmountArithmeticError> {
+        self.single_unit_gate(other)?;
+        let mut next = self.0.clone();
+        for (unit, nanos) in other.0.iter().filter(|(_, n)| !n.is_zero()) {
+            let sum = match next.get(unit) {
+                Some(held) => held
+                    .checked_add(*nanos)
+                    .map_err(AmountArithmeticError::Money)?,
+                None => *nanos,
+            };
+            next.insert(unit.clone(), sum);
+        }
+        self.0 = next;
+        Ok(())
+    }
+
+    /// The first-build single-unit gate for accumulation.
+    fn single_unit_gate(&self, other: &AmountSet) -> Result<(), AmountArithmeticError> {
+        let Some(held) = self.0.keys().next() else {
+            return Ok(());
+        };
+        for (unit, nanos) in &other.0 {
+            if nanos.is_zero() || self.0.contains_key(unit) {
+                continue;
+            }
+            return Err(AmountArithmeticError::Mismatch(AmountUnitMismatch {
+                left_unit: held.clone(),
+                right_unit: unit.clone(),
+                at: RefusalAt::Arithmetic,
+                reservation_id: None,
+            }));
+        }
+        Ok(())
+    }
+
+    // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
+    /// The amount of a set that holds exactly one unit. Zero units or several
+    /// units is [`AmountUnitMismatch`] at [`RefusalAt::Arithmetic`]: never a
+    /// sum, never a default. Used only where a per-unit total feeds the
+    /// unit-less `ThreadUsage.spend_usd`; callers treat an empty total
+    /// (no spend) as no spend before calling.
+    pub fn single_unit_total(&self) -> Result<UsdNanos, AmountUnitMismatch> {
+        let mut entries = self.0.iter();
+        match (entries.next(), entries.next()) {
+            (Some((_, nanos)), None) => Ok(*nanos),
+            (Some((first, _)), Some((second, _))) => Err(AmountUnitMismatch {
+                left_unit: first.clone(),
+                right_unit: second.clone(),
+                at: RefusalAt::Arithmetic,
+                reservation_id: None,
+            }),
+            (None, _) => Err(AmountUnitMismatch {
+                left_unit: String::new(),
+                right_unit: String::new(),
+                at: RefusalAt::Arithmetic,
+                reservation_id: None,
+            }),
+        }
+    }
+
+    /// Clamp a cap set by a ceiling set, per unit. A cap set states no cap
+    /// for an absent unit and an explicit unlimited cap as `"0"` (kept). A
+    /// present finite cap beats an unlimited or absent one; two finite caps
+    /// take the smaller; the units of both sets are kept.
+    pub fn min_per_unit(&self, ceiling: &AmountSet) -> AmountSet {
+        let mut out = BTreeMap::new();
+        let units: std::collections::BTreeSet<&String> =
+            self.0.keys().chain(ceiling.0.keys()).collect();
+        for unit in units {
+            let left = self.0.get(unit).copied().filter(|v| !v.is_zero());
+            let right = ceiling.0.get(unit).copied().filter(|v| !v.is_zero());
+            let merged = match (left, right) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                // Neither is finite: an explicit "0" on either side stays.
+                (None, None) => UsdNanos::ZERO,
+            };
+            out.insert(unit.clone(), merged);
+        }
+        AmountSet(out)
+    }
 }
 
 impl Serialize for AmountSet {
@@ -732,5 +846,99 @@ mod tests {
         let error = anyhow::Error::new(refusal);
         assert!(AmountUnitMismatch::find(&error).is_some());
         assert!(require_same_unit("usd", "usd", RefusalAt::Config, None).is_ok());
+    }
+
+    fn set(json: &str) -> AmountSet {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn amount_set_accumulate_adds_per_unit_and_is_transactional() {
+        let mut total = set(r#"{"usd":"1"}"#);
+        total.checked_accumulate(&set(r#"{"usd":"0.5"}"#)).unwrap();
+        assert_eq!(total, set(r#"{"usd":"1.5"}"#));
+        // Zero entries of the addend are ignored.
+        total.checked_accumulate(&set(r#"{"usd":"0"}"#)).unwrap();
+        assert_eq!(total, set(r#"{"usd":"1.5"}"#));
+        let mut empty = AmountSet::new();
+        empty.checked_accumulate(&set(r#"{"eur":"2"}"#)).unwrap();
+        assert_eq!(empty, set(r#"{"eur":"2"}"#));
+        let mut empty = AmountSet::new();
+        empty.checked_accumulate(&set(r#"{"eur":"0"}"#)).unwrap();
+        assert!(empty.is_empty());
+        // Overflow leaves the set unchanged.
+        let mut near = AmountSet::single("usd", UsdNanos::MAX).unwrap();
+        let before = near.clone();
+        let error = near.checked_accumulate(&set(r#"{"usd":"1"}"#)).unwrap_err();
+        assert!(matches!(error, AmountArithmeticError::Money(_)));
+        assert_eq!(near, before);
+    }
+
+    #[test]
+    fn a_mixed_unit_accumulate_is_amount_unit_mismatch_at_arithmetic() {
+        let mut total = set(r#"{"usd":"1"}"#);
+        match total.checked_accumulate(&set(r#"{"eur":"1"}"#)) {
+            Err(AmountArithmeticError::Mismatch(mismatch)) => {
+                assert_eq!(mismatch.code(), "amount_unit_mismatch");
+                assert_eq!(mismatch.left_unit, "usd");
+                assert_eq!(mismatch.right_unit, "eur");
+                assert_eq!(mismatch.at, RefusalAt::Arithmetic);
+            }
+            other => panic!("expected a mismatch, got {other:?}"),
+        }
+        assert_eq!(total, set(r#"{"usd":"1"}"#));
+    }
+
+    #[test]
+    fn amount_set_min_per_unit_keeps_sentinels() {
+        let request = set(r#"{"usd":"5","eur":"0"}"#);
+        let ceiling = set(r#"{"usd":"2","gbp":"3"}"#);
+        let merged = request.min_per_unit(&ceiling);
+        assert_eq!(merged, set(r#"{"eur":"0","gbp":"3","usd":"2"}"#));
+        // A present cap beats an unlimited ("0") request.
+        assert_eq!(
+            set(r#"{"usd":"0"}"#).min_per_unit(&set(r#"{"usd":"2"}"#)),
+            set(r#"{"usd":"2"}"#)
+        );
+        // Absent and "0" are both unlimited; an explicit "0" survives.
+        assert_eq!(
+            set(r#"{"usd":"0"}"#).min_per_unit(&AmountSet::new()),
+            set(r#"{"usd":"0"}"#)
+        );
+        assert!(AmountSet::new().min_per_unit(&AmountSet::new()).is_empty());
+        assert_eq!(
+            serde_json::to_string(&set(r#"{"usd":"0"}"#).min_per_unit(&AmountSet::new())).unwrap(),
+            r#"{"usd":"0"}"#
+        );
+    }
+
+    #[test]
+    fn amount_set_units_and_finite_units_are_sorted() {
+        let cap = set(r#"{"usd":"2","eur":"0","gbp":"1"}"#);
+        assert_eq!(cap.units(), vec!["eur", "gbp", "usd"]);
+        assert_eq!(cap.finite_units(), vec!["gbp", "usd"]);
+        assert_eq!(cap.clone().without_zero(), set(r#"{"gbp":"1","usd":"2"}"#));
+        assert!(AmountSet::single("USD", UsdNanos::ZERO).is_err());
+    }
+
+    #[test]
+    fn single_unit_total_passes_one_unit_and_refuses_zero_or_two_units() {
+        let one = set(r#"{"usd":"0.03"}"#);
+        assert_eq!(
+            one.single_unit_total().unwrap().to_canonical_string(),
+            "0.03"
+        );
+        let none = AmountSet::new().single_unit_total().unwrap_err();
+        assert_eq!(none.code(), "amount_unit_mismatch");
+        assert_eq!(none.at, RefusalAt::Arithmetic);
+        let two = set(r#"{"usd":"1","eur":"1"}"#)
+            .single_unit_total()
+            .unwrap_err();
+        assert_eq!(two.code(), "amount_unit_mismatch");
+        assert_eq!(two.at, RefusalAt::Arithmetic);
+        assert_eq!(
+            (two.left_unit.as_str(), two.right_unit.as_str()),
+            ("eur", "usd")
+        );
     }
 }

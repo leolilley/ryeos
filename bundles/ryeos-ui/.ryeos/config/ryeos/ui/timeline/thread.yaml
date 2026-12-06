@@ -416,7 +416,6 @@ events:
             - {default: danger}
           project:
             body: payload.result_summary
-            badge: {join: [{path: payload.cost.total_usd, prefix: "$"}]}
 
   artifact_published:
     - when: {eq: [payload.artifact_type, graph_node_receipt]}

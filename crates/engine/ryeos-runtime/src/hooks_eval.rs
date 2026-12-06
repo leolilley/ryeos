@@ -247,7 +247,7 @@ pub async fn run_hooks(
             let aggregate = aggregate_cost.get_or_insert_with(|| RuntimeCost {
                 input_tokens: 0,
                 output_tokens: 0,
-                total_usd: crate::envelope::UsdNanos::ZERO,
+                spend: ryeos_accounting::AmountSet::new(),
                 basis: Some(COST_BASIS_ROLLUP.to_string()),
                 usage_status: Default::default(),
             });
@@ -649,7 +649,11 @@ mod tests {
                     cost: Some(RuntimeCost {
                         input_tokens: 2,
                         output_tokens: 3,
-                        total_usd: crate::envelope::UsdNanos::parse_canonical("0.25").unwrap(),
+                        spend: ryeos_accounting::AmountSet::single(
+                            "usd",
+                            crate::envelope::UsdNanos::parse_canonical("0.25").unwrap(),
+                        )
+                        .unwrap(),
                         basis: None,
                         usage_status: Default::default(),
                     }),
@@ -670,8 +674,12 @@ mod tests {
         assert_eq!(cost.input_tokens, 4);
         assert_eq!(cost.output_tokens, 6);
         assert_eq!(
-            cost.total_usd,
-            crate::envelope::UsdNanos::parse_canonical("0.5").unwrap()
+            cost.spend,
+            ryeos_accounting::AmountSet::single(
+                "usd",
+                crate::envelope::UsdNanos::parse_canonical("0.5").unwrap()
+            )
+            .unwrap()
         );
     }
 
@@ -769,7 +777,7 @@ mod tests {
             &json!({
                 "event": {
                     "messages": [{"role": "assistant", "content": "hi"}],
-                    "usage": {"input_tokens": 1, "output_tokens": 2, "total_usd": "0"}
+                    "usage": {"input_tokens": 1, "output_tokens": 2, "spend": {}}
                 }
             }),
             &hooks,
@@ -967,7 +975,7 @@ mod tests {
                     cost: Some(RuntimeCost {
                         input_tokens,
                         output_tokens: 0,
-                        total_usd: crate::envelope::UsdNanos::ZERO,
+                        spend: ryeos_accounting::AmountSet::new(),
                         basis: None,
                         usage_status: Default::default(),
                     }),

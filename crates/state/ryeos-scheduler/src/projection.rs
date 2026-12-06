@@ -636,7 +636,7 @@ mod tests {
 
     fn test_source(schedule_id: &str) -> ScheduleSourceRecord {
         ScheduleSourceRecord {
-            spec_version: 2,
+            spec_version: 3,
             schedule_id: schedule_id.to_owned(),
             item_ref: "directive:test/hello".to_owned(),
             ref_bindings: std::collections::BTreeMap::new(),

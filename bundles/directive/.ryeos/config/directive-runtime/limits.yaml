@@ -8,7 +8,6 @@ defaults:
   tool_calls: 0
   tokens: 0
   provider_request_body_bytes: 0
-  spend_usd: "0"
   spawns: 0
   depth: 0
   duration_seconds: 0

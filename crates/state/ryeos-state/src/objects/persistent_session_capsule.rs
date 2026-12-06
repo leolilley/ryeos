@@ -1303,7 +1303,9 @@ pub const MAX_STRUCTURED_SESSION_PROFILE_BYTES: usize = 192 * 1024;
 /// v13 makes the `result` flag a required boolean on every notification: at
 /// most one notification is the execution's result, carrying the
 /// turn-completion observation, and its durable payload is that result.
-pub const STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION: u32 = 13;
+/// v14 makes a declared `result_cost` state the `unit` its cost is in: a
+/// literal label, never defaulted.
+pub const STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION: u32 = 14;
 
 /// A signed structured-session profile whose `schema_version` is not the
 /// current one. There is no compatibility reader: an older profile is refused
@@ -1323,7 +1325,8 @@ impl std::fmt::Display for StructuredSessionProfileSchemaRefusal {
             "structured-session profile schema_version {found} is not admitted; current is \
              {STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION}. Cure: migrate the profile to \
              schema_version {STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION} (v13 requires a \
-             boolean `result` flag on every notification), then update its Worker's source \
+             boolean `result` flag on every notification; v14 requires a declared \
+             `result_cost` to state its `unit`), then update its Worker's source \
              digest and re-sign the Worker"
         )
     }

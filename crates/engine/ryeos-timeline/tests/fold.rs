@@ -1133,7 +1133,7 @@ fn a_settled_child_gives_its_link_the_outcome_and_summary() {
                 "child_thread_settled",
                 json!({"child_thread_id": "T-9", "follow_key": "f", "status": status,
                        "outcome_kind": kind, "result_summary": "all done",
-                       "truncated": false, "cost": {"total_usd": 0.25}}),
+                       "truncated": false, "cost": {"spend": {"usd": "0.25"}}}),
             ),
         ];
         fold(&evs, &def).unwrap()

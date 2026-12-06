@@ -36,7 +36,7 @@ pub struct Harness {
     turns_used: u32,
     tool_calls_used: u32,
     tokens_used: u64,
-    spend_used: ryeos_runtime::envelope::UsdNanos,
+    spend_used: ryeos_accounting::AmountSet,
     spawns_used: u32,
     /// Total live interrupts honored this run. Monotonic — NOT refunded — so it
     /// bounds a runaway interrupt loop (each interrupt refunds its turn, so the
@@ -63,7 +63,7 @@ impl Harness {
             turns_used: 0,
             tool_calls_used: 0,
             tokens_used: 0,
-            spend_used: ryeos_runtime::envelope::UsdNanos::ZERO,
+            spend_used: ryeos_accounting::AmountSet::new(),
             spawns_used: 0,
             interrupts_used: 0,
             depth,
@@ -124,12 +124,8 @@ impl Harness {
             ));
         }
 
-        if !self.limits.spend_usd.is_zero() && self.spend_used >= self.limits.spend_usd {
-            return Err(format!(
-                "spend_limit_exceeded: ${} >= ${}",
-                self.spend_used.to_canonical_string(),
-                self.limits.spend_usd.to_canonical_string()
-            ));
+        if let Some(exceeded) = self.spend_exceeded() {
+            return Err(format!("spend_limit_exceeded: {exceeded}"));
         }
 
         if self.limits.spawns > 0 && self.spawns_used >= self.limits.spawns {
@@ -173,12 +169,8 @@ impl Harness {
                 self.tokens_used, self.limits.tokens
             ));
         }
-        if !self.limits.spend_usd.is_zero() && self.spend_used >= self.limits.spend_usd {
-            return Err(format!(
-                "spend_limit_exceeded: before retry, ${} >= ${}",
-                self.spend_used.to_canonical_string(),
-                self.limits.spend_usd.to_canonical_string()
-            ));
+        if let Some(exceeded) = self.spend_exceeded() {
+            return Err(format!("spend_limit_exceeded: before retry, {exceeded}"));
         }
         if self.limits.duration_seconds > 0 {
             let elapsed = self.start.elapsed().as_secs();
@@ -261,26 +253,47 @@ impl Harness {
         Ok(())
     }
 
+    /// Add one turn's spend, per unit. A second unit inside one run is
+    /// refused `amount_unit_mismatch` at `arithmetic`, never summed.
     pub fn record_spend(
         &mut self,
-        usd: ryeos_runtime::envelope::UsdNanos,
+        spend: &ryeos_accounting::AmountSet,
     ) -> Result<(), RuntimeCostError> {
         let mut accumulated = RuntimeCost {
             input_tokens: 0,
             output_tokens: 0,
-            total_usd: self.spend_used,
+            spend: self.spend_used.clone(),
             basis: None,
             usage_status: Default::default(),
         };
         accumulated.checked_accumulate(&RuntimeCost {
             input_tokens: 0,
             output_tokens: 0,
-            total_usd: usd,
+            spend: spend.clone(),
             basis: None,
             usage_status: Default::default(),
         })?;
-        self.spend_used = accumulated.total_usd;
+        self.spend_used = accumulated.spend;
         Ok(())
+    }
+
+    /// The first unit whose spend has reached its finite cap, as `1 usd >= 1
+    /// usd` text. A unit with no cap, or an explicit unlimited `"0"`, never
+    /// exceeds.
+    fn spend_exceeded(&self) -> Option<String> {
+        self.limits.spend.iter().find_map(|(unit, cap)| {
+            let used = self
+                .spend_used
+                .get(unit)
+                .unwrap_or(ryeos_runtime::envelope::UsdNanos::ZERO);
+            (!cap.is_zero() && used >= cap).then(|| {
+                format!(
+                    "{} {unit} >= {} {unit}",
+                    used.to_canonical_string(),
+                    cap.to_canonical_string()
+                )
+            })
+        })
     }
 
     pub fn record_spawn(&mut self) {
@@ -298,12 +311,8 @@ impl Harness {
                 self.spawns_used, self.limits.spawns
             ));
         }
-        if !self.limits.spend_usd.is_zero() && self.spend_used >= self.limits.spend_usd {
-            return Err(format!(
-                "spend_limit_exceeded: ${} >= ${}",
-                self.spend_used.to_canonical_string(),
-                self.limits.spend_usd.to_canonical_string()
-            ));
+        if let Some(exceeded) = self.spend_exceeded() {
+            return Err(format!("spend_limit_exceeded: {exceeded}"));
         }
         let child_depth = self.depth.saturating_add(1);
         if self.limits.depth > 0 && child_depth >= self.limits.depth {
@@ -319,7 +328,7 @@ impl Harness {
         &mut self,
         turns: u32,
         tokens: u64,
-        spend: ryeos_runtime::envelope::UsdNanos,
+        spend: ryeos_accounting::AmountSet,
         spawns: u32,
     ) {
         self.turns_used = turns;
@@ -357,8 +366,8 @@ impl Harness {
         self.tokens_used
     }
 
-    pub fn spend_used(&self) -> ryeos_runtime::envelope::UsdNanos {
-        self.spend_used
+    pub fn spend_used(&self) -> &ryeos_accounting::AmountSet {
+        &self.spend_used
     }
 
     pub fn token_limit(&self) -> Option<u64> {
@@ -374,12 +383,13 @@ impl Harness {
             .expect("signed directive runtime contract bounds tool_calls to u32")
     }
 
-    pub fn spend_limit_usd(&self) -> Option<ryeos_runtime::envelope::UsdNanos> {
-        (!self.limits.spend_usd.is_zero()).then_some(self.limits.spend_usd)
+    /// Whether any unit carries a finite spend cap.
+    pub fn has_finite_spend_limit(&self) -> bool {
+        !self.limits.spend.finite_units().is_empty()
     }
 
     pub fn has_finite_accounting_budget(&self) -> bool {
-        self.token_limit().is_some() || self.spend_limit_usd().is_some()
+        self.token_limit().is_some() || self.has_finite_spend_limit()
     }
 
     pub fn spawns_used(&self) -> u32 {
@@ -548,6 +558,14 @@ mod tests {
             .collect()
     }
 
+    fn usd_set(value: &str) -> ryeos_accounting::AmountSet {
+        ryeos_accounting::AmountSet::single(
+            "usd",
+            ryeos_runtime::envelope::UsdNanos::parse_canonical(value).unwrap(),
+        )
+        .unwrap()
+    }
+
     fn make_harness(limits: HardLimits, caps: Vec<String>) -> Harness {
         let policy = EnvelopePolicy {
             effective_caps: caps,
@@ -562,7 +580,7 @@ mod tests {
             HardLimits {
                 turns: 10,
                 tokens: 1000,
-                spend_usd: ryeos_accounting::UsdNanos::parse_canonical("1").unwrap(),
+                spend: usd_set("1"),
                 spawns: 5,
                 depth: 3,
                 duration_seconds: 60,
@@ -594,10 +612,10 @@ mod tests {
         let error = spawns.delegate_gate().expect_err("spawn limit reached");
         assert!(error.starts_with("spawn_limit_exceeded: "), "{error}");
 
-        let one_dollar = ryeos_accounting::UsdNanos::parse_canonical("1").unwrap();
+        let one_dollar = usd_set("1");
         let mut spend = make_harness(
             HardLimits {
-                spend_usd: one_dollar,
+                spend: one_dollar.clone(),
                 ..HardLimits::default()
             },
             vec![],
@@ -796,15 +814,10 @@ mod tests {
         harness.record_turn();
         harness.record_turn();
         harness.record_tokens(100, 50).unwrap();
-        harness
-            .record_spend(ryeos_runtime::envelope::UsdNanos::parse_canonical("0.05").unwrap())
-            .unwrap();
+        harness.record_spend(&usd_set("0.05")).unwrap();
         assert_eq!(harness.turns_used(), 2);
         assert_eq!(harness.tokens_used(), 150);
-        assert_eq!(
-            harness.spend_used(),
-            ryeos_runtime::envelope::UsdNanos::parse_canonical("0.05").unwrap()
-        );
+        assert_eq!(harness.spend_used(), &usd_set("0.05"));
     }
 
     #[test]

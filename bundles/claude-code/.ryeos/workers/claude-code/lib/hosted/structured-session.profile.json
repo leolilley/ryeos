@@ -1,5 +1,5 @@
 {
-  "schema_version": 13,
+  "schema_version": 14,
   "external_candidate": null,
   "transport": "stdio_jsonrpc",
   "http_sse": null,
@@ -469,7 +469,8 @@
       "result_cost": {
         "input_tokens": "/result/usage/input_tokens",
         "output_tokens": "/result/usage/output_tokens",
-        "cost_micro_usd": "/result/usage/cost_micro_usd"
+        "cost_micro_usd": "/result/usage/cost_micro_usd",
+        "unit": "usd"
       },
       "result_status": {
         "pointer": "/status",

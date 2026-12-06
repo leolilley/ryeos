@@ -26,7 +26,7 @@ disclosure:
     - "/receipts/*/replayed_from"
     - "/receipts/*/cost/input_tokens"
     - "/receipts/*/cost/output_tokens"
-    - "/receipts/*/cost/total_usd"
+    - "/receipts/*/cost/spend"
   free_text:
     - "/receipts/*/error"
     - "/receipts/*/dispatch"

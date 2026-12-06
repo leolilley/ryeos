@@ -93,6 +93,7 @@ pub fn plant_hard_budget_mock_provider(
         root,
         mock_base_url,
         r#"pricing:
+  unit: usd
   input_per_million: "2"
   output_per_million: "10"
 spend_authority:
@@ -122,6 +123,7 @@ pub fn plant_free_mock_provider(
         root,
         mock_base_url,
         r#"pricing:
+  unit: usd
   explicitly_free: true
   input_per_million: "0"
   output_per_million: "0"
@@ -225,7 +227,7 @@ pub fn plant_fanout_graph_with_params(
         .map(|cap| format!("      - \"{cap}\"\n"))
         .collect::<String>();
     let limits = spend_usd
-        .map(|spend_usd| format!("limits:\n  spend_usd: \"{spend_usd}\"\n"))
+        .map(|spend_usd| format!("limits:\n  spend:\n    usd: \"{spend_usd}\"\n"))
         .unwrap_or_default();
     let body = format!(
         r#"category: test

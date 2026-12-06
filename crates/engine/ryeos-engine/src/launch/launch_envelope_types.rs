@@ -450,11 +450,13 @@ pub struct HardLimits {
     pub turns: u32,
     #[serde(default)]
     pub tokens: u64,
-    /// Fixed-point USD as a canonical decimal string on the wire. `0` is the
-    /// unlimited sentinel, matching the other limit fields. Authoritative
-    /// money never passes through `f64`; JSON numbers are rejected here.
-    #[serde(default)]
-    pub spend_usd: ryeos_accounting::UsdNanos,
+    /// Per-unit spend caps, a map from unit to canonical decimal string on
+    /// the wire (`{"usd": "4"}`). This is a CAP set: a unit that is absent
+    /// has no cap, and `"0"` present is an explicit unlimited cap in that
+    /// unit, kept on the wire. Authoritative money never passes through
+    /// `f64`; JSON numbers are rejected here.
+    #[serde(default, skip_serializing_if = "ryeos_accounting::AmountSet::is_empty")]
+    pub spend: ryeos_accounting::AmountSet,
     #[serde(default)]
     pub spawns: u32,
     #[serde(default)]
@@ -492,7 +494,7 @@ impl Default for HardLimits {
         Self {
             turns: 0,
             tokens: 0,
-            spend_usd: ryeos_accounting::UsdNanos::ZERO,
+            spend: ryeos_accounting::AmountSet::new(),
             spawns: 0,
             depth: 0,
             duration_seconds: 0,
@@ -656,8 +658,10 @@ pub use ryeos_accounting::UsageStatus;
 /// unknown aggregation basis.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuntimeCostError {
-    #[error("runtime cost total_usd overflows the fixed-point money range")]
-    TotalUsdOverflow,
+    #[error(transparent)]
+    Amount(#[from] ryeos_accounting::AmountArithmeticError),
+    #[error("runtime cost spend carries a zero entry for unit `{unit}`; a total omits zero units")]
+    ZeroUnitInTotal { unit: String },
     #[error("runtime cost input token count overflow")]
     InputTokensOverflow,
     #[error("runtime cost output token count overflow")]
@@ -677,11 +681,14 @@ pub enum RuntimeCostError {
 pub struct RuntimeCost {
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// Exact fixed-point USD (canonical decimal string on the wire). A JSON
-    /// number here is rejected at decode: lossy float money is what allowed
-    /// representation drift between independently serialized copies of the
-    /// same cost, so the type forbids it rather than tolerating it.
-    pub total_usd: UsdNanos,
+    /// Exact fixed-point spend per unit (a map from unit to canonical decimal
+    /// string on the wire). This is a TOTAL: a unit with zero spend is
+    /// omitted, and no spend at all writes no key. A JSON number here is
+    /// rejected at decode: lossy float money is what allowed representation
+    /// drift between independently serialized copies of the same cost, so the
+    /// type forbids it rather than tolerating it.
+    #[serde(default, skip_serializing_if = "ryeos_accounting::AmountSet::is_empty")]
+    pub spend: ryeos_accounting::AmountSet,
     /// How this figure relates to the thread: `None` = incurred by the
     /// thread's own provider calls; [`COST_BASIS_ROLLUP`] = aggregated
     /// from children it dispatched.
@@ -703,9 +710,14 @@ impl RuntimeCost {
     /// or SQLite-backed settlement. Token counters use `u64` in memory, but the
     /// durable projection is signed-integer SQLite; the accepted wire domain is
     /// therefore capped at `i64::MAX` at this earliest shared boundary.
-    /// `total_usd` needs no range check: `UsdNanos` is finite and non-negative
-    /// by construction.
+    /// `spend` needs no range check: `UsdNanos` is finite and non-negative by
+    /// construction; a zero entry is refused (a total is canonical).
     pub fn validate(&self) -> Result<(), RuntimeCostError> {
+        if let Some((unit, _)) = self.spend.iter().find(|(_, nanos)| nanos.is_zero()) {
+            return Err(RuntimeCostError::ZeroUnitInTotal {
+                unit: unit.to_string(),
+            });
+        }
         if self.input_tokens > i64::MAX as u64 {
             return Err(RuntimeCostError::InputTokensOutOfRange);
         }
@@ -740,14 +752,14 @@ impl RuntimeCost {
         // Exact integer-nano addition: the rollup total is deterministic
         // regardless of accumulation order, so an independently recomputed
         // rollup can be compared with plain equality.
-        let total_usd = self
-            .total_usd
-            .checked_add(cost.total_usd)
-            .map_err(|_| RuntimeCostError::TotalUsdOverflow)?;
+        // Per-unit, transactional; a second unit inside one total is refused
+        // `amount_unit_mismatch` at `arithmetic`, never summed.
+        let mut spend = self.spend.clone();
+        spend.checked_accumulate(&cost.spend)?;
 
         self.input_tokens = input_tokens;
         self.output_tokens = output_tokens;
-        self.total_usd = total_usd;
+        self.spend = spend;
         self.usage_status = self.usage_status.combine(cost.usage_status);
         Ok(())
     }
@@ -864,7 +876,7 @@ mod tests {
             cost: Some(RuntimeCost {
                 input_tokens: 100,
                 output_tokens: 50,
-                total_usd: usd("0.01"),
+                spend: usd_set("0.01"),
                 basis: None,
                 usage_status: Default::default(),
             }),
@@ -947,32 +959,32 @@ mod tests {
             serde_json::json!({
                 "input_tokens": 1,
                 "output_tokens": 2,
-                "total_usd": 0.01,
+                "spend": {"usd": 0.01},
             }),
             serde_json::json!({
                 "input_tokens": 1,
-                "total_usd": "0.01",
-            }),
-            serde_json::json!({
-                "input_tokens": 1,
-                "output_tokens": 2,
-                "total_usd": "-0.01",
+                "spend": {"usd": "0.01"},
             }),
             serde_json::json!({
                 "input_tokens": 1,
                 "output_tokens": 2,
-                "total_usd": "0.01",
+                "spend": {"usd": "-0.01"},
+            }),
+            serde_json::json!({
+                "input_tokens": 1,
+                "output_tokens": 2,
+                "spend": {"usd": "0.01"},
                 "basis": "estimated",
             }),
             serde_json::json!({
                 "input_tokens": i64::MAX as u64 + 1,
                 "output_tokens": 2,
-                "total_usd": "0.01",
+                "spend": {"usd": "0.01"},
             }),
             serde_json::json!({
                 "input_tokens": 1,
                 "output_tokens": i64::MAX as u64 + 1,
-                "total_usd": "0.01",
+                "spend": {"usd": "0.01"},
             }),
         ] {
             let value = serde_json::json!({
@@ -996,7 +1008,8 @@ warnings: []
 cost:
   input_tokens: 1
   output_tokens: 2
-  total_usd: .nan
+  spend:
+    usd: .nan
 "#;
         let error = serde_yaml::from_str::<RuntimeResult>(non_finite).unwrap_err();
         // Money is a canonical decimal string; a non-finite float cannot even
@@ -1008,12 +1021,16 @@ cost:
         UsdNanos::parse_canonical(s).unwrap()
     }
 
+    fn usd_set(s: &str) -> ryeos_accounting::AmountSet {
+        ryeos_accounting::AmountSet::single("usd", usd(s)).unwrap()
+    }
+
     #[test]
     fn checked_cost_accumulation_is_transactional() {
         let mut total = RuntimeCost {
             input_tokens: i64::MAX as u64,
             output_tokens: 7,
-            total_usd: usd("1.5"),
+            spend: usd_set("1.5"),
             basis: Some(COST_BASIS_ROLLUP.to_string()),
             usage_status: Default::default(),
         };
@@ -1021,7 +1038,7 @@ cost:
             .checked_accumulate(&RuntimeCost {
                 input_tokens: 1,
                 output_tokens: 3,
-                total_usd: usd("0.5"),
+                spend: usd_set("0.5"),
                 basis: None,
                 usage_status: Default::default(),
             })
@@ -1030,7 +1047,7 @@ cost:
         assert_eq!(error, RuntimeCostError::InputTokensOutOfRange);
         assert_eq!(total.input_tokens, i64::MAX as u64);
         assert_eq!(total.output_tokens, 7);
-        assert_eq!(total.total_usd, usd("1.5"));
+        assert_eq!(total.spend, usd_set("1.5"));
     }
 
     #[test]
@@ -1038,7 +1055,7 @@ cost:
         let member = |usage_status| RuntimeCost {
             input_tokens: 1,
             output_tokens: 1,
-            total_usd: usd("0.1"),
+            spend: usd_set("0.1"),
             basis: None,
             usage_status,
         };
@@ -1067,7 +1084,7 @@ cost:
         let cost = |usage_status| RuntimeCost {
             input_tokens: 1,
             output_tokens: 2,
-            total_usd: usd("0.5"),
+            spend: usd_set("0.5"),
             basis: None,
             usage_status,
         };
@@ -1082,6 +1099,97 @@ cost:
             UsageStatus::from_facet(None).unwrap(),
             UsageStatus::Complete
         );
+    }
+
+    #[test]
+    fn hard_limits_spend_is_a_sorted_unit_map_and_old_key_is_refused() {
+        let limits: HardLimits = serde_json::from_value(serde_json::json!({
+            "turns": 6,
+            "spend": {"usd": "0.25", "eur": "0"},
+        }))
+        .unwrap();
+        // An explicit "0" cap is kept on the wire; units are sorted.
+        let wire = serde_json::to_string(&limits.spend).unwrap();
+        assert_eq!(wire, r#"{"eur":"0","usd":"0.25"}"#);
+        let back: HardLimits =
+            serde_json::from_value(serde_json::to_value(&limits).unwrap()).unwrap();
+        assert_eq!(back.spend, limits.spend);
+        // An absent unit set is omitted from the wire.
+        let none = serde_json::to_value(HardLimits::default()).unwrap();
+        assert!(none.get("spend").is_none());
+        // The old key, a JSON number, a duplicate unit and a bad unit are refused.
+        assert!(
+            serde_json::from_value::<HardLimits>(serde_json::json!({"spend_usd": "1"})).is_err()
+        );
+        assert!(
+            serde_json::from_value::<HardLimits>(serde_json::json!({"spend": {"usd": 1}})).is_err()
+        );
+        assert!(serde_json::from_str::<HardLimits>(r#"{"spend":{"usd":"1","usd":"2"}}"#).is_err());
+        assert!(
+            serde_json::from_value::<HardLimits>(serde_json::json!({"spend": {"USD": "1"}}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn runtime_cost_totals_per_unit_omit_zero_units() {
+        let mut cost = RuntimeCost {
+            input_tokens: 1,
+            output_tokens: 2,
+            spend: ryeos_accounting::AmountSet::new(),
+            basis: None,
+            usage_status: Default::default(),
+        };
+        // No spend: the key is absent.
+        assert!(serde_json::to_value(&cost).unwrap().get("spend").is_none());
+        cost.validate().unwrap();
+        // A zero entry in a total is refused.
+        cost.spend = ryeos_accounting::AmountSet::single("usd", UsdNanos::ZERO).unwrap();
+        assert_eq!(
+            cost.validate().unwrap_err(),
+            RuntimeCostError::ZeroUnitInTotal {
+                unit: "usd".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn runtime_cost_total_usd_is_refused_at_decode() {
+        let value = serde_json::json!({
+            "input_tokens": 1,
+            "output_tokens": 2,
+            "total_usd": "0.01",
+        });
+        assert!(serde_json::from_value::<RuntimeCost>(value).is_err());
+    }
+
+    #[test]
+    fn a_mixed_unit_cost_accumulate_is_amount_unit_mismatch_at_arithmetic() {
+        let member = |unit: &str| RuntimeCost {
+            input_tokens: 1,
+            output_tokens: 1,
+            spend: ryeos_accounting::AmountSet::single(unit, usd("1")).unwrap(),
+            basis: None,
+            usage_status: Default::default(),
+        };
+        let mut total = member("usd");
+        match total.checked_accumulate(&member("eur")).unwrap_err() {
+            RuntimeCostError::Amount(ryeos_accounting::AmountArithmeticError::Mismatch(
+                mismatch,
+            )) => {
+                assert_eq!(mismatch.code(), "amount_unit_mismatch");
+                assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Arithmetic);
+                assert_eq!(
+                    (mismatch.left_unit.as_str(), mismatch.right_unit.as_str()),
+                    ("usd", "eur")
+                );
+            }
+            other => panic!("expected a unit mismatch, got {other:?}"),
+        }
+        assert_eq!(total.input_tokens, 1);
+        assert_eq!(total.spend, usd_set("1"));
+        total.checked_accumulate(&member("usd")).unwrap();
+        assert_eq!(total.spend, usd_set("2"));
     }
 
     #[test]
@@ -1154,7 +1262,7 @@ cost:
         let limits: HardLimits = serde_json::from_value(serde_json::json!({
             "turns": 6,
             "tokens": 65_536,
-            "spend_usd": "0",
+            "spend": {"usd": "0"},
             "spawns": 0,
             "depth": 5,
             "duration_seconds": 120

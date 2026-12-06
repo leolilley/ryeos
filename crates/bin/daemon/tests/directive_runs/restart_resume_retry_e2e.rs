@@ -28,7 +28,7 @@ use common::DaemonHarness;
 use serde_json::{Value, json};
 
 fn repeatable_header() -> &'static str {
-    "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\n"
+    "provider_contact: repeatable\nlimits:\n  spend: {usd: \"3\"}\n"
 }
 
 /// The signed execution policy: three status-retry attempts and at most two

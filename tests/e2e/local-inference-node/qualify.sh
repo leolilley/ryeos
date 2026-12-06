@@ -364,7 +364,8 @@ limits:
   turns: 6
   tool_calls: 3
   tokens: 2048
-  spend_usd: "0.01"
+  spend:
+    usd: "0.01"
 continuation: false
 requires:
   capabilities:

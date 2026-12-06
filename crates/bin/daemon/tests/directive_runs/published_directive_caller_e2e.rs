@@ -62,7 +62,7 @@ fn plant_node_config(state_path: &Path, node: &SigningKey) -> anyhow::Result<()>
     )?;
     let limits = state_path.join(".ryeos/config/directive-runtime");
     std::fs::create_dir_all(&limits)?;
-    let caps = "category: \"directive-runtime\"\ncaps:\n  spend_usd: \"1\"\n";
+    let caps = "category: \"directive-runtime\"\ncaps:\n  spend: {usd: \"1\"}\n";
     std::fs::write(
         limits.join("limits.yaml"),
         lillux::signature::sign_content(caps, node, "#", None),

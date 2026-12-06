@@ -157,7 +157,7 @@ child_thread_id: T-...          # the followed child thread
 status: completed               # the child's terminal status
 outcome_kind: completed         # closed classification, below
 result: {...}                   # the worker's own result payload, or null
-cost: {input_tokens: .., output_tokens: .., total_usd: ".."}   # or null
+cost: {input_tokens: .., output_tokens: .., spend: {<unit>: ".."}}   # or null
 ```
 
 `outcome_kind` is one of `completed`, `deadline` (the duration budget ran
@@ -255,9 +255,10 @@ terminal error, never `continued` with no child behind it. See
   results. A failed worker child's outcome record is the one exception: it is
   exposed as `state._outcome` (see above).
 - Read a followed worker's cost by the follow value's names
-  (`${result.cost.input_tokens}`, `output_tokens`, `total_usd`), not the worker
+  (`${result.cost.input_tokens}`, `output_tokens`, `spend`), not the worker
   profile's result pointers: a profile's `cost_micro_usd` is converted into
-  `total_usd` and is not a field of `cost`. A required path the value lacks
+  `spend` in the unit the profile's `result_cost.unit` declares, and is not a
+  field of `cost`. A required path the value lacks
   fails the node's `assign`.
 - A worker whose reported cost is unknown (the Claude Code adapter reports
   `usage.cost_micro_usd: null` with `usage.cost_status: "unknown"` when its
@@ -302,7 +303,7 @@ two edge kinds).
 
 **A run's finite spend limit is one budget, shared by everything it launches.**
 
-- **One shared budget.** A run launched with a finite `spend_usd` holds one
+- **One shared budget.** A run launched with a finite `limits.spend` holds one
   execution budget. Every paid descendant draws on it: a followed child, each
   member of a cohort follow, any other callback-dispatched child, and the
   continuations of each of them. A child never gets a fresh allowance. It may
@@ -345,6 +346,6 @@ two edge kinds).
   progress, not a runaway self-continuation), so follow never inflates the
   autonomous-run cap.
 
-A route with no signed spend tariff cannot carry a finite `spend_usd`: a
+A route with no signed spend tariff cannot carry a finite `limits.spend`: a
 launch on it under a finite limit is refused before the provider is contacted. Choose a model with a tariff in
 `ryeos setup`, or run without a spend limit.

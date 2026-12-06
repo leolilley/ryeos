@@ -309,7 +309,7 @@ pub async fn handle(
     );
 
     let source_record = ScheduleSourceRecord {
-        spec_version: 2,
+        spec_version: 3,
         schedule_id: req.schedule_id.clone(),
         item_ref: req.item_ref.clone(),
         ref_bindings: req.ref_bindings.clone(),

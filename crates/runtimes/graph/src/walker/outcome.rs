@@ -27,7 +27,7 @@ pub(super) fn add_runtime_cost(
         *total = Some(RuntimeCost {
             input_tokens: cost.input_tokens,
             output_tokens: cost.output_tokens,
-            total_usd: cost.total_usd,
+            spend: cost.spend.clone(),
             basis: Some(ryeos_runtime::envelope::COST_BASIS_ROLLUP.to_string()),
             usage_status: Default::default(),
         });
@@ -51,7 +51,7 @@ impl GraphAccounting {
         let mut total = self.total.clone().unwrap_or_else(|| RuntimeCost {
             input_tokens: 0,
             output_tokens: 0,
-            total_usd: ryeos_runtime::envelope::UsdNanos::ZERO,
+            spend: ryeos_runtime::envelope::AmountSet::new(),
             basis: Some(ryeos_runtime::envelope::COST_BASIS_ROLLUP.to_string()),
             usage_status: Default::default(),
         });
@@ -67,7 +67,7 @@ impl GraphAccounting {
         let mut total = self.total.clone().unwrap_or_else(|| RuntimeCost {
             input_tokens: 0,
             output_tokens: 0,
-            total_usd: ryeos_runtime::envelope::UsdNanos::ZERO,
+            spend: ryeos_runtime::envelope::AmountSet::new(),
             basis: Some(ryeos_runtime::envelope::COST_BASIS_ROLLUP.to_string()),
             usage_status: Default::default(),
         });
@@ -725,7 +725,7 @@ mod history_tests {
             total: Some(RuntimeCost {
                 input_tokens: i64::MAX as u64,
                 output_tokens: 0,
-                total_usd: ryeos_runtime::envelope::UsdNanos::ZERO,
+                spend: ryeos_runtime::envelope::AmountSet::new(),
                 basis: Some(ryeos_runtime::envelope::COST_BASIS_ROLLUP.to_string()),
                 usage_status: Default::default(),
             }),
@@ -743,7 +743,7 @@ mod history_tests {
                 cost: RuntimeCost {
                     input_tokens: 1,
                     output_tokens: 0,
-                    total_usd: ryeos_runtime::envelope::UsdNanos::ZERO,
+                    spend: ryeos_runtime::envelope::AmountSet::new(),
                     basis: None,
                     usage_status: Default::default(),
                 },
@@ -807,7 +807,7 @@ mod history_tests {
             cost: Some(RuntimeCost {
                 input_tokens: 1,
                 output_tokens: 1,
-                total_usd: ryeos_runtime::envelope::UsdNanos::ZERO,
+                spend: ryeos_runtime::envelope::AmountSet::new(),
                 basis: Some("estimated".to_string()),
                 usage_status: Default::default(),
             }),
@@ -830,7 +830,8 @@ mod history_tests {
                 "worker_result_cost": {
                     "input_tokens": "/result/usage/input_tokens",
                     "output_tokens": "/result/usage/output_tokens",
-                    "cost_micro_usd": "/result/usage/cost_micro_usd"
+                    "cost_micro_usd": "/result/usage/cost_micro_usd",
+                    "unit": "usd"
                 },
                 "worker_result": {"result": {"usage": usage}}
             })
@@ -858,7 +859,10 @@ mod history_tests {
         add_runtime_cost(&mut total, unknown).unwrap();
         add_runtime_cost(&mut total, known(20, 1_000)).unwrap();
         let total = total.expect("known members roll up");
-        assert_eq!(total.total_usd, UsdNanos::from_nanos(3_500_000).unwrap());
+        assert_eq!(
+            total.spend.get("usd"),
+            Some(UsdNanos::from_nanos(3_500_000).unwrap())
+        );
         assert_eq!(total.input_tokens, 30);
     }
 }

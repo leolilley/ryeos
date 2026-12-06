@@ -2247,7 +2247,9 @@ fn validate_result_notification(item: &serde_json::Map<String, Value>) -> Result
 
 /// `result_cost` is required on every notification and nullable. It declares
 /// where the result payload reports its usage: three JSON pointers (each
-/// nullable) applied to the notification's evaluated durable payload. Only the
+/// nullable) applied to the notification's evaluated durable payload, and the
+/// `unit` the reported cost is stated in. The unit is a literal label checked
+/// by `validate_unit`, never a pointer and never defaulted. Only the
 /// result-marked notification may declare it.
 fn validate_result_cost(item: &serde_json::Map<String, Value>) -> Result<()> {
     let declared = &item["result_cost"];
@@ -2262,11 +2264,15 @@ fn validate_result_cost(item: &serde_json::Map<String, Value>) -> Result<()> {
         .ok_or_else(|| anyhow!("structured-session result_cost must be an object or null"))?;
     require_keys(
         declared,
-        &["input_tokens", "output_tokens", "cost_micro_usd"],
+        &["input_tokens", "output_tokens", "cost_micro_usd", "unit"],
         &[],
     )?;
-    for pointer in declared.values() {
-        if pointer.is_null() {
+    let unit = declared["unit"].as_str().ok_or_else(|| {
+        anyhow!("structured-session result_cost.unit must be a unit label, not null or a pointer")
+    })?;
+    ryeos_accounting::validate_unit(unit)?;
+    for (key, pointer) in declared {
+        if key == "unit" || pointer.is_null() {
             continue;
         }
         validate_pointer(
@@ -3077,10 +3083,12 @@ mod tests {
         for bad in [
             json!("/a"),
             json!({"input_tokens": "/a"}),
-            json!({"input_tokens": "a", "output_tokens": null, "cost_micro_usd": null}),
-            json!({"input_tokens": 1, "output_tokens": null, "cost_micro_usd": null}),
+            json!({"input_tokens": "a", "output_tokens": null, "cost_micro_usd": null,
+                   "unit": "usd"}),
+            json!({"input_tokens": 1, "output_tokens": null, "cost_micro_usd": null,
+                   "unit": "usd"}),
             json!({"input_tokens": null, "output_tokens": null, "cost_micro_usd": null,
-                   "extra": null}),
+                   "unit": "usd", "extra": null}),
         ] {
             claude_code_profile_with(|profile| {
                 let index = profile["notifications"]
@@ -3103,6 +3111,37 @@ mod tests {
             profile["notifications"][index]["result_cost"] = json!(null);
         })
         .unwrap();
+    }
+
+    #[test]
+    fn result_cost_unit_is_required_and_validated() {
+        let with_unit = |unit: Option<Value>| {
+            claude_code_profile_with(|profile| {
+                let index = profile["notifications"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .position(|n| n["result"] == true)
+                    .unwrap();
+                let declared = profile["notifications"][index]["result_cost"]
+                    .as_object_mut()
+                    .expect("the shipped claude-code profile declares result_cost");
+                match unit.clone() {
+                    Some(unit) => declared.insert("unit".to_owned(), unit),
+                    None => declared.remove("unit"),
+                };
+            })
+        };
+        with_unit(Some(json!("usd"))).unwrap();
+        with_unit(Some(json!("eur"))).unwrap();
+        // Missing, null, a pointer-shaped string, a number, and an
+        // upper-case or otherwise malformed unit are all refused.
+        assert!(with_unit(None).is_err());
+        assert!(with_unit(Some(json!(null))).is_err());
+        assert!(with_unit(Some(json!("/unit"))).is_err());
+        assert!(with_unit(Some(json!(1))).is_err());
+        assert!(with_unit(Some(json!("USD"))).is_err());
+        assert!(with_unit(Some(json!(""))).is_err());
     }
 
     #[test]

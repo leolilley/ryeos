@@ -153,7 +153,11 @@ fn settlement_cost_boundary_rejects_invalid_values() {
         turns: 0,
         input_tokens: 1,
         output_tokens: 2,
-        spend: ryeos_engine::launch_envelope_types::UsdNanos::parse_canonical("0.01").unwrap(),
+        spend: ryeos_accounting::AmountSet::single(
+            "usd",
+            ryeos_engine::launch_envelope_types::UsdNanos::parse_canonical("0.01").unwrap(),
+        )
+        .unwrap(),
         provider: None,
         basis: None,
         usage_status: Default::default(),
@@ -208,7 +212,7 @@ fn oversized_follow_terminal_is_replaced_before_persistence() {
         "cost": {
             "input_tokens": 11,
             "output_tokens": 7,
-            "total_usd": "0.03",
+            "spend": {"usd": "0.03"},
         },
     });
 

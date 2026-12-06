@@ -1106,7 +1106,7 @@ fn write_reconciled_schedule(
         .require_execution_admissible(&execution)?;
     let execution = serde_json::to_value(execution)?;
     let body = serde_json::json!({
-        "spec_version": 2,
+        "spec_version": 3,
         "schedule_id": schedule.schedule_id,
         "item_ref": schedule.item_ref,
         "ref_bindings": schedule.ref_bindings,
