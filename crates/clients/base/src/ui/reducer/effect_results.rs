@@ -928,7 +928,7 @@ impl RyeosCore {
         &mut self,
         request: &crate::ui::binding::UiBindingRequest,
         source_key: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let crate::ui::binding::UiBindingCoordinate::Source { view_ref, channel } =
             &request.coordinate
         else {
@@ -967,7 +967,7 @@ impl RyeosCore {
             let message = format!(
                 "onboarding_step_unavailable: this Surface does not hold the step `{step}`"
             );
-            self.notice_deduped(message, RyeOsTone::Danger);
+            self.notice_deduped(message, RyeosTone::Danger);
             return Vec::new();
         }
         self.open_view_under_binding(crate::view_set::ViewSpec::bound(&step), &attachment_id)
@@ -1071,7 +1071,6 @@ impl RyeosCore {
     }
 }
 
-<<<<<<< HEAD
 /// The view to switch to for an `onboarding_step` response: the unfinished
 /// marker's step, unless it is already shown. No marker, or a completed one,
 /// switches nothing.
@@ -1087,10 +1086,7 @@ fn onboarding_step_to_show(data: &serde_json::Value, shown: Option<&str>) -> Opt
     (shown != Some(step)).then(|| step.to_owned())
 }
 
-impl RyeOsCore {
-=======
 impl RyeosCore {
->>>>>>> origin/next
     fn apply_transfer_destination_observation(
         &mut self,
         expected: RyeosEffectKind,
@@ -2101,7 +2097,7 @@ mod tests {
                 .find(|effect| {
                     matches!(
                         &effect.kind,
-                        RyeOsEffectKind::FetchSource { request, .. }
+                        RyeosEffectKind::FetchSource { request, .. }
                             if matches!(
                                 &request.coordinate,
                                 crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
@@ -2111,11 +2107,11 @@ mod tests {
                 })
                 .map(|effect| effect.id)
                 .expect("opening reads the marker");
-            core.dispatch(RyeOsEvent::EffectResult {
-                result: RyeOsEffectResult {
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
                     id,
                     ok: true,
-                    kind: RyeOsEffectResultKind::SourceData,
+                    kind: RyeosEffectResultKind::SourceData,
                     data: Some(serde_json::json!({"onboarding": {"step": "view:test/absent"}})),
                     error: None,
                 },
