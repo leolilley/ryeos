@@ -199,18 +199,21 @@ Operator steps:
 
 ### version crates/engine/ryeos-accounting/src/authority.rs::SPEND_TARIFF_SCHEMA_VERSION
 The signed spend tariff is schema 2: it states `unit` (an opaque label, 1 to 16 bytes of lower-case letters and digits with single hyphens, starting with a letter) where schema 1 stated `currency`, and the sealed spend certificate carries the same `unit`. A schema 1 tariff is refused, not read. A route whose tariff unit differs from its certificate or from the provider's `reported_cost_unit` is refused `amount_unit_mismatch` at config load or verification.
+Detector: D3b
 
 Operator steps:
 - If you author provider configs with a `spend_authority.tariff`, change `schema_version: 1` to `schema_version: 2` and `currency: usd` to `unit: usd`, set `reported_cost_unit` (when you declare one) to the same label, and re-sign. The shipped provider configs already carry this.
 
 ### version crates/engine/ryeos-accounting/src/authority.rs::PROVIDER_CHARGE_CAP_SCHEMA_VERSION
 The signed provider charge cap is schema 2: `unit` in place of `currency`, checked the same way as the tariff's.
+Detector: D3b
 
 Operator steps:
 - If you author a provider config with `spend_authority.request_charge_cap`, change `schema_version: 1` to `2` and `currency` to `unit`, and re-sign. No shipped provider config carries a cap.
 
 ### version crates/engine/ryeos-accounting/src/resource.rs::RESOURCE_TARIFF_VERSION
 The resource tariff document is version 2: `unit` in place of `currency`. A version 1 document is refused, not read.
+Detector: D4
 
 Operator steps:
 - If your node policy states a resource tariff, change `version: 1` to `2` and `currency` to `unit`, and replace the node policy generation. No shipped profile carries one.
