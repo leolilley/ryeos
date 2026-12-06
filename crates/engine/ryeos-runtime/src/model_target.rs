@@ -149,6 +149,122 @@ pub fn judge_effort_ceiling(
     Ok(())
 }
 
+/// The effective effort schema of a provider route as plain data: the declared
+/// effort names (sorted), the effort a request runs at when the binding names
+/// none, and the declared order from lowest to highest.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EffortSchemaFacts {
+    pub values: Vec<String>,
+    pub default: Option<String>,
+    pub order: Option<Vec<String>>,
+}
+
+/// The effort schema as one provider config declares it, read from the
+/// config's own JSON shape. It carries only the keys that decide the effort
+/// schema of a route, so unknown keys elsewhere in the config are not this
+/// type's concern (the launch's own parse is the strict one).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProviderEffortInputs {
+    #[serde(default)]
+    pub schemas: Option<SchemasEffortInputs>,
+    #[serde(default)]
+    pub profiles: Vec<ProfileEffortInputs>,
+}
+
+/// A provider config's or a profile's `schemas` block, reduced to its effort.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SchemasEffortInputs {
+    #[serde(default)]
+    pub reasoning: Option<ReasoningEffortInputs>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ReasoningEffortInputs {
+    #[serde(default)]
+    pub effort: Option<EffortDeclaration>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EffortDeclaration {
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, Value>,
+    #[serde(default)]
+    pub default: Option<String>,
+    #[serde(default)]
+    pub order: Option<Vec<String>>,
+}
+
+/// One provider profile: the model-name patterns it matches and, when it
+/// declares `schemas`, the block that replaces the config's whole.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProfileEffortInputs {
+    #[serde(default)]
+    pub r#match: Vec<String>,
+    #[serde(default)]
+    pub schemas: Option<SchemasEffortInputs>,
+}
+
+/// Whether a model name matches a profile pattern: a trailing `*` is a prefix
+/// match, a leading `*` a suffix match, anything else exact.
+pub fn model_glob_match(pattern: &str, candidate: &str) -> bool {
+    match (pattern.strip_suffix('*'), pattern.strip_prefix('*')) {
+        (Some(prefix), _) => candidate.starts_with(prefix),
+        (_, Some(suffix)) => candidate.ends_with(suffix),
+        _ => pattern == candidate,
+    }
+}
+
+impl ProviderEffortInputs {
+    /// The effort schema a request for `model_name` runs under: the first
+    /// profile whose pattern matches the model decides. A matching profile
+    /// that declares `schemas` replaces the config's `schemas` whole (so it
+    /// can also leave effort undeclared); otherwise the config's own applies.
+    pub fn effective_effort_schema(&self, model_name: &str) -> Option<EffortSchemaFacts> {
+        let schemas = match self.profiles.iter().find(|profile| {
+            profile
+                .r#match
+                .iter()
+                .any(|pattern| model_glob_match(pattern, model_name))
+        }) {
+            Some(profile) if profile.schemas.is_some() => profile.schemas.as_ref(),
+            _ => self.schemas.as_ref(),
+        };
+        let declaration = schemas?.reasoning.as_ref()?.effort.as_ref()?;
+        // `values` is a sorted map, so the names are sorted.
+        Some(EffortSchemaFacts {
+            values: declaration.values.keys().cloned().collect(),
+            default: declaration.default.clone(),
+            order: declaration.order.clone(),
+        })
+    }
+}
+
+/// Judge a binding's reasoning policy against the effort schema of its route:
+/// the effective effort is the binding's own, else the schema's default (never
+/// when reasoning is disabled, which sends no effort), and it must not exceed
+/// the binding's `max_effort`. The one judgement the launch and the options
+/// read both call.
+pub fn judge_binding_effort(
+    provider_id: &str,
+    reasoning: Option<&ReasoningConfig>,
+    facts: Option<&EffortSchemaFacts>,
+) -> Result<(), EffortCeilingRefusal> {
+    let Some(reasoning) = reasoning else {
+        return Ok(());
+    };
+    let effective = reasoning.effort.as_deref().or_else(|| {
+        (reasoning.mode != ReasoningMode::Disabled)
+            .then(|| facts.and_then(|facts| facts.default.as_deref()))
+            .flatten()
+    });
+    judge_effort_ceiling(
+        provider_id,
+        effective,
+        reasoning.max_effort.as_deref(),
+        facts.and_then(|facts| facts.order.as_deref()),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +329,102 @@ mod tests {
             judge_effort_ceiling("p", Some("high"), Some("ultra"), Some(order.as_slice()))
                 .expect_err("unknown ceiling");
         assert_eq!(refusal.code, "model_reasoning_unsupported");
+    }
+
+    fn inputs(value: serde_json::Value) -> ProviderEffortInputs {
+        serde_json::from_value(value).expect("inputs")
+    }
+
+    #[test]
+    fn a_config_without_profiles_uses_its_own_effort_schema() {
+        let config = inputs(serde_json::json!({
+            "family": "chat_completions",
+            "schemas": {"reasoning": {"effort": {
+                "path": "e", "values": {"max": 1, "high": 2},
+                "default": "high", "order": ["high", "max"]
+            }}}
+        }));
+        let facts = config.effective_effort_schema("any-model").expect("facts");
+        assert_eq!(facts.values, vec!["high".to_string(), "max".to_string()]);
+        assert_eq!(facts.default.as_deref(), Some("high"));
+        assert_eq!(
+            facts.order,
+            Some(vec!["high".to_string(), "max".to_string()])
+        );
+        assert!(
+            inputs(serde_json::json!({}))
+                .effective_effort_schema("m")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_matching_profile_with_schemas_replaces_the_effort_schema_whole() {
+        let config = inputs(serde_json::json!({
+            "schemas": {"reasoning": {"effort": {"path": "e", "values": {"high": 1}}}},
+            "profiles": [
+                {"name": "a", "match": ["big-*"],
+                 "schemas": {"reasoning": {"effort": {
+                     "path": "e", "values": {"low": 1, "high": 2}, "order": ["low", "high"]}}}},
+                {"name": "b", "match": ["bare"], "schemas": {}},
+                {"name": "c", "match": ["keep"]}
+            ]
+        }));
+        let big = config.effective_effort_schema("big-1").expect("override");
+        assert_eq!(big.values, vec!["high".to_string(), "low".to_string()]);
+        assert!(big.order.is_some());
+        // A profile whose `schemas` declares no effort unsets it.
+        assert!(config.effective_effort_schema("bare").is_none());
+        // A matching profile with no `schemas` keeps the config's own.
+        let keep = config.effective_effort_schema("keep").expect("base");
+        assert_eq!(keep.values, vec!["high".to_string()]);
+        // No match: the config's own.
+        assert!(config.effective_effort_schema("other").is_some());
+    }
+
+    #[test]
+    fn the_first_matching_profile_decides() {
+        let config = inputs(serde_json::json!({
+            "profiles": [
+                {"name": "a", "match": ["m*"], "schemas": {}},
+                {"name": "b", "match": ["m1"], "schemas": {"reasoning": {"effort": {"path": "e", "values": {"x": 1}}}}}
+            ]
+        }));
+        assert!(config.effective_effort_schema("m1").is_none());
+    }
+
+    #[test]
+    fn the_binding_judgement_uses_the_default_unless_reasoning_is_disabled() {
+        let facts = EffortSchemaFacts {
+            values: vec!["high".to_string(), "max".to_string()],
+            default: Some("max".to_string()),
+            order: Some(vec!["high".to_string(), "max".to_string()]),
+        };
+        let reasoning = |mode, effort: Option<&str>| ReasoningConfig {
+            mode,
+            effort: effort.map(str::to_string),
+            max_effort: Some("high".to_string()),
+        };
+        let refusal = judge_binding_effort(
+            "p",
+            Some(&reasoning(ReasoningMode::Enabled, None)),
+            Some(&facts),
+        )
+        .expect_err("default max is above high");
+        assert_eq!(refusal.code, "effort_above_ceiling");
+        judge_binding_effort(
+            "p",
+            Some(&reasoning(ReasoningMode::Disabled, None)),
+            Some(&facts),
+        )
+        .expect("disabled reasoning sends no default");
+        let refusal = judge_binding_effort(
+            "p",
+            Some(&reasoning(ReasoningMode::Enabled, Some("high"))),
+            None,
+        )
+        .expect_err("no schema, no order");
+        assert_eq!(refusal.code, "effort_order_absent");
+        judge_binding_effort("p", None, None).expect("no policy");
     }
 }

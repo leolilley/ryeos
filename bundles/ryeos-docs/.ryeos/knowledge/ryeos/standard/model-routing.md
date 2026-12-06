@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T16:40:51Z:b1ec4961ea4225189aee68d119c34df4c3042b1aae308695d100c5cc064a8ca2:xSqaJH562ufSClYeDmSq9MoF61oJh+68pkZBjIRowZr6rtV6JhpE+3bKF/MAkS5lWhIJbWWhUIuBznbQ3rD3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:46:56Z:73fbf874f40690faf64808153b93df2bbce234cd53bfe62c6820e3ae831f5a2b:/mkzN391ERrvXxVBEjtRmbNE9IsLqTD/yTHupMquAkCDsQNRQGKLF5MrdXQAstfRxAcMWjtD+jRyTg2JLON3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -201,8 +201,15 @@ reference is refused with `model_options_item_ref_invalid`. It needs the capabil
   own, for explicit and routed-tier blocks alike),
   `binding_untrusted` (the binding is installed but the launch would refuse it
   at the model binding: its kind, source space or trust class is not one the
-  runtime's contract admits, judged by the launch's own function) or `context_window_below_carry_minimum` (the window is under `carry_minimum`,
-  the signed floor for a rebind). A runtime whose binding is signed
+  runtime's contract admits, judged by the launch's own function),
+  `effort_order_absent` or `effort_above_ceiling` (the binding sets a
+  `max_effort` that the launch would refuse, judged over the provider's signed
+  effort schema by the launch's own function: the row is listed disabled and
+  carries `reason_detail` with the same fields the launch refusal carries,
+  `provider_id`, `requested`, `ceiling` and `order`, never an enabled row that
+  the launch then refuses; a disabled row for any other reason carries no
+  detail) or `context_window_below_carry_minimum` (the window is under
+  `carry_minimum`, the signed floor for a rebind). A runtime whose binding is signed
   `continuation_rebind: never` (the default when the field is absent) lets no
   one replace the model, the operator included: the read says
   `rebindable: false` and lists no choices, and the judgement behind that is

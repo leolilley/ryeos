@@ -93,7 +93,9 @@ pub struct SamplingConfig {
     pub seed: Option<u64>,
 }
 
-pub use ryeos_runtime::model_target::{ReasoningConfig, ReasoningMode};
+pub use ryeos_runtime::model_target::{
+    EffortSchemaFacts, ProviderEffortInputs, ReasoningConfig, ReasoningMode, judge_binding_effort,
+};
 use ryeos_runtime::model_target::{
     validate_context_window, validate_model_name, validate_nonempty,
 };
@@ -1732,6 +1734,13 @@ impl ProviderConfig {
         })
     }
 
+    /// This config's effort-schema inputs (its own and its profiles') in the
+    /// shape the shared resolution reads, so the launch and the options read
+    /// resolve the effective effort schema with one function.
+    pub fn effort_inputs(&self) -> std::result::Result<ProviderEffortInputs, serde_json::Error> {
+        serde_json::from_value(serde_json::to_value(self)?)
+    }
+
     pub fn resolve_for_model(&self, model_name: &str) -> ProviderConfig {
         self.matched_profile(model_name)
             .map(|profile| self.merge_profile(profile))
@@ -2441,11 +2450,7 @@ fn validate_body_template_placeholders(template: &Value, context: &str) -> Resul
 }
 
 fn glob_match(pattern: &str, candidate: &str) -> bool {
-    match (pattern.strip_suffix('*'), pattern.strip_prefix('*')) {
-        (Some(prefix), _) => candidate.starts_with(prefix),
-        (_, Some(suffix)) => candidate.ends_with(suffix),
-        _ => pattern == candidate,
-    }
+    ryeos_runtime::model_target::model_glob_match(pattern, candidate)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -2714,13 +2719,29 @@ pub fn prepare_directive_launch(
             )
         })?;
     validate_reasoning_selection(
-        &target.provider_id,
         target.reasoning.as_ref(),
         resolved_provider
             .schemas
             .as_ref()
             .and_then(|schemas| schemas.reasoning.as_ref()),
     )?;
+    // The effort ceiling is judged over the effort schema the shared
+    // resolution gives, the same one the options read resolves.
+    let effort_facts = provider
+        .effort_inputs()
+        .map_err(|error| {
+            DirectivePreparationError::internal(
+                "provider_effort_inputs_failed",
+                format!("could not read the provider effort schema: {error}"),
+            )
+        })?
+        .effective_effort_schema(&target.model_name);
+    ryeos_runtime::model_target::judge_binding_effort(
+        &target.provider_id,
+        target.reasoning.as_ref(),
+        effort_facts.as_ref(),
+    )
+    .map_err(effort_ceiling_error)?;
     let config_hash =
         ResolvedProviderSnapshot::compute_hash(&resolved_provider).map_err(|error| {
             DirectivePreparationError::internal(
@@ -2981,7 +3002,6 @@ fn validate_provider_id(value: &str) -> std::result::Result<(), DirectivePrepara
 }
 
 fn validate_reasoning_selection(
-    provider_id: &str,
     reasoning: Option<&ReasoningConfig>,
     schema: Option<&ReasoningSchemaConfig>,
 ) -> std::result::Result<(), DirectivePreparationError> {
@@ -3016,20 +3036,6 @@ fn validate_reasoning_selection(
             ));
         }
     }
-    let effort_schema = schema.and_then(|schema| schema.effort.as_ref());
-    // Disabled reasoning sends no effort, so the provider default is not in play.
-    let effective = reasoning.effort.as_deref().or_else(|| {
-        (reasoning.mode != ReasoningMode::Disabled)
-            .then(|| effort_schema.and_then(|config| config.default.as_deref()))
-            .flatten()
-    });
-    ryeos_runtime::model_target::judge_effort_ceiling(
-        provider_id,
-        effective,
-        reasoning.max_effort.as_deref(),
-        effort_schema.and_then(|config| config.order.as_deref()),
-    )
-    .map_err(effort_ceiling_error)?;
     Ok(())
 }
 
@@ -3603,10 +3609,8 @@ mod reasoning_tests {
 
     #[test]
     fn absent_reasoning_policy_preserves_provider_default_without_schema() {
-        validate_reasoning_selection("fixture", None, None)
-            .expect("absent policy must remain compatible");
+        validate_reasoning_selection(None, None).expect("absent policy must remain compatible");
         validate_reasoning_selection(
-            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::ProviderDefault,
                 effort: None,
@@ -3620,7 +3624,6 @@ mod reasoning_tests {
     #[test]
     fn explicit_reasoning_mode_requires_a_signed_provider_mapping() {
         let error = validate_reasoning_selection(
-            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Disabled,
                 effort: None,
@@ -3640,7 +3643,6 @@ mod reasoning_tests {
     #[test]
     fn disabled_reasoning_rejects_effort_even_when_both_are_mapped() {
         let error = validate_reasoning_selection(
-            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Disabled,
                 effort: Some("high".to_string()),
@@ -3655,7 +3657,6 @@ mod reasoning_tests {
     #[test]
     fn unsupported_effort_fails_closed_at_launch_preparation() {
         let error = validate_reasoning_selection(
-            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Enabled,
                 effort: Some("low".to_string()),
@@ -3963,6 +3964,35 @@ mod reasoning_tests {
         // yields a different hash.
         let again = prepare_with(&changed, reasoning).expect("re-prepared launch");
         assert_ne!(again.snapshot.config_hash, sealed.snapshot.config_hash);
+    }
+
+    // Rebind: threads_input.rs -> launch.rs prepare_operator_rebind_successor_launch -> prepare_rebound_runtime_launch -> prepare_runtime_launch_cached -> directive_launch.rs prepare_inner -> prepare_directive_launch (fresh preparation against the current provider catalog)
+    #[test]
+    fn a_rebound_prepare_against_the_current_provider_config_refuses_an_effort_above_the_ceiling() {
+        // Sealed under a config whose default is within the ceiling.
+        let first =
+            effort_provider(serde_json::json!({"order": ["high", "max"], "default": "high"}));
+        let reasoning = serde_json::json!({"mode": "enabled", "max_effort": "high"});
+        prepare_with(&first, reasoning.clone()).expect("admitted under the first config");
+
+        // The current config now defaults above the ceiling: the same binding
+        // is refused before any snapshot is produced.
+        let current =
+            effort_provider(serde_json::json!({"order": ["high", "max"], "default": "max"}));
+        let error = prepare_with(&current, reasoning).expect_err("the rebind is refused");
+        assert_eq!(error.code, "effort_above_ceiling");
+        let detail = |key: &str| {
+            error
+                .details
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| panic!("missing detail {key}"))
+        };
+        let text = |value: &str| DirectiveDiagnosticScalar::String(value.to_string());
+        assert_eq!(detail("provider_id"), text("fixture"));
+        assert_eq!(detail("requested"), text("max"));
+        assert_eq!(detail("ceiling"), text("high"));
+        assert_eq!(detail("order"), text("high,max"));
     }
 }
 
