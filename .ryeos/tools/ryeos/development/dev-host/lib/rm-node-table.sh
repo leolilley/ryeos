@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T21:43:59Z:b18d1f2c1df09e8c4b3317006e26f48f29d9c239757fbdbbf2a0db8cdb9d52e6:rOwwyXXf7DTKjp7OUfI64+boehKWrXKeOUwYVoveR2bokLuhyXg6bTaTBYvCR+E62dUsJQlPJ97S8dsrMzbhBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:23:32Z:64e9f83d6fbd829d98078c1b1f607c42e07286fc0b9fb8c0486bfdd2d734a221:7I4TsWgRH29jDrhww3Nl2DtIbR/FoxJn9Pr6naHyq8zmounUmfikE2xcEYcYJwlYXmNXapmJ5RQcgrjYxDRzDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -23,7 +23,7 @@
 #     table, the column is not documented, or no row's Track name cell is
 #     exactly `<track>` (backticked). A word elsewhere in a row never counts.
 
-NODE_TABLE_COLUMNS='Node|Track name|Owning thread|Init profile|Host class|Bind|Needs root-provisioned scopes|Removal (rulings 1.37, 1.39)|Throwaway|Build profile'
+NODE_TABLE_COLUMNS='Node|Track name|Owning thread|Init profile|Host class|Bind|Needs root-provisioned scopes|Removal (rulings 1.37, 1.39)|Throwaway|Build profile|Mock model'
 
 private_file() {
     local name=$1 path=$2 mode
