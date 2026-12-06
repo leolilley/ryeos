@@ -46,29 +46,35 @@ impl FirstInitJournal {
                 .then_with(|| b.cmp(a))
         });
         let mut removed = Vec::new();
+        let mut failed = Vec::new();
         for relative in created {
             let path = self.root.join(&relative);
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
-                    return Err(error).with_context(|| format!("inspect {}", path.display()));
+                    failed.push(format!("{}: {error}", relative.display()));
+                    continue;
                 }
             };
+            // A link is unlinked, never followed; a directory goes only once
+            // it is empty. A failure is recorded and the rest still removed.
             let result = if metadata.is_dir() {
-                fs::remove_dir(&path)
+                lillux::remove_empty_dir_durable(&path)
             } else {
-                fs::remove_file(&path)
+                lillux::remove_file_durable(&path)
             };
             match result {
                 Ok(()) => removed.push(relative),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("remove created path {}", path.display()));
-                }
+                Err(error) => failed.push(format!("{}: {error}", relative.display())),
             }
         }
+        anyhow::ensure!(
+            failed.is_empty(),
+            "rollback left {} created path(s) in place: {}",
+            failed.len(),
+            failed.join("; ")
+        );
         Ok(removed)
     }
 }
@@ -117,14 +123,20 @@ mod tests {
         assert!(!root.join(".ryeos/state/new.json").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_created_link_is_removed_not_followed() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("keep"), b"x").unwrap();
         let journal = FirstInitJournal::begin(dir.path()).unwrap();
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        lillux::PinnedDirectory::open(dir.path())
+            .unwrap()
+            .unwrap()
+            .create_symlink(
+                std::ffi::OsStr::new("link"),
+                outside.path().as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
         journal.roll_back().unwrap();
         assert!(!dir.path().join("link").exists());
         assert!(outside.path().join("keep").exists());

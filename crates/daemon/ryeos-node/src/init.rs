@@ -867,10 +867,12 @@ pub fn run_init_under_lock(
     )
 }
 
-/// What an app root holds beyond a bare operator key: a completion record,
-/// the substrate identity, a signer registry or any runtime or ledger state
-/// (accounting, capacity), or an installed bundle registration.
-fn root_holds_more_than_a_key(
+/// What an app root holds that a resume must not touch: a completion record,
+/// the accounting ledger or its anchor, the capacity issuance, or an installed
+/// bundle registration. The substrate identity, the keys and the signer
+/// registry are not here: a first initialization writes them before its
+/// sandbox admission, and a resume reuses them.
+fn root_holds_resume_blockers(
     app_root: &Path,
     prior: &PriorNodeState,
 ) -> Result<Vec<&'static str>> {
@@ -878,20 +880,25 @@ fn root_holds_more_than_a_key(
     if prior.completion_present {
         held.push("an init completion record");
     }
-    if substrate_identity_path(app_root)
-        .try_exists()
-        .context("inspect the substrate identity record")?
-    {
-        held.push("a substrate identity record");
+    let ai = app_root.join(ryeos_engine::AI_DIR);
+    for (name, what) in [
+        ("accounting.sqlite3", "the accounting ledger"),
+        (
+            ryeos_app::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME,
+            "the accounting anchor",
+        ),
+    ] {
+        if fs::symlink_metadata(ai.join("state").join(name)).is_ok() {
+            held.push(what);
+        }
     }
-    if prior.identity_state_present {
-        held.push("node state (signer registry, capacity or accounting ledger)");
+    if fs::symlink_metadata(ai.join("node/native-capacity")).is_ok() {
+        held.push("the capacity ledger and issuance");
     }
-    let bundles = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
-    if let Some(dir) = lillux::PinnedDirectory::open(&bundles)?
+    if let Some(dir) = lillux::PinnedDirectory::open(&ai.join("node/bundles"))?
         && !dir.entries_no_follow()?.is_empty()
     {
-        held.push("an installed bundle registration");
+        held.push("a bundle registration");
     }
     Ok(held)
 }
@@ -919,14 +926,14 @@ fn plan_rollback(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<boo
     if prior.completion_present {
         return Ok(false);
     }
-    let held = root_holds_more_than_a_key(&opts.app_root, &prior)?;
+    let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
     if held.is_empty() {
         return Ok(true);
     }
     bail!(
         "init_incomplete_root: {} holds an operator key and {}, but no init completion record; \
-         it is neither a fresh root nor a finished node, so init will not continue it. Restore \
-         the node's state, or remove the app root to start over.",
+         it is neither a root a failed first initialization left nor a finished node, so init \
+         will not continue it. Restore the node's state, or move the app root aside to start over.",
         opts.app_root.display(),
         held.join(" and ")
     )
@@ -945,7 +952,9 @@ fn run_init_journaled(
     observe: impl FnMut(&InitProgress) -> Result<()>,
 ) -> Result<InitReport> {
     let journal = if plan_rollback(opts, authority)? {
-        Some(rollback::FirstInitJournal::begin(&opts.app_root)?)
+        Some(rollback::FirstInitJournal::begin(
+            &opts.app_root.join(ryeos_engine::AI_DIR),
+        )?)
     } else {
         None
     };
@@ -4463,58 +4472,128 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_root_with_a_key_and_more_but_no_completion_is_refused_by_name() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state = tmp.path().join("state");
-        let opts = member_opts(&state, tmp.path());
-        let key_path =
-            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
-        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-        fs::write(&key_path, b"key").unwrap();
-        let identity = substrate_identity_path(&state);
-        fs::create_dir_all(identity.parent().unwrap()).unwrap();
-        fs::write(&identity, b"{}").unwrap();
-        let before = tree_of(&state);
-        let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
-            .expect_err("a half-made node is not resumed");
-        let text = format!("{error:#}");
-        assert!(text.starts_with("init_incomplete_root:"), "{text}");
-        assert!(text.contains("a substrate identity record"), "{text}");
-        let after: std::collections::BTreeSet<_> = tree_of(&state)
+    fn key_fingerprints(state: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        tree_of(state)
             .into_iter()
-            .filter(|path| !path.starts_with(".ryeos/state"))
-            .collect();
-        assert_eq!(after, before, "the refusal changed the root");
+            .filter(|path| path.extension().is_some_and(|ext| ext == "pem"))
+            .map(|path| {
+                let bytes = fs::read(state.join(&path)).unwrap();
+                (path, bytes)
+            })
+            .collect()
     }
 
     #[test]
-    fn a_resumed_init_that_fails_again_keeps_only_the_key_it_found() {
+    fn a_root_left_by_a_failed_first_init_resumes_with_the_same_keys_and_a_ledger_blocks_it() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         let opts = member_opts(&state, tmp.path());
-        let key_path =
+        // The real failure: the first run stops late with its journal off, as
+        // a run from before the journal did, leaving the identity, keys and
+        // registry on disk.
+        {
+            let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+                &ryeos_node_runtime::state_lock::default_lock_path(&state),
+            )
+            .unwrap();
+            run_init_under_lock_on_storage(
+                &opts,
+                InitAuthority::OperatorProcess,
+                None,
+                &lock,
+                None,
+                durable_root,
+                |progress| {
+                    if progress.phase == InitPhase::Finalizing {
+                        bail!("simulated late failure");
+                    }
+                    Ok(())
+                },
+            )
+            .expect_err("the first run fails late");
+        }
+        let keys = key_fingerprints(&state);
+        assert!(!keys.is_empty(), "the failed first run left no keys");
+        // Plain init resumes: it is not refused as incomplete, and its keys
+        // are the ones already on disk, whether it finishes or fails again.
+        let mut finalized = false;
+        run_init_on_storage(&opts, None, durable_root, |progress| {
+            finalized |= progress.phase == InitPhase::Finalizing;
+            Ok(())
+        })
+        .expect("a plain re-run resumes the root the failed first run left");
+        assert!(finalized, "the resume never reached Finalizing");
+        assert_eq!(key_fingerprints(&state), keys, "a resume replaced a key");
+        // The same root with an accounting anchor is not resumed.
+        let anchor = state
+            .join(".ryeos/state")
+            .join(ryeos_app::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME);
+        if !anchor.exists() {
+            fs::write(&anchor, b"anchor").unwrap();
+        }
+        let completion = init_completion_path(&state);
+        if completion.exists() {
+            fs::remove_file(&completion).unwrap();
+        }
+        let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect_err("a root holding an accounting anchor is not resumed");
+        let text = format!("{error:#}");
+        assert!(text.starts_with("init_incomplete_root:"), "{text}");
+        assert!(text.contains("the accounting anchor"), "{text}");
+    }
+
+    #[test]
+    fn a_resumed_init_that_fails_again_leaves_no_new_key_or_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        // A real first run, journal off, leaves its real operator and node
+        // keys behind; the resume then fails late again.
+        {
+            let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+                &ryeos_node_runtime::state_lock::default_lock_path(&state),
+            )
+            .unwrap();
+            run_init_under_lock_on_storage(
+                &opts,
+                InitAuthority::OperatorProcess,
+                None,
+                &lock,
+                None,
+                durable_root,
+                |progress| {
+                    if progress.phase == InitPhase::Finalizing {
+                        bail!("simulated late failure");
+                    }
+                    Ok(())
+                },
+            )
+            .expect_err("the first run fails late");
+        }
+        let operator_key =
             ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
-        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-        fs::write(&key_path, b"key").unwrap();
+        lillux::crypto::load_signing_key(&operator_key).expect("the operator key is a real key");
         let before = tree_of(&state);
-        let _ = run_init_on_storage(&opts, None, durable_root, |progress| {
+        let keys = key_fingerprints(&state);
+        run_init_on_storage(&opts, None, durable_root, |progress| {
             if progress.phase == InitPhase::Finalizing {
                 bail!("simulated late failure");
             }
             Ok(())
         })
         .expect_err("the resume fails again");
-        let after: std::collections::BTreeSet<_> = tree_of(&state)
-            .into_iter()
+        let after = tree_of(&state);
+        let new_pems: Vec<_> = after
+            .difference(&before)
+            .filter(|path| path.extension().is_some_and(|ext| ext == "pem"))
+            .collect();
+        assert!(new_pems.is_empty(), "new key files: {new_pems:?}");
+        assert_eq!(key_fingerprints(&state), keys);
+        let created: Vec<_> = after
+            .difference(&before)
             .filter(|path| !path.starts_with(".ryeos/state"))
             .collect();
-        let before: std::collections::BTreeSet<_> = before
-            .into_iter()
-            .filter(|path| !path.starts_with(".ryeos/state"))
-            .collect();
-        assert_eq!(after, before, "a failed resume left new files behind");
-        assert!(key_path.exists());
+        assert!(created.is_empty(), "left behind: {created:?}");
     }
 
     #[test]
