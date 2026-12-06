@@ -1154,6 +1154,52 @@ fn dispatch_mode(class: crate::compiled_binding::CompiledUiDispatchClass) -> UiD
     }
 }
 
+/// The answer to a call naming a coordinate the binding does not hold. When
+/// the compile left it out because the session lacks a capability the
+/// target's signed item declares, the call is refused with that code and the
+/// capability named (a capability name is policy vocabulary, not a secret);
+/// any other absence keeps its plain refusal.
+fn absent_coordinate(
+    attachment: &AdmittedBindingAttachment,
+    coordinate: &str,
+    absent: &str,
+) -> HandlerError {
+    let attenuation = attachment
+        .compiled_binding
+        .binding
+        .attenuated
+        .iter()
+        .find(|entry| entry.coordinate == coordinate)
+        .filter(|entry| {
+            entry
+                .reason
+                .starts_with(crate::compiled_binding::REFUSAL_CAPABILITY_REQUIRED)
+        });
+    match attenuation {
+        Some(entry) => {
+            let missing = entry
+                .reason
+                .split_once("the session lacks ")
+                .map(|(_, caps)| caps)
+                .unwrap_or_default();
+            let mut body = json!({
+                "code": crate::compiled_binding::REFUSAL_CAPABILITY_REQUIRED,
+                "error": entry.reason,
+                "retryable": false,
+            });
+            if let Some(first) = missing.split(", ").next().filter(|cap| !cap.is_empty()) {
+                body["capability"] = json!(first);
+            }
+            HandlerError::Structured {
+                code: crate::compiled_binding::REFUSAL_CAPABILITY_REQUIRED.to_owned(),
+                status: 403,
+                body,
+            }
+        }
+        None => HandlerError::Forbidden(absent.into()),
+    }
+}
+
 fn binding_stale(message: &str) -> anyhow::Error {
     HandlerError::Structured {
         code: "ui_binding_stale".to_string(),
@@ -1264,8 +1310,10 @@ fn resolve_binding_request(
                 .get(view_ref)
                 .and_then(|entries| entries.get(channel))
                 .ok_or_else(|| {
-                    HandlerError::Forbidden(
-                        "source coordinate is absent from the compiled binding".into(),
+                    absent_coordinate(
+                        attachment,
+                        &format!("source:{view_ref}:{channel}"),
+                        "source coordinate is absent from the compiled binding",
                     )
                 })?;
             Ok(BoundInvocation {
@@ -1288,8 +1336,10 @@ fn resolve_binding_request(
                 .get(view_ref)
                 .and_then(|entries| entries.get(affordance_id))
                 .ok_or_else(|| {
-                    HandlerError::Forbidden(
-                        "affordance coordinate is absent from the compiled binding".into(),
+                    absent_coordinate(
+                        attachment,
+                        &format!("affordance:{view_ref}:{affordance_id}"),
+                        "affordance coordinate is absent from the compiled binding",
                     )
                 })?;
             let CompiledUiAffordance::Execution {
