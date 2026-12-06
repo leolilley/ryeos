@@ -395,7 +395,7 @@ impl NodeExecutionResourceDescriptor {
             previous = Some(&device.role);
         }
         if let Some(accounting) = &self.accounting {
-            accounting.validate().map_err(anyhow::Error::msg)?;
+            accounting.validate()?;
             if accounting.stable_resource_id != self.stable_id
                 || accounting.resource_class != self.class
                 || accounting.observation_contract_digest.as_str()
