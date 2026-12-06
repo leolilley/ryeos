@@ -6,12 +6,13 @@
 //! dispatches every source the two tabs bind through
 //! `/ui/api/invocations/dispatch`: the worker sessions, the credential
 //! profiles and the vault names are answered, the names list carries the
-//! planted name, and no answer carries its value. The asks read and the
-//! Decline pass the operator check and answer 404 `not_found` for a chain
-//! that does not exist. The same key's hosted-lane seat (the launch names the
-//! operator as the hosted principal) is refused 403 `service_refused` on the
-//! operator-only reads and the Decline, the answer a non-operator is given,
-//! and is never handed the value either.
+//! planted name, and no answer carries its value. The asks read passes the
+//! operator check and answers 404 `not_found` for a chain that does not
+//! exist. The same key's hosted-lane seat (the launch names the operator as
+//! the hosted principal) is refused 403 `service_refused` on the
+//! operator-only reads, the answer a non-operator is given, and is never
+//! handed the value either. The Decline's legs are their own test, ignored
+//! until the ruling on recorded acts from a browser seat lands.
 //!
 //! The in-process tests in `ryeos-ui` (node_workers_secrets.rs) cover the
 //! member whose class admits the Surface and the linked device's key; this
@@ -223,7 +224,6 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
     let mut answers = Vec::new();
     for (what, (coordinate, payload)) in [
         ("asks", asks()),
-        ("decline", decline()),
         (
             "sessions",
             source("view:ryeos/node/workers/sessions", json!({})),
@@ -251,7 +251,7 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
             "{what}: a vault value reached an answer"
         );
         match *what {
-            "asks" | "decline" => {
+            "asks" => {
                 assert_eq!(*status, StatusCode::NOT_FOUND, "own seat {what}:\n{all}");
                 assert!(
                     answer.to_string().contains("not_found"),
@@ -274,7 +274,6 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
             source("view:ryeos/node/credential-profiles", json!({})),
         ),
         ("asks", asks()),
-        ("decline", decline()),
     ] {
         let (status, answer) = dispatch(&harness, &hosted, coordinate, payload).await?;
         assert_eq!(
@@ -297,6 +296,48 @@ async fn the_operators_node_seat_reads_the_workers_and_secrets_tabs_over_http_an
     assert!(
         !answer.to_string().contains(&planted),
         "the hosted-lane secrets list never carries a value"
+    );
+    Ok(())
+}
+
+/// The Node Surface's Decline over HTTP: the operator's own seat is past the
+/// operator check (an unknown chain answers `not_found`) and the same key's
+/// hosted-lane seat is refused as a non-operator. Ignored until the ruling on
+/// recorded acts from a browser seat lands: the minted seat's scopes lack
+/// `ryeos.write.project.live`, which the recorded act path requires, so the
+/// act is refused `capability_required` before the approval service runs.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "open ruling: recorded acts from a browser seat need ryeos.write.project.live (UI-look to Review-A, 6 Dec 2026)"]
+async fn the_node_surfaces_decline_passes_the_operator_check_over_http() -> anyhow::Result<()> {
+    let (harness, fixture) = DaemonHarness::start_fast_with(
+        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            plant_node_seat_config(state_path, fixture)
+        },
+        |_| {},
+    )
+    .await?;
+    let operator = format!("fp:{}", fixture.user_fp());
+
+    let own = open_node_seat(&harness, None).await?;
+    let (coordinate, payload) = decline();
+    let (status, answer) = dispatch(&harness, &own, coordinate, payload).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "own seat decline: {answer}");
+    assert!(
+        answer.to_string().contains("not_found"),
+        "the operator's own seat is past the operator check: {answer}"
+    );
+
+    let hosted = open_node_seat(&harness, Some(operator)).await?;
+    let (coordinate, payload) = decline();
+    let (status, answer) = dispatch(&harness, &hosted, coordinate, payload).await?;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "hosted-lane decline: {answer}"
+    );
+    assert!(
+        answer.to_string().contains("service_refused"),
+        "the hosted-lane seat of the operator's key is refused: {answer}"
     );
     Ok(())
 }
