@@ -245,14 +245,72 @@ pub enum RootError {
 /// Resolve the single Rye app root.
 ///
 /// Precedence: `RYEOS_APP_ROOT` env > `<data_dir>/ryeos` > error.
+///
+/// Built with the `test-support` feature (test builds only: every crate
+/// enables it as a dev-dependency or an opt-in feature, and the workspace
+/// resolver keeps dev-dependency features out of normal builds), a pinned
+/// per-process test root is consulted first, and the platform default is
+/// never returned: with no pin and no `RYEOS_APP_ROOT`, the first call pins a
+/// fresh temporary root for the process. A test can therefore never write the
+/// default app root of the machine it runs on.
 pub fn app_root() -> Result<PathBuf, RootError> {
+    #[cfg(feature = "test-support")]
+    if let Some(root) = test_app_root::pinned() {
+        return Ok(root.to_path_buf());
+    }
     if let Some(p) = std::env::var_os("RYEOS_APP_ROOT") {
         return Ok(PathBuf::from(p));
     }
-    if let Some(dirs) = directories::BaseDirs::new() {
-        return Ok(dirs.data_dir().join("ryeos"));
+    #[cfg(feature = "test-support")]
+    {
+        Ok(test_app_root::pin().to_path_buf())
     }
-    Err(RootError::AppRootUnresolvable)
+    #[cfg(not(feature = "test-support"))]
+    {
+        platform_default_app_root().ok_or(RootError::AppRootUnresolvable)
+    }
+}
+
+/// The platform's default app root, `<data_dir>/ryeos`, whatever the
+/// environment says. Under `test-support` `app_root()` never returns it; tests
+/// compare against it to prove that.
+pub fn platform_default_app_root() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|dirs| dirs.data_dir().join("ryeos"))
+}
+
+/// The once-per-process app root of a test build. A `OnceLock`, never
+/// `std::env::set_var`: a test binary runs its tests on threads, so writing the
+/// environment from a test would race every concurrent read of it.
+#[cfg(feature = "test-support")]
+pub mod test_app_root {
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    static PINNED: OnceLock<PathBuf> = OnceLock::new();
+
+    /// The pinned root, if this process has one.
+    pub fn pinned() -> Option<&'static Path> {
+        PINNED.get().map(PathBuf::as_path)
+    }
+
+    /// The process's test app root, pinned on first use: a fresh directory
+    /// under the temporary directory, never the platform default.
+    pub fn pin() -> &'static Path {
+        PINNED.get_or_init(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.subsec_nanos())
+                .unwrap_or_default();
+            let root = std::env::temp_dir().join(format!(
+                "ryeos-test-app-root-{}-{nanos:09}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&root).unwrap_or_else(|error| {
+                panic!("create the test app root {}: {error}", root.display())
+            });
+            root
+        })
+    }
 }
 
 pub fn install_root() -> Result<InstallRoot, RootError> {
