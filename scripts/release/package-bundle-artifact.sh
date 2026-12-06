@@ -286,8 +286,13 @@ verification_substrate_protocol=1
 init_trust_args=()
 [[ -z "$init_trust_file" ]] || init_trust_args=(--trust-file "$init_trust_file")
 ryeos_term_update "verifying explicit policy requirement" "production init preflight"
+# A platform unlock source outside the verification app root, so the refusal
+# this step proves is the absent node profile and not the absent source.
+verify_unlock_file="$verify_tmp/verify-platform-unlock"
+(umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$verify_unlock_file")
 if "$ryeos_bin" init \
     --non-interactive \
+    --platform-unlock-file "$verify_unlock_file" \
     --app-root "$verify_app_root" \
     --source "$stage" \
     "${init_trust_args[@]+"${init_trust_args[@]}"}" \

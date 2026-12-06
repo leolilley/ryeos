@@ -170,6 +170,11 @@ pub struct InitOperatorProfile {
 pub struct InitOperatorCeremony {
     pub profile: InitOperatorProfile,
     pub entropy_contribution: Option<Zeroizing<Vec<u8>>>,
+    /// The password the operator key is sealed under, in a password slot and
+    /// no other. The node, authoring and vault keys never take it: they are
+    /// sealed under the platform unlock source, so the daemon never needs a
+    /// password.
+    pub operator_password: Option<Zeroizing<Vec<u8>>>,
 }
 
 impl std::fmt::Debug for InitOperatorCeremony {
@@ -178,6 +183,7 @@ impl std::fmt::Debug for InitOperatorCeremony {
             .debug_struct("InitOperatorCeremony")
             .field("profile", &self.profile)
             .field("entropy_contribution", &"[REDACTED]")
+            .field("operator_password", &"[REDACTED]")
             .finish()
     }
 }
@@ -195,6 +201,9 @@ pub struct InitReport {
     /// so operators can sanity-check that subsequent vault writes are
     /// being sealed to the right key (and so audit logs can pin it).
     pub vault_pubkey_fingerprint: String,
+    /// The protection class of each key file this node holds: `platform_held`
+    /// (sealed under a platform unlock source) or `password`.
+    pub key_protection: crate::platform_unlock::KeyProtection,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -935,11 +944,17 @@ fn run_init_under_lock_on_storage(
     let contribution = ceremony
         .as_mut()
         .and_then(|ceremony| ceremony.entropy_contribution.take());
+    let operator_password = ceremony
+        .as_ref()
+        .and_then(|ceremony| ceremony.operator_password.clone());
     let (user_key, user_vk, user_fp, user_key_created) = match authority {
         InitAuthority::OperatorProcess => {
-            let (user_key, user_key_created, contribution_digest) =
-                load_or_create_operator_key(&user_key_path, contribution)
-                    .with_context(|| format!("user key at {}", user_key_path.display()))?;
+            let (user_key, user_key_created, contribution_digest) = load_or_create_operator_key(
+                &user_key_path,
+                contribution,
+                operator_password.as_deref().map(|bytes| bytes.as_slice()),
+            )
+            .with_context(|| format!("user key at {}", user_key_path.display()))?;
             let user_fp = compute_fingerprint(&user_key.verifying_key());
             ensure_operator_genesis(
                 &opts.app_root,
@@ -1715,6 +1730,7 @@ fn run_init_under_lock_on_storage(
         authoring_key_fingerprint: authoring_fp,
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
+        key_protection: crate::platform_unlock::key_protection(&opts.app_root),
         bundles_installed,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
@@ -3097,6 +3113,7 @@ fn load_or_create_key_locked(path: &Path, force: bool) -> Result<SigningKey> {
 fn load_or_create_operator_key(
     path: &Path,
     contribution: Option<Zeroizing<Vec<u8>>>,
+    password: Option<&[u8]>,
 ) -> Result<(SigningKey, bool, Option<String>)> {
     lillux::with_exclusive_file_lock(path, || {
         match fs::symlink_metadata(path) {
@@ -3104,8 +3121,14 @@ fn load_or_create_operator_key(
                 bail!("refusing unsafe operator key path {}", path.display())
             }
             Ok(_) => {
-                let key = lillux::crypto::load_signing_key(path)
-                    .with_context(|| format!("load existing key {}", path.display()))?;
+                let key = match password {
+                    Some(password) => lillux::crypto::load_signing_key_with(
+                        path,
+                        &lillux::crypto::key_file::Unlock::none().with_password(password),
+                    ),
+                    None => lillux::crypto::load_signing_key(path),
+                }
+                .with_context(|| format!("load existing key {}", path.display()))?;
                 return Ok((key, false, None));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3132,8 +3155,19 @@ fn load_or_create_operator_key(
         hkdf.expand(b"ed25519 signing seed", &mut *seed)
             .map_err(|_| anyhow!("derive operator signing seed"))?;
         let signing_key = SigningKey::from_bytes(&seed);
-        lillux::crypto::create_signing_key_file_from(path, "operator", &signing_key)
-            .with_context(|| format!("write generated operator key {}", path.display()))?;
+        match password {
+            // The operator key alone takes a password slot, and only that.
+            Some(password) => lillux::crypto::create_signing_key_file_with_slots(
+                path,
+                "operator",
+                &signing_key,
+                &[lillux::crypto::key_file::SlotSpec::password_calibrated(
+                    password,
+                )],
+            ),
+            None => lillux::crypto::create_signing_key_file_from(path, "operator", &signing_key),
+        }
+        .with_context(|| format!("write generated operator key {}", path.display()))?;
         Ok((signing_key, true, contribution_digest.map(hex::encode)))
     })
 }
@@ -3473,9 +3507,11 @@ mod tests {
         let contribution = || Zeroizing::new(b"same human contribution".to_vec());
 
         let (first, first_created, first_digest) =
-            load_or_create_operator_key(&first_path, Some(contribution())).expect("first key");
+            load_or_create_operator_key(&first_path, Some(contribution()), None)
+                .expect("first key");
         let (second, second_created, second_digest) =
-            load_or_create_operator_key(&second_path, Some(contribution())).expect("second key");
+            load_or_create_operator_key(&second_path, Some(contribution()), None)
+                .expect("second key");
         assert!(first_created && second_created);
         assert_eq!(first_digest, second_digest);
         assert_ne!(
@@ -3488,6 +3524,7 @@ mod tests {
         let (reloaded, created, digest) = load_or_create_operator_key(
             &first_path,
             Some(Zeroizing::new(b"different contribution".to_vec())),
+            None,
         )
         .expect("reload key");
         assert!(!created);
@@ -4323,6 +4360,57 @@ mod tests {
             .expect("load init-owned bootstrap config");
         assert_eq!(config.app_root, state);
         assert!(state.join(".ryeos/node/config.yaml").is_file());
+    }
+
+    /// An interactive init: the operator key alone takes a password slot; the
+    /// node, authoring and vault keys are sealed in the supplied-secret slot
+    /// of the process unlock (the platform source), so the daemon never needs
+    /// a password.
+    #[test]
+    fn an_init_with_an_operator_password_gives_only_the_operator_key_a_password_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let password = b"correct horse battery staple";
+        let report = run_init_with_operator_ceremony(
+            &make_opts(&state, &user),
+            InitOperatorCeremony {
+                profile: InitOperatorProfile::default(),
+                entropy_contribution: None,
+                operator_password: Some(Zeroizing::new(password.to_vec())),
+            },
+            |_| Ok(()),
+        )
+        .expect("interactive-shaped init");
+        let root = ryeos_engine::roots::RuntimeRoot::new(state.clone());
+        let slot_kinds = |path: &Path| {
+            lillux::crypto::key_file::read_header(&std::fs::read(path).unwrap())
+                .unwrap()
+                .slot_kinds
+        };
+        assert_eq!(slot_kinds(&root.operator_signing_key_path()), ["password"]);
+        for path in [
+            root.node_signing_key_path(),
+            root.authoring_signing_key_path(),
+            state.join(".ryeos/node/vault/private_key.pem"),
+        ] {
+            assert_eq!(slot_kinds(&path), ["supplied_secret"], "{}", path.display());
+        }
+        assert_eq!(report.key_protection.operator, "password");
+        assert_eq!(report.key_protection.node, "platform_held");
+        // The operator key opens only with the password; the node key opens
+        // under the process unlock alone.
+        assert!(lillux::crypto::load_signing_key(&root.operator_signing_key_path()).is_err());
+        let operator = lillux::crypto::load_signing_key_with(
+            &root.operator_signing_key_path(),
+            &lillux::crypto::key_file::Unlock::none().with_password(password),
+        )
+        .expect("operator key under its password");
+        assert_eq!(
+            compute_fingerprint(&operator.verifying_key()),
+            report.user_key_fingerprint
+        );
+        lillux::crypto::load_signing_key(&root.node_signing_key_path()).expect("node key");
     }
 
     #[test]
@@ -5195,6 +5283,7 @@ mod tests {
             .expect("prepare the native_capacity member replacement");
         let (operator, _, _) = load_or_create_operator_key(
             &state.join(".ryeos/node/operator/signing/private_key.pem"),
+            None,
             None,
         )
         .expect("operator key");

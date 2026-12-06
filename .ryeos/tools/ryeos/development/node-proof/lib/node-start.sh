@@ -63,8 +63,8 @@ if [[ "$mode" == hosted ]]; then
         echo $$ > "$2"
         exec unshare --user --map-users=0:0:65536 --map-groups=0:0:65536 \
             --pid --fork --kill-child --cgroup --mount-proc \
-            sh -c "mount -t tmpfs enclosure-cgroup-root /sys/fs/cgroup && mount -t cgroup2 -o ro enclosure-cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5"
-    ' sh "$cgroup" "$pid_file" "$tini_bin" "$ryeosd_bin" "$app_root" >>"$work/node.log" 2>&1 &
+            sh -c "mount -t tmpfs enclosure-cgroup-root /sys/fs/cgroup && mount -t cgroup2 -o ro enclosure-cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5" --platform-unlock-file "$6"
+    ' sh "$cgroup" "$pid_file" "$tini_bin" "$ryeosd_bin" "$app_root" "$platform_unlock_file" >>"$work/node.log" 2>&1 &
     for _ in $(seq 50); do [[ -s "$pid_file" ]] && break; sleep 0.2; done
     [[ -s "$pid_file" ]] || { printf 'node-start: the enclosure of %s did not start\n' "$name" >&2; tail -n 40 "$work/node.log" >&2 || true; exit 1; }
     wrapper_pid="$(cat "$pid_file")"

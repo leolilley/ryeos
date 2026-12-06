@@ -64,14 +64,16 @@ fn only_pinned_sites_install_the_process_unlock() {
     installing.sort();
     ensuring.sort();
     // The definition (and the test-support installer beside it), the
-    // test-only descriptor adoption, and the person-key password prompt. The
-    // node unlock holder and the platform-held source are the only other
-    // sources that may be added here.
+    // person-key password prompt, the platform unlock source's named installer
+    // (the secret a platform's secret store provides, sealing the node's own
+    // keys), and the test-only descriptor adoption. The node unlock holder is
+    // the only further source that may be added here.
     assert_eq!(
         installing,
         [
             "crates/clients/transport/src/wallet/prompt.rs",
             "crates/kernel/lillux/src/crypto/key_file.rs",
+            "crates/kernel/lillux/src/crypto/platform_unlock.rs",
             "crates/kernel/lillux/src/crypto/test_unlock.rs",
         ]
     );
@@ -86,6 +88,232 @@ fn only_pinned_sites_install_the_process_unlock() {
     for path in &ensuring {
         assert!(path.starts_with("crates/kernel/lillux/src/"), "{path}");
     }
+}
+
+/// The named installer of the platform unlock source is called from exactly
+/// one place: the node layer's source checks, which the CLI's init and the
+/// daemon's start both go through. The process unlock is never a password: the
+/// operator key's password slot is opened with an explicit unlock value.
+#[test]
+fn only_the_node_layer_calls_the_named_unlock_installer() {
+    let root = workspace_root();
+    let mut files = Vec::new();
+    files_with_extension(&root.join("crates"), ".rs", &mut files);
+    let platform = ["install_platform_held", "_unlock("].concat();
+    let mut callers = Vec::new();
+    for file in files {
+        let rel = relative(&root, &file);
+        if rel == "crates/kernel/lillux/tests/process_unlock_seams_guard.rs"
+            || rel == "crates/kernel/lillux/src/crypto/platform_unlock.rs"
+        {
+            continue;
+        }
+        if std::fs::read_to_string(&file).unwrap().contains(&platform) {
+            callers.push(rel);
+        }
+    }
+    callers.sort();
+    assert_eq!(callers, ["crates/daemon/ryeos-node/src/platform_unlock.rs"]);
+}
+
+/// The calls that unseal or load a signing key: the one loader, its
+/// explicit-unlock and pinned-file forms, the node identity loaders, and the
+/// key-file open.
+const KEY_LOADERS: [&str; 7] = [
+    "load_signing_key(",
+    "load_signing_key_with(",
+    "load_signing_key_from_pinned_file(",
+    "NodeIdentity::load(",
+    "NodeIdentity::load_from_pinned_file(",
+    "key_file::open(",
+    "key_file::open_path(",
+];
+
+/// The callers in the daemon's crates that load an operator or publisher key,
+/// by file and function. Every one is reached only from the command-line
+/// tool or from a tool binary, never from the daemon's start or its serving
+/// paths. A byte-for-byte copy of a sealed key file (the credential backup)
+/// is not an open and is not listed.
+const OPERATOR_OR_PUBLISHER_KEY_CALLERS: [(&str, &str); 7] = [
+    // `ryeos setup` signs the model route with the operator key.
+    (
+        "crates/daemon/ryeos-node/src/model_setup.rs",
+        "persist_default_model_route",
+    ),
+    // Init under the operator's own command creates or loads the operator key
+    // (InitAuthority::OperatorProcess, the command-line tool only).
+    (
+        "crates/daemon/ryeos-node/src/init.rs",
+        "load_or_create_operator_key",
+    ),
+    // The CLI's stopped-node offline signer.
+    (
+        "crates/daemon/ryeos-node/src/bundle_set_update.rs",
+        "prepare_offline_deployment_selection",
+    ),
+    // `ryeos node operator rotate` resumes an interrupted rotation.
+    (
+        "crates/daemon/ryeos-node/src/key_rotation.rs",
+        "staged_key_is_the_applied_operator",
+    ),
+    // The stopped-node bundle-set update request the CLI signs.
+    (
+        "crates/daemon/ryeos-api/src/remote/bundle_set_update.rs",
+        "load",
+    ),
+    // A fixture helper compiled only with the test-support feature.
+    (
+        "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
+        "load_operator",
+    ),
+    // The publish tool's publisher key loader (core-tools), not the daemon.
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/known_public.rs",
+        "load_publisher_signing_key",
+    ),
+];
+
+fn function_name(line: &str) -> Option<String> {
+    let mut text = line.trim_start();
+    for _ in 0..2 {
+        for prefix in ["pub(crate) ", "pub(super) ", "pub ", "async "] {
+            if let Some(rest) = text.strip_prefix(prefix) {
+                text = rest;
+            }
+        }
+    }
+    let rest = text.strip_prefix("fn ")?;
+    Some(
+        rest.chars()
+            .take_while(|character| character.is_alphanumeric() || *character == '_')
+            .collect(),
+    )
+}
+
+/// Every loader call in `text` (up to its test module) whose own lines or
+/// function name mention an operator or a publisher, as `(line, function)`.
+fn operator_or_publisher_loads(text: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let end = lines
+        .iter()
+        .enumerate()
+        .position(|(index, line)| {
+            line.starts_with("#[cfg(test)]")
+                && lines
+                    .get(index + 1)
+                    .is_some_and(|next| next.starts_with("mod "))
+        })
+        .unwrap_or(lines.len());
+    let mut function = String::new();
+    let mut hits = Vec::new();
+    for index in 0..end {
+        if let Some(name) = function_name(lines[index]) {
+            function = name;
+        }
+        if !KEY_LOADERS
+            .iter()
+            .any(|loader| lines[index].contains(loader))
+        {
+            continue;
+        }
+        let from = index.saturating_sub(1);
+        let to = (index + 4).min(end);
+        let window = format!("{} {function}", lines[from..to].join(" ")).to_lowercase();
+        if window.contains("operator") || window.contains("publisher") {
+            hits.push((index + 1, function.clone()));
+        }
+    }
+    hits
+}
+
+fn daemon_linked_source_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    files_with_extension(&root.join("crates"), ".rs", &mut files);
+    files
+        .into_iter()
+        .filter(|file| {
+            let rel = relative(root, file);
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            ![
+                "crates/bin/cli/",
+                "crates/clients/",
+                "crates/tools/",
+                "crates/kernel/lillux/",
+            ]
+            .iter()
+            .any(|prefix| rel.starts_with(prefix))
+                && !rel.contains("/tests/")
+                && !rel.contains("/test_support")
+                && !rel.contains("/src/bin/")
+                && name != "tests.rs"
+                && !name.ends_with("_tests.rs")
+        })
+        .collect()
+}
+
+/// `ryeosd` never unseals or loads the operator key or a publisher key: every
+/// loader call in the daemon's crates that names one is a listed
+/// command-line-only caller.
+#[test]
+fn the_daemon_never_loads_the_operator_key_or_a_publisher_key() {
+    let root = workspace_root();
+    let mut unlisted = Vec::new();
+    let mut listed_seen = Vec::new();
+    for file in daemon_linked_source_files(&root) {
+        let rel = relative(&root, &file);
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (line, function) in operator_or_publisher_loads(&text) {
+            let entry = (rel.as_str(), function.as_str());
+            if OPERATOR_OR_PUBLISHER_KEY_CALLERS.contains(&entry) {
+                listed_seen.push((rel.clone(), function));
+            } else {
+                unlisted.push(format!("{rel}:{line} in {function}"));
+            }
+        }
+    }
+    assert!(
+        unlisted.is_empty(),
+        "a daemon path loads an operator or publisher key: {unlisted:?}"
+    );
+    // Every listed caller still exists, so the list cannot drift into noise.
+    for (file, function) in OPERATOR_OR_PUBLISHER_KEY_CALLERS {
+        assert!(
+            listed_seen.contains(&(file.to_owned(), function.to_owned())),
+            "listed caller {function} in {file} no longer loads an operator or publisher key; remove it from the list"
+        );
+    }
+}
+
+/// Planted positive control: a daemon-start function that loads the operator
+/// key, and one that loads a publisher key, are found and are not listed; so
+/// is a loader call that is only listed when its function is.
+#[test]
+fn the_daemon_key_guard_finds_a_planted_loader() {
+    let operator = "fn start_daemon() {\n    let key = lillux::crypto::load_signing_key(&operator_key_path)?;\n}\n";
+    let hits = operator_or_publisher_loads(operator);
+    assert_eq!(hits, vec![(2, "start_daemon".to_owned())]);
+    assert!(
+        !OPERATOR_OR_PUBLISHER_KEY_CALLERS
+            .iter()
+            .any(|(_, function)| *function == "start_daemon")
+    );
+    let publisher =
+        "pub fn open_publisher() {\n    let k = NodeIdentity::load_from_pinned_file(&file)?;\n}\n";
+    assert_eq!(
+        operator_or_publisher_loads(publisher),
+        vec![(2, "open_publisher".to_owned())]
+    );
+    // The node key is not an operator or publisher key.
+    let node = "fn load_node() {\n    let key = NodeIdentity::load(&node_path)?;\n}\n";
+    assert!(operator_or_publisher_loads(node).is_empty());
+    // A real source that holds the operator accessor is read by the same
+    // scan: the scan sees the daemon's own test fixtures when they are not
+    // excluded, which is why they are.
+    let fixture = std::fs::read_to_string(
+        workspace_root().join("crates/bin/daemon/src/test_support/fast_fixture.rs"),
+    )
+    .unwrap();
+    assert!(fixture.contains("operator_signing_key_path"));
 }
 
 #[test]

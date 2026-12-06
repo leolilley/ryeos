@@ -125,8 +125,11 @@ mv "$staged" "$share"
 printf 'ryeos-install: installed RyeOS %s: %s/bin/ryeos, %s/bin/ryeosd, bundles in %s\n' \
     "$version" "$prefix" "$prefix" "$share"
 printf 'ryeos-install: next, initialise a node:\n'
-printf '  %s/bin/ryeos init --non-interactive --source %s --node-profile standard --host-class local\n' \
+printf '  %s/bin/ryeos init --non-interactive --source %s --node-profile standard --host-class local --platform-unlock-file <PATH>\n' \
     "$prefix" "$share"
+printf 'ryeos-install: <PATH> is a file you create and keep in your platform'"'"'s secret store: mode 0600, owned by you,\n'
+printf 'ryeos-install: outside the node'"'"'s app root, holding at least 32 random bytes. Every key the node creates is\n'
+printf 'ryeos-install: sealed under it, the node cannot start without it, and a backup does not carry it.\n'
 
 # On a bare machine the standard profile runs under a host service, and host
 # setup only elevates an exact root-owned program in a root-owned tree: every

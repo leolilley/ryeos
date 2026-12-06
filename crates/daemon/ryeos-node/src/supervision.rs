@@ -26,7 +26,7 @@ const UPGRADE: &str = "upgrade.json";
 const LAUNCH_FAILURE: &str = "launch-failure.json";
 const MAX_HOST_DOCUMENT_BYTES: u64 = 64 * 1024;
 const MAX_HOST_LAUNCH_ERROR_BYTES: usize = 8 * 1024;
-const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 5;
+const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 6;
 const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
 /// Suffix of the association that supervises a node's constrained bundle
 /// publisher, appended to the node's own association name.
@@ -53,6 +53,12 @@ pub struct HostServiceBinding {
     /// one controller, so the publisher never shares the node's delegation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_publisher_process_scopes: Option<lillux::ProcessScopeConfiguration>,
+    /// The path of the platform unlock source the supervised daemon opens the
+    /// node's key files with, passed to it as `--platform-unlock-file`. Only
+    /// the path is recorded, never the secret; a descriptor source cannot be
+    /// supervised. The daemon checks the file itself at every start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_unlock_file: Option<PathBuf>,
 }
 
 /// The constrained bundle publisher a node's operator declares to host setup.
@@ -391,8 +397,23 @@ pub fn provision_host_service(
     account: lillux::ControllerAccount,
     node_resources: lillux::NodeHostResources,
     bundle_publisher: Option<BundlePublisherDeclaration>,
+    platform_unlock_file: Option<PathBuf>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
+    if let Some(path) = &platform_unlock_file {
+        // Shape only: root never opens the file. The daemon, running as the
+        // node's account, checks owner, mode and content at every start.
+        require_normalized_absolute(path, "platform unlock file")?;
+        let Some(text) = path.to_str() else {
+            bail!("platform unlock file {} is not UTF-8", path.display());
+        };
+        if text
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '"' | '\'' | '\\'))
+        {
+            bail!("platform unlock file {text:?} contains a control character or a quote");
+        }
+    }
     node_resources
         .validate()
         .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
@@ -481,6 +502,7 @@ pub fn provision_host_service(
         controller_oom_score_adj: node_resources.controller_oom_score_adj,
         bundle_publisher,
         bundle_publisher_process_scopes,
+        platform_unlock_file,
     };
     let node_existed = lillux::discover_host_service(&association_name)?.is_some();
     let launch = expected_native_launch(&binding);
@@ -664,6 +686,12 @@ fn node_daemon_arguments(binding: &HostServiceBinding) -> Result<Vec<String>> {
             publisher.bind.to_string(),
             "--bundle-publisher-bearer-file".to_owned(),
             utf8_argument(&publisher.bearer_file, "publisher bearer file")?,
+        ]);
+    }
+    if let Some(path) = &binding.platform_unlock_file {
+        arguments.extend([
+            crate::platform_unlock::FILE_FLAG.to_owned(),
+            utf8_argument(path, "platform unlock file")?,
         ]);
     }
     Ok(arguments)
@@ -2289,8 +2317,26 @@ mod tests {
     }
 
     #[test]
-    fn schema_five_binding_names_a_publisher_only_when_declared() {
-        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 5);
+    fn schema_six_binding_names_a_publisher_and_a_platform_unlock_file_only_when_declared() {
+        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 6);
+        let mut unlocked = current_host_binding();
+        unlocked.platform_unlock_file = Some(PathBuf::from("/run/secrets/ryeos-unlock"));
+        assert_eq!(
+            node_daemon_arguments(&unlocked).unwrap(),
+            [
+                "--app-root",
+                "/node",
+                "--platform-unlock-file",
+                "/run/secrets/ryeos-unlock"
+            ]
+        );
+        let recorded = lillux::canonical_json(&serde_json::to_value(&unlocked).unwrap()).unwrap();
+        assert!(recorded.contains("/run/secrets/ryeos-unlock"), "{recorded}");
+        assert!(
+            !lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap())
+                .unwrap()
+                .contains("platform_unlock_file")
+        );
         let plain =
             lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap()).unwrap();
         assert!(!plain.contains("bundle_publisher"), "{plain}");

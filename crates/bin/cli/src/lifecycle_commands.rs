@@ -875,6 +875,16 @@ struct NodeHostSetupArgs {
     /// Loopback address the publisher listens on.
     #[arg(long, requires = "publisher_key")]
     publisher_bind: Option<SocketAddr>,
+
+    /// The platform unlock file the supervised daemon opens the node's
+    /// platform-held key files with: an absolute path to a regular file you
+    /// own, mode exactly 0600, outside the app root, holding at least 32
+    /// bytes (the same file `ryeos init --platform-unlock-file` sealed them
+    /// under). Only the path is recorded in the host association, never the
+    /// secret. A descriptor cannot be supervised. Not part of a credential
+    /// backup.
+    #[arg(long)]
+    platform_unlock_file: Option<PathBuf>,
 }
 
 /// The publisher declared by the five publisher flags, when given.
@@ -974,6 +984,7 @@ fn host_provision_arguments(
     account: &lillux::ControllerAccount,
     node_resources: &lillux::NodeHostResources,
     bundle_publisher: Option<&ryeos_node::supervision::BundlePublisherDeclaration>,
+    platform_unlock_file: Option<&Path>,
 ) -> Result<Vec<std::ffi::OsString>> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
         "host-provision".into(),
@@ -987,6 +998,10 @@ fn host_provision_arguments(
     if let Some(declaration) = bundle_publisher {
         arguments.push("--bundle-publisher-json".into());
         arguments.push(lillux::canonical_json(&serde_json::to_value(declaration)?)?.into());
+    }
+    if let Some(path) = platform_unlock_file {
+        arguments.push("--platform-unlock-file".into());
+        arguments.push(path.as_os_str().to_owned());
     }
     Ok(arguments)
 }
@@ -1053,6 +1068,10 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
+    if let Some(path) = &args.platform_unlock_file {
+        // The same checks the daemon makes at every start, before elevating.
+        ryeos_node::platform_unlock::check_source_before_setup(path, &existing.app_root)?;
+    }
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
     }
@@ -1068,6 +1087,7 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
         &account,
         &node_resources,
         bundle_publisher.as_ref(),
+        args.platform_unlock_file.as_deref(),
     )?;
     lillux::run_as_administrator(&daemon, &arguments)
         .with_context(|| format!("run administrator host setup through {}", daemon.display()))?;
@@ -2483,6 +2503,29 @@ struct InitArgs {
     /// `--json` instead of relying on terminal detection.
     #[arg(long, conflicts_with = "json")]
     non_interactive: bool,
+
+    /// With --non-interactive or --json: a file the platform's secret store
+    /// provides, holding the secret every key this init generates is sealed
+    /// under (platform held). An absolute path to a regular file you own,
+    /// mode exactly 0600, outside the app root, holding at least 32 bytes.
+    /// The environment may name it with RYEOS_PLATFORM_UNLOCK_FILE, never the
+    /// secret. Keep it in the platform's secret store: it is not part of a
+    /// credential backup, and a node cannot restart without it.
+    #[arg(long, conflicts_with = "platform_unlock_fd")]
+    platform_unlock_file: Option<PathBuf>,
+
+    /// With --non-interactive or --json: an inherited descriptor (3 or above)
+    /// holding that secret; it is read once and closed. The environment may
+    /// name it with RYEOS_PLATFORM_UNLOCK_FD.
+    #[arg(long)]
+    platform_unlock_fd: Option<i32>,
+
+    /// What kind of source --platform-unlock-file is: `local-file` (the
+    /// default: a file you or a harness made) or `platform` (a file the
+    /// platform's secret store provides). A descriptor is always `platform`.
+    /// Recorded beside the node identity and reported by `ryeos node doctor`.
+    #[arg(long, value_parser = ["platform", "local-file"])]
+    platform_unlock_kind: Option<String>,
 }
 
 async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -2493,6 +2536,16 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
 
     // Before anything is written: a host below the floor is refused by name.
     require_host_floor()?;
+
+    let unlock_source = ryeos_node::platform_unlock::resolve_source(
+        args.platform_unlock_file.clone(),
+        args.platform_unlock_fd,
+    )?;
+    let declared_kind = args
+        .platform_unlock_kind
+        .as_deref()
+        .map(ryeos_node::platform_unlock::SourceKind::parse)
+        .transpose()?;
 
     let substrate_identity = match (args.substrate_image_digest, args.substrate_protocol) {
         (Some(digest), Some(protocol)) => Some(ryeos_node::SubstrateIdentity::new(
@@ -2553,11 +2606,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         && console.capabilities().interactive()
         && crate::tty::onboarding_flow::supported_geometry()
     {
+        let platform_unlock = unlock_source.map(|source| {
+            let kind =
+                ryeos_node::platform_unlock::SourceKind::of_named_source(&source, declared_kind);
+            (source, kind)
+        });
         return crate::tty::onboarding_flow::run(
             console,
             crate::tty::onboarding_flow::OnboardingOptions {
                 init: opts,
                 source_unresolved,
+                platform_unlock,
             },
         )
         .await;
@@ -2565,6 +2624,15 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     if let Some(error) = source_unresolved {
         return Err(error);
     }
+
+    // A non-interactive init seals every key it generates under the platform
+    // unlock source; with none it is refused here, before any key or node
+    // state is written.
+    ryeos_node::platform_unlock::seal_non_interactive_init(
+        opts.node_profile.as_deref(),
+        &opts.app_root,
+        unlock_source.as_ref(),
+    )?;
 
     let mut progress = if args.json {
         None
@@ -2601,8 +2669,31 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     if let Some(progress) = progress {
         progress.finish()?;
     }
+    // `ryeos start` finds a file source by this record (path and kind, never
+    // the secret); the report is read again so it carries the recorded kind.
+    let mut report = report;
+    let source_kind = unlock_source.as_ref().map(|source| {
+        ryeos_node::platform_unlock::SourceKind::of_named_source(source, declared_kind)
+    });
+    let loss_notice = match (&unlock_source, source_kind) {
+        (Some(source), Some(kind)) => {
+            ryeos_node::platform_unlock::record_source(&opts.app_root, source, kind)?;
+            report.key_protection = ryeos_node::platform_unlock::key_protection(&opts.app_root);
+            Some(ryeos_node::platform_unlock::source_loss_notice(
+                source, kind,
+            ))
+        }
+        _ => None,
+    };
     if args.json {
-        crate::tty::write_json(&report)?;
+        let mut value = serde_json::to_value(&report)?;
+        if let Some(notice) = &loss_notice {
+            value["platform_unlock"] = serde_json::json!({
+                "kind": source_kind.map(|kind| kind.as_str()),
+                "notice": notice,
+            });
+        }
+        crate::tty::write_json(&value)?;
     } else {
         let mut status =
             crate::tty::StatusBanner::new(crate::tty::Tone::Good, "INITIALIZATION COMPLETE");
@@ -2616,8 +2707,25 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             crate::tty::Row::key_value("node", report.node_key_fingerprint),
             crate::tty::Row::key_value("authoring", report.authoring_key_fingerprint),
             crate::tty::Row::key_value("vault", report.vault_pubkey_fingerprint),
+            crate::tty::Row::key_value(
+                "key protection",
+                format!(
+                    "operator {}, node {}, authoring {}, vault {} (source: {})",
+                    report.key_protection.operator,
+                    report.key_protection.node,
+                    report.key_protection.authoring,
+                    report.key_protection.vault,
+                    report.key_protection.source_kind
+                ),
+            ),
             crate::tty::Row::key_value("bundles", report.bundles_installed.join(", ")),
         ];
+        if let Some(notice) = &loss_notice {
+            status.rows.push(crate::tty::Row::key_value(
+                "platform unlock",
+                notice.clone(),
+            ));
+        }
         if let Some(replacement) = &report.substrate_image_replacement {
             status.rows.push(crate::tty::Row::key_value(
                 "substrate image",
@@ -3677,6 +3785,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             &config.app_root,
             lillux::time::unix_secs_now(),
         ));
+        checks.push(key_protection_check(&config.app_root));
     } else {
         checks.push(check(
             "authorized_keys",
@@ -3685,6 +3794,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "key_age",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "key_protection",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -4451,6 +4565,23 @@ fn operator_grant_revoked(
 /// each with the time it entered service and its age in days. Age is a
 /// report, never a failure. The row warns when the node has no active
 /// operator or authoring key, because `ryeos init` creates both.
+/// The protection class of the operator, node, authoring and vault key files,
+/// read from their slot lists: `platform_held` (sealed under a platform unlock
+/// source, which a backup does not carry) or `password`.
+fn key_protection_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    let protection = ryeos_node::platform_unlock::key_protection(app_root);
+    check(
+        "key_protection",
+        ryeos_core_tools::actions::doctor::OK,
+        serde_json::json!({
+            "keys": protection,
+            "note": "platform_held keys open only under the platform unlock source they were sealed with; keep it in the platform's secret store, it is not backed up",
+        }),
+    )
+}
+
 fn key_age_check(
     app_root: &std::path::Path,
     now_unix: u64,
@@ -7219,6 +7350,19 @@ struct StartArgs {
     /// Persist this local lifecycle endpoint if the node is stopped, then start it.
     #[arg(long)]
     uds_path: Option<PathBuf>,
+
+    /// A file the platform's secret store provides, holding the secret the
+    /// node's platform-held key files are sealed under (see `ryeos init
+    /// --platform-unlock-file`). Forwarded to the spawned daemon as a path.
+    /// Not part of a credential backup. Without it a platform-held node
+    /// refuses to start with `key_file_locked`; nothing waits or prompts.
+    #[arg(long, conflicts_with = "platform_unlock_fd")]
+    platform_unlock_file: Option<PathBuf>,
+
+    /// An inherited descriptor (3 or above) holding that secret; it is read
+    /// once, closed, and handed to the spawned daemon on a fresh descriptor.
+    #[arg(long)]
+    platform_unlock_fd: Option<i32>,
 }
 
 /// Apply the signed offline operations waiting for a node, before this start
@@ -7270,6 +7414,10 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
         uds_path: args.uds_path,
+        platform_unlock: ryeos_node::platform_unlock::resolve_source(
+            args.platform_unlock_file,
+            args.platform_unlock_fd,
+        )?,
     };
     let mut progress = crate::tty::LifecycleProgress::new(
         crate::tty::LifecycleProgressAction::Boot,
@@ -8683,13 +8831,18 @@ mod tests {
             controller_oom_score_adj: -500,
         };
         let plain =
-            host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
+            host_provision_arguments(Path::new("/node"), &account, &resources, None, None).unwrap();
         assert_eq!(plain.len(), 7);
         assert_eq!(plain[5], "--node-resources-json");
 
-        let declared =
-            host_provision_arguments(Path::new("/node"), &account, &resources, Some(&declaration))
-                .unwrap();
+        let declared = host_provision_arguments(
+            Path::new("/node"),
+            &account,
+            &resources,
+            Some(&declaration),
+            None,
+        )
+        .unwrap();
         assert_eq!(declared.len(), 9);
         assert_eq!(declared[..7], plain[..]);
         assert_eq!(declared[7], "--bundle-publisher-json");
@@ -9343,6 +9496,7 @@ mod tests {
             Path::new("/home/leo/ryeos-rm/probe/app"),
             &account,
             &resources,
+            None,
             None,
         )
         .unwrap();

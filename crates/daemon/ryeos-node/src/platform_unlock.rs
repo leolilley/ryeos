@@ -1,0 +1,557 @@
+//! The platform unlock source at the node layer: naming it (flags, with the
+//! environment allowed to name a path or a descriptor number but never to
+//! carry the secret), checking it before a non-interactive `init` writes any
+//! key, installing it at daemon start, and reporting which protection class
+//! each key file has.
+//!
+//! The reading, the source checks and the installer live in
+//! `lillux::crypto::platform_unlock`; this module is the only production
+//! caller of its platform installer.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail};
+use lillux::crypto::platform_unlock::{
+    self as source_reader, PlatformUnlockRefusal, PlatformUnlockSource, REASON_TOO_SHORT,
+};
+use serde::{Deserialize, Serialize};
+
+/// Command-line flag naming a file source.
+pub const FILE_FLAG: &str = "--platform-unlock-file";
+/// Command-line flag naming a descriptor source.
+pub const FD_FLAG: &str = "--platform-unlock-fd";
+/// Environment variable that may name a file source (a path, never a secret).
+pub const FILE_ENV: &str = "RYEOS_PLATFORM_UNLOCK_FILE";
+/// Environment variable that may name a descriptor source (a number, never a
+/// secret).
+pub const FD_ENV: &str = "RYEOS_PLATFORM_UNLOCK_FD";
+/// The node profile of the official publisher's release authority, whose keys
+/// are never platform held.
+pub const RELEASE_AUTHORITY_PROFILE: &str = "release-authority";
+/// The protection class of a key sealed under a platform unlock source.
+pub const CLASS_PLATFORM_HELD: &str = "platform_held";
+/// Flag naming the kind of an explicit `--platform-unlock-file`.
+pub const KIND_FLAG: &str = "--platform-unlock-kind";
+
+/// Where a platform_held source comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// A file the person or a harness made, such as the one init offers to
+    /// create under the config directory.
+    LocalFile,
+    /// A descriptor, or a file the platform's secret store provides.
+    Platform,
+}
+
+impl SourceKind {
+    /// The stable word reported and recorded.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalFile => "local_file",
+            Self::Platform => "platform",
+        }
+    }
+
+    /// Parse the value of `--platform-unlock-kind`: `platform` or
+    /// `local-file`.
+    pub fn parse(text: &str) -> Result<Self> {
+        match text {
+            "platform" => Ok(Self::Platform),
+            "local-file" => Ok(Self::LocalFile),
+            other => bail!(
+                "platform_unlock_kind_unknown: `{other}` is not a source kind; use `platform` or `local-file`"
+            ),
+        }
+    }
+
+    /// The kind of a source the caller named: a descriptor is the platform's;
+    /// an explicit file is a local file unless the caller declares it
+    /// platform-provided with `--platform-unlock-kind platform`.
+    pub fn of_named_source(source: &PlatformUnlockSource, declared: Option<Self>) -> Self {
+        match source {
+            PlatformUnlockSource::Fd(_) => Self::Platform,
+            PlatformUnlockSource::File(_) => declared.unwrap_or(Self::LocalFile),
+        }
+    }
+}
+
+/// Where a node's platform unlock file is recorded for `ryeos start`: the
+/// path and the source kind only, never the secret.
+const SOURCE_RECORD_NAME: &str = "platform-unlock-source.json";
+
+/// The node-local record of a file source: its path and kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRecord {
+    pub path: PathBuf,
+    pub kind: SourceKind,
+}
+
+fn source_record_path(app_root: &Path) -> PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
+        .node_signing_key_path()
+        .with_file_name(SOURCE_RECORD_NAME)
+}
+
+/// Record a file source's path and kind beside the node identity so that
+/// `ryeos start` finds it without a flag or an environment variable. A
+/// descriptor source has no path and records nothing.
+pub fn record_source(
+    app_root: &Path,
+    source: &PlatformUnlockSource,
+    kind: SourceKind,
+) -> Result<()> {
+    let PlatformUnlockSource::File(path) = source else {
+        return Ok(());
+    };
+    let record = SourceRecord {
+        path: path.clone(),
+        kind,
+    };
+    let target = source_record_path(app_root);
+    let bytes = serde_json::to_vec_pretty(&record)?;
+    lillux::atomic_write(&target, &bytes).map_err(|error| {
+        anyhow!(
+            "record the platform unlock source {}: {error}",
+            target.display()
+        )
+    })
+}
+
+/// The recorded file source of a node, if init recorded one.
+pub fn recorded_source(app_root: &Path) -> Result<Option<SourceRecord>> {
+    let path = source_record_path(app_root);
+    let Some(bytes) = lillux::read_optional_regular_file_bounded_no_follow(&path, 16 * 1024)
+        .with_context(|| format!("read {}", path.display()))?
+    else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .with_context(|| format!("parse {}", path.display()))
+}
+
+/// What init says about the source, in its output: where it is, that losing
+/// it loses the node, and that it is kept apart from the app root's backups.
+pub fn source_loss_notice(source: &PlatformUnlockSource, kind: SourceKind) -> String {
+    let named = match source {
+        PlatformUnlockSource::File(path) => format!("file {}", path.display()),
+        PlatformUnlockSource::Fd(descriptor) => format!("descriptor {descriptor}"),
+    };
+    format!(
+        "platform unlock source ({}): {named}. If this source is lost, the node's identity cannot be \
+         recovered. Keep it apart from the app root's backups (a credential backup does not carry it).",
+        kind.as_str()
+    )
+}
+
+/// The cure every missing-source refusal names.
+const CURE: &str = "pass --platform-unlock-file <path> or --platform-unlock-fd <n>, \
+                    or run init interactively, which offers to create one";
+
+/// Resolve the source a command was given: a flag wins; without a flag the
+/// environment may name a path or a descriptor number. Naming both is refused.
+pub fn resolve_source(
+    file: Option<PathBuf>,
+    fd: Option<i32>,
+) -> Result<Option<PlatformUnlockSource>> {
+    match (file, fd) {
+        (Some(_), Some(_)) => bail!(
+            "platform_unlock_source_refused: reason=both_named: name one of {FILE_FLAG} and {FD_FLAG}"
+        ),
+        (Some(path), None) => return Ok(Some(PlatformUnlockSource::File(path))),
+        (None, Some(fd)) => return Ok(Some(PlatformUnlockSource::Fd(fd))),
+        (None, None) => {}
+    }
+    let env_file = std::env::var_os(FILE_ENV).filter(|value| !value.is_empty());
+    let env_fd = std::env::var_os(FD_ENV).filter(|value| !value.is_empty());
+    match (env_file, env_fd) {
+        (Some(_), Some(_)) => bail!(
+            "platform_unlock_source_refused: reason=both_named: name one of {FILE_ENV} and {FD_ENV}"
+        ),
+        (Some(path), None) => Ok(Some(PlatformUnlockSource::File(PathBuf::from(path)))),
+        (None, Some(value)) => {
+            let fd = value
+                .to_str()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+                .ok_or_else(|| {
+                    anyhow!(
+                        "platform_unlock_source_refused: reason=fd_env_malformed: {FD_ENV} must hold a descriptor number"
+                    )
+                })?;
+            Ok(Some(PlatformUnlockSource::Fd(fd)))
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+fn read_secret(
+    source: &PlatformUnlockSource,
+    app_root: &Path,
+) -> Result<source_reader::PlatformSecret, PlatformUnlockRefusal> {
+    source_reader::read_source(source, &[app_root])
+}
+
+/// Check the source of a non-interactive `init` and install it as the
+/// process unlock, before any key file or node state exists. Every key the
+/// init generates (operator, node, authoring, vault) is then sealed in the
+/// `supplied_secret` slot under it. Returns the protection class.
+///
+/// Refused: no source (`init_unlock_source_required`), a source that fails
+/// its checks (`init_unlock_source_refused`), a secret under 32 bytes
+/// (`init_unlock_source_weak`), and the official publisher's release
+/// authority (`init_platform_held_refused_for_official_publisher`).
+pub fn seal_non_interactive_init(
+    node_profile: Option<&str>,
+    app_root: &Path,
+    source: Option<&PlatformUnlockSource>,
+) -> Result<&'static str> {
+    let Some(source) = source else {
+        bail!(
+            "init_unlock_source_required: a non-interactive init seals every key it generates under a platform unlock source; {CURE}"
+        );
+    };
+    if node_profile == Some(RELEASE_AUTHORITY_PROFILE) {
+        bail!(
+            "init_platform_held_refused_for_official_publisher: the {RELEASE_AUTHORITY_PROFILE} profile's operator key \
+             must be sealed under a password, which only an interactive init can ask for; \
+             initialize this profile interactively (its node, authoring and vault keys still take a platform unlock source)"
+        );
+    }
+    install_init_source(app_root, source)?;
+    Ok(CLASS_PLATFORM_HELD)
+}
+
+/// Check an init's source (non-interactive or interactive) and install it as
+/// the process unlock, so the node, authoring and vault keys are sealed under
+/// it. Refusals are the `init_unlock_source_*` codes; nothing is written.
+pub fn install_init_source(app_root: &Path, source: &PlatformUnlockSource) -> Result<()> {
+    let secret = read_secret(source, app_root).map_err(|refusal| {
+        if refusal.reason() == REASON_TOO_SHORT {
+            anyhow!("init_unlock_source_weak: {}", refusal.detail())
+        } else {
+            anyhow!("init_unlock_source_refused: reason={refusal}")
+        }
+    })?;
+    source_reader::install_platform_held_unlock(&secret).map_err(anyhow::Error::new)
+}
+
+/// Create the platform unlock file an interactive init offered, at the path
+/// the person confirmed: 32 random bytes as hex, mode 0600, exclusive. The
+/// path is checked against the app root (canonically, links resolved) before
+/// anything is written. Returns the source to install.
+pub fn create_offered_source(path: &Path, app_root: &Path) -> Result<PlatformUnlockSource> {
+    source_reader::create_source_file(path, &[app_root])
+        .map_err(|refusal| anyhow!("init_unlock_source_refused: reason={refusal}"))?;
+    Ok(PlatformUnlockSource::File(path.to_path_buf()))
+}
+
+/// The refusal for an interactive init whose person declined the offer to
+/// create a platform unlock file, with no source given: nothing was written.
+pub fn declined_offer_refusal() -> anyhow::Error {
+    anyhow!(
+        "init_unlock_source_required: an init seals the node's keys under a platform unlock source and none was given or created; {CURE}"
+    )
+}
+
+/// Read the source and install it as the daemon's process unlock. The same
+/// source failures refuse `platform_unlock_source_refused` (or
+/// `platform_unlock_source_weak`) before any key is opened.
+pub fn install_for_start(source: &PlatformUnlockSource, app_root: &Path) -> Result<()> {
+    let secret = read_secret(source, app_root).map_err(|refusal| {
+        if refusal.reason() == REASON_TOO_SHORT {
+            anyhow!("platform_unlock_source_weak: {}", refusal.detail())
+        } else {
+            anyhow!("platform_unlock_source_refused: reason={refusal}")
+        }
+    })?;
+    source_reader::install_platform_held_unlock(&secret)
+        .map_err(anyhow::Error::new)
+        .context("install the platform unlock")
+}
+
+/// Read and check a source without installing it, then arrange for a daemon
+/// spawned from `command` to receive it: a file source is named by path, a
+/// descriptor source (already consumed and closed here) travels as a fresh
+/// sealed descriptor. Nothing goes through the environment.
+pub fn forward_to_daemon(
+    source: &PlatformUnlockSource,
+    app_root: &Path,
+    command: &mut std::process::Command,
+) -> Result<()> {
+    let secret = read_secret(source, app_root).map_err(|refusal| {
+        if refusal.reason() == REASON_TOO_SHORT {
+            anyhow!("platform_unlock_source_weak: {}", refusal.detail())
+        } else {
+            anyhow!("platform_unlock_source_refused: reason={refusal}")
+        }
+    })?;
+    match source {
+        PlatformUnlockSource::File(path) => {
+            command.arg(FILE_FLAG).arg(path);
+        }
+        PlatformUnlockSource::Fd(_) => {
+            source_reader::forward_to_command(command, &secret).map_err(|error| anyhow!(error))?;
+            command
+                .arg(FD_FLAG)
+                .arg(source_reader::FORWARDED_DESCRIPTOR.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Check a file source the way the daemon will at every start, before host
+/// setup records its path. Nothing is installed.
+pub fn check_source_before_setup(path: &Path, app_root: &Path) -> Result<()> {
+    read_secret(&PlatformUnlockSource::File(path.to_path_buf()), app_root)
+        .map(|_| ())
+        .map_err(|refusal| {
+            if refusal.reason() == REASON_TOO_SHORT {
+                anyhow!("platform_unlock_source_weak: {}", refusal.detail())
+            } else {
+                anyhow!("platform_unlock_source_refused: reason={refusal}")
+            }
+        })
+}
+
+/// The protection class of each key file a node holds, read from the key
+/// files' own slot lists (no unlock needed). A key that does not exist is
+/// `absent`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct KeyProtection {
+    pub operator: String,
+    pub node: String,
+    pub authoring: String,
+    pub vault: String,
+    /// The kind of platform unlock source the node's platform_held keys were
+    /// sealed under (`local_file` or `platform`), or `unrecorded`.
+    pub source_kind: String,
+}
+
+fn class_of_key_file(path: &Path) -> String {
+    let bytes = match lillux::read_optional_regular_file_bounded_no_follow(
+        path,
+        lillux::crypto::key_file::MAX_KEY_FILE_BYTES,
+    ) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return "absent".to_owned(),
+        Err(error) => return format!("unreadable: {error:#}"),
+    };
+    match lillux::crypto::key_file::read_header(&bytes) {
+        Ok(header) => source_reader::protection_class(&header.slot_kinds).to_owned(),
+        Err(error) => error.code().to_owned(),
+    }
+}
+
+/// Report the protection class of the operator, node, authoring and vault
+/// key files under `app_root`.
+pub fn key_protection(app_root: &Path) -> KeyProtection {
+    let root = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf());
+    let source_kind = match recorded_source(app_root) {
+        Ok(Some(record)) => record.kind.as_str().to_owned(),
+        _ => "unrecorded".to_owned(),
+    };
+    KeyProtection {
+        source_kind,
+        operator: class_of_key_file(&root.operator_signing_key_path()),
+        node: class_of_key_file(&root.node_signing_key_path()),
+        authoring: class_of_key_file(&root.authoring_signing_key_path()),
+        vault: class_of_key_file(
+            &app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node")
+                .join("vault")
+                .join("private_key.pem"),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn source_file(dir: &Path, name: &str, bytes: &[u8], mode: u32) -> PathBuf {
+        let path = dir.join(name);
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path
+    }
+
+    fn refusal(result: Result<&'static str>) -> String {
+        match result {
+            Ok(class) => panic!("expected a refusal, got {class}"),
+            Err(error) => format!("{error:#}"),
+        }
+    }
+
+    fn nothing_written(app_root: &Path) -> bool {
+        !app_root.exists() || std::fs::read_dir(app_root).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn no_source_is_refused_naming_the_cure_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        let message = refusal(seal_non_interactive_init(Some("local"), &app_root, None));
+        assert!(
+            message.starts_with("init_unlock_source_required"),
+            "{message}"
+        );
+        assert!(message.contains("--platform-unlock-file"), "{message}");
+        assert!(message.contains("run init interactively"), "{message}");
+        assert!(nothing_written(&app_root));
+    }
+
+    #[test]
+    fn the_official_publisher_profile_is_refused_even_with_a_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        let path = source_file(dir.path(), "secret", &[b'k'; 48], 0o600);
+        let message = refusal(seal_non_interactive_init(
+            Some(RELEASE_AUTHORITY_PROFILE),
+            &app_root,
+            Some(&PlatformUnlockSource::File(path)),
+        ));
+        assert!(
+            message.starts_with("init_platform_held_refused_for_official_publisher"),
+            "{message}"
+        );
+        assert!(nothing_written(&app_root));
+    }
+
+    #[test]
+    fn a_weak_a_loose_a_linked_and_an_in_root_source_are_refused_with_nothing_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        let short = source_file(dir.path(), "short", &[b'k'; 31], 0o600);
+        let loose = source_file(dir.path(), "loose", &[b'k'; 48], 0o640);
+        let real = source_file(dir.path(), "real", &[b'k'; 48], 0o600);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::fs::create_dir_all(&app_root).unwrap();
+        let inside = source_file(&app_root, "secret", &[b'k'; 48], 0o600);
+        let before = std::fs::read_dir(&app_root).unwrap().count();
+        for (path, prefix) in [
+            (short, "init_unlock_source_weak"),
+            (loose, "init_unlock_source_refused: reason=mode_not_0600"),
+            (link, "init_unlock_source_refused: reason=symlink"),
+            (
+                inside,
+                "init_unlock_source_refused: reason=inside_excluded_root",
+            ),
+        ] {
+            let message = refusal(seal_non_interactive_init(
+                Some("local"),
+                &app_root,
+                Some(&PlatformUnlockSource::File(path)),
+            ));
+            assert!(message.starts_with(prefix), "{message}");
+        }
+        assert_eq!(std::fs::read_dir(&app_root).unwrap().count(), before);
+        assert!(!app_root.join(".ryeos").exists());
+    }
+
+    #[test]
+    fn a_declined_offer_is_refused_naming_the_cure() {
+        let message = format!("{:#}", declined_offer_refusal());
+        assert!(
+            message.starts_with("init_unlock_source_required"),
+            "{message}"
+        );
+        assert!(message.contains("--platform-unlock-file"), "{message}");
+    }
+
+    #[test]
+    fn an_offered_file_is_created_under_a_confirmed_path_and_never_inside_the_app_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("config/ryeos");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let inside = app_root.join("platform-unlock");
+        let message = format!(
+            "{:#}",
+            create_offered_source(&inside, &app_root).unwrap_err()
+        );
+        assert!(
+            message.contains("init_unlock_source_refused: reason=inside_excluded_root"),
+            "{message}"
+        );
+        assert!(!inside.exists());
+        let outside = dir.path().join("config/platform-unlock");
+        let source = create_offered_source(&outside, &app_root).unwrap();
+        assert_eq!(source, PlatformUnlockSource::File(outside));
+    }
+
+    #[test]
+    fn the_source_kind_is_a_descriptor_platform_a_file_local_unless_declared() {
+        let file = PlatformUnlockSource::File(PathBuf::from("/x"));
+        let fd = PlatformUnlockSource::Fd(5);
+        assert_eq!(SourceKind::of_named_source(&fd, None), SourceKind::Platform);
+        assert_eq!(
+            SourceKind::of_named_source(&file, None),
+            SourceKind::LocalFile
+        );
+        assert_eq!(
+            SourceKind::of_named_source(&file, Some(SourceKind::Platform)),
+            SourceKind::Platform
+        );
+        assert_eq!(
+            SourceKind::parse("local-file").unwrap(),
+            SourceKind::LocalFile
+        );
+        assert!(SourceKind::parse("other").is_err());
+    }
+
+    #[test]
+    fn a_recorded_file_source_round_trips_and_a_descriptor_records_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        let identity =
+            ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).node_signing_key_path();
+        std::fs::create_dir_all(identity.parent().unwrap()).unwrap();
+        assert_eq!(recorded_source(&app_root).unwrap(), None);
+        record_source(
+            &app_root,
+            &PlatformUnlockSource::Fd(9),
+            SourceKind::Platform,
+        )
+        .unwrap();
+        assert_eq!(recorded_source(&app_root).unwrap(), None);
+        let path = PathBuf::from("/run/secrets/unlock");
+        record_source(
+            &app_root,
+            &PlatformUnlockSource::File(path.clone()),
+            SourceKind::Platform,
+        )
+        .unwrap();
+        let record = recorded_source(&app_root).unwrap().unwrap();
+        assert_eq!(record.path, path);
+        assert_eq!(record.kind, SourceKind::Platform);
+        assert_eq!(key_protection(&app_root).source_kind, "platform");
+        let notice = source_loss_notice(&PlatformUnlockSource::File(path), SourceKind::Platform);
+        assert!(notice.contains("cannot be recovered") && notice.contains("/run/secrets/unlock"));
+    }
+
+    #[test]
+    fn both_a_file_and_a_descriptor_named_is_refused() {
+        let message = resolve_source(Some(PathBuf::from("/x")), Some(5))
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("both_named"), "{message}");
+    }
+
+    #[test]
+    fn flags_name_the_source_without_the_environment() {
+        assert_eq!(
+            resolve_source(Some(PathBuf::from("/x")), None).unwrap(),
+            Some(PlatformUnlockSource::File(PathBuf::from("/x")))
+        );
+        assert_eq!(
+            resolve_source(None, Some(7)).unwrap(),
+            Some(PlatformUnlockSource::Fd(7))
+        );
+    }
+}

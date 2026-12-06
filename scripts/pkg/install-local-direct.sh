@@ -64,6 +64,15 @@ Options:
   --reset-section NAME  With --reset-node-policy-generation: take this section
                         from the profile even if an operator applied it
                         (repeatable).
+  --platform-unlock-file PATH
+                        The file the platform's secret store provides, holding
+                        the secret every key this install's init generates is
+                        sealed under, and the daemon opens them with: an
+                        absolute path to a regular file you own, mode exactly
+                        0600, outside the app root, with at least 32 bytes.
+                        Required when init runs. RYEOS_PLATFORM_UNLOCK_FILE may
+                        name the path; the secret never goes in the
+                        environment. A backup does not carry it.
   --app-root DIR        Select the exact existing node to initialize and manage.
                         This explicit value survives the root-owned package
                         transaction; no privileged re-exec inherits it from the
@@ -692,6 +701,7 @@ cargo_target_root="$repo_root/target"
 crates=""          # forwarded to populate to rebuild only these Cargo packages
 populate_all=0     # explicit opt-in to rebuild the whole bundle set
 init_app_root="${RYEOS_APP_ROOT:-}"
+platform_unlock_file="${RYEOS_PLATFORM_UNLOCK_FILE:-}"
 app_root_argument_present=0
 app_root_from_env_confirmed=0
 install_prefix_argument="/usr"
@@ -730,6 +740,11 @@ while [[ $# -gt 0 ]]; do
         --app-root-from-env)
             app_root_from_env_confirmed=1
             shift
+            ;;
+        --platform-unlock-file)
+            [[ $# -ge 2 && "$2" == /* ]] || die "--platform-unlock-file requires an absolute path"
+            platform_unlock_file="$2"
+            shift 2
             ;;
         --app-root)
             [[ $# -ge 2 && -n "$2" ]] || die "--app-root requires a path"
@@ -1292,7 +1307,9 @@ if [[ $run_init -eq 1 ]]; then
             die "could not collect selected source publisher documents"
         trust_args=("${SELECTED_SOURCE_TRUST_ARGS[@]}")
     fi
-    init_args=(init --non-interactive --source "$share_dir")
+    [[ "$platform_unlock_file" == /* ]] || \
+        die "init seals the node's keys under a platform unlock source: pass --platform-unlock-file <path> (or set RYEOS_PLATFORM_UNLOCK_FILE to that path); the file is created and kept in the platform's secret store, never in the app root"
+    init_args=(init --non-interactive --platform-unlock-file "$platform_unlock_file" --source "$share_dir")
     if [[ -n "$init_app_root" ]]; then
         init_args+=(--app-root "$init_app_root")
     fi
@@ -1439,7 +1456,11 @@ if [[ $daemon_was_running -eq 1 ]]; then
     # visible and retain a small wrapper margin above the CLI's own wait.
     ryeos_term_suspend
     restart_status=0
-    ryeos_user 930 start || restart_status=$?
+    start_args=(start)
+    if [[ -n "$platform_unlock_file" && "$host_upgrade_mode" != supervised ]]; then
+        start_args+=(--platform-unlock-file "$platform_unlock_file")
+    fi
+    ryeos_user 930 "${start_args[@]}" || restart_status=$?
     if (( restart_status != 0 )); then
         ryeos_term_end failure "INSTALL FAILED" "daemon restart · exit status $restart_status"
         exit "$restart_status"

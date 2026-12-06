@@ -48,6 +48,10 @@ def validate_image(image):
         raise ValueError("image is missing its exact source revision")
 
 
+UNLOCK_NAME = "platform-unlock"
+UNLOCK_DESTINATION = "/run/secrets/ryeos-unlock"
+
+
 def container_matches(container, record, state):
     host = container.get("HostConfig") or {}
     mounts = {entry.get("Destination"): entry for entry in container.get("Mounts", [])}
@@ -66,7 +70,11 @@ def container_matches(container, record, state):
                     and mounts[destination].get("Source") == str(state / name)
                     and mounts[destination].get("RW") is True
                     for destination, name in [("/data/app", "app"), ("/projects", "projects")])
-            and len(mounts) == 2)
+            and mounts.get(UNLOCK_DESTINATION, {}).get("Type") == "bind"
+            and mounts[UNLOCK_DESTINATION].get("Source") == str(state / UNLOCK_NAME)
+            and mounts[UNLOCK_DESTINATION].get("RW") is False
+            and f"RYEOS_PLATFORM_UNLOCK_FILE={UNLOCK_DESTINATION}" in (config.get("Env") or [])
+            and len(mounts) == 3)
 
 
 def main():
@@ -130,6 +138,16 @@ def main():
                     os.fsync(child)
                 finally:
                     os.close(child)
+            # The platform unlock source: a random secret in a 0600 file the
+            # node account owns, outside the app root, mounted read-only into
+            # the init run and the node. Every key init creates is sealed under
+            # it; it is not part of the app root or of any backup of it.
+            fd = os.open(UNLOCK_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+            with os.fdopen(fd, "w") as stream:
+                os.fchown(stream.fileno(), 10001, 10001)
+                stream.write(os.urandom(48).hex())
+                stream.flush()
+                os.fsync(stream.fileno())
             fd = os.open("setup.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
             with os.fdopen(fd, "w") as stream:
                 json.dump(record, stream, sort_keys=True)
@@ -159,20 +177,25 @@ def main():
                 run("start", args.name, capture=False)
         else:
             mount = f"type=bind,src={state / 'app'},dst=/data/app"
+            unlock_mount = f"type=bind,src={state / UNLOCK_NAME},dst={UNLOCK_DESTINATION},readonly"
+            if not os.path.isfile(state / UNLOCK_NAME):
+                raise ValueError("existing node setup has no platform unlock file; image/port changes require explicit stopped-node migration")
             profile_args = [] if os.path.lexists(state / "app/.ryeos/node/policies") else ["--node-profile", "contained-workflow", "--host-class", "local"]
             # Offline initialization uses the exact image, fixed non-root account
             # and signed contained profile. Validators need nested namespaces;
             # process-scope admission belongs to the subsequent hooked daemon.
             run("run", "--rm", "--runtime", "runc", "--network", "none", "--user", "10001:10001",
                 "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
-                "--mount", mount, "--entrypoint", "/usr/local/bin/ryeos", image["Id"],
-                "init", "--non-interactive", "--app-root", "/data/app", "--source", "/opt/ryeos",
+                "--mount", mount, "--mount", unlock_mount, "--entrypoint", "/usr/local/bin/ryeos", image["Id"],
+                "init", "--non-interactive", "--platform-unlock-file", UNLOCK_DESTINATION,
+                "--app-root", "/data/app", "--source", "/opt/ryeos",
                 "--bind", "[::]:8000", *profile_args,
                 *publisher_trust_args(args.trust_source_publisher), capture=False)
             run("create", "--name", args.name, "--runtime", "ryeos-contained", "--user", "0:0",
                 "--label", f"{LABEL}={state}", "--publish", f"127.0.0.1:{args.port}:8000",
                 "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
                 "--mount", mount, "--mount", f"type=bind,src={state / 'projects'},dst=/projects",
+                "--mount", unlock_mount, "--env", f"RYEOS_PLATFORM_UNLOCK_FILE={UNLOCK_DESTINATION}",
                 image["Id"], capture=False)
             run("start", args.name, capture=False)
     finally:

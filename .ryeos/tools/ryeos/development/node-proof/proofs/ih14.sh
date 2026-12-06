@@ -103,7 +103,12 @@ if [[ -d /dev/shm ]]; then
     ephemeral="$(mktemp -d /dev/shm/ih14-ephemeral.XXXXXX)"
     note "(b) ephemeral root: $ephemeral on $(stat -f -c %T "$ephemeral")"
     rc=0
+    # A platform unlock source outside the ephemeral root: init refuses to
+    # start without one, and this check is about the storage refusal after it.
+    ephemeral_unlock="$work/ephemeral-unlock"
+    (umask 077 && head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$ephemeral_unlock")
     timeout 300 "$ryeos" init --non-interactive --app-root "$ephemeral/node" \
+        --platform-unlock-file "$ephemeral_unlock" \
         --source "$repo/bundles" --trust-file "$repo/bundles/.ryeos/PUBLISHER_TRUST.toml" \
         --substrate-image-digest "sha256:$(sha256sum -- "$ryeos" | awk '{print $1}')" \
         --substrate-protocol 1 --node-profile member --host-class hosted \

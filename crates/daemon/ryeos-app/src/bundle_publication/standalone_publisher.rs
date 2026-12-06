@@ -227,12 +227,14 @@ pub fn verify_declared_publisher(
     policy_file: &std::path::Path,
 ) -> anyhow::Result<()> {
     let observed = observe_pinned_publisher_tool(executable)?;
+    // The key file's header names its public key: the fingerprint is read
+    // without unsealing, so this node's daemon never holds the publisher key.
     let key = open_private_secret_file(key_file, "publisher signing key")?;
-    let identity = ryeos_node_runtime::identity::NodeIdentity::load_from_pinned_file(&key)
-        .context("load publisher signing key")?;
+    let fingerprint = lillux::crypto::key_file_fingerprint_from_pinned_file(&key)
+        .context("read publisher key fingerprint")?;
     drop(key);
     let prepared = read_standalone_publisher_policy(policy_file)?;
-    require_declared_publisher(section, identity.fingerprint(), &observed, &prepared)
+    require_declared_publisher(section, &fingerprint, &observed, &prepared)
 }
 
 /// The comparisons of `verify_declared_publisher`, over values already read.

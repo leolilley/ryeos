@@ -1,12 +1,13 @@
-#[cfg(feature = "model-provider-setup")]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use lillux::crypto::platform_unlock::PlatformUnlockSource;
 #[cfg(feature = "model-provider-setup")]
 use ryeos_directive_definition::{ProviderSetupModelProjection, ProviderSetupProjection};
+use ryeos_node::platform_unlock::SourceKind;
 use ryeos_node::{
     InitOperatorCeremony, InitOperatorProfile, InitOptions, InitPhase, InitProgress, InitReport,
 };
@@ -39,6 +40,17 @@ pub(crate) struct OnboardingOptions {
     /// Why no default bundle source resolved; `init.source_dir` is then
     /// empty and nothing may initialise from it.
     pub source_unresolved: Option<anyhow::Error>,
+    /// The platform unlock source the person named with flags, with its kind;
+    /// without one the flow offers to create a file.
+    pub platform_unlock: Option<(PlatformUnlockSource, SourceKind)>,
+}
+
+/// Where the offered platform unlock file goes by default: under the user's
+/// config directory, never under the node's app root.
+pub(crate) fn default_platform_unlock_path() -> Result<PathBuf> {
+    dirs::config_dir()
+        .map(|dir| dir.join("ryeos").join("platform-unlock"))
+        .context("could not determine the user config directory")
 }
 
 pub(crate) fn supported_geometry() -> bool {
@@ -76,6 +88,15 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
                 "The welcome was acknowledged; no identity or node state was created.",
             );
         }
+        // Every key init creates but the operator's is sealed under a platform
+        // unlock source: the one named with flags, or one the person agrees to
+        // have created. Declining refuses, with nothing written.
+        let (source, kind) = obtain_platform_unlock(
+            &mut ui,
+            &options.init.app_root,
+            options.platform_unlock.clone(),
+        )
+        .await?;
         let profile = collect_operator_profile(&mut ui).await?;
         let Some(profile) = profile else {
             return cancelled(
@@ -96,6 +117,9 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
                 "Initialization stopped at a safe phase boundary. Re-run `ryeos init` to resume; existing fingerprints will be preserved.",
             );
         };
+        // `ryeos start` finds the source by this record: the path and kind,
+        // never the secret.
+        ryeos_node::platform_unlock::record_source(&options.init.app_root, &source, kind)?;
         apply_init_report(&mut journal, &report);
         journal.save(&options.init.app_root)?;
     }
@@ -209,11 +233,59 @@ fn page<'a>(pages: &'a [PageSpec], id: &str) -> Result<&'a PageSpec> {
 struct OperatorProfileInput {
     profile: InitOperatorProfile,
     contribution: Option<Zeroizing<Vec<u8>>>,
+    /// The password every key this init generates is sealed under.
+    key_password: Zeroizing<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("interactive initialization cancelled at a safe phase boundary")]
 struct InteractiveInitCancelled;
+
+/// The platform unlock source for this init: the named one (checked and
+/// installed), or one the person confirms creating at a path they confirm.
+async fn obtain_platform_unlock(
+    ui: &mut FlowUi,
+    app_root: &Path,
+    named: Option<(PlatformUnlockSource, SourceKind)>,
+) -> Result<(PlatformUnlockSource, SourceKind)> {
+    if let Some((source, kind)) = named {
+        ryeos_node::platform_unlock::install_init_source(app_root, &source)?;
+        return Ok((source, kind));
+    }
+    let default = default_platform_unlock_path()?;
+    let offer = format!(
+        "ryeos seals the node's keys under a secret kept in a file. No platform unlock file was given. Create one at {}? It holds 32 random bytes (hex), is readable only by you, and is never inside the node's app root. Keep it: if it is lost the node's identity cannot be recovered, and a credential backup does not carry it.",
+        default.display()
+    );
+    if !ui.confirm("Create a platform unlock file?", &offer).await? {
+        return Err(ryeos_node::platform_unlock::declined_offer_refusal());
+    }
+    let Some(typed) = ui
+        .text_field(
+            "Platform unlock file path",
+            "Press enter to use the default path, or type another absolute path outside the app root.",
+            400,
+        )
+        .await?
+    else {
+        return Err(ryeos_node::platform_unlock::declined_offer_refusal());
+    };
+    let path = match nonempty(typed) {
+        Some(text) => PathBuf::from(text),
+        None => default,
+    };
+    let source = ryeos_node::platform_unlock::create_offered_source(&path, app_root)?;
+    ryeos_node::platform_unlock::install_init_source(app_root, &source)?;
+    ui.confirm(
+        "Keep the platform unlock file",
+        &format!(
+            "Created {} (platform_held, local file). Keep this file apart from the app root's backups: it is not backed up, and without it the node cannot start and its identity cannot be recovered.",
+            path.display()
+        ),
+    )
+    .await?;
+    Ok((source, SourceKind::LocalFile))
+}
 
 async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProfileInput>> {
     let display_name = match ui
@@ -256,6 +328,35 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
         Some(_) => None,
         None => return Ok(None),
     };
+    let key_password = loop {
+        let Some(mut first) = ui
+            .secret_field(
+                "Key password",
+                "Seals the operator key, and only that key. The node starts without it; operator commands that sign need it. It is never stored.",
+                256,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let first = first.take_secret();
+        let Some(mut again) = ui
+            .secret_field(
+                "Repeat key password",
+                "Type the same key password again to confirm it.",
+                256,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let again = again.take_secret();
+        if *first == *again {
+            break first;
+        }
+    };
     if !ui
         .confirm(
             "Create operator and node identities?",
@@ -271,6 +372,7 @@ async fn collect_operator_profile(ui: &mut FlowUi) -> Result<Option<OperatorProf
             identity_statement,
         },
         contribution,
+        key_password,
     }))
 }
 
@@ -301,6 +403,7 @@ async fn run_core_initialization(
     let ceremony = InitOperatorCeremony {
         profile: profile.profile,
         entropy_contribution: profile.contribution,
+        operator_password: Some(Zeroizing::new(profile.key_password.as_bytes().to_vec())),
     };
     let mut task = tokio::task::spawn_blocking(move || {
         ryeos_node::run_init_with_operator_ceremony(&options, ceremony, |progress| {

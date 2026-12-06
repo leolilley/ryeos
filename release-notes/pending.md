@@ -115,6 +115,8 @@ Operator steps:
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
 
+The association also records, when given, the path of the platform unlock file (`platform_unlock_file`): `ryeos node host setup --platform-unlock-file <path>` for a node whose key files are platform held (sealed by a non-interactive `ryeos init --platform-unlock-file`). The supervised daemon is launched with `--platform-unlock-file <path>` and checks the file at every start (absolute, mode 0600, owned by the node's account, outside the app root, at least 32 bytes); the secret is never recorded and a descriptor source is refused for a supervised service. On a platform-held node add `--platform-unlock-file <path>` to the setup command in step 3; the file is not part of a credential backup.
+
 ### node-policy profile release-authority.yaml
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
@@ -135,6 +137,15 @@ Operator steps:
 ### bundle-resign scheduling
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed scheduling bundle, which adds the read-only `scheduler.explain_fire` service (`ryeos scheduler explain-fire <fire id>`).
+
+### bundle-resign environment-qualification
+
+The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) now names this release's `Cargo.lock`, whose `argon2` dependency is pinned to 0.5.3 without default features.
+
+Detector: D3b
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed environment-qualification bundle.
+- A release-authority node re-qualifies its Cargo vendor environment product before its next release calibration, because the qualification it holds was measured against the previous lock. Other nodes do nothing.
 
 ### bundle-resign .ryeos
 Operator steps:

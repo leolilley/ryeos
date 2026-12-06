@@ -120,7 +120,12 @@ The shared container entrypoint requires `RYEOS_SUBSTRATE_IMAGE` (the exact
 running image reference pinned by digest) and `RYEOS_SUBSTRATE_PROTOCOL` on
 first boot for **every** image using it, not just the bundle-source image.
 Set these in the deployment's runtime environment; an image cannot embed its
-own eventual registry digest. `RYEOS_INIT_NODE_PROFILE` remains the image's
+own eventual registry digest. The entrypoint also requires
+`RYEOS_PLATFORM_UNLOCK_FILE`: the absolute path of a file the platform's
+secret store mounts (at least 32 random bytes, mode 0600, owned by the node
+account, outside `/data`). Every key init creates is sealed under it and the
+daemon opens them with it; the variable names a path and never carries the
+secret, and a backup does not include the file. `RYEOS_INIT_NODE_PROFILE` remains the image's
 explicit seed selector, and the deployment must also set
 `RYEOS_INIT_HOST_CLASS` (`hosted` for `bundle-source` in a provider container)
 whenever the entrypoint
