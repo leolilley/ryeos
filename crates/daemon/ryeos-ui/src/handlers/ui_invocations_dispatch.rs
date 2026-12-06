@@ -1961,9 +1961,19 @@ async fn execute_projectless_service_act(
         None => local_handler_context,
     };
     // Explicit projectless authority is admitted only with no project
-    // context, as the HTTP service route runs it.
+    // context, and the subject is resolved and verified under that same
+    // context, as the HTTP service route runs it. The bound target was
+    // compared with a fresh compile before this point, and a service ref is
+    // never shadowed by a project file.
     let mut exec_ctx = prepared.exec_ctx.clone();
     exec_ctx.plan_ctx.project_context = ryeos_engine::contracts::ProjectContext::None;
+    let verified = ryeos_executor::executor::resolve_and_verify(
+        &exec_ctx.engine,
+        &exec_ctx.plan_ctx,
+        item_ref,
+        None,
+    )
+    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
     let result = ryeos_executor::executor::execute_service_verified(
         verified,
         item_ref,
