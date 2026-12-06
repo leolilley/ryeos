@@ -445,6 +445,17 @@ pub struct RecordedSubstrate {
 
 // ── Plan ────────────────────────────────────────────────────────────────
 
+/// The init flag that makes an init step replace the node's policy
+/// generation. The plan builder writes it and the apply keys the
+/// not-re-applied record and the destructive-flag check on it, so all of
+/// them read this one name.
+const INIT_REPLACES_POLICY_FLAG: &str = "--replace-node-policy-generation";
+
+/// Whether a plan step is an init that replaces the policy generation.
+fn step_replaces_policy_generation(step: &Step) -> bool {
+    step.kind == "init" && step.argv.iter().any(|arg| arg == INIT_REPLACES_POLICY_FLAG)
+}
+
 /// One command of the plan. `argv` is the exact command line; a value the
 /// operator still has to supply is the word `MISSING` and its flag is listed
 /// in `missing`.
@@ -997,7 +1008,7 @@ pub fn build_plan(facts: &Facts) -> Plan {
             if let Some(class) = recorded.and_then(|r| r.host_class.as_deref()) {
                 add_flag(&mut argv, "--host-class", Some(class));
             }
-            add_flag(&mut argv, "--replace-node-policy-generation", None);
+            add_flag(&mut argv, INIT_REPLACES_POLICY_FLAG, None);
             add_flag(
                 &mut argv,
                 "--confirm-node-policy-generation-replacement",
@@ -3073,7 +3084,7 @@ fn apply_preconditions(plan: &Plan, flags: ApplyFlags) -> std::result::Result<()
             (
                 "--replace-node-policy-generation",
                 flags.replace_node_policy_generation,
-                step.kind == "init" && carries("--replace-node-policy-generation"),
+                step_replaces_policy_generation(step),
             ),
             (
                 "--replace-substrate-identity",
@@ -3300,12 +3311,7 @@ async fn apply_plan(
                 command_line(&step.argv)
             ))?;
         }
-        let recorded = if step.kind == "init"
-            && step
-                .argv
-                .iter()
-                .any(|arg| arg == "--replace-node-policy-generation")
-        {
+        let recorded = if step_replaces_policy_generation(step) {
             record_not_reapplied_sections(facts)
         } else {
             Ok(())
@@ -4000,6 +4006,37 @@ mod tests {
         assert!(!runs_in_process("start"));
         assert!(!runs_in_process("stop"));
         assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn the_apply_records_exactly_the_init_steps_the_plan_builder_makes_replace_the_policy() {
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement {
+            reason: "stale".to_owned(),
+        };
+        let replacing = build_plan(&facts);
+        let init_steps: Vec<&Step> = replacing
+            .steps
+            .iter()
+            .filter(|step| step.kind == "init")
+            .collect();
+        assert!(!init_steps.is_empty(), "{:?}", replacing.steps);
+        assert!(
+            init_steps
+                .iter()
+                .all(|step| step_replaces_policy_generation(step)),
+            "{init_steps:?}"
+        );
+
+        let settled_plan = build_plan(&settled());
+        assert!(
+            !settled_plan
+                .steps
+                .iter()
+                .any(step_replaces_policy_generation),
+            "{:?}",
+            settled_plan.steps
+        );
     }
 
     #[test]
