@@ -784,6 +784,20 @@ mod tests {
         );
         assert!(widens(&strict, &loose));
         assert!(!widens(&loose, &strict));
+        // Whatever the stricter operator row holds, adding platform_held to
+        // it is wider.
+        for row in [
+            json!(["hardware_sealed"]),
+            json!(["operator_unlocked"]),
+            json!(["hardware_sealed", "operator_unlocked"]),
+        ] {
+            let base = with_role("operator", row.clone());
+            let mut widened = row.as_array().unwrap().clone();
+            widened.push(json!("platform_held"));
+            let candidate = with_role("operator", json!(widened));
+            assert!(widens(&base, &candidate), "{row}");
+            assert!(!widens(&candidate, &base), "{row}");
+        }
     }
 
     #[test]
