@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:01:45Z:d50afc7d1d0afa8e8f7170641c6d289323a7794da935e4445e18976cda433b20:P6OL9b6JvUfR+A+TK+f7CiEO9ON0kgvK252AIGgafPIRYyEVvX0tbYfeG2ShTBLVPy6pUo7Oj63VOUW9tmMZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:19:08Z:c17802ec534bd7c81afa890b4716c09f19e3fa3b7cee88d7b2605d3fbc7d3467:bsKGtyPTBgV4+mk5Lx3k/jPGe6R5QJsFmf4jA55PUP6I3BMMTxq2j+CePQLXFKS2ABdSCbHmJaJerFGkuDC/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -103,6 +103,12 @@ refused "up with a group-writable registry" --registry "${up[@]}" --node-root "$
 # The keys directory may not lie inside the node root or an operator's own node state.
 registry="$w/registry.md"
 printf '| Role | Fingerprint | Admitting node track |\n|---|---|---|\n' > "$registry"; chmod 0600 "$registry"
+# A registry that is private but malformed is refused before any key is made.
+bad_registry="$w/bad-registry.md"; printf 'not a registry table\n' > "$bad_registry"; chmod 0600 "$bad_registry"
+rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys" --registry "$bad_registry" 2>&1 >/dev/null)" || rc=$?
+check "up with a malformed private registry exit" "$rc" 4
+[[ $err == *"is unusable"* ]] || { echo "FAIL malformed registry: $err"; fail=1; }
+[[ -z "$(ls -A "$keys")" ]] || { echo "FAIL a malformed registry let rm-node-up create an operator key"; fail=1; }
 inside="$r/keys-inside"; mkdir -m 0700 "$inside" "$inside/app"
 rc=0; err="$("${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$inside" --registry "$registry" 2>&1 >/dev/null)" || rc=$?
 check "up with operator keys inside a node track exit" "$rc" 3

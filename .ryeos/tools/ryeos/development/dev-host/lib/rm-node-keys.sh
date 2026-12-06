@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:00:19Z:520a7b11190b835cb3e7ee7a1d2f81df2374a15794c0a14ec9921ee8ac42c00e:MqK2jNzr4RjXtZMU0njHvhOL1cWMKYZ9S7fXXuFZUf2ZoLonMAfNZdd79bFen+Ss+CNSl0G9doL52UY05O2TAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:19:08Z:ab02cf66cfbc11fcfb9e338025dd9538d0664a2f698a57eb361e921d03782a1f:+wYXPsmCJWIpdZblXPMI/8hN5Dg46XS9eBbIz8YXs3tI/YPUCQFSLxQA1RVEuzl9pjs4bTg/lwZZFs0vaBxQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: creating a key admits it to nothing.
@@ -41,8 +41,12 @@ if [[ ! -e $key && ! -L $key ]]; then
     # no moment exists where the private key is readable by anyone else.
     (umask 077 && openssl genpkey -algorithm ed25519 -out "$tmp")
     if ln -- "$tmp" "$key" 2>/dev/null; then created=yes; fi
+    # Drop the private name now, so the placed key has one link.
+    rm -f -- "$tmp"
 fi
 [[ -f $key && ! -L $key && -O $key ]] || fail 3 "$key is not a regular file you own"
+# A key hard-linked elsewhere could be read or replaced through the other name.
+[[ $(stat -c %h -- "$key") == 1 ]] || fail 3 "$key has more than one hard link"
 [[ $(stat -c %a -- "$key") == 600 ]] || fail 3 "$key must be mode 0600"
 
 # The DER form of an ed25519 public key ends with its 32 raw bytes.

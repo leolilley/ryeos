@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:14:22Z:f004db0f034c38ac1f063517da202cf743ed76de7aab880ed7530e96df8edeb5:/zLOhHXRA5U9JvaXGf8Z0jJ+r6x0iPKLxR312vgztVXylm8leRdZTdalvutRO9Sd2OU+C/5imkuEqeXT5UmcAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:19:08Z:557824333338acda31ac2b929eba079586a5988e779b9a09f0a99bcbc83a9b74:ZtASl6xKzzYONKTAwDCcCuL+cepKTBBnfh+3yMOxVTHAoYPEtjDpRW1lmWZ0cOrAmqBJj+1ghaSQAePGm+rqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -131,6 +131,11 @@ if [[ -n $registry ]]; then
             echo "rm-node-up: --operator-keys-dir $operator_keys_dir lies inside the node track $keys_track" >&2; exit 3
         fi
     fi
+    # The keys directory's own form, checked before anything is fetched or
+    # installed (rm-node-keys.sh checks it again when it makes or reads the key).
+    [[ $operator_keys_dir == /* && -d $operator_keys_dir && -O $operator_keys_dir && ! -L $operator_keys_dir \
+        && $(stat -c %a -- "$operator_keys_dir") == 700 ]] \
+        || { echo "rm-node-up: --operator-keys-dir must be an existing absolute directory you own, mode 0700, not a link: $operator_keys_dir" >&2; exit 3; }
 fi
 fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
 [[ -z ${RM_NODE_FETCH:-} ]] || private_file "rm-node-up: RM_NODE_FETCH" "$fetch" || exit 2
@@ -285,6 +290,11 @@ PY
         record_test_key "$registry" roadmap-operator "$operator_fingerprint" "$track"
     fi
     mark initialised
+elif [[ -n $operator_keys_dir ]]; then
+    # Init already ran, so its operator key is fixed: say so rather than
+    # silently ignore the option.
+    echo "rm-node-up[$track]: already initialised; --operator-keys-dir is not applied and the node keeps the operator key it was made with" >&2
+    printf '%s operator-key not-applied already-initialised\n' "$(date -u +%FT%TZ)" >> "$log"
 fi
 
 # A class whose process scopes are required needs one root `host setup`.
