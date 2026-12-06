@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use lillux::crypto::{Signer, Verifier};
+use lillux::crypto::Signer;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +119,8 @@ impl SignedRotateReceipt {
     }
 
     pub fn verify(&self, key: &lillux::crypto::VerifyingKey) -> Result<()> {
-        key.verify(
+        lillux::crypto::verify_ed25519(
+            key,
             &canonical_bytes(&self.body)?,
             &decode_signature(&self.signature)?,
         )

@@ -30,7 +30,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use lillux::crypto::{Signer, Verifier};
+use lillux::crypto::Signer;
 use lillux::vault::VaultSecretKey;
 use ryeos_app::credential_backup::{ParsedBackup, REVOCATION_EXPORT_KIND};
 use ryeos_app::credential_restore::{RestorePlanSummary, RestoreSources, plan_restore};
@@ -164,7 +164,8 @@ impl SignedRestoreReceipt {
     }
 
     pub fn verify(&self, key: &lillux::crypto::VerifyingKey) -> Result<()> {
-        key.verify(
+        lillux::crypto::verify_ed25519(
+            key,
             &canonical_bytes(&self.body)?,
             &decode_signature(&self.signature)?,
         )
