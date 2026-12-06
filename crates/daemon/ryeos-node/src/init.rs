@@ -66,8 +66,12 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
 mod bundle_install;
+mod completion_chain;
 mod derived_views;
 mod policy_profile_identity;
+
+#[cfg(feature = "test-support")]
+pub use completion_chain::write_test_fixture_successor;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -296,7 +300,7 @@ pub struct SubstrateImageReplacement {
     pub new_image_digest: String,
 }
 
-const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v5";
+const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
 /// the completion.
 const COMPLETION_OPERATIONS: &[&str] = &[
@@ -322,6 +326,10 @@ struct InitCompletionBody {
     capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
+    /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
+    /// `null` on a root completion. Present on the wire either way: the
+    /// signature covers it, so a document that omits it does not verify.
+    previous_completion_digest: Option<String>,
 }
 
 /// Immutable deployment identity used when admitting independently published
@@ -2050,6 +2058,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         authority: signer.authority()?,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let document = InitCompletionDocument {
@@ -2063,6 +2072,10 @@ fn write_init_completion(
     }
     let path = init_completion_path(app_root);
     lillux::with_exclusive_file_lock(&path, || {
+        // A root completion ends the successor chain before it.
+        if let Some(onboarding) = path.parent() {
+            completion_chain::end_chain(onboarding)?;
+        }
         lillux::atomic_write(&path, &bytes)
             .map_err(|error| anyhow!("write init completion {}: {error}", path.display()))
     })
@@ -2105,6 +2118,7 @@ pub fn prepare_prospective_init_completion(
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
         authority: crate::apply_authority::Authority::Operator,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
@@ -2468,20 +2482,31 @@ fn verify_init_completion_checking_capacity(
             .resolve(fingerprint)
             .copied()
     };
-    crate::apply_authority::verify(
-        canonical.as_bytes(),
-        &document.signature,
-        &document.body.authority,
-        document.request.as_ref(),
-        &crate::apply_authority::Acceptance {
-            node_key: &node_key,
-            operator_key: &lineage_lookup,
-            operations: COMPLETION_OPERATIONS,
-            allow_node_alone: true,
-            claimed_operator: &document.body.operator_fingerprint,
-        },
-    )
-    .context("verify init completion signature")?;
+    if document.body.previous_completion_digest.is_none() {
+        crate::apply_authority::verify(
+            canonical.as_bytes(),
+            &document.signature,
+            &document.body.authority,
+            document.request.as_ref(),
+            &crate::apply_authority::Acceptance {
+                node_key: &node_key,
+                operator_key: &lineage_lookup,
+                operations: COMPLETION_OPERATIONS,
+                allow_node_alone: true,
+                claimed_operator: &document.body.operator_fingerprint,
+            },
+        )
+        .context("verify init completion signature")?;
+    } else {
+        completion_chain::verify_head_chain(
+            app_root,
+            &path,
+            &bytes,
+            &node_key,
+            &lineage_lookup,
+            COMPLETION_OPERATIONS,
+        )?;
+    }
 
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
@@ -5533,6 +5558,78 @@ mod tests {
         .expect("rerun");
         let second = verify_init_completion(&state).unwrap().unwrap();
         assert_eq!(second.policy_generation_digest, pinned);
+    }
+
+    /// A policy replacement and its init re-run write the signed policy
+    /// generation and the onboarding records, and nothing else under the node
+    /// config directory: a node's own directive `limits` caps, set there by the
+    /// operator, are byte-identical afterwards.
+    #[test]
+    fn a_policy_replacement_leaves_the_node_config_limits_caps_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        run_init(&make_opts(&state, &user)).expect("initial standard generation");
+
+        let limits_dir = state.join(".ryeos/config/directive-runtime");
+        fs::create_dir_all(&limits_dir).unwrap();
+        let limits = limits_dir.join("limits.yaml");
+        let planted: &[u8] = b"limits:\n  turns: 7\n  tokens: 12345\n  spend_usd: 0.5\n";
+        fs::write(&limits, planted).unwrap();
+
+        let source = workspace_root().join("bundles");
+        let pinned = prospective_replacement_policy_digest(
+            &state,
+            &source,
+            "standard-central-auth",
+            "local",
+            &[dev_trust_file()],
+            &Default::default(),
+        )
+        .expect("the generation the seed would install");
+        let replacement = InitOptions {
+            app_root: state.clone(),
+            bind: None,
+            uds_path: None,
+            source_dir: source,
+            trust_files: vec![dev_trust_file()],
+            node_profile: Some("standard-central-auth".to_owned()),
+            host_class: Some("local".to_owned()),
+            substrate_identity: None,
+            replace_node_policy_generation: true,
+            policy_carry: Default::default(),
+            replace_substrate_identity: false,
+            confirm_substrate_identity_replacement: false,
+            invalidate_bindings: Vec::new(),
+            skip_preflight: true,
+        };
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        run_init_under_lock(
+            &replacement,
+            &lock,
+            Some(&pinned),
+            InitAuthority::OperatorProcess,
+        )
+        .expect("replacement");
+        // The init re-run of the same request, as after an interrupted apply.
+        invalidate_init_completion(&state).unwrap();
+        run_init_under_lock(
+            &replacement,
+            &lock,
+            Some(&pinned),
+            InitAuthority::OperatorProcess,
+        )
+        .expect("init re-run");
+
+        assert_eq!(fs::read(&limits).unwrap(), planted);
+        let entries = fs::read_dir(&limits_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, [std::ffi::OsString::from("limits.yaml")]);
     }
 
     /// The `native_capacity` member of the node's installed policy generation.

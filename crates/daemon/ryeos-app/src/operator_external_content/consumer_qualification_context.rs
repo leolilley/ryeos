@@ -783,6 +783,7 @@ mod tests {
 
     #[test]
     fn absent_environment_definition_is_refused() -> Result<()> {
+        ryeos_engine::skip_without_live_bundles!(Ok(()));
         let root = tempfile::tempdir()?;
         let (_state_owner, mut state) = crate::state::test_support::build(root.path())?;
         let core = ryeos_engine::test_support::core_bundle_root();

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:17:16Z:ec5d786edabcc2c0629e05d5c50e3bc676aca619a6b6c32833fcd2639af70fbc:Dq7aokrC1EXGLtTN60KJNjjXh3TRC2E1k7mdzsw6i0BJBGAVMgA94Zze3QdJzm2mZTKirX8oGIsQmqk7vcNWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T21:40:50Z:03a1a539b9868e9352ce9443bd377603817da97f0903b93bf9cce532a14f613d:jOvsdhnIBReqp6E+mwsD/jk7Mx8Vfc18Ag2clLthAZPazfEJdBb6qOYShp6QYqBwXE8Bys7T8k6zV7QF/I1yBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -93,9 +93,19 @@ the same persisted configuration.
 ryeos stop [--force] [--app-root <dir>]
 ```
 
-Connects to a configured live UDS, captures the kernel-authenticated peer with
-`SO_PEERCRED` and `SO_PEERPIDFD`, verifies the peer names `ryeosd`, and sends
-`SIGTERM` through that pidfd. The default graceful wait is 10 seconds.
+Connects to a configured live UDS and captures the kernel-authenticated peer
+with a pidfd (`SO_PEERPIDFD`; on a kernel before 6.5, `pidfd_open` on the
+`SO_PEERCRED` pid fenced by a process start-time check). The daemon clears its
+dumpable flag at start, so stop cannot read its executable from `/proc`.
+Instead stop sends a fresh random 32-byte challenge and the daemon answers
+with its node-key signature over the challenge, its pid, stop's own pid and
+uid, the node fingerprint and the SHA-256 of its own executable. Stop verifies
+that signature against the node's public identity and requires the pid to be
+the pinned one, then sends `SIGTERM` through the pidfd. A daemon that holds no
+usable node key answers unsigned (`unproven-locked`); stop accepts that only
+when the pinned process's boot, pid and start time equal those the daemon
+recorded in its lifecycle marker, and reports `identity=unproven-locked`.
+The default graceful wait is 10 seconds.
 `--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
 waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
 RPC response.

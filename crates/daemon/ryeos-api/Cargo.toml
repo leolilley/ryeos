@@ -94,6 +94,7 @@ rusqlite = { workspace = true }
 ryeos-app = { workspace = true, features = ["test-support"] }
 ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-scheduler = { workspace = true, features = ["test-support"] }
+ryeos-directive-definition = { workspace = true }
 
 [lints]
 workspace = true
