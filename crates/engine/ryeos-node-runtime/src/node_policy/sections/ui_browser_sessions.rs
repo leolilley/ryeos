@@ -394,9 +394,10 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         max_art_grants: base_art_grants,
         shared_presentation: base_shared,
         seat: base_seat,
-        // The address browsers reach the node at selects the launch URL and
-        // the cookie's `Secure` attribute; it grants a session nothing.
-        public_origin: _,
+        // The origin launch URLs carry launch tokens to and the cookie's
+        // `Secure` attribute follow it, so any change to it is wider:
+        // added, removed, a different origin or a weaker scheme.
+        public_origin: base_public_origin,
     } = &base;
     let UiBrowserSessionPolicy {
         schema: _,
@@ -411,7 +412,7 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         max_art_grants,
         shared_presentation,
         seat,
-        public_origin: _,
+        public_origin,
     } = &candidate;
     let SharedPresentationPolicyLimits {
         max_declaration_bytes: base_declaration_bytes,
@@ -479,6 +480,7 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         || session_scopes
             .iter()
             .any(|scope| !base_scopes.contains(scope))
+        || public_origin != base_public_origin
 }
 
 #[cfg(test)]
@@ -942,6 +944,35 @@ mod tests {
         ] {
             assert!(super::widens(&base, &candidate), "{what}");
         }
+    }
+
+    #[test]
+    fn a_public_origin_set_where_there_was_none_is_wider() {
+        let base = current_body();
+        let candidate = changed(|b| b["public_origin"] = "https://node.example".into());
+        assert!(widens(&base, &candidate));
+        assert!(
+            widens(&candidate, &base),
+            "removing the origin is wider too"
+        );
+    }
+
+    #[test]
+    fn a_different_public_origin_is_wider() {
+        let base = changed(|b| b["public_origin"] = "https://node.example".into());
+        let candidate = changed(|b| b["public_origin"] = "https://other.example".into());
+        assert!(widens(&base, &candidate));
+    }
+
+    #[test]
+    fn a_public_origin_moved_from_https_to_http_is_wider() {
+        let base = changed(|b| b["public_origin"] = "https://node.example".into());
+        let candidate = changed(|b| b["public_origin"] = "http://node.example".into());
+        assert!(widens(&base, &candidate));
+        assert!(
+            !widens(&base, &base.clone()),
+            "the same origin is not wider"
+        );
     }
 
     #[test]
