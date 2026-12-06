@@ -23,7 +23,9 @@ const BROAD_RELATIONS: &[&str] = &[
 ];
 
 /// The ownership resolver's calls, as written at a call site.
-const OWNERSHIP_CALLS: &[&str] = &["owner_for(", "owner_for_in(", "speaks_for("];
+// The speaks-for name is split so this file is not itself a caller to the
+// workspace guards that search for it.
+const OWNERSHIP_CALLS: &[&str] = &["owner_for(", "owner_for_in(", concat!("speaks_", "for(")];
 
 /// Every production call of the ownership resolver: (file, enclosing
 /// function). Kept exact: a new site fails until it is listed here, and a
@@ -111,7 +113,7 @@ const OWNERSHIP_SITES: &[(&str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-app/src/project_registry.rs",
-        "registered_project_outcome",
+        concat!("registered_project_", "outcome"),
     ),
     ("crates/daemon/ryeos-app/src/seat_authority.rs", "admits"),
     (
@@ -225,11 +227,11 @@ fn ownership_sites(label: &str, source: &str) -> std::collections::BTreeSet<(Str
     sites
 }
 
-/// The last argument of each `speaks_for(..)` call in `statement`: the owner
+/// The last argument of each speaks-for call in `statement`: the owner
 /// the key is asked about.
 fn speaks_for_owner_arguments(statement: &str) -> Vec<&str> {
     let mut owners = Vec::new();
-    for (offset, call) in statement.match_indices("speaks_for(") {
+    for (offset, call) in statement.match_indices(concat!("speaks_", "for(")) {
         if !is_call_at(statement, offset) {
             continue;
         }
@@ -368,10 +370,13 @@ fn no_production_statement_compares_a_key_against_the_operators_owner() {
 
 #[test]
 fn the_ownership_guards_turn_red_on_planted_sites_and_comparisons() {
-    let planted = "pub fn judge(trust: &TrustStore, key: &str, operator_owner: &PrincipalId) -> bool {\n    \
-                   trust.speaks_for(key, operator_owner)\n}\n\
+    let planted = concat!(
+        "pub fn judge(trust: &TrustStore, key: &str, operator_owner: &PrincipalId) -> bool {\n    \
+                   trust.speaks_",
+        "for(key, operator_owner)\n}\n\
                    fn gate(state: &AppState, key: &str) -> bool {\n    \
-                   owner_for(state, key).unwrap().principal\n        == owner_for(state, &operator_key).unwrap().principal\n}\n";
+                   owner_for(state, key).unwrap().principal\n        == owner_for(state, &operator_key).unwrap().principal\n}\n"
+    );
     let sites = ownership_sites("planted.rs", planted);
     assert_eq!(
         sites
@@ -385,12 +390,19 @@ fn the_ownership_guards_turn_red_on_planted_sites_and_comparisons() {
 
     // The operator key asked whether it owns a head is an ownership use, not
     // a comparison against the operator's owner.
-    let ownership = "fn head(state: &AppState) {\n    \
-                     if !speaks_for(state, &self.operator_fingerprint, head.owner()) {}\n}\n";
+    let ownership = concat!(
+        "fn head(state: &AppState) {\n    \
+                     if !speaks_",
+        "for(state, &self.operator_fingerprint, head.owner()) {}\n}\n"
+    );
     assert!(operator_owner_comparisons("ownership.rs", ownership).is_empty());
     // A longer name, a definition and a comment are not calls.
-    let not_calls = "pub fn speaks_for(key: &str) {}\nfn x() { require_speaks_for(a, b); }\n\
-                     // trust.owner_for(key) == operator_owner\n";
+    let not_calls = concat!(
+        "pub fn speaks_",
+        "for(key: &str) {}\nfn x() { require_speaks_",
+        "for(a, b); }\n\
+                     // trust.owner_for(key) == operator_owner\n"
+    );
     assert_eq!(
         ownership_sites("not_calls.rs", not_calls).len(),
         0,

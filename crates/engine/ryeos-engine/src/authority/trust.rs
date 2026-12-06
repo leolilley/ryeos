@@ -2752,11 +2752,9 @@ mod tests {
         let (author_sk, author_vk, author_fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
         let person = SigningKey::from_bytes(&[5u8; 32]);
-        let person_principal = PrincipalId::solo(&format!(
-            "fp:{}",
-            compute_fingerprint(&person.verifying_key())
-        ))
-        .unwrap();
+        let person_record =
+            crate::authority::trust::principal_pin_for_tests(&person, &[&author_sk]);
+        let person_principal = person_record.principal.clone();
         let store = TrustStore::from_registry(
             node_vk,
             vec![record_for(
@@ -2778,9 +2776,7 @@ mod tests {
             verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
         assert_eq!(before, TrustClass::Untrusted, "no record joins the author");
 
-        let cured = store.with_pinned_record_for_tests(
-            crate::authority::trust::principal_pin_for_tests(&person, &[&author_sk]),
-        );
+        let cured = store.with_pinned_record_for_tests(person_record);
         let (after, _) = verify_item_signature(&content, &header, &envelope, &cured, &ctx).unwrap();
         assert_eq!(
             after,

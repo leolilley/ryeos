@@ -441,7 +441,7 @@ fn write_node_signed(
 }
 
 /// Pin, on the node at `app_root`, a record rooted at `root` whose root adds
-/// each of `added`, through [`write_principal_pin`], so a store loaded from
+/// each of `added`, through the node's pin writer, so a store loaded from
 /// `app_root` afterwards resolves each added key to `root`'s principal. For
 /// tests that join a second key to an owner the way a node does. A principal
 /// already pinned with a different history is refused as a fork.
