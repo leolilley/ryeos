@@ -155,7 +155,10 @@ mod tests {
         assert_eq!(refusal.stage, "setgroups");
         assert_eq!(refusal.errno, 13);
         assert!(refusal.apparmor_restricted);
-        assert_eq!(decode_report(&[1, 1, 0], false).unwrap_err().stage, "unshare");
+        assert_eq!(
+            decode_report(&[1, 1, 0], false).unwrap_err().stage,
+            "unshare"
+        );
         assert_eq!(decode_report(&[3, 1, 1], false).unwrap_err().errno, 257);
     }
 
