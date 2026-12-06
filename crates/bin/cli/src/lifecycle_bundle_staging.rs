@@ -65,12 +65,23 @@ struct ApplyArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
 
+    /// Apply now: queue the request, stop the node, start it so its startup
+    /// applies the request, and print the receipt. A node that is already
+    /// stopped is only started.
+    #[arg(long, conflicts_with = "json")]
+    now: bool,
+
+    /// With --now: how long to wait for the node to stop, in seconds.
+    /// Defaults to 60; at most 600.
+    #[arg(long, requires = "now", value_parser = clap::value_parser!(u64).range(1..=600))]
+    wait_secs: Option<u64>,
+
     /// Emit JSON instead of human-readable text.
     #[arg(long)]
     json: bool,
 }
 
-pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+pub async fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<ApplyArgs>(argv, console)? else {
         return Ok(());
     };
@@ -124,7 +135,165 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         crate::tty::Row::key_value("request", accepted.request_digest.clone()),
     ];
     console.status(&banner)?;
+    if args.now {
+        apply_now(
+            &app_root,
+            args.wait_secs.unwrap_or(DEFAULT_WAIT_SECS),
+            &accepted.request_digest,
+            console,
+        )
+        .await?;
+    }
     Ok(())
+}
+
+const DEFAULT_WAIT_SECS: u64 = 60;
+
+/// Stop the node, start it so its own startup applies the queued request, and
+/// print what the node recorded for it. The node is not drained of running
+/// threads: its graceful stop gives each a grace and restart recovery takes
+/// the rest, as on any `ryeos stop`.
+async fn apply_now(
+    app_root: &Path,
+    wait_secs: u64,
+    request_digest: &str,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let root = app_root.display().to_string();
+    let stop_argv = [
+        "--app-root".to_owned(),
+        root.clone(),
+        "--timeout-secs".to_owned(),
+        wait_secs.to_string(),
+    ];
+    crate::lifecycle_commands::run_stop_command(&stop_argv, console)
+        .await
+        .with_context(|| {
+            format!(
+                "the node did not stop within {wait_secs}s and is left as it was; the request {request_digest} stays queued and applies at the node's next start"
+            )
+        })?;
+    let start_argv = ["--app-root".to_owned(), root];
+    crate::lifecycle_commands::run_start_command(&start_argv, console)
+        .await
+        .with_context(|| {
+            format!(
+                "the node stopped but did not start; the request {request_digest} stays queued and applies at the next successful start"
+            )
+        })?;
+    let report = ryeos_node::offline_operation::deliver::local_status_report(app_root)?;
+    let outcome = request_outcome(&report, request_digest);
+    let (tone, title) = match &outcome {
+        RequestOutcome::Receipt { refused: false, .. } => (crate::tty::Tone::Good, "APPLIED"),
+        RequestOutcome::Receipt { refused: true, .. } => (crate::tty::Tone::Warn, "REFUSED"),
+        RequestOutcome::Refused { .. } => (crate::tty::Tone::Warn, "NOT APPLIED"),
+        RequestOutcome::StillQueued => (crate::tty::Tone::Warn, "STILL QUEUED"),
+    };
+    let mut banner = crate::tty::StatusBanner::new(tone, title);
+    banner
+        .rows
+        .push(crate::tty::Row::key_value("request", request_digest));
+    match &outcome {
+        RequestOutcome::Receipt {
+            outcome,
+            code,
+            recorded_at,
+            ..
+        } => {
+            banner
+                .rows
+                .push(crate::tty::Row::key_value("outcome", outcome.clone()));
+            if let Some(code) = code {
+                banner
+                    .rows
+                    .push(crate::tty::Row::key_value("code", code.clone()));
+            }
+            banner.rows.push(crate::tty::Row::key_value(
+                "recorded at",
+                recorded_at.clone(),
+            ));
+        }
+        RequestOutcome::Refused { reason } => {
+            banner
+                .rows
+                .push(crate::tty::Row::key_value("reason", reason.clone()));
+        }
+        RequestOutcome::StillQueued => {
+            banner.detail = Some(
+                "the node started without applying the request; see `ryeos node offline-operation list`"
+                    .to_owned(),
+            );
+        }
+    }
+    console.status(&banner)?;
+    match outcome {
+        RequestOutcome::Receipt { refused: false, .. } => Ok(()),
+        RequestOutcome::Receipt { code, .. } => bail!(
+            "the node refused the apply request: {}",
+            code.as_deref().unwrap_or("no code recorded")
+        ),
+        RequestOutcome::Refused { reason } => {
+            bail!("the node did not apply the request: {reason}")
+        }
+        RequestOutcome::StillQueued => bail!("the node started without applying the request"),
+    }
+}
+
+/// What a node's status report says about one request.
+#[derive(Debug, PartialEq, Eq)]
+enum RequestOutcome {
+    /// The node recorded a receipt; `refused` when the operation's result is a
+    /// refusal or a plan stopped part-way.
+    Receipt {
+        outcome: String,
+        code: Option<String>,
+        recorded_at: String,
+        refused: bool,
+    },
+    /// The node refused the request before applying it and recorded why.
+    Refused { reason: String },
+    /// The request is still in the inbox.
+    StillQueued,
+}
+
+fn request_outcome(report: &Value, request_digest: &str) -> RequestOutcome {
+    let items = |field: &str| {
+        report
+            .get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item.get("request_digest").and_then(Value::as_str) == Some(request_digest)
+            })
+            .collect::<Vec<_>>()
+    };
+    if let Some(receipt) = items("receipts").into_iter().next_back() {
+        let text = |field: &str| {
+            receipt
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let outcome = text("outcome").unwrap_or_else(|| "applied".to_owned());
+        let code = text("code");
+        return RequestOutcome::Receipt {
+            refused: code.is_some() || outcome != "applied",
+            outcome,
+            code,
+            recorded_at: text("recorded_at").unwrap_or_default(),
+        };
+    }
+    if let Some(refusal) = items("refusals").into_iter().next_back() {
+        let reason = refusal
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("no reason recorded");
+        return RequestOutcome::Refused {
+            reason: reason.to_owned(),
+        };
+    }
+    RequestOutcome::StillQueued
 }
 
 /// Sign `arguments` for `operation` with the node's own operator key and
@@ -384,6 +553,69 @@ mod tests {
         for flag in ["--name", "--digest", "--replace", "--signing-key", "--json"] {
             assert!(help.contains(flag), "{flag}");
         }
+    }
+
+    #[test]
+    fn help_names_the_now_flags() {
+        let help = <ApplyArgs as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for flag in ["--now", "--wait-secs"] {
+            assert!(help.contains(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn now_conflicts_with_json_and_wait_secs_needs_now() {
+        use clap::Parser;
+        let base = ["--name", "docs", "--digest", &"a".repeat(64)];
+        let parse =
+            |extra: &[&str]| ApplyArgs::try_parse_from(base.iter().chain(extra.iter()).copied());
+        assert!(parse(&["--now", "--wait-secs", "30"]).is_ok());
+        assert!(parse(&["--now", "--json"]).is_err());
+        assert!(parse(&["--wait-secs", "30"]).is_err());
+        assert!(parse(&["--now", "--wait-secs", "0"]).is_err());
+        assert!(parse(&["--now", "--wait-secs", "601"]).is_err());
+    }
+
+    #[test]
+    fn a_request_is_reported_by_its_receipt_its_refusal_or_its_place_in_the_inbox() {
+        let report = json!({
+            "queued": [{ "request_digest": "q" }],
+            "receipts": [
+                { "request_digest": "ok", "outcome": "applied", "code": null,
+                  "recorded_at": "2026-12-06T00:00:00Z" },
+                { "request_digest": "no", "outcome": "refused", "code": "lane_refused",
+                  "recorded_at": "2026-12-06T00:01:00Z" },
+            ],
+            "refusals": [{ "request_digest": "r", "reason": "expired" }],
+        });
+        assert_eq!(
+            request_outcome(&report, "ok"),
+            RequestOutcome::Receipt {
+                outcome: "applied".into(),
+                code: None,
+                recorded_at: "2026-12-06T00:00:00Z".into(),
+                refused: false,
+            }
+        );
+        assert_eq!(
+            request_outcome(&report, "no"),
+            RequestOutcome::Receipt {
+                outcome: "refused".into(),
+                code: Some("lane_refused".into()),
+                recorded_at: "2026-12-06T00:01:00Z".into(),
+                refused: true,
+            }
+        );
+        assert_eq!(
+            request_outcome(&report, "r"),
+            RequestOutcome::Refused {
+                reason: "expired".into()
+            }
+        );
+        assert_eq!(request_outcome(&report, "q"), RequestOutcome::StillQueued);
+        assert_eq!(request_outcome(&report, "x"), RequestOutcome::StillQueued);
     }
 
     #[test]
