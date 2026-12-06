@@ -2261,6 +2261,13 @@ impl LiveStateStoreCloseFailure {
         )
     }
 }
+/// Wait for in-flight workspace release threads, which hold the store, then
+/// ask for sole ownership.
+fn drain_then_unwrap(shared: Arc<StateStore>) -> std::result::Result<StateStore, Arc<StateStore>> {
+    shared.drain_workspace_releases();
+    Arc::try_unwrap(shared)
+}
+
 fn advance_close(
     factory: Arc<OriginalNativeFactory>,
     custody: StoreCloseCustody,
@@ -2272,10 +2279,7 @@ fn advance_close(
         return Err(retain(error, custody));
     }
     let custody = match custody {
-        StoreCloseCustody::Shared(shared) => match {
-            shared.drain_workspace_releases();
-            Arc::try_unwrap(shared)
-        } {
+        StoreCloseCustody::Shared(shared) => match drain_then_unwrap(shared) {
             Ok(store) => StoreCloseCustody::Store(store),
             Err(shared) => {
                 return Err(retain(
