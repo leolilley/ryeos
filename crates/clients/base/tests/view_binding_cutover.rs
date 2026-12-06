@@ -668,8 +668,8 @@ fn every_bundled_view_resolves_and_validates_under_the_named_source_contract() {
     let files = yaml_files_below(&views_root);
     assert_eq!(
         files.len(),
-        53,
-        "authored inventory includes the Surfaces catalogue and session-details View"
+        54,
+        "authored inventory includes the Surfaces catalogue, the session-details View and the Home hero"
     );
 
     let mut raw_by_ref = BTreeMap::new();
