@@ -147,7 +147,8 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
-    /// `principal record` or `calibration platform evidence`.
+    /// `principal record`, `calibration platform evidence` or `private key
+    /// file`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2138,6 +2139,7 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
+    found.extend(detect_plain_key_files(app_root)?);
     Ok(found)
 }
 
@@ -2381,6 +2383,56 @@ fn detect_calibration_evidence(app_root: &Path) -> Observed<Vec<StoredRecordFind
         }
         None => Ok(Vec::new()),
     }
+}
+
+/// Reader 5: the operator, node, authoring and vault key paths. Every private
+/// key is now a `ryeos/key-file/v1` file and every loader refuses a plain PEM
+/// (or plain key line) at a key path, so a node that lay on the older shape
+/// cannot start. Each path is peeked with one bounded no-follow read and
+/// classified by Lillux from its first bytes and clear header; no key material
+/// is parsed, nothing is unsealed and nothing is written. An absent key has no
+/// finding (a node without that key, or no node, has nothing to cure); a path
+/// that is neither a key file nor a plain key, or cannot be read within the
+/// bound, is an unobserved check.
+fn detect_plain_key_files(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    use lillux::crypto::key_file::{KeyPathContent, MAX_KEY_FILE_BYTES, classify_key_path_bytes};
+    let roots = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf());
+    let paths = [
+        roots.operator_signing_key_path(),
+        roots.node_signing_key_path(),
+        roots.authoring_signing_key_path(),
+        app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node")
+            .join("vault")
+            .join("private_key.pem"),
+    ];
+    let mut found = Vec::new();
+    for path in paths {
+        let Some(bytes) =
+            lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_KEY_FILE_BYTES)
+                .map_err(|error| format!("{}: {error:#}", path.display()))?
+        else {
+            continue;
+        };
+        match classify_key_path_bytes(&bytes) {
+            KeyPathContent::KeyFile => {}
+            KeyPathContent::PlainPrivateKey => found.push(StoredRecordFinding {
+                record_kind: "private key file",
+                file: path.display().to_string(),
+                found: "a plain private key".to_owned(),
+                expected: lillux::crypto::key_file::KEY_FILE_FORMAT.to_owned(),
+                cure: format!(
+                    "stop the node, then run `ryeos key import {} --slot supplied_secret` (or `--slot password --password-file <file>`); the key, its fingerprint and its principal id do not change",
+                    shell_word(&path.display().to_string())
+                ),
+            }),
+            KeyPathContent::Unreadable(reason) => {
+                return Err(format!("{} {reason}", path.display()));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Observe the node. `drift` runs the two detectors that compare the node
@@ -5511,6 +5563,101 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         lillux::create_tree_symlink(&outside.path().join("pin.json"), &dir.join(pin_name()))
             .unwrap();
         let observed = detect_stored_records(app.path());
+        assert!(
+            !matches!(&observed, Ok(found) if !found.is_empty()),
+            "the link target was read"
+        );
+    }
+
+    fn key_paths(app: &Path) -> [PathBuf; 4] {
+        let roots = ryeos_engine::roots::RuntimeRoot::new(app.to_path_buf());
+        [
+            roots.operator_signing_key_path(),
+            roots.node_signing_key_path(),
+            roots.authoring_signing_key_path(),
+            app.join(ryeos_engine::AI_DIR)
+                .join("node")
+                .join("vault")
+                .join("private_key.pem"),
+        ]
+    }
+
+    fn plant_key(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    const PLAIN_PEM: &[u8] =
+        b"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----\n";
+
+    #[test]
+    fn an_absent_key_store_gives_no_key_finding() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_plain_key_files(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn key_files_give_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let sealed = lillux::crypto::key_file::seal(
+            lillux::crypto::key_file::KeyFileAlgorithm::Ed25519,
+            &[3u8; 32],
+            "node",
+            &[lillux::crypto::key_file::SlotSpec::supplied_secret(
+                [5u8; 32],
+            )],
+        )
+        .unwrap();
+        for path in key_paths(app.path()) {
+            plant_key(&path, &sealed);
+        }
+        assert_eq!(detect_plain_key_files(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_plain_key_at_a_key_path_is_a_finding_cured_by_key_import() {
+        let app = tempfile::tempdir().unwrap();
+        let paths = key_paths(app.path());
+        for path in &paths {
+            plant_key(path, PLAIN_PEM);
+        }
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found.iter().all(|f| f.record_kind == "private key file"));
+        for (finding, path) in found.iter().zip(&paths) {
+            assert_eq!(finding.file, path.display().to_string());
+            assert_eq!(finding.expected, "ryeos/key-file/v1");
+            assert!(finding.cure.contains("stop the node"), "{}", finding.cure);
+            assert!(
+                finding.cure.contains("ryeos key import"),
+                "{}",
+                finding.cure
+            );
+        }
+    }
+
+    #[test]
+    fn a_damaged_or_oversized_key_path_is_an_unobserved_check() {
+        for bytes in [
+            b"not a key at all".to_vec(),
+            b"{\"format\":\"ryeos/key-file/v9\"}".to_vec(),
+            vec![b' '; lillux::crypto::key_file::MAX_KEY_FILE_BYTES as usize + 1],
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            plant_key(&key_paths(app.path())[1], &bytes);
+            assert!(detect_stored_records(app.path()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_symlinked_key_path_is_not_followed() {
+        let app = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("key"), PLAIN_PEM).unwrap();
+        let path = &key_paths(app.path())[0];
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        lillux::create_tree_symlink(&outside.path().join("key"), path).unwrap();
+        let observed = detect_plain_key_files(app.path());
         assert!(
             !matches!(&observed, Ok(found) if !found.is_empty()),
             "the link target was read"
