@@ -131,6 +131,9 @@ pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<b
     runit::retire(name, expected)
 }
 
+#[cfg(unix)]
+pub use installation::check_administrator_request;
 pub use installation::{
-    exec_install_transaction, run_as_administrator, validate_install_transaction,
+    AdministratorRequestRefused, exec_install_transaction, run_as_administrator,
+    validate_install_transaction,
 };

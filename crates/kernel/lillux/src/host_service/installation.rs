@@ -6,7 +6,7 @@
 //! process-local mutex.
 
 use std::ffi::OsString;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -210,6 +210,76 @@ pub fn validate_install_transaction(package_root: &Path, descriptor: u32) -> Res
     Ok(())
 }
 
+/// The host's elevation utility.
+#[cfg(unix)]
+const ELEVATOR: &str = "/usr/bin/sudo";
+
+/// A program or elevation utility the administrator boundary does not accept.
+/// Nothing was elevated.
+#[derive(Debug)]
+pub struct AdministratorRequestRefused {
+    /// The program or the elevation utility that was refused.
+    pub path: PathBuf,
+    /// The property it lacks.
+    pub reason: String,
+}
+
+impl AdministratorRequestRefused {
+    /// The stable refusal code.
+    pub const fn code(&self) -> &'static str {
+        "administrator_request_refused"
+    }
+}
+
+impl std::fmt::Display for AdministratorRequestRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {}: {}",
+            self.code(),
+            self.path.display(),
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for AdministratorRequestRefused {}
+
+/// The pinned files one administrator request runs.
+#[cfg(unix)]
+struct AdministratorRequest {
+    program: PinnedRegularFile,
+    elevator: PinnedRegularFile,
+}
+
+/// The one acceptance rule for an administrator request: the program, the
+/// elevation utility and every directory above them are owned by the
+/// administrator and writable by nobody else.
+#[cfg(unix)]
+fn accept_administrator_request(
+    program: &Path,
+) -> std::result::Result<AdministratorRequest, AdministratorRequestRefused> {
+    let refused = |path: &Path, error: anyhow::Error| AdministratorRequestRefused {
+        path: path.to_path_buf(),
+        reason: format!("{error:#}"),
+    };
+    let elevator_path = Path::new(ELEVATOR);
+    Ok(AdministratorRequest {
+        program: pin_administrator_regular(program).map_err(|error| refused(program, error))?,
+        elevator: pin_administrator_elevator(elevator_path)
+            .map_err(|error| refused(elevator_path, error))?,
+    })
+}
+
+/// Whether [`run_as_administrator`] would accept this program on this host.
+/// It elevates and prompts for nothing; the run checks again.
+#[cfg(unix)]
+pub fn check_administrator_request(
+    program: &Path,
+) -> std::result::Result<(), AdministratorRequestRefused> {
+    accept_administrator_request(program).map(drop)
+}
+
 /// Request the host's administrator boundary for one exact root-owned program.
 /// Applications never name an elevation utility or a platform-specific prompt.
 /// This is a one-shot maintenance boundary, not a worker capability or daemon
@@ -219,11 +289,10 @@ pub fn run_as_administrator(program: &Path, arguments: &[OsString]) -> Result<()
     // Validate the target as an exact root-owned image here, then pass its
     // administrator-owned absolute pathname across that boundary. Retaining an
     // FD and spelling `/proc/self/fd/N` would be a false authority claim.
-    let program = pin_administrator_regular(program)?;
     #[cfg(unix)]
     {
-        let elevating = pin_administrator_elevator(Path::new("/usr/bin/sudo"))?
-            .inherited_descriptor_authority()?;
+        let AdministratorRequest { program, elevator } = accept_administrator_request(program)?;
+        let elevating = elevator.inherited_descriptor_authority()?;
         let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
         let mut request =
             administrator_command(elevating.path(), program.path(), arguments, interactive)?;
@@ -321,6 +390,18 @@ mod tests {
         let target = root.join("real");
         std::fs::write(&target, b"x").unwrap();
         target
+    }
+
+    #[test]
+    fn the_check_refuses_what_the_run_refuses_and_names_the_path() {
+        let dir = tree();
+        let program = real(dir.path());
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let refused = check_administrator_request(&program).unwrap_err();
+        assert_eq!(refused.path, program);
+        assert_eq!(refused.code(), "administrator_request_refused");
+        let run = run_as_administrator(&program, &[]).unwrap_err();
+        assert_eq!(run.to_string(), refused.to_string());
     }
 
     #[test]

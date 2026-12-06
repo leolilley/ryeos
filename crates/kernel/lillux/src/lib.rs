@@ -27,6 +27,8 @@ pub mod signal {
 }
 pub mod locks;
 pub mod loopback;
+#[cfg(target_os = "linux")]
+pub mod machine_capacity;
 pub mod network;
 pub mod platform;
 pub mod process_control;
@@ -106,13 +108,15 @@ pub use cas::{
     canonical_json_bytes_bounded, sha256_hex, shard_path, valid_hash,
 };
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
+#[cfg(unix)]
+pub use host_service::check_administrator_request;
 pub use host_service::{
-    HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
-    MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
-    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
-    provision_host_service, retire_host_service, run_as_administrator,
-    validate_install_transaction,
+    AdministratorRequestRefused, HostServiceAssociation, HostServiceController,
+    HostServiceInstallation, HostServiceLaunch, HostServiceLogDirectoryRefused, LogRootAdmission,
+    MAXIMUM_CONTROLLER_OOM_SCORE_ADJ, MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources,
+    NodeHostResourcesRefusal, discover_host_service, exec_install_transaction,
+    host_log_root_admission, list_host_services, provision_host_service, retire_host_service,
+    run_as_administrator, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
