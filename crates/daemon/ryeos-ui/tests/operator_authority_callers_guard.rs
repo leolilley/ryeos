@@ -53,7 +53,7 @@ const CALLERS: &[Caller] = &[
         files: &["crates/daemon/ryeos-api/src/handlers/threads_input.rs"],
         class: "ACT",
         unlocks: "whether a continuation may rebind a ref binding of the thread (the model binding, and any other name the runtime contract allows): a caller that is not the operator is refused rebind_operator_only before any successor is prepared, the operator is held to the model choices models/options lists",
-        test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_rebind_is_refused_rebind_operator_only; an_operator_rebind_to_an_offered_choice_is_allowed",
+        test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_rebind_is_refused_rebind_operator_only; an_operator_rebind_to_an_offered_choice_is_allowed; crates/bin/daemon/tests e2e_directive_non_operator_rebind_is_refused_uniformly (the uniform refusal end to end)",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/usage_window.rs"],

@@ -23,6 +23,10 @@ use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::model_target::{
+    ModelTargetRefusal, ReasoningConfig, parse_reasoning, validate_context_window,
+    validate_model_name, validate_nonempty,
+};
 use ryeos_state::objects::ThreadStatus;
 
 /// The ref binding a model choice replaces.
@@ -91,6 +95,9 @@ pub enum Reason {
     ContextWindowBelowCarryMinimum,
     ContinuationRebindNever,
     BindingUntrusted,
+    /// The block carries a value the launch refuses; the code is the launch's
+    /// own (`model_target_invalid` or `model_context_window_invalid`).
+    Invalid(&'static str),
 }
 
 impl Reason {
@@ -103,6 +110,7 @@ impl Reason {
             Reason::ContextWindowBelowCarryMinimum => "context_window_below_carry_minimum",
             Reason::ContinuationRebindNever => "continuation_rebind_never",
             Reason::BindingUntrusted => "binding_untrusted",
+            Reason::Invalid(code) => code,
         }
     }
 }
@@ -177,7 +185,22 @@ pub fn option_id(reference: &str) -> String {
     format!("opt_{}", &digest[..16])
 }
 
-/// `mode` and `effort` of a reasoning value, or null.
+impl From<ModelTargetRefusal> for Reason {
+    fn from(refusal: ModelTargetRefusal) -> Self {
+        Reason::Invalid(refusal.code)
+    }
+}
+
+/// The `{mode, effort}` normal form of a parsed reasoning policy.
+fn reasoning_normal_form(config: &ReasoningConfig) -> Value {
+    json!({
+        "mode": serde_json::to_value(config.mode).unwrap_or(Value::Null),
+        "effort": config.effort,
+    })
+}
+
+/// `mode` and `effort` of a sealed reasoning fact, or null. Sealed facts were
+/// validated by the launch; a block is parsed strictly by `resolve_block`.
 fn normalise_reasoning(value: Option<&Value>) -> Value {
     let Some(object) = value.and_then(Value::as_object) else {
         return Value::Null;
@@ -197,13 +220,21 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
         block.name.is_some(),
         block.context_window.is_some(),
     ];
-    let reasoning = normalise_reasoning(block.reasoning.as_ref());
+    // The launch parses the whole model spec first, so a malformed reasoning
+    // value is refused before any shape check.
+    let reasoning = match block.reasoning.as_ref() {
+        Some(value) => reasoning_normal_form(&parse_reasoning(value)?),
+        None => Value::Null,
+    };
     match block.tier {
         Some(tier) => {
             if explicit.iter().any(|present| *present) {
                 return Err(Reason::BindingUnresolvable);
             }
             let routed = routing.tiers.get(&tier).ok_or(Reason::ModelTierNotFound)?;
+            validate_nonempty("tier provider", &routed.provider)?;
+            validate_model_name("tier model", &routed.model)?;
+            validate_context_window(routed.context_window)?;
             Ok(Target {
                 tier: Some(tier),
                 provider: routed.provider.clone(),
@@ -213,13 +244,18 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
             })
         }
         None => match (block.provider, block.name, block.context_window) {
-            (Some(provider), Some(model), Some(context_window)) => Ok(Target {
-                tier: None,
-                provider,
-                model,
-                context_window,
-                reasoning,
-            }),
+            (Some(provider), Some(model), Some(context_window)) => {
+                validate_nonempty("model.provider", &provider)?;
+                validate_model_name("model.name", &model)?;
+                validate_context_window(context_window)?;
+                Ok(Target {
+                    tier: None,
+                    provider,
+                    model,
+                    context_window,
+                    reasoning,
+                })
+            }
             _ => Err(Reason::BindingUnresolvable),
         },
     }
@@ -872,15 +908,31 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_keeps_only_mode_and_effort() {
+    fn reasoning_with_an_unknown_key_is_refused_and_a_known_block_normalises() {
+        assert_eq!(
+            resolve_block(
+                &json!({"tier": "big", "reasoning": {"mode": "enabled", "effort": "high", "x": 1}}),
+                &routing(),
+            ),
+            Err(Reason::Invalid("model_target_invalid"))
+        );
         let target = resolve_block(
-            &json!({"tier": "big", "reasoning": {"mode": "enabled", "effort": "high", "x": 1}}),
+            &json!({"tier": "big", "reasoning": {"mode": "enabled", "effort": "high"}}),
             &routing(),
         )
         .unwrap();
         assert_eq!(
             target.reasoning,
             json!({"mode": "enabled", "effort": "high"})
+        );
+        let bare = resolve_block(
+            &json!({"tier": "big", "reasoning": {"mode": "provider_default"}}),
+            &routing(),
+        )
+        .unwrap();
+        assert_eq!(
+            bare.reasoning,
+            json!({"mode": "provider_default", "effort": null})
         );
     }
 
