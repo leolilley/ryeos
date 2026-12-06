@@ -210,6 +210,27 @@ fn an_init_under_a_platform_source_seals_every_key_and_the_daemon_opens_them() {
         assert_eq!(header.slot_kinds, ["supplied_secret"], "{}", path.display());
     }
 
+    // A command-line process opens the node's keys under the recorded source
+    // with no flag and no environment variable: the doctor reads the node
+    // identity and the bundle registrations, which a locked key would refuse.
+    let doctor = rig
+        .command(&[
+            OsStr::new("node"),
+            OsStr::new("doctor"),
+            OsStr::new("--app-root"),
+            rig.app_root.as_os_str(),
+        ])
+        .output()
+        .expect("run ryeos node doctor");
+    let doctor_output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&doctor.stdout),
+        stderr(&doctor)
+    );
+    assert!(
+        !doctor_output.contains("key_file_locked"),
+        "the doctor found a locked key: {doctor_output}"
+    );
     let started = rig
         .command(&[
             OsStr::new("start"),
