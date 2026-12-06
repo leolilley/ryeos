@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T00:52:25Z:dc52609678a8bcf18077159e0d351e609267fcbe26ffc1807489bb4d6abda256:g8GyJFvjFsX5J4jymzfm/J+w/b93wk1MrXWJ4vIfDKrcNYAS68xjxP9x2KvCTPHG+P70N8BJyol76bf/FFSeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T20:26:25Z:b709841e3ce223d0593d06bb67bdcf56d972311f1848c9ba163652c11aac902a:NF6+oqtuO+KUYz4+Zw/7y2FPZ7wXz7I0px8D1TOXmNd4PsRPCYnMuUjekFD3p8YJU5BU/VClNogHYfhuyrQrBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -65,7 +65,7 @@ class Repo:
         return subprocess.run(args, cwd=self.path, capture_output=True, text=True)
 
 
-def entry(cut: str, steps: str = "Operator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
+def entry(cut: str, steps: str = "Detector: D6\nOperator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
     return f"## Cuts\n\n### {cut}\n{steps}\n"
 
 
@@ -108,13 +108,49 @@ class ReleaseCuts(unittest.TestCase):
 
     def test_entry_without_operator_steps_is_refused(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nOperator steps:\n\n")
+        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nDetector: D6\nOperator steps:\n\n")
         self.repo.commit("epoch")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "entry has no operator steps")
 
+    def planted_epoch_entry(self, detector_lines: str):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md",
+                        f"## Cuts\n\n### {EPOCH_ID}\n{detector_lines}Operator steps:\n- reset\n")
+        self.repo.commit("epoch")
+        return self.repo.run("check", "0.6.0-rc.1")
+
+    def test_entry_without_a_detector_is_refused(self):
+        result = self.planted_epoch_entry("")
+        self.assert_refused(result, "no `Detector:` line", EPOCH_ID, "fresh-install-only", "D3b")
+
+    def test_unknown_detector_token_is_refused(self):
+        result = self.planted_epoch_entry("Detector: D6, D9\n")
+        self.assert_refused(result, "unknown detector `D9`", EPOCH_ID)
+
+    def test_empty_detector_and_empty_none_reason_are_refused(self):
+        self.assert_refused(self.planted_epoch_entry("Detector:\n"), "the `Detector:` line is empty")
+        self.repo.write("release-notes/pending.md",
+                        f"## Cuts\n\n### {EPOCH_ID}\nDetector: none:   \nOperator steps:\n- reset\n")
+        self.repo.commit("empty none")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "`Detector: none:` needs a reason")
+
+    def test_a_multi_token_detector_line_is_accepted(self):
+        self.assert_passes(self.planted_epoch_entry("Detector: D3, D3b\n"))
+
+    def test_the_stored_record_detector_is_accepted(self):
+        self.assert_passes(self.planted_epoch_entry("Detector: D8\n"))
+
+    def test_clean_cut_without_a_detector_is_refused(self):
+        self.bump_epoch()
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        self.repo.write("release-notes/pending.md",
+                        "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n")
+        self.repo.commit("clean cut")
+        self.assert_refused(self.repo.run("check", "0.6.0"), "`### clean-cut` entry: no `Detector:` line")
+
     def test_none_with_a_reason_is_a_step(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Operator steps: None: no node was issued on 152.\n"))
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Detector: none: no node was issued on 152.\nOperator steps: None: no node was issued on 152.\n"))
         self.repo.commit("epoch")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
 
@@ -128,7 +164,7 @@ class ReleaseCuts(unittest.TestCase):
         schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA"
         refused = self.repo.run("check", "0.6.0")
         self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
-        self.repo.write("release-notes/pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
+        self.repo.write("release-notes/pending.md", entry(schema_id, "Detector: none: a client-side format.\nOperator steps:\n- None: a client-side format.\n"))
         self.repo.commit("notes")
         self.assert_passes(self.repo.run("check", "0.6.0"))
         # Without the rc's notes file, the rc-era cut is refused again.
@@ -200,7 +236,7 @@ class ReleaseCuts(unittest.TestCase):
                             "bundle-resign codex: NO ENTRY")
         self.assertNotIn("bundle-resign web", result.stdout)
 
-    CLEAN = "## Cuts\n\n### clean-cut\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
+    CLEAN = "## Cuts\n\n### clean-cut\nDetector: fresh-install-only\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
 
     def test_clean_cut_covers_a_stable_minor_crossing(self):
         self.bump_epoch()
@@ -309,6 +345,90 @@ class ReleaseCuts(unittest.TestCase):
         self.assertIn("DEMO_SCHEMA_VERSION: entry (4->5)", from_rc.stdout)
         from_stable = self.repo.run("report", "0.6.0")
         self.assertIn("DEMO_SCHEMA_VERSION: entry (added 5)", from_stable.stdout)
+    SCOPED = "crates/demo/src/scoped.rs"
+
+    def scoped_id(self, key: str) -> str:
+        return f"version {self.SCOPED}::{key}"
+
+    def test_same_name_consts_in_different_impls_get_distinct_stable_ids(self):
+        self.repo.write(self.SCOPED, "impl Alpha { const FORMAT_VERSION: u32 = 1; }\n"
+                        "impl<T> Beta<T> { const FORMAT_VERSION: u32 = 1; }\n"
+                        "impl Codec for Gamma { const FORMAT_VERSION: u32 = 1; }\n"
+                        "mod outer { impl Inner { const FORMAT_VERSION: u32 = 1; } }\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl Alpha { const FORMAT_VERSION: u32 = 2; }\n"
+                        "impl<T> Beta<T> { const FORMAT_VERSION: u32 = 2; }\n"
+                        "impl Codec for Gamma { const FORMAT_VERSION: u32 = 2; }\n"
+                        "mod outer { impl Inner { const FORMAT_VERSION: u32 = 2; } }\n")
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        for key in ("Alpha::FORMAT_VERSION", "Beta::FORMAT_VERSION", "Gamma::FORMAT_VERSION", "outer::Inner::FORMAT_VERSION"):
+            self.assertIn(f"{self.scoped_id(key)}: NO ENTRY (1->2)", out)
+
+    def test_a_same_name_const_inserted_above_does_not_rename_the_existing_id(self):
+        self.repo.write(self.SCOPED, "impl Old { const FORMAT_VERSION: u32 = 1; }\n")
+        self.repo.commit("old", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl New { const FORMAT_VERSION: u32 = 7; }\n"
+                        "impl Old { const FORMAT_VERSION: u32 = 2; }\n")
+        self.repo.write("release-notes/pending.md", entry(self.scoped_id("Old::FORMAT_VERSION")))
+        self.repo.commit("insert New above Old, bump Old")
+        result = self.repo.run("report", "0.6.0-rc.2")
+        self.assertIn(f"{self.scoped_id('Old::FORMAT_VERSION')}: entry (1->2)", result.stdout)
+        self.assertIn(f"{self.scoped_id('New::FORMAT_VERSION')}: NO ENTRY (added 7)", result.stdout)
+        self.assertNotIn("stale entry", result.stdout)
+
+    def test_a_top_level_const_keeps_its_plain_id_beside_scoped_ones(self):
+        self.repo.write(self.SCOPED, "pub const FORMAT_VERSION: u32 = 1;\nimpl A { const FORMAT_VERSION: u32 = 1; }\n"
+                        "fn f() { const LOCAL_EPOCH: u32 = 1; }\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "pub const FORMAT_VERSION: u32 = 2;\nimpl A { const FORMAT_VERSION: u32 = 1; }\n"
+                        "fn f() { const LOCAL_EPOCH: u32 = 2; }\n")
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('FORMAT_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('f::LOCAL_EPOCH')}: NO ENTRY (1->2)", out)
+        self.assertNotIn("A::FORMAT_VERSION", out)
+
+    def test_two_same_name_consts_in_one_scope_are_a_fault(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl A { const FORMAT_VERSION: u32 = 1; }\nimpl A { const FORMAT_VERSION: u32 = 2; }\n")
+        self.repo.commit("duplicate")
+        for command in ("report", "check"):
+            result = self.repo.run(command, "0.6.0-rc.2")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(self.SCOPED, result.stderr)
+            self.assertIn("A::FORMAT_VERSION", result.stderr)
+            self.assertIn("no stable id", result.stderr)
+
+    def test_braces_in_strings_and_comments_do_not_break_the_scope(self):
+        self.repo.write(self.SCOPED, 'const OPEN: &str = "{";\n// impl Fake {\n/* impl Fake2 { */\n'
+                        "const RAW: &str = r#\"} impl Fake3 {\"#;\nconst BRACE: char = '{';\nconst QUOTE: char = '\"';\n"
+                        "fn lifetimes<'a>(x: &'a str) -> &'a str { x }\n"
+                        "impl Real { const FORMAT_VERSION: u32 = 1; }\npub const TOP_EPOCH: u32 = 1;\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, self.repo.path.joinpath(self.SCOPED).read_text().replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('Real::FORMAT_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('TOP_EPOCH')}: NO ENTRY (1->2)", out)
+        self.assertNotIn("Fake", out)
+
+    def test_cfg_predicates_requiring_test_are_stripped_and_others_kept(self):
+        def module(cfg: str, name: str) -> str:
+            return f"#[cfg({cfg})]\nmod {name} {{ const {name.upper()}_SCHEMA_VERSION: u32 = 1; }}\n"
+        body = (module("test", "plain") + module('all(test, target_os = "linux")', "first")
+                + module('all(target_os = "linux", test)', "last")
+                + module("any(test, feature = \"x\")", "either") + module("not(test)", "outside"))
+        self.repo.write(self.SCOPED, body)
+        self.repo.commit("mods", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, body.replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('either::EITHER_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('outside::OUTSIDE_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        for name in ("PLAIN", "FIRST", "LAST"):
+            self.assertNotIn(name, out)
+
 
     def test_stale_entry_is_reported_not_refused(self):
         self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
@@ -316,6 +436,62 @@ class ReleaseCuts(unittest.TestCase):
         result = self.repo.run("check", "0.6.0-rc.1")
         self.assert_passes(result)
         self.assertIn("stale entry (no such cut in this range): version crates/x.rs::GONE_SCHEMA 1->2", result.stdout)
+
+
+class NotesBody(unittest.TestCase):
+    HEADER = "# Pending release notes\n\nNotes for the next release.\n\nMore header text.\n\n"
+    SECTIONS = "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n\n## Known issues\n\nNone.\n"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = Repo(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def body(self, version: str = "0.6.0-rc.1"):
+        return self.repo.run("notes-body", version)
+
+    def test_the_versions_own_file_is_the_body(self):
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# v0.6.0-rc.1 notes\n\nintro\n\n## Cuts\n\nown\n")
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n## Cuts\n\nown\n")
+
+    def test_pending_is_used_with_its_header_dropped_and_a_title_added(self):
+        self.repo.write("release-notes/pending.md", self.HEADER + self.SECTIONS)
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n" + self.SECTIONS)
+        self.assertNotIn("Pending release notes", result.stdout)
+
+    def test_pending_without_a_section_is_refused(self):
+        self.repo.write("release-notes/pending.md", self.HEADER)
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("no `## ` section", result.stderr)
+
+    def test_no_notes_file_is_refused(self):
+        result = self.body()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no release body", result.stderr)
+
+    def test_the_versions_own_file_wins_over_pending(self):
+        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\npending entry\n")
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nreleased entry\n")
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertIn("released entry", result.stdout)
+        self.assertNotIn("pending entry", result.stdout)
+
+    def test_a_version_is_required(self):
+        result = subprocess.run([sys.executable, "-I", "-B", str(HELPER), "notes-body", "--to", "HEAD"],
+                                cwd=self.tmp, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

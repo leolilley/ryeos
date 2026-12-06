@@ -16,6 +16,14 @@ pub fn require_kernel_floor() -> Result<(), KernelFeatureMissing> {
     )
 }
 
+/// The daemon's start refusal: the missing feature and the step that clears
+/// it, on one line.
+pub fn refusal_with_fix(missing: KernelFeatureMissing) -> anyhow::Error {
+    let line = missing.to_string();
+    let fix = lillux::host_floor::HostFloorRefused::from(missing).fix();
+    anyhow::anyhow!("{line}; fix: {fix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +65,16 @@ mod tests {
         let error =
             anyhow::Error::from(check_kernel_floor(Ok(()), Err("EINVAL".into())).unwrap_err());
         assert!(error.downcast_ref::<KernelFeatureMissing>().is_some());
+    }
+
+    #[test]
+    fn the_start_refusal_is_one_line_with_the_fix() {
+        let missing = check_kernel_floor(Ok(()), Err("EINVAL".into())).unwrap_err();
+        let line = format!("{:#}", refusal_with_fix(missing));
+        assert!(!line.contains('\n'), "{line}");
+        assert!(line.starts_with("kernel_feature_missing: "), "{line}");
+        assert!(line.contains("; fix: boot Linux 6.9 or newer"), "{line}");
+        assert!(line.contains("linux-generic-hwe-24.04"), "{line}");
     }
 
     #[cfg(target_os = "linux")]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:33:14Z:7abc16c1655cbb4bef3d5bd43fef8fe07e2d7ba865d3fd3de386b1e5be017c23:RJ6QIDhRmAIPa7lOGcVQJVOgJrPQUr3X1K0GSSt9+ARUGA21MlZd/9iumfVbvakjhmbLwVxUDheJ1LHL4/eHAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T22:28:34Z:f044c49ab07fe9d977c6e6ae95dc3df1bba683e11a135be8705de281c19b090d:mK6SmYyEg3ud+UdVrRseCSEm8nttf3ZhDeYs0Gh26/L2Qo3JenWxG3iHuXlFENLqgCJhT/kl+5l345Ol7t6QCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -49,6 +49,7 @@ hashes through CAS.
 | `health/status` | `health.status` | none |
 | `identity/public_key` | `identity.public_key` | none |
 | `identity/authorize-key` | `identity.authorize-key` | `ryeos.execute.service.identity/authorize-key` |
+| `identity/grants/list` | `identity.grants.list` | `ryeos.execute.service.identity/grants/list` |
 | `identity/renew-key` | `identity.renew-key` | `ryeos.execute.service.identity/renew-key` |
 | `identity/revoke-key` | `identity.revoke-key` | `ryeos.execute.service.identity/revoke-key` |
 | `identity/revoke-delegation` | `identity.revoke-delegation` | `ryeos.execute.service.identity/revoke-delegation` |
@@ -69,6 +70,23 @@ own public key material) back unauthenticated discovery routes;
 `system/ingest-ignore` requires signed auth. Mutating routes such as
 `identity/authorize-key` and `system/push-head` require signed auth plus
 the listed capability.
+
+`identity/grants/list` reads the node's authorized-key grants on the shared
+read envelope, ordered by fingerprint and paged with `limit` (1 to 200, default
+50) and `cursor`. Each row carries the fingerprint, label, principal class,
+scopes, creation and expiry time and a `state` of `current`, `stale`, `invalid`
+or `revoked` (a revoked grant stays listed from its revocation tombstone). A
+key admitted through an admission token also shows its `membership_class` and
+that class's `scope_ceiling`; a grant carries no ceiling of its own, so the
+class comes from the node-signed retained token record and the ceiling from the
+applied membership policy. The operator sees every grant and who granted it.
+Any other verified key sees only the grants of keys with its own owner (its own
+grant and its linked keys') and never `granted_by`; the page total counts only
+those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
+for every caller when any revocation tombstone on the node fails to verify:
+that is a fact about the node, and it names no grant and no count. A label
+holding a value the node keeps secret withholds the whole answer from a caller
+that is not the operator (`secret_floor_withheld`).
 
 `ryeos sign` and `ryeos content pin` are not services: the daemon holds no
 operator key, so the CLI signs with the operator key in its own process.
@@ -121,7 +139,9 @@ membership policy); the claimed token file keeps it, and request
 authentication reads it back through the grant's `granted_by`. A token grant
 whose retained record is missing, altered or classless, or whose class the
 policy no longer names, is refused `membership_class_unknown`; a key that
-speaks for the operator's owner is never judged by membership.
+is the operator (the configured operator key, or an Active Operator-role
+signer) is never judged by membership. A key linked to the operator's owner
+holds no operator authority and is judged by membership like any other.
 
 The claim signature covers:
 
@@ -241,6 +261,34 @@ Params: `limit` (1..200, default 50), `cursor`, `if_revision`, `sort`
 `listing: exact_id_only` are left out unless `include_exact_id_only` is set.
 `GET /threads`, `ryeos thread list` and `ryeos remote threads` answer the same
 envelope.
+
+## Core Item List Service
+
+The core bundle ships `items/list` (`items.list`, no caps required). It lists
+the items the caller's reader may resolve, on the shared read envelope with
+schema `ryeos.read.items.list/v1`. Rows are ordered by kind, then canonical
+ref, and each carries `canonical_ref`, `kind`, `bare_id`, `namespace`,
+`label`, `space` (`project` | `bundle`), `executable`, `trust{class, reason}`
+and `name{text, source}`; `source_path` and, on request, `shadowed` reach the
+operator only.
+
+A row's name comes from its kind schema's `display_name` declaration: an
+authored top-level key, then a markdown body's first level-one heading, then
+the leaf of the bare id (`source` is `authored`, `heading` or `derived`). A
+name is read from an item only when the reader judges the item trusted;
+every other item is named by its bare id.
+
+The bundle spaces are readable by any key. A browser seat also reads its own
+project; a signed key reads the project it names by `project` (a `pid:v1:`
+identity its key is admitted to; a path is refused
+`items_list_project_not_identity`, another owner's project
+`no_project_bound`). Params: `limit` (1..200, default 50), `cursor`,
+`if_revision`, `kind`, `space`, `query` (a case-insensitive substring of the
+bare id or label), `include_shadowed` and `project`. `page.total` counts the
+matched rows: `exact`, or `at_least` when the walk was cut short.
+Coverage is `complete`, or `partial` with reason `item_unresolvable`,
+`item_enumeration_failed` or `items_walk_bound` and the counts in its extra
+fields; `coverage.by_kind` and `coverage.by_space` count the matched rows.
 
 ## Core Thread Tree Service
 

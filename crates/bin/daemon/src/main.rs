@@ -4186,7 +4186,7 @@ async fn run(
     lillux::process_control::establish_own_process_session().map_err(anyhow::Error::msg)?;
     // Prove the kernel features process control needs before any state is
     // touched; a kernel below the floor refuses here, not on first use.
-    kernel_floor::require_kernel_floor()?;
+    kernel_floor::require_kernel_floor().map_err(kernel_floor::refusal_with_fix)?;
     if let Some(service) = &host_service {
         // An association is not placement: only a process the host supervisor
         // put in the controller leaf may take the supervised node route. The
@@ -5332,6 +5332,15 @@ async fn run(
                     as Arc<dyn ryeos_app::scheduler_boundary::SchedulerParticipant>)?;
             }
             app_state.seal_thread_pin_sources()?;
+            // Judge the operator's self_enrolment policy against the installed
+            // services, the offline-operation table, the operator's own grant
+            // and the host class. A scope that cannot be enrolled refuses the
+            // start, naming the scope; a node with no section or no listed
+            // principal leaves self-enrolment off.
+            let self_enrolment_on =
+                ryeos_api::handlers::self_enrol::admit_policy_at_startup(&app_state)
+                    .context("self_enrolment policy refused at load")?;
+            tracing::info!(self_enrolment_on, "self-enrolment policy loaded");
             // Move the completed AppState under outer custody before the
             // fallible generation arm and recovery sequence. This preserves
             // the exact pool allocation installed above.
@@ -5497,6 +5506,12 @@ async fn run(
             // node-signed execution policy before startup recovery. Per-launch
             // project execution configuration remains a separate item-resolution
             // contract and cannot alter this node-wide ceiling.
+            // Name the retained items pinned by a key that is not the operator
+            // now, once, before anything is resumed or re-validated. This is
+            // an observation only: a listed item that is due below still
+            // meets the operator judgement at its own re-validation and is
+            // refused there.
+            tokio::task::block_in_place(|| record_retained_operator_owners_at_start(app_state));
             startup.phase(
                 ryeos_node::StartupPhase::ReconcilingThreads,
                 "recovering predecessor external candidate executions",
@@ -6901,6 +6916,43 @@ async fn run_bootstrap_source_cleanup_recovery(state: AppState) -> Result<()> {
                 ),
             }
         }
+    }
+}
+
+/// Enumerate the retained items pinned by a key that is not the operator and
+/// record the count and items in the node's start record. Both steps are
+/// observations: a failure is logged and never stops the start, and no listed
+/// item is exempted from the operator judgement it meets when re-validated.
+fn record_retained_operator_owners_at_start(state: &AppState) {
+    let owners = match ryeos_app::retained_operator_owners::retained_operator_owners(state) {
+        Ok(owners) => owners,
+        Err(error) => {
+            let reason = format!("{error:#}");
+            tracing::error!(
+                error = %reason,
+                "retained operator owners could not be enumerated at start"
+            );
+            ryeos_app::retained_operator_owners::record_start_listing_failure(reason);
+            return;
+        }
+    };
+    if !owners.is_empty() {
+        tracing::warn!(
+            count = owners.len(),
+            "retained items are pinned by a key that is not the operator; each is refused \
+             `operator_key_required` when re-validated (see `ryeos node doctor`)"
+        );
+    }
+    if let Err(error) = ryeos_app::admission_events::append_retained_operator_owners_observed(
+        &state.state_store,
+        &owners,
+    ) {
+        let reason = format!("start record not appended: {error:#}");
+        tracing::error!(
+            error = %reason,
+            "the start record of retained operator owners could not be appended"
+        );
+        ryeos_app::retained_operator_owners::record_start_listing_failure(reason);
     }
 }
 

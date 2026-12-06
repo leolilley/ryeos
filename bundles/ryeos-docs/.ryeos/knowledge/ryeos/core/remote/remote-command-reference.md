@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T07:50:50Z:c4fbbfa227213e7f989e62cf7578c594291b32976fcc61c1a2b9d9bc5b795aad:4FaC9hQNbuLL7hQYVFT4RWqBOLuRDnbTY+XL0w1yuTx6FFkh1mE5+IzKYHCKSI4TZVa+N+oAF2g+yzFJoEV5Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T04:35:10Z:129127328218f92fabb292681c81c0ac7b9531ab17de96ea49ac24f25cda429c:qFWxHZloAztxrNxoPxdvijcgs/JBmTbZXL17zZr16zD9QzJaQxjdWRpiB+iyFUvvMAaBiJnXJntRVnko589HDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -286,9 +286,12 @@ policy does not name is refused at mint with `membership_class_unknown`. A
 `--class remote_node` token admits a peer node, which is never a member and
 keeps the scopes the token grants (including
 `ryeos.attest.request.forwarded-operator` for a forwarding node); only the
-local operator may mint one. A key that speaks for the node operator's owner,
-and a key the operator authorizes directly (`authorize-key`), is never a
-member.
+local operator may mint one. The operator (the configured operator key or an
+Active Operator-role signer) and a key the operator authorizes directly
+(`authorize-key`) are never members. A key linked to the operator's owner is
+not the operator: it acts only on its own grant. To give a key on
+another node operator authority here, register it with
+`ryeos trust pin --role operator <key>`.
 
 A `remote_principal` token also needs `--origin-site-id "site:<home>"`; no
 other class accepts one. `--grant-lifetime-secs` optionally shortens the

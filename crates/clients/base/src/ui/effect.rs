@@ -4,14 +4,14 @@ use serde_json::Value;
 use super::binding::{UiBindingRequest, UiBindingRequestBounds};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsEffect {
+pub struct RyeosEffect {
     pub id: u64,
-    pub kind: RyeOsEffectKind,
+    pub kind: RyeosEffectKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsEffectKind {
+pub enum RyeosEffectKind {
     /// The existing seat owner has prepared this child and the parent retained
     /// completion has been acknowledged. Expose a same-origin explicit link;
     /// never prepare again, claim the child, or open a popup automatically.
@@ -77,11 +77,11 @@ pub enum RyeOsEffectKind {
         /// Exact mounted view that issued an affordance invocation. Delayed
         /// observation refreshes target this retained mount, never whatever
         /// view or view set happens to be active when the result arrives.
-        invocation_origin: Option<crate::ids::RyeOsViewInstanceKey>,
+        invocation_origin: Option<crate::ids::RyeosViewInstanceKey>,
         /// Exact mounted input that issued this invocation. Delayed results
         /// may mutate only this coordinate; current focus is never authority.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        input_origin: Option<super::model::RyeOsInputAddress>,
+        input_origin: Option<super::model::RyeosInputAddress>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         route_seq: Option<u64>,
         #[serde(default)]
@@ -254,14 +254,14 @@ mod transfer_contact_tests {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsEffectResult {
+pub struct RyeosEffectResult {
     pub id: u64,
     pub ok: bool,
-    pub kind: RyeOsEffectResultKind,
+    pub kind: RyeosEffectResultKind,
     #[serde(default)]
     pub data: Option<serde_json::Value>,
     #[serde(default)]
-    pub error: Option<RyeOsUiError>,
+    pub error: Option<RyeosUiError>,
 }
 
 /// Renderer-neutral failure returned by a platform effect or transport.
@@ -272,7 +272,7 @@ pub struct RyeOsEffectResult {
 /// preserve the effect coordinate and offer observation/recovery rather than
 /// submitting the operation again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsUiError {
+pub struct RyeosUiError {
     pub code: String,
     /// Canonical daemon error envelopes call this field `error`; Rust keeps the
     /// less ambiguous `message` name at presentation call sites.
@@ -281,7 +281,7 @@ pub struct RyeOsUiError {
     #[serde(default)]
     pub retryable: bool,
     #[serde(default)]
-    pub outcome: RyeOsEffectOutcome,
+    pub outcome: RyeosEffectOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
     /// Bounded structured fields retained for exact inspection. Renderers must
@@ -290,13 +290,13 @@ pub struct RyeOsUiError {
     pub details: Option<Value>,
 }
 
-impl RyeOsUiError {
+impl RyeosUiError {
     pub fn definite(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
             retryable: false,
-            outcome: RyeOsEffectOutcome::Refused,
+            outcome: RyeosEffectOutcome::Refused,
             remediation: None,
             details: None,
         }
@@ -304,7 +304,7 @@ impl RyeOsUiError {
 
     pub fn outcome_unknown(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            outcome: RyeOsEffectOutcome::Unknown,
+            outcome: RyeosEffectOutcome::Unknown,
             ..Self::definite(code, message)
         }
     }
@@ -313,20 +313,20 @@ impl RyeOsUiError {
     /// Unknown mutation contact is observable/recoverable, never an automatic
     /// retry merely because an upstream transport also said `retryable`.
     pub fn normalized(mut self) -> Self {
-        if self.outcome == RyeOsEffectOutcome::Unknown {
+        if self.outcome == RyeosEffectOutcome::Unknown {
             self.retryable = false;
         }
         self
     }
 }
 
-impl From<String> for RyeOsUiError {
+impl From<String> for RyeosUiError {
     fn from(message: String) -> Self {
         Self::definite("platform_effect_failed", message)
     }
 }
 
-impl From<&str> for RyeOsUiError {
+impl From<&str> for RyeosUiError {
     fn from(message: &str) -> Self {
         Self::from(message.to_string())
     }
@@ -334,7 +334,7 @@ impl From<&str> for RyeOsUiError {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsEffectOutcome {
+pub enum RyeosEffectOutcome {
     #[default]
     Refused,
     Unknown,
@@ -342,7 +342,7 @@ pub enum RyeOsEffectOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsEffectResultKind {
+pub enum RyeosEffectResultKind {
     BindingInvoked,
     SourceData,
     BrowserOnly,
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn ui_error_uses_canonical_wire_field_and_unknown_is_never_retryable() {
-        let mut error = RyeOsUiError::outcome_unknown("contact_unknown", "observe first");
+        let mut error = RyeosUiError::outcome_unknown("contact_unknown", "observe first");
         error.retryable = true;
         let value = serde_json::to_value(error.normalized()).unwrap();
         assert_eq!(value["error"], "observe first");
