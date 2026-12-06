@@ -84,16 +84,7 @@ pub struct ModelSpec {
     pub reasoning: Option<ReasoningConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SamplingConfig {
-    #[serde(default)]
-    pub temperature: Option<f64>,
-    #[serde(default)]
-    pub seed: Option<u64>,
-}
-
-pub use ryeos_runtime::model_target::{ReasoningConfig, ReasoningMode};
+pub use ryeos_runtime::model_target::{ReasoningConfig, ReasoningMode, SamplingConfig};
 use ryeos_runtime::model_target::{
     validate_context_window, validate_model_name, validate_nonempty,
 };

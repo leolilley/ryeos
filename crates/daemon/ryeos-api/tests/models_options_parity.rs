@@ -296,6 +296,24 @@ fn a_block_that_fails_model_spec_deserialization_is_refused_model_target_invalid
 }
 
 #[test]
+fn a_block_with_an_unknown_key_or_bad_sampling_is_refused_model_target_invalid_by_both() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let tier = routing.tiers.keys().next().unwrap().clone();
+    for block in [
+        serde_json::json!({"tier": tier, "extra": 1}),
+        serde_json::json!({"tier": tier, "sampling": {"temp": 1}}),
+        serde_json::json!({"tier": tier, "sampling": {"temperature": "hot"}}),
+    ] {
+        assert_both_refuse(&block, &routing_value, &routing, "model_target_invalid");
+    }
+    let valid = serde_json::json!({"tier": tier, "sampling": {"temperature": 0.2, "seed": 3}});
+    assert!(launch_outcome(&valid, &routing_value).is_ok());
+    assert!(resolve_block(&valid, &routing).is_ok());
+    compare("valid_sampling", &valid, &routing_value, &routing);
+}
+
+#[test]
 fn a_malformed_explicit_target_is_refused_the_same_way_by_both() {
     let routing_value = shipped_routing();
     let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();

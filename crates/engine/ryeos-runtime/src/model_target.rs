@@ -23,6 +23,17 @@ pub struct ReasoningConfig {
     pub effort: Option<String>,
 }
 
+/// Sampling policy authored on a signed model directive. Shared so the launch
+/// and the options read refuse the same sampling blocks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamplingConfig {
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReasoningMode {
