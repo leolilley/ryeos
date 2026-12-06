@@ -8,9 +8,14 @@
 //! The workspace guard in `tests/signing_domains_guard.rs` requires every
 //! signing-domain constant in the source to appear in this list.
 
+/// The domain of a daemon's proof that it holds its node identity key,
+/// signed over a verifier's challenge.
+pub const DAEMON_IDENTITY_PROOF_DOMAIN: &str = "ryeos-daemon-identity-proof-v1";
+
 /// The closed list of registered signing domains, all distinct.
 pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-admission-claim-v3",
+    "ryeos-daemon-identity-proof-v1",
     "ryeos-endorsement-v2",
     "ryeos-forwarded-request-v1",
     "ryeos-principal-event-v1",

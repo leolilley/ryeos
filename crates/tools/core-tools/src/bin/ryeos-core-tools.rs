@@ -834,13 +834,7 @@ fn run_build(
         .with_context(|| format!("load signing key from {}", key_path.display()))?;
 
     let source_path = canonical_bundle_source(&bundle_source)?;
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
+    let app_root = ryeos_engine::roots::app_root().expect("could not determine XDG data directory");
     let registry_roots = bundle_publish_dependency_roots(&source_path, registry_roots, &app_root)?;
     let base_trust_store = registry_root_trust(&app_root)?;
     let owner = resolve_publish_owner(owner, &signing_key, &base_trust_store);
@@ -972,13 +966,7 @@ fn run_logs(app_root: Option<PathBuf>, lines: usize, stdin_json: bool) -> anyhow
 
     let app_root = match app_root {
         Some(p) => p,
-        None => std::env::var("RYEOS_APP_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                dirs::data_dir()
-                    .map(|d| d.join("ryeos"))
-                    .expect("could not determine XDG data directory")
-            }),
+        None => ryeos_engine::roots::app_root().expect("could not determine XDG data directory"),
     };
 
     let report = ryeos_core_tools::actions::node_logs::read_node_logs(&app_root, lines);
@@ -1044,13 +1032,7 @@ fn run_doctor(
         anyhow::bail!("--source is not a directory: {}", source_path.display());
     }
 
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
+    let app_root = ryeos_engine::roots::app_root().expect("could not determine XDG data directory");
     let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, &app_root)?;
 
     let config =
@@ -1259,13 +1241,7 @@ fn run_bundle_verify(
         anyhow::bail!("--source is not a directory: {}", source_path.display());
     }
 
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
+    let app_root = ryeos_engine::roots::app_root().expect("could not determine XDG data directory");
     let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, &app_root)?;
     let isolation =
         ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(&app_root)

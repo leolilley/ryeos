@@ -611,6 +611,24 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
         self.assertIn("exit 1", job["steps"][-1]["run"])
 
+    def test_the_test_shards_wait_for_the_cheap_policy_jobs(self):
+        # The shards run an hour; the policy jobs take minutes and fail in most red
+        # runs. A shard that does not wait for them keeps running a doomed run.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        for name in ("test-shard", "e2e-shard"):
+            job = jobs[name]
+            for need in ("static-policy", "rust-policy"):
+                self.assertIn(need, job["needs"], name)
+                self.assertIn(f"needs.{need}.result != 'failure'", job["if"], name)
+            # A status function drops the implicit "every need succeeded", so every
+            # original need is named, or a failed archive would no longer skip the shard.
+            self.assertIn("!cancelled()", job["if"], name)
+            for need in job["needs"]:
+                if need not in ("static-policy", "rust-policy"):
+                    self.assertIn(f"needs.{need}.result == 'success'", job["if"], f"{name} {need}")
+
     def test_a_full_run_classifies_the_routed_groups(self):
         # A full run (next's push, a run_tests dispatch) skips the gate classification but
         # must still set e2e_routed_all and e2e_exclude, or the routed tests would run in
@@ -2795,6 +2813,225 @@ class ProductionSpawns(unittest.TestCase):
         write(Path(tmp.name), "crates/x/src/lib.rs", "pub fn f() {}\n")
         problems = self.problems(Path(tmp.name), ["crates/x/src/lib.rs"])
         self.assertTrue(any("pinned spawn" in line and "is gone or changed" in line for line in problems), problems)
+
+SKIP_LIVE_BUNDLES_ENV = "RYEOS_TEST_SKIP_LIVE_BUNDLES"
+
+# The only tracked files that may name the variable: (reason, exact number of
+# lines naming it). A new mention or a removed one fails the guard.
+SKIP_ENV_ALLOWED = {
+    "crates/engine/ryeos-engine/src/test_support.rs": ("defines and reads the variable", 2),
+    ".ryeos/knowledge/ryeos/development/build-and-test.md": ("documents the bundle-less invocation", 1),
+    ".github/workflows/remote-cargo.yml": ("refuses it in dispatch args and prebuild", 2),
+    "scripts/gate.sh": ("refuses it in forwarded gate args", 2),
+    "tests/development/ci_gate_scripts.py": ("this guard", 1),
+}
+
+# Files allowed to spell the CI-override patterns below: the guard (its
+# patterns and plants).
+CI_OVERRIDE_ALLOWED = {
+    "tests/development/ci_gate_scripts.py": "this guard's patterns and plants",
+}
+
+CI_OVERRIDE_PATTERNS = [
+    re.compile(r"env\.(CI|GITHUB_ACTIONS)\b"),
+    re.compile(r"\benv\.\"(CI|GITHUB_ACTIONS)\""),
+]
+CI_YAML_ENTRY = re.compile(r"^\s*(CI|GITHUB_ACTIONS)\s*:|env:\s*\{[^}]*\b(CI|GITHUB_ACTIONS)\s*:", re.M)
+def toml_env(text: str) -> dict | None:
+    """The decoded `env` value of a TOML document: header, dotted and inline forms all decode
+    to the same key. None when there is no `env` key; raises ValueError when the text is not TOML."""
+    import tomllib
+
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(str(error)) from error
+    env = doc.get("env")
+    if env is None:
+        return None
+    return env if isinstance(env, dict) else {"": env}
+
+
+def read_text(root: Path, relative: str):
+    path = root / relative
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def skip_env_problems(root: Path, files: list[str], allowed: dict) -> list[str]:
+    """Unlisted files naming the variable, and listed files whose count of
+    naming lines is not the pinned one."""
+    counts = {}
+    for relative in files:
+        text = read_text(root, relative)
+        if text is None:
+            continue
+        n = sum(1 for line in text.splitlines() if SKIP_LIVE_BUNDLES_ENV in line)
+        if n:
+            counts[relative] = n
+    problems = [
+        f"{name}: names {SKIP_LIVE_BUNDLES_ENV} but is not allowed to"
+        for name in sorted(set(counts) - set(allowed))
+    ]
+    for name, (_reason, pinned) in sorted(allowed.items()):
+        got = counts.get(name, 0)
+        if got != pinned:
+            problems.append(f"{name}: pinned to {pinned} mentioning lines, found {got}")
+    return problems
+
+
+def env_path_problems(root: Path, files: list[str], allowed: dict) -> list[str]:
+    """Cargo [env] tables, and CI / GITHUB_ACTIONS overrides, outside the allowlist."""
+    problems = []
+    for relative in files:
+        text = read_text(root, relative)
+        if text is None:
+            continue
+        base = relative.rsplit("/", 1)[-1]
+        parent = relative.rsplit("/", 2)[-2] if relative.count("/") >= 1 else ""
+        if parent == ".cargo" and base in ("config", "config.toml"):
+            try:
+                if toml_env(text) is not None:
+                    problems.append(f"{relative}: a cargo config env table is not allowed")
+            except ValueError as error:
+                problems.append(f"{relative}: a cargo config that is not TOML is refused ({error})")
+        if relative in allowed:
+            continue
+        hit = any(p.search(text) for p in CI_OVERRIDE_PATTERNS)
+        if relative.endswith(".toml"):
+            try:
+                env = toml_env(text) or {}
+            except ValueError:
+                env = {}
+            if any(key in ("CI", "GITHUB_ACTIONS") for key in env):
+                hit = True
+        if relative.endswith((".yml", ".yaml")) and CI_YAML_ENTRY.search(text):
+            hit = True
+        if hit:
+            problems.append(f"{relative}: sets or forces CI or GITHUB_ACTIONS")
+    return problems
+
+
+class CargoConfigOverridesAreRefusedOnCI(unittest.TestCase):
+    """remote-cargo.yml and scripts/gate.sh refuse cargo --config and -Z in what they forward.
+
+    Cargo reads `--config KEY=VALUE` as TOML, so a quoted or escaped key can set
+    any env var (or blank CI and GITHUB_ACTIONS) without naming it literally;
+    the inputs refuse the option itself, whatever the spelling.
+    """
+
+    PLANTS = (
+        ("escaped key", ["-p", "ryeos-engine", "--lib", "--config", 'env."RYEOS_TEST_SKIP_LIVE\\u005fBUNDLES"="1"']),
+        ("forced CI", ["--config=env.CI={value=\"\",force=true}"]),
+        ("plain config", ["--config", "build.jobs=1"]),
+        ("unstable -Z", ["-Zunstable-options"]),
+        ("-Z config", ["-Z", "config-include"]),
+    )
+
+    def remote_cargo_refusal(self) -> str:
+        import yaml
+
+        doc = yaml.safe_load((TOP / ".github/workflows/remote-cargo.yml").read_text())
+        for job in doc["jobs"].values():
+            for step in job.get("steps", []):
+                run = step.get("run", "")
+                if "cargo --config and -Z overrides are not accepted" in run:
+                    return run.split('echo "rustc wrapper', 1)[0]
+        self.fail("remote-cargo.yml has no step refusing cargo --config")
+
+    def run_remote_cargo(self, args: str) -> subprocess.CompletedProcess:
+        env = {"PATH": os.environ["PATH"], "CARGO_ARGS": args, "CARGO_PREBUILD": "", "CARGO_PREBUILD_STATIC": ""}
+        return subprocess.run(["bash", "-c", self.remote_cargo_refusal()], env=env, capture_output=True, text=True)
+
+    def test_remote_cargo_refuses_each_plant(self):
+        for label, words in self.PLANTS:
+            with self.subTest(label):
+                result = self.run_remote_cargo(" ".join(words))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("not accepted on CI runners", result.stdout)
+
+    def test_remote_cargo_passes_ordinary_args(self):
+        result = self.run_remote_cargo("-p ryeos-engine --lib --all-features")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_gate_refuses_each_plant(self):
+        for label, words in self.PLANTS:
+            with self.subTest(label):
+                result = subprocess.run(["bash", str(TOP / "scripts/gate.sh"), *words], capture_output=True, text=True, cwd=TOP)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("not accepted on CI runners", result.stderr)
+
+
+class SkipLiveBundlesNeverInCI(unittest.TestCase):
+    """The bundle-less unit-run skip is for local containers, never CI."""
+
+    def tracked(self) -> list[str]:
+        out = subprocess.run(
+            ["git", "-C", str(TOP), "ls-files", "-z"], check=True, capture_output=True
+        ).stdout.decode()
+        return [name for name in out.split("\0") if name]
+
+    def test_only_the_allowlisted_tracked_files_name_the_skip_variable(self):
+        self.assertEqual(skip_env_problems(TOP, self.tracked(), SKIP_ENV_ALLOWED), [])
+
+    def test_no_cargo_env_table_and_no_ci_override_is_tracked(self):
+        self.assertEqual(env_path_problems(TOP, self.tracked(), CI_OVERRIDE_ALLOWED), [])
+
+    def plant(self, files: dict[str, str]):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, text in files.items():
+            write(Path(tmp.name), name, text)
+        names = list(files)
+        return skip_env_problems(Path(tmp.name), names, {}), env_path_problems(Path(tmp.name), names, {})
+
+    def test_planted_controls_are_each_refused(self):
+        v = SKIP_LIVE_BUNDLES_ENV
+        plants = {
+            ".github/workflows/ci.yml": f"jobs:\n  t:\n    env:\n      {v}: \"1\"\n",
+            ".github/workflows/x.yml": f"steps:\n  - uses: a/b@v1\n    with:\n      {v}: \"1\"\n",
+            ".cargo/config.toml": f"[env]\n{v} = \"1\"\n",
+            "Dockerfile": f"FROM scratch\nENV {v}=1\n",
+            "tests/development/run.py": f"import os\nos.environ[\"{v}\"] = \"1\"\n",
+            "crates/x/build.rs": f"fn main() {{ println!(\"cargo:rustc-env={v}=1\"); }}\n",
+        }
+        for name, text in plants.items():
+            with self.subTest(name):
+                skip, _ = self.plant({name: text})
+                self.assertEqual(len(skip), 1)
+
+    def test_planted_env_path_controls_are_each_refused(self):
+        plants = {
+            "sub/.cargo/config.toml": "[env]\n\"RYEOS_TEST_SKIP_\\u004cIVE_BUNDLES\" = \"1\"\n",
+            "dotted/.cargo/config.toml": "env.\"RYEOS_TEST_SKIP_\\u004cIVE_BUNDLES\" = \"1\"\n",
+            "inline/.cargo/config": "env = { \"RYEOS_TEST_SKIP_\\u004cIVE_BUNDLES\" = \"1\" }\n",
+            "broken/.cargo/config.toml": "env = [unclosed\n",
+            "dotted/ci.toml": "env.CI = { value = \"\", force = true }\n",
+            "tests/x.sh": "cargo test --config 'env.CI={value=\"\",force=true}'\n",
+            ".github/workflows/y.yml": "env: { GITHUB_ACTIONS: \"\" }\n",
+            ".github/workflows/z.yml": "jobs:\n  t:\n    env:\n      CI: \"\"\n",
+            "other/cfg.toml": "[env]\nCI = { value = \"\", force = true }\n",
+        }
+        for name, text in plants.items():
+            with self.subTest(name):
+                _, env = self.plant({name: text})
+                self.assertTrue(env, name)
+
+    def test_an_extra_mention_or_a_missing_one_breaks_the_pin(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        v = SKIP_LIVE_BUNDLES_ENV
+        write(Path(tmp.name), "w.yml", f"# {v}\nenv:\n  {v}: 1\n")
+        allowed = {"w.yml": ("claimed", 1)}
+        problems = skip_env_problems(Path(tmp.name), ["w.yml"], allowed)
+        self.assertTrue(any("found 2" in p for p in problems), problems)
+        write(Path(tmp.name), "w.yml", "nothing\n")
+        problems = skip_env_problems(Path(tmp.name), ["w.yml"], allowed)
+        self.assertTrue(any("found 0" in p for p in problems), problems)
 
 
 if __name__ == "__main__":

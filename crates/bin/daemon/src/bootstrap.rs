@@ -566,6 +566,16 @@ fn load_node_config_two_phase_with_socket(
         .map(|runtime| runtime.binding.identity_digest())
         .transpose()
         .context("Phase 1: identify protected host-runtime authority")?;
+    // The binding names the envelope and the reserve; the engine applies the
+    // per-job ceiling only once the delegation shows that envelope in force.
+    let job_memory_budget = host_runtime.and_then(|runtime| {
+        runtime.binding.job_memory_ceiling().map(|ceiling_bytes| {
+            ryeos_engine::isolation::JobMemoryBudget {
+                envelope: runtime.binding.node_resources,
+                ceiling_bytes,
+            }
+        })
+    });
     let isolation = match daemon_socket {
         Some(daemon_socket) => {
             ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_daemon(
@@ -586,6 +596,7 @@ fn load_node_config_two_phase_with_socket(
                 isolation_backend,
                 process_scope_provider,
                 process_scope_authority_digest,
+                job_memory_budget,
             )
         }
         // A stopped-node service owns its state operation, not the supervised

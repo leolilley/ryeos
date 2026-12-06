@@ -5374,6 +5374,165 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         assert!(!roots.contains(&replaced));
     }
 
+    /// A node whose policy generation is signed by its own key on disk, a
+    /// trust registry that verifies it and the bundle signer, a source tree
+    /// with `core` (kind `tool`), and an installed bundle `kept` (kind
+    /// `widget`).
+    struct SignedNode {
+        _dir: tempfile::TempDir,
+        app: PathBuf,
+        source: PathBuf,
+        identity: ryeos_node_runtime::identity::NodeIdentity,
+        trust: ryeos_engine::trust::TrustStore,
+    }
+
+    impl SignedNode {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+            let app = dir.path().join("app");
+            let source = dir.path().join("source");
+            let core = source.join("core");
+            publish_bundle(&core);
+            write_admitting_kind(&core, "tool", &key);
+            write_admitting_kind(
+                &app.join(ryeos_engine::AI_DIR).join("bundles").join("kept"),
+                "widget",
+                &key,
+            );
+            // Pinning creates the node key and its public identity.
+            ryeos_engine::test_support::pin_signer(
+                &app,
+                &key.verifying_key(),
+                "publisher",
+                ryeos_engine::trust::SignerRole::Publisher,
+                ryeos_engine::trust::SignerScope::publisher_default(),
+            );
+            let identity = ryeos_node_runtime::identity::NodeIdentity::load(
+                &app.join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )
+            .unwrap();
+            let trust = ryeos_engine::trust::TrustStore::load_node_registry(&app).unwrap();
+            Self {
+                _dir: dir,
+                app,
+                source,
+                identity,
+                trust,
+            }
+        }
+
+        /// Replace the node's generation with a `launch_trust` section
+        /// naming `kind`, signed by the node key, and the operator record
+        /// listing `recorded` sections (`None` leaves the record absent).
+        fn install_launch_trust(&self, kind: &str, recorded: Option<&[&str]>) {
+            let policies: std::collections::BTreeMap<String, serde_json::Value> =
+                [("launch_trust".to_owned(), launch_trust_admitting(kind))].into();
+            ryeos_node_runtime::node_policy::generation::test_support::install_signed_generation(
+                &self.app,
+                &self.identity,
+                &policies,
+                recorded,
+            );
+        }
+
+        /// The profile the tree ships: `core` and a `launch_trust` naming
+        /// the unknown kind `gadget`.
+        fn profile(&self) -> NamedShippedProfile {
+            Ok(Some((
+                ryeos_node::ShippedNodeProfile {
+                    digest: "sha256:p".to_owned(),
+                    policies: [("launch_trust".to_owned(), launch_trust_admitting("gadget"))]
+                        .into(),
+                    bundles: ["core".to_owned()].into_iter().collect(),
+                },
+                self.trust.clone(),
+            )))
+        }
+
+        fn policy_check(&self, choices: &SectionChoices) -> Vec<(String, String)> {
+            policy_kind_check_of(&self.app, &self.source, &self.profile(), choices).unwrap()
+        }
+    }
+
+    fn choose(keep: &[&str], reset: &[&str]) -> SectionChoices {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        SectionChoices {
+            keep: names(keep),
+            reset: names(reset),
+        }
+    }
+
+    #[test]
+    fn a_node_signed_generation_decides_which_body_a_replacement_checks() {
+        let node = SignedNode::new();
+        // The node's own body is fit; the shipped one names an unknown kind.
+        node.install_launch_trust("tool", Some(&["launch_trust"]));
+
+        // An operator-recorded section is carried, so the node's body is
+        // the one checked.
+        assert!(node.policy_check(&SectionChoices::default()).is_empty());
+
+        // Resetting it takes the shipped body, which is unfit.
+        let reset = node.policy_check(&choose(&[], &["launch_trust"]));
+        assert_eq!(reset.len(), 1);
+        assert_eq!(reset[0].0, "launch_trust");
+        assert!(reset[0].1.contains("unknown kind `gadget`"), "{reset:?}");
+
+        // A section the record does not list is retaken from the profile.
+        node.install_launch_trust("tool", Some(&[]));
+        let retaken = node.policy_check(&SectionChoices::default());
+        assert_eq!(retaken.len(), 1);
+        assert!(retaken[0].1.contains("unknown kind `gadget`"));
+
+        // Keeping it switches back to the node's body.
+        assert!(
+            node.policy_check(&choose(&["launch_trust"], &[]))
+                .is_empty()
+        );
+
+        // A generation with no record has no retaken section, so the node's
+        // body is the one checked.
+        node.install_launch_trust("tool", None);
+        assert!(node.policy_check(&SectionChoices::default()).is_empty());
+    }
+
+    #[test]
+    fn a_node_signed_generation_is_checked_against_the_kept_and_tree_bundles() {
+        let node = SignedNode::new();
+        node.install_launch_trust("tool", Some(&["launch_trust"]));
+        // `tool` comes from the tree's `core`.
+        assert_eq!(
+            bundles_kind_check_of(&node.app, &node.source).unwrap(),
+            Vec::new()
+        );
+        // `widget` comes from the installed bundle the tree lacks.
+        node.install_launch_trust("widget", Some(&["launch_trust"]));
+        assert!(
+            bundles_kind_check_of(&node.app, &node.source)
+                .unwrap()
+                .is_empty()
+        );
+        // `gadget` is provided by no bundle of the set.
+        node.install_launch_trust("gadget", Some(&["launch_trust"]));
+        let unfit = bundles_kind_check_of(&node.app, &node.source).unwrap();
+        assert_eq!(unfit.len(), 1);
+        assert_eq!(unfit[0].0, "launch_trust");
+        assert!(unfit[0].1.contains("unknown kind `gadget`"), "{unfit:?}");
+        // A member changed after signing leaves nothing to check here.
+        let member = ryeos_node_runtime::node_policy::generation::policy_directory(&node.app)
+            .join("launch_trust.yaml");
+        let mut text = std::fs::read_to_string(&member).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&member, text).unwrap();
+        assert!(
+            bundles_kind_check_of(&node.app, &node.source)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn a_bundles_only_plan_blocks_on_a_body_unfit_for_the_kept_kinds() {
         let mut facts = settled();

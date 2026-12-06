@@ -160,6 +160,7 @@ fn a_device_key_the_record_adds_opens_only_what_its_own_class_names() {
 /// the same code.
 #[tokio::test]
 async fn a_dispatch_to_a_surface_the_class_no_longer_names_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_state::build_test_state_with_live_bundles();
     let (session_id, ctx, producer, _root) = test_state::live_shipped_presentation(&state).await;
     let session = ryeos_ui::state::get_ui_state(&state)

@@ -65,10 +65,23 @@ pub const BUNDLE_SET_PLAN_SCHEMA: &str = "ryeos.bundle-set-plan/v1";
 /// Most stages one `node.bundle.apply-staged-plan` request names.
 pub const MAX_PLAN_STAGES: usize = 64;
 
+/// When a signed apply request is applied. The request says it, so the
+/// delivery path that runs it cannot be chosen by anyone but the signer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplyMode {
+    /// At the next start, by the start-time applier.
+    NextStart,
+    /// On the running node, as a successor to its pinned init completion.
+    Live,
+}
+
 /// The arguments of `node.bundle.apply-staged`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleApplyStagedArguments {
+    /// When the request is applied. The start-time applier refuses `live`.
+    pub mode: ApplyMode,
     /// The bundle's name; must equal the staged record's.
     pub name: String,
     /// The stage's tree digest, which is also its directory name.
@@ -289,6 +302,17 @@ const APPLIED_NOTE: &str = "the tree digest was recomputed from the install's ow
 pub(super) fn bundle_apply_staged(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: BundleApplyStagedArguments = ctx.arguments()?;
     arguments.validate()?;
+    if arguments.mode != ApplyMode::NextStart {
+        // No marker: a request for the other delivery path says nothing
+        // about the stage, which stays applicable by a request of the right
+        // mode.
+        return Ok(refused_result(
+            &arguments,
+            ApplyRefusalCode::ApplyModeMismatch,
+            "the start-time applier applies `next_start` requests only",
+            false,
+        ));
+    }
     match apply(ctx, &arguments) {
         Ok(result) => Ok(result),
         Err(error) => match ApplyRefusal::find(&error) {
@@ -813,6 +837,7 @@ mod tests {
 
     fn arguments() -> BundleApplyStagedArguments {
         BundleApplyStagedArguments {
+            mode: ApplyMode::NextStart,
             name: "site".to_owned(),
             staged_digest: "a".repeat(64),
             replace: false,
@@ -845,23 +870,33 @@ mod tests {
     fn unknown_and_missing_argument_fields_are_refused() {
         assert!(
             serde_json::from_value::<BundleApplyStagedArguments>(json!({
-                "name": "site", "staged_digest": "a".repeat(64),
+                "mode": "next_start", "name": "site", "staged_digest": "a".repeat(64),
                 "expected_bundle_set": "b".repeat(64), "extra": 1
             }))
             .is_err()
         );
         assert!(
             serde_json::from_value::<BundleApplyStagedArguments>(json!({
-                "name": "site", "staged_digest": "a".repeat(64)
+                "mode": "next_start", "name": "site", "staged_digest": "a".repeat(64)
+            }))
+            .is_err()
+        );
+        // The mode is required: a request that does not say when it applies
+        // is refused, never read as the start-time form.
+        assert!(
+            serde_json::from_value::<BundleApplyStagedArguments>(json!({
+                "name": "site", "staged_digest": "a".repeat(64),
+                "expected_bundle_set": "b".repeat(64)
             }))
             .is_err()
         );
         let parsed: BundleApplyStagedArguments = serde_json::from_value(json!({
-            "name": "site", "staged_digest": "a".repeat(64),
+            "mode": "live", "name": "site", "staged_digest": "a".repeat(64),
             "expected_bundle_set": "b".repeat(64)
         }))
         .unwrap();
         assert!(!parsed.replace);
+        assert_eq!(parsed.mode, ApplyMode::Live);
     }
 
     #[test]

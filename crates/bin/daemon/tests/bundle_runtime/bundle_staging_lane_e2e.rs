@@ -28,7 +28,7 @@ use lillux::crypto::SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
-    BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
+    ApplyMode, BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
 };
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
@@ -104,6 +104,7 @@ fn stage_dir(b: &DaemonHarness, digest: &str) -> PathBuf {
 fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedArguments {
     let installed = installed_bundle_names(app_root(b)).expect("installed names");
     BundleApplyStagedArguments {
+        mode: ApplyMode::NextStart,
         name: name.to_owned(),
         staged_digest: digest.to_owned(),
         replace: false,
