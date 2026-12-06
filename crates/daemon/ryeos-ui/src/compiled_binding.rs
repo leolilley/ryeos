@@ -360,6 +360,55 @@ impl std::fmt::Display for UiViewShapeRefusal {
 
 impl std::error::Error for UiViewShapeRefusal {}
 
+impl UiViewShapeRefusal {
+    /// An authored view of the wrong shape is unprocessable content.
+    pub const HTTP_STATUS: u16 = 422;
+
+    /// The answer a caller matches on: the code, the message and the
+    /// refusal's own fields.
+    pub fn body(&self) -> Value {
+        let mut body = serde_json::json!({
+            "code": self.code(),
+            "error": self.to_string(),
+            "retryable": false,
+        });
+        let fields = match self {
+            Self::MoreThanOnePrimary { view_ref } => serde_json::json!({"view_ref": view_ref}),
+            Self::KeyOutsideSet {
+                view_ref,
+                affordance_id,
+                key,
+            } => {
+                serde_json::json!({"view_ref": view_ref, "affordance_id": affordance_id, "key": key})
+            }
+            Self::DuplicateKey { view_ref, key } => {
+                serde_json::json!({"view_ref": view_ref, "key": key})
+            }
+            Self::InvalidHero { view_ref, reason } => {
+                serde_json::json!({"view_ref": view_ref, "reason": reason})
+            }
+        };
+        if let (Some(body), Value::Object(fields)) = (body.as_object_mut(), fields) {
+            body.extend(fields);
+        }
+        body
+    }
+}
+
+/// Answer a view-shape refusal with its own code and fields. Any other error
+/// passes through unchanged.
+pub fn view_shape_refusal_to_handler(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<UiViewShapeRefusal>() {
+        Some(refusal) => ryeos_app::handler_error::HandlerError::Structured {
+            code: refusal.code().to_owned(),
+            status: UiViewShapeRefusal::HTTP_STATUS,
+            body: refusal.body(),
+        }
+        .into(),
+        None => error,
+    }
+}
+
 /// The page-level rules a view's own affordances and hero block must meet.
 fn check_view_shape(view_ref: &str, view: &serde_json::Map<String, Value>) -> Result<()> {
     let affordances = view
@@ -3344,6 +3393,13 @@ mod tests {
     /// Compile `surface` under `policy` for a seat, with the
     /// stand-in registry: a service whose ref ends `/read` is read-only.
     fn compile_under_reads(surface: &Value, policy: &ReadDisclosurePolicy) -> CompiledUiBinding {
+        try_compile_under_reads(surface, policy).unwrap().binding
+    }
+
+    fn try_compile_under_reads(
+        surface: &Value,
+        policy: &ReadDisclosurePolicy,
+    ) -> Result<SessionCompiledUiBinding> {
         let view_ref = "view:test/input";
         SessionCompiledUiBinding::compile(
             BindingCompileContext {
@@ -3370,8 +3426,6 @@ mod tests {
             surface,
             bundle_service_target,
         )
-        .unwrap()
-        .binding
     }
 
     fn reason_of<'a>(binding: &'a CompiledUiBinding, coordinate: &str) -> &'a str {
@@ -3531,5 +3585,33 @@ mod tests {
         let malformed =
             shape(json!({"widget": "hero", "hero": {"title": [], "mark": "x"}})).unwrap_err();
         assert_eq!(malformed.code(), UiViewShapeRefusal::INVALID_HERO_CODE);
+    }
+
+    #[test]
+    fn a_surface_with_a_two_primary_view_is_refused_with_the_structured_code() {
+        let mut authored = surface(serde_json::json!([]));
+        authored["views"]["view:test/input"]["affordances"] = serde_json::json!([
+            {"id": "a", "primary": true}, {"id": "b", "primary": true}
+        ]);
+        let error = try_compile_under_reads(&authored, &reads_policy(vec![]))
+            .err()
+            .expect("the compile refuses the view");
+        let mapped = view_shape_refusal_to_handler(error);
+        match mapped.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, UiViewShapeRefusal::MORE_THAN_ONE_PRIMARY_CODE);
+                assert!((400..500).contains(status), "{status}");
+                assert_eq!(body["code"], UiViewShapeRefusal::MORE_THAN_ONE_PRIMARY_CODE);
+                assert_eq!(body["view_ref"], "view:test/input");
+                assert_eq!(body["retryable"], false);
+            }
+            other => panic!("not a structured refusal: {other:?} ({mapped:#})"),
+        }
+        let unrelated = view_shape_refusal_to_handler(anyhow::anyhow!("other"));
+        assert!(
+            unrelated
+                .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+                .is_none()
+        );
     }
 }

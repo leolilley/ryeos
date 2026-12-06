@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T03:26:28Z:9aa7755ac3aa15800f9475a90be26fa5c26f0b620a90cca8c116ea7fcc111d2a:d7cV7rDdU7lKakUiolgJMDV5YKHj0oUFrhaAxEXTHctNstS/vdSNFYUU/iuZ+3u5VQBjUzZWRNm8p5523NrfAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T22:18:36Z:99dc93088dfb2708c3f8d6066daaa57e073cf7db75ac18643be439ec441f5a72:X2P2ZZ2y+5osBxpBbR/usmKM6EbZ7iReSkGJZ9RUG8O+ml5PtZDwNJwVTT9lFJkD0u3Q3SfXr1V4Gbk9tstRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
 version: "1.5.0"
 # A project file may not take the ref of a view an installed bundle
@@ -270,7 +270,7 @@ composed_value_contract:
                   operation:
                     type: single
                     prim: string
-                    enum: [open_saved_view_set, save_active_view_set, save_particular_view_set, save_active_surface, save_particular_surface]
+                    enum: [open_saved_view_set, save_active_view_set, save_particular_view_set, save_active_surface, save_particular_surface, step_forward, step_back]
                   persist_affordance: { type: single, prim: string }
                   value: { type: single, prim: any }
                   merge: { type: single, prim: mapping }

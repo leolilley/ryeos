@@ -47,7 +47,8 @@ pub struct HeroSpec {
     pub quiet: Vec<HeroPart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<HeroProvenance>,
-    /// How an amount in each unit is written. A unit not listed draws a dash.
+    /// How an amount in each unit is written. A unit not listed is written
+    /// plainly, `<value> <unit>` at two decimals.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub units: BTreeMap<String, HeroUnit>,
 }
@@ -420,9 +421,14 @@ fn compact(n: i64) -> String {
 fn amount(value: &Value, units: &BTreeMap<String, HeroUnit>) -> Option<String> {
     let unit = value.get("unit")?.as_str()?;
     let decimal = value.get("value")?.as_str()?;
-    let entry = units.get(unit)?;
-    let written = round_decimal(decimal, entry.decimals)?;
-    Some(match &entry.symbol {
+    // A unit the hero's table does not list is written plainly, `<value>
+    // <unit>`, at the default decimals.
+    let (symbol, decimals) = match units.get(unit) {
+        Some(entry) => (entry.symbol.as_deref(), entry.decimals),
+        None => (None, default_decimals()),
+    };
+    let written = round_decimal(decimal, decimals)?;
+    Some(match symbol {
         Some(symbol) => format!("{symbol}{written}"),
         None => format!("{written} {unit}"),
     })
@@ -635,9 +641,9 @@ mod tests {
             Some("13 credits")
         );
         assert_eq!(
-            amount(&json!({"unit": "eur", "value": "1.00"}), &units),
-            None,
-            "an unlisted unit is a dash"
+            amount(&json!({"unit": "eur", "value": "1.005"}), &units).as_deref(),
+            Some("1.01 eur"),
+            "an unlisted unit is written plainly at the default decimals"
         );
         assert_eq!(
             amount(&json!({"usd": "1.00", "eur": "2.00"}), &units),

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T06:56:09Z:b9ebd3862a219bf7b8e81a152158519fe5ce00301f727518f57bb548a3d8a239:Qyh76Jg0KcWXF16A0otRAgdgDAxEun0Fet0DI82xC5qTbG39Z+TW00VyapWUnO3IhKniLWUDz7KBTSCcdi2yAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T22:19:15Z:031f458138b5ca2e65bfe31c1e6c52d92a0c18fecbc9bbd754dea1c7ccfbdd78:ZtgtXy48vmsPXoIdpSAaZJBi8/ypTKaEIGdjcIlwWznicwjpPvWHzEahJoMTX2ZKb2eQZtvXmIMtUP+oW9o5Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
@@ -245,8 +245,9 @@ separator. A numeral whose field is absent draws a dash, never 0. A numeral
 naming `unavailable` is static: it names the producer that will supply it and
 the client makes no request for it. An `amount` is `{unit, value}` with a
 canonical decimal value, written by its unit's entry (`$4.18` with a symbol,
-`4.18 usd` without one); a unit with no entry draws a dash, and amounts of
-different units are never summed. The provenance line is drawn only when the
+`4.18 usd` without one); a unit with no entry is written plainly,
+`<value> <unit>` at two decimals. An absent or malformed amount draws a dash,
+and amounts of different units are never summed. The provenance line is drawn only when the
 record's `signer` field is a verified signer fact `{fingerprint, name?,
 trusted: true}`; an unsigned or untrusted record draws none.
 
