@@ -105,6 +105,7 @@ fn execute(params: FetchParams) -> anyhow::Result<FetchEnvelope> {
         Duration::from_secs(timeout_secs),
         max_bytes,
         block_private_networks,
+        &|name| env::var(name).ok(),
     )?;
     let content = decode_body(&response.body, response.charset.as_deref());
     let is_html =
@@ -144,10 +145,11 @@ fn fetch_url(
     timeout: Duration,
     max_bytes: usize,
     block_private_networks: bool,
+    env: &dyn Fn(&str) -> Option<String>,
 ) -> anyhow::Result<FetchResponse> {
     let mut current = initial_url;
     for redirect_count in 0..=MAX_REDIRECTS {
-        let client = build_client(&current, timeout, block_private_networks)?;
+        let client = build_client(&current, timeout, block_private_networks, env)?;
         let mut response = client
             .get(current.clone())
             .send()
@@ -205,18 +207,38 @@ fn build_client(
     url: &Url,
     timeout: Duration,
     block_private_networks: bool,
+    env: &dyn Fn(&str) -> Option<String>,
 ) -> anyhow::Result<Client> {
     let mut builder = Client::builder()
         .timeout(timeout)
         .redirect(Policy::none())
         .user_agent(USER_AGENT);
     if block_private_networks {
+        // A proxy resolves the name itself, so the address check below would
+        // not bind the connection: refuse before any lookup or byte is sent.
+        // A host the environment exempts goes direct, and the client is built
+        // with no proxy so it is never silently proxied.
+        check_not_proxied(url, env)?;
+        builder = builder.no_proxy();
         let (host, addrs) = checked_resolution(url)?;
         if let Some(host) = host {
             builder = builder.resolve_to_addrs(&host, &addrs);
         }
     }
     builder.build().context("build HTTP client")
+}
+
+/// Refuse a target an environment proxy would carry, with the code
+/// `fetch_proxy_unchecked`. A host that must be fetched through a proxy needs
+/// private blocking turned off, which is an operator decision.
+fn check_not_proxied(url: &Url, env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<()> {
+    match ryeos_http_egress::proxy_for(url, env) {
+        Some(proxy) => Err(anyhow!(
+            "fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. Turn private-network blocking off in the operator's fetch config to fetch through a proxy",
+            url.host_str().unwrap_or("the target")
+        )),
+        None => Ok(()),
+    }
 }
 
 fn checked_resolution(url: &Url) -> anyhow::Result<(Option<String>, Vec<SocketAddr>)> {
@@ -599,6 +621,57 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
                 "{literal}"
             );
         }
+    }
+
+    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    }
+
+    #[test]
+    fn a_host_a_proxy_would_carry_is_refused_as_unchecked() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let env = lookup(&[("HTTP_PROXY", proxy.as_str())]);
+        let url = parse_http_url("http://public.example/").unwrap();
+        let err = match build_client(&url, Duration::from_secs(2), true, &env) {
+            Ok(_) => panic!("a proxied target must be refused"),
+            Err(err) => err,
+        };
+        let text = err.to_string();
+        assert!(text.starts_with("fetch_proxy_unchecked"), "{text}");
+        assert!(text.contains("public.example"), "{text}");
+        let fetched = fetch_url(url, Duration::from_secs(2), 1024, true, &env).unwrap_err();
+        assert!(fetched.to_string().starts_with("fetch_proxy_unchecked"));
+        // Nothing reached the proxy.
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn a_host_in_no_proxy_is_not_refused_as_proxied() {
+        let env = lookup(&[
+            ("HTTPS_PROXY", "http://proxy.internal:3128"),
+            ("NO_PROXY", "public.example"),
+        ]);
+        let url = parse_http_url("https://public.example/").unwrap();
+        check_not_proxied(&url, &env).unwrap();
+        let other = parse_http_url("https://other.example/").unwrap();
+        assert!(check_not_proxied(&other, &env).is_err());
+    }
+
+    #[test]
+    fn with_blocking_off_a_proxied_target_is_not_checked() {
+        let env = lookup(&[("HTTP_PROXY", "http://proxy.internal:3128")]);
+        let url = parse_http_url("http://public.example/").unwrap();
+        assert!(build_client(&url, Duration::from_secs(2), false, &env).is_ok());
     }
 
     #[test]
