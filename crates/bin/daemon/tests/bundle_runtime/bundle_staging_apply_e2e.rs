@@ -548,13 +548,20 @@ fn only_apply_receipt(b: &DaemonHarness) -> Value {
     applies.remove(0).body.result
 }
 
+/// Point the harness at the node a CLI command started: it binds its own
+/// endpoint, which it publishes in `daemon.json`.
+fn follow_the_cli_started_node(b: &mut DaemonHarness) {
+    b.bind = common::read_actual_bind(&b.state_path.join("daemon.json"))
+        .expect("the CLI-started node published its endpoint");
+}
+
 /// `apply --now` is one command: it queues the request, stops the running
 /// node, starts it so its own startup applies the request, and prints the
 /// receipt. The node it leaves running is the CLI's, not the harness's, so the
 /// test reads the volume and stops it with `ryeos stop`.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_now_stops_and_starts_the_node_and_prints_the_applied_receipt() {
-    let (_a, b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
     assert!(stage_dir(&b, &digest).is_dir());
 
     let out = ryeos_text(
@@ -585,6 +592,7 @@ async fn apply_now_stops_and_starts_the_node_and_prints_the_applied_receipt() {
         "the stage was not removed"
     );
     // The node the command started serves the bundle.
+    follow_the_cli_started_node(&mut b);
     let listed = listing(&b).await;
     assert!(is_installed(&listed, BUNDLE), "{listed:#}");
 
@@ -596,7 +604,7 @@ async fn apply_now_stops_and_starts_the_node_and_prints_the_applied_receipt() {
 /// to stop, starts the node, and prints the applied receipt.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_now_on_a_stopped_node_only_starts_it() {
-    let (_a, b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
     let stopped = ryeos_text(&b, &["stop"]);
     assert!(stopped.status.success(), "{}", printed(&stopped));
 
@@ -618,6 +626,7 @@ async fn apply_now_on_a_stopped_node_only_starts_it() {
     assert!(text.lines().any(|line| line.trim() == "applied"), "{text}");
     let result = only_apply_receipt(&b);
     assert_eq!(result["outcome"], "applied", "{result:#}");
+    follow_the_cli_started_node(&mut b);
     let listed = listing(&b).await;
     assert!(is_installed(&listed, BUNDLE), "{listed:#}");
 
