@@ -157,7 +157,9 @@ fn check_view_snapshots(actual: &BTreeMap<String, Value>) {
                 };
                 let lines = field_diff(&parse(&text), &parse(&current));
                 if lines.is_empty() {
-                    report.push(format!("{view_ref}: snapshot file is not in stable form"));
+                    report.push(format!(
+                        "{view_ref}: snapshot file is not in stable form; its stable form is:\n{current}"
+                    ));
                 } else {
                     let mut entry = vec![format!("{view_ref}: behavior changed")];
                     entry.extend(lines);
