@@ -56,6 +56,14 @@ pub trait NodePolicySection: Send + Sync {
         body: &Value,
     ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>>;
 
+    /// The typed value a generation that carries no body for this section
+    /// compiles to. `None` (the default) makes the section mandatory: a
+    /// generation without it is refused. A section that returns a value here
+    /// states, as a typed value, what its absence means.
+    fn when_absent(&self) -> Option<Arc<dyn ErasedNodePolicy>> {
+        None
+    }
+
     /// Read the body's schema number before the body itself, so a record of
     /// another schema is refused by its number and never by whichever field
     /// its shape happens to miss; then compile it.
@@ -69,8 +77,9 @@ pub trait NodePolicySection: Send + Sync {
     }
 }
 
-/// Closed registry of every current node policy. Registration itself makes a
-/// section mandatory; there is no optional cardinality or fallback mode.
+/// Closed registry of every current node policy. Registration makes a section
+/// mandatory unless the section states, through `when_absent`, the typed value
+/// its absence compiles to; there is no other optional cardinality or fallback.
 pub struct NodePolicyTable {
     sections: Vec<Box<dyn NodePolicySection>>,
     indexes: BTreeMap<&'static str, usize>,
@@ -110,6 +119,7 @@ impl NodePolicyTable {
             Box::new(sections::ui_browser_sessions::UiBrowserSessionPolicySection),
             Box::new(sections::ui_inspection::UiInspectionPolicySection),
             Box::new(sections::read_disclosure::ReadDisclosurePolicySection),
+            Box::new(sections::self_enrolment::SelfEnrolmentPolicySection),
         ])
         .expect("built-in node-policy table is valid")
     }
@@ -371,15 +381,28 @@ pub fn compile_generation(
     let mut records: BTreeMap<&'static str, Arc<dyn ErasedNodePolicy>> = BTreeMap::new();
     let mut source_files = BTreeMap::new();
     let mut section_digests = BTreeMap::new();
+    let mut present = 0_usize;
     for section in table.sections() {
         let name = section.name();
-        let body = generation
-            .policies()
-            .get(name)
-            .with_context(|| format!("node policy generation has no `{name}` authority"))?;
+        let source_file = generation::policy_directory(app_root).join(format!("{name}.yaml"));
+        let Some(body) = generation.policies().get(name) else {
+            let record = section
+                .when_absent()
+                .with_context(|| format!("node policy generation has no `{name}` authority"))?;
+            if record.section_name() != name {
+                bail!(
+                    "node-policy compiler `{name}` returned an absent value for `{}`",
+                    record.section_name()
+                );
+            }
+            records.insert(name, record);
+            source_files.insert(name, source_file);
+            continue;
+        };
+        present += 1;
         let context = NodePolicyContext {
             section: name.to_owned(),
-            source_file: generation::policy_directory(app_root).join(format!("{name}.yaml")),
+            source_file,
             signer_fingerprint: signer_fingerprint.to_owned(),
         };
         let record = section
@@ -397,7 +420,7 @@ pub fn compile_generation(
         source_files.insert(name, context.source_file);
         section_digests.insert(name, ryeos_state::objects::canonical_value_digest(body)?);
     }
-    if records.len() != generation.policies().len() {
+    if present != generation.policies().len() {
         bail!("node policy generation contains an unregistered policy");
     }
 

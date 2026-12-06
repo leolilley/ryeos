@@ -46,7 +46,7 @@ SHIM
 cat > "$tmp/host/getconf" <<'SHIM'
 #!/bin/sh
 [ -n "${PLANTED_NO_GLIBC:-}" ] && exit 1
-printf '%s\n' "${PLANTED_GLIBC:-glibc 2.39}"
+printf '%s\n' "${PLANTED_GLIBC:-glibc 2.34}"
 SHIM
 chmod 755 "$tmp/host/uname" "$tmp/host/getconf"
 export PATH="$tmp/host:$PATH"
@@ -105,7 +105,7 @@ refused_with() {
     [[ ! -e "$tmp/prefix-floor" ]]
 }
 refused_with "kernel_feature_missing: this node requires Linux 6.9 or newer" PLANTED_KERNEL=6.8.0-45-generic
-refused_with "glibc_below_floor: this node requires glibc 2.39 or newer" "PLANTED_GLIBC=glibc 2.36"
+refused_with "glibc_below_floor: this node requires glibc 2.34 or newer" "PLANTED_GLIBC=glibc 2.33"
 refused_with "glibc_missing" PLANTED_NO_GLIBC=1
 
 echo "ryeos-install cases passed"

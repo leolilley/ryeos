@@ -14,6 +14,7 @@ pub mod hmac_invocation;
 pub mod launch_invocation;
 pub mod none_invocation;
 pub mod ryeos_signed_invocation;
+pub mod self_certified_invocation;
 pub mod service_invocation;
 pub mod stream_helpers;
 pub mod subscription_stream_invocation;
@@ -99,6 +100,10 @@ impl AuthInvokerRegistry {
         r.register("none", Arc::new(NoneAuthFactory));
         r.register("ryeos_signed", Arc::new(RyeosSignedAuthFactory));
         r.register("hmac", Arc::new(HmacAuthFactory));
+        r.register(
+            self_certified_invocation::SELF_CERTIFIED_AUTH,
+            Arc::new(self_certified_invocation::SelfCertifiedAuthFactory),
+        );
         r
     }
 
