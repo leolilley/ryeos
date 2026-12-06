@@ -5,11 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Currency, HexDigest, UsdNanos};
+use crate::{HexDigest, UsdNanos, validate_unit};
 
 pub const RESOURCE_ACCOUNTING_AUTHORITY_VERSION: u32 = 1;
 pub const RESOURCE_METER_CONTRACT_VERSION: u32 = 1;
-pub const RESOURCE_TARIFF_VERSION: u32 = 1;
+pub const RESOURCE_TARIFF_VERSION: u32 = 2;
 pub const RESOURCE_USAGE_OBSERVATION_VERSION: u32 = 1;
 pub const RESOURCE_RATED_CHARGE_VERSION: u32 = 1;
 pub const RESOURCE_BUDGET_TRANSITION_VERSION: u32 = 1;
@@ -91,7 +91,8 @@ pub enum ResourceChargeClass {
 #[serde(deny_unknown_fields)]
 pub struct ResourceTariffDocument {
     pub version: u32,
-    pub currency: Currency,
+    /// The unit the rate is stated in (opaque, see [`crate::validate_unit`]).
+    pub unit: String,
     pub pricing_generation: String,
     pub charge_class: ResourceChargeClass,
     pub rate_per_million_milliseconds: UsdNanos,
@@ -102,39 +103,38 @@ pub struct ResourceTariffDocument {
 }
 
 impl ResourceTariffDocument {
-    pub fn validate(&self) -> Result<(), String> {
+    /// A bad unit stays a typed [`crate::AmountUnitInvalid`] in the error's
+    /// cause chain.
+    pub fn validate(&self) -> anyhow::Result<()> {
         if self.version != RESOURCE_TARIFF_VERSION {
-            return Err(format!(
-                "unsupported resource tariff version {}",
-                self.version
-            ));
+            anyhow::bail!("unsupported resource tariff version {}", self.version);
         }
-        validate_token("pricing_generation", &self.pricing_generation)?;
+        validate_unit(&self.unit)?;
+        validate_token("pricing_generation", &self.pricing_generation)
+            .map_err(anyhow::Error::msg)?;
         if self.rate_per_million_milliseconds.is_zero() {
-            return Err("resource tariff rate must be positive".to_string());
+            anyhow::bail!("resource tariff rate must be positive");
         }
         if self.billing_quantum_milliseconds == 0 {
-            return Err("resource tariff billing quantum must be positive".to_string());
+            anyhow::bail!("resource tariff billing quantum must be positive");
         }
         if !self
             .minimum_billable_milliseconds
             .is_multiple_of(self.billing_quantum_milliseconds)
         {
-            return Err(
-                "resource tariff minimum must be a multiple of its billing quantum".to_string(),
-            );
+            anyhow::bail!("resource tariff minimum must be a multiple of its billing quantum");
         }
         Ok(())
     }
 
     pub fn digest(&self) -> Result<HexDigest, String> {
-        self.validate()?;
+        self.validate().map_err(|error| format!("{error:#}"))?;
         let value = serde_json::to_value(self).map_err(|error| error.to_string())?;
         HexDigest::of_canonical_json(&value)
     }
 
     pub fn billable_milliseconds(&self, observed_nanoseconds: u64) -> Result<u64, String> {
-        self.validate()?;
+        self.validate().map_err(|error| format!("{error:#}"))?;
         let milliseconds = observed_nanoseconds
             .checked_add(999_999)
             .ok_or_else(|| "resource duration rounding overflow".to_string())?
@@ -232,7 +232,14 @@ impl ResourceAccountingAuthority {
         HexDigest::of_canonical_json(&value)
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    /// The tariff is checked first so a unit refusal stays typed in the
+    /// error's cause chain.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        self.tariff.validate()?;
+        self.validate_fields().map_err(anyhow::Error::msg)
+    }
+
+    fn validate_fields(&self) -> Result<(), String> {
         if self.version != RESOURCE_ACCOUNTING_AUTHORITY_VERSION {
             return Err(format!(
                 "unsupported resource accounting authority version {}",
@@ -242,7 +249,6 @@ impl ResourceAccountingAuthority {
         validate_token("stable_resource_id", &self.stable_resource_id)?;
         validate_token("resource_class", &self.resource_class)?;
         self.meter.validate()?;
-        self.tariff.validate()?;
         // The initial meter proves local occupancy only.  It can price an
         // internal allocation, but it is not an invoice, provider receipt, or
         // external billing-control authority.  Keep external expenditure as
@@ -608,7 +614,7 @@ impl ResourceUsageObservation {
     /// well-formed observation from another meter or resource is not usable.
     pub fn validate_against(&self, authority: &ResourceAccountingAuthority) -> Result<(), String> {
         self.validate()?;
-        authority.validate()?;
+        authority.validate().map_err(|error| format!("{error:#}"))?;
         if self.stable_resource_id != authority.stable_resource_id {
             return Err("resource usage names another stable resource".to_string());
         }
@@ -937,7 +943,7 @@ mod tests {
     fn tariff() -> ResourceTariffDocument {
         ResourceTariffDocument {
             version: RESOURCE_TARIFF_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "local-a6000-2026-09".to_string(),
             charge_class: ResourceChargeClass::InternalAllocation,
             rate_per_million_milliseconds: UsdNanos::parse_canonical("0.5").unwrap(),
@@ -945,6 +951,26 @@ mod tests {
             minimum_billable_milliseconds: 1_000,
             expires_at_ms: None,
         }
+    }
+
+    #[test]
+    fn resource_tariff_refuses_a_bad_unit_and_version_one() {
+        for bad in ["", "USD", "a b", "us--d"] {
+            let mut t = tariff();
+            t.unit = bad.to_string();
+            let error = t.validate().unwrap_err();
+            let refusal = crate::AmountUnitInvalid::find(&error).expect("typed refusal");
+            assert_eq!(refusal.code(), "amount_unit_invalid", "{bad}");
+        }
+        let mut old = tariff();
+        old.version = 1;
+        assert!(
+            old.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported resource tariff version 1")
+        );
+        tariff().validate().unwrap();
     }
 
     #[test]

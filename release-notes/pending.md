@@ -73,7 +73,7 @@ Nothing in a newer release reaches an existing node by itself: at start the node
    `ryeos init --non-interactive --source <prefix>/share/ryeos --node-profile <the node's profile> --host-class <the node's class> (read both from `ryeos node doctor`, which prints the recorded identity) --substrate-image-digest "sha256:$D" --substrate-protocol 1 --replace-node-policy-generation --confirm-node-policy-generation-replacement --replace-substrate-identity --confirm-substrate-identity-replacement`
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
 5. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
-6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155`, which is `--schema-cut-from 152 --schema-cut-to 155` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
+6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156`, which is `--schema-cut-from 152 --schema-cut-to 156` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
 7. `ryeos start`, then `ryeos node doctor`.
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the four refusals (old bundles, substrate identity, host binding, runtime epoch) appear one at a time.
@@ -206,7 +206,7 @@ Operator steps:
 2. A node that is started with a v5 completion before that re-init is refused; run the re-init, then `ryeos start`.
 
 ### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION
-The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
+The admitted launch capsule is schema 44: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with, and the sealed financial authority names the unit of its spend bound (`unit` on the certificate and on the embedded tariff, where schema 43 had `currency`). A capsule of schema 43 is refused, not read.
 
 Detector: D6
 Operator steps:
@@ -219,6 +219,16 @@ Detector: none: a new record that only the reset verb writes and doctor reads; n
 Operator steps:
 - None. Keep the file: it is the node's record of what each reset discarded.
 
+### version crates/daemon/ryeos-app/src/accounting_db.rs::ACCOUNTING_SCHEMA_VERSION
+The accounting ledger is schema 9. No table changes: the sealed spend authority a ledger row stores as `authority_json` now names the unit of its spend bound (`unit`, in place of `currency`), so a row written under version 8 no longer decodes. A version-8 ledger is refused at open with the typed `ledger_version_unsupported` (stored, expected, cure), and a newer ledger is refused the same way with no reset cure.
+Detector: D8
+The upgrade plan refuses (`stored_record_schema_refused`) until this reset is run, naming the stored and expected versions and the cure below.
+
+Operator steps:
+- With the node stopped, run `ryeos node reset accounting-ledger --confirm`. It accepts any earlier schema in one step (rc.1's version 8 straight to 9, never chained), refuses a ledger already at this version or newer, and removes the ledger and its financial anchor together. Unsettled reservations and spend in the old ledger are LOST (held funds are recorded as "not read"): copy `accounting.sqlite3` first if you want to keep it. It writes an operator-signed, append-only `accounting.resets` record in the runtime state before it removes anything.
+- If a node that crashed leaves a non-empty write-ahead log (`accounting.sqlite3-wal`), the reset refuses `ledger_wal_not_checkpointed` and names the cure: with the node stopped, run `sqlite3 <runtime state dir>/accounting.sqlite3 'PRAGMA wal_checkpoint(TRUNCATE);'` and run the reset again. That cure needs the `sqlite3` command-line tool on the host.
+- The execution-history reset in the epoch entry below is separate and also needed.
+
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
 The thread snapshot is schema 16: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled (schema 15), and the run's turn metrics: the daemon's own elapsed time, paused time, step count and compaction count, shown by `threads/get` as `thread.turn_metrics`. Snapshots without them are refused, not read.
 
@@ -227,11 +237,32 @@ Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
-Runtime operator epoch 155 covers launch capsule schema 43 and thread snapshot schema 16 above.
+Runtime operator epoch 156 covers launch capsule schema 44 and thread snapshot schema 16 above, and the replay index epoch 23: a store whose replay index is at epoch 22 is refused typed at open (`ReplayIndexActivationRequired`, naming `ryeos node reset replay-indexes --confirm`), and the execution-history reset below clears those rows too.
 
 Detector: D6
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` once on the next upgrade (a node at epoch 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 155 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` once on the next upgrade (a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 156 first, the numbers in this entry move to the next free epoch.
+
+### version crates/engine/ryeos-accounting/src/authority.rs::SPEND_TARIFF_SCHEMA_VERSION
+The signed spend tariff is schema 2: it states `unit` (an opaque label, 1 to 16 bytes of lower-case letters and digits with single hyphens, starting with a letter) where schema 1 stated `currency`, and the sealed spend certificate carries the same `unit`. A schema 1 tariff is refused, not read. A route whose tariff unit differs from its certificate or from the provider's `reported_cost_unit` is refused `amount_unit_mismatch` at config load or verification.
+Detector: D3b, D8
+
+Operator steps:
+- If you author provider configs with a `spend_authority.tariff`, change `schema_version: 1` to `schema_version: 2` and `currency: usd` to `unit: usd`, set `reported_cost_unit` (when you declare one) to the same label, and re-sign. The shipped provider configs already carry this.
+
+### version crates/engine/ryeos-accounting/src/authority.rs::PROVIDER_CHARGE_CAP_SCHEMA_VERSION
+The signed provider charge cap is schema 2: `unit` in place of `currency`, checked the same way as the tariff's.
+Detector: D3b, D8
+
+Operator steps:
+- If you author a provider config with `spend_authority.request_charge_cap`, change `schema_version: 1` to `2` and `currency` to `unit`, and re-sign. No shipped provider config carries a cap.
+
+### version crates/engine/ryeos-accounting/src/resource.rs::RESOURCE_TARIFF_VERSION
+The resource tariff document is version 2: `unit` in place of `currency`. A version 1 document is refused, not read.
+Detector: D4
+
+Operator steps:
+- If your node policy states a resource tariff, change `version: 1` to `2` and `currency` to `unit`, and replace the node policy generation. No shipped profile carries one.
 
 ### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION
 The host-service association now records the memory kept for the daemon (`controller_reserve_bytes`) and the daemon's `oom_score_adj` (`controller_oom_score_adj`), and `ryeos node host setup` requires both: `--controller-reserve-bytes <size>` (positive, below `--node-memory-bytes`; no job is given more than the ceiling less it) and `--controller-oom-score-adj <score>` (-999 to -1; the recipes use -500). A node set up by an earlier release is refused with `host_service_binding_stale` by `ryeos start` and `ryeos node host setup` until it is set up again.

@@ -111,7 +111,7 @@ pub fn verify_prepared_spend_bound(
                 tariff_contract_digest,
                 request_limit_digest,
                 covered_dimensions,
-                currency: _,
+                unit,
                 pricing_generation,
                 expires_at_ms: _,
             } => {
@@ -165,6 +165,14 @@ pub fn verify_prepared_spend_bound(
                              resolved provider carries no spend_authority tariff document"
                         )
                     })?;
+                // The certificate's unit is the unit the sealed maximum is in;
+                // the resolved tariff must state its rates in that same unit.
+                ryeos_accounting::require_same_unit(
+                    unit,
+                    &tariff.unit,
+                    ryeos_accounting::RefusalAt::Config,
+                    None,
+                )?;
                 let tariff_digest = tariff
                     .digest()
                     .map_err(|error| anyhow!("tariff digest: {error}"))?;
@@ -203,7 +211,7 @@ pub fn verify_prepared_spend_bound(
             }
             SpendBoundCertificate::ProviderEnforcedChargeCap {
                 request_cap_contract_digest,
-                currency: _,
+                unit,
             } => {
                 let cap = provider
                     .spend_authority
@@ -215,6 +223,14 @@ pub fn verify_prepared_spend_bound(
                              but the resolved provider carries no request_charge_cap"
                         )
                     })?;
+                // The certificate's unit is the unit the sealed maximum is in;
+                // the resolved cap contract must state its maximum in it too.
+                ryeos_accounting::require_same_unit(
+                    unit,
+                    &cap.unit,
+                    ryeos_accounting::RefusalAt::Config,
+                    None,
+                )?;
                 let cap_digest = cap
                     .digest()
                     .map_err(|error| anyhow!("charge-cap contract digest: {error}"))?;
@@ -238,7 +254,7 @@ pub fn verify_prepared_spend_bound(
                 let field_value = match field {
                     serde_json::Value::String(text) => {
                         UsdNanos::parse_canonical(text).map_err(|error| {
-                            anyhow!("cap field is not a canonical USD decimal: {error:?}")
+                            anyhow!("cap field is not a canonical decimal: {error:?}")
                         })?
                     }
                     // A JSON number is accepted only when its exact source
@@ -248,7 +264,7 @@ pub fn verify_prepared_spend_bound(
                     serde_json::Value::Number(number) => {
                         UsdNanos::parse_canonical(&number.to_string()).map_err(|error| {
                             anyhow!(
-                                "cap field number {number} is not a canonical USD decimal: \
+                                "cap field number {number} is not a canonical decimal: \
                                  {error:?}"
                             )
                         })?
@@ -288,7 +304,7 @@ pub fn verify_prepared_spend_bound(
 mod tests {
     use super::*;
     use ryeos_accounting::{
-        ChargeReconciliationAuthority, ClosedBillableDimensionSet, Currency, FinalityContract,
+        ChargeReconciliationAuthority, ClosedBillableDimensionSet, FinalityContract,
         PROVIDER_CHARGE_CAP_SCHEMA_VERSION, ProviderChargeCapContract, SPEND_TARIFF_SCHEMA_VERSION,
         SpendTariffDocument,
     };
@@ -306,7 +322,7 @@ mod tests {
     fn tariff() -> SpendTariffDocument {
         SpendTariffDocument {
             schema_version: SPEND_TARIFF_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "gen-1".to_string(),
             input_per_million: Some(usd("3")),
             output_per_million: Some(usd("15")),
@@ -327,7 +343,7 @@ mod tests {
     fn cap_contract() -> ProviderChargeCapContract {
         ProviderChargeCapContract {
             schema_version: PROVIDER_CHARGE_CAP_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             cap_field_pointer: "/max_cost_usd".to_string(),
             maximum: usd("0.25"),
             finality: FinalityContract {
@@ -447,7 +463,7 @@ mod tests {
                     tariff_contract_digest: t.digest().unwrap(),
                     request_limit_digest: request_limit_digest(),
                     covered_dimensions: t.covered_dimensions.clone(),
-                    currency: Currency::Usd,
+                    unit: "usd".to_string(),
                     pricing_generation: "gen-1".to_string(),
                     expires_at_ms: None,
                 },
@@ -465,7 +481,7 @@ mod tests {
             maximum: cap.maximum,
             certificate: SpendBoundCertificate::ProviderEnforcedChargeCap {
                 request_cap_contract_digest: cap.digest().unwrap(),
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
             },
         };
         authority.sealed().unwrap()
@@ -608,6 +624,47 @@ mod tests {
             error
                 .to_string()
                 .contains("tariff contract digest mismatch")
+        );
+    }
+
+    #[test]
+    fn a_tariff_in_another_unit_than_the_certificate_is_refused() {
+        let authority = derived_authority();
+        let mut other = tariff();
+        other.unit = "eur".to_string();
+        let provider = provider_with(Some(spend_authority(Some(other), None)));
+        let prepared = prepared(serde_json::json!({"messages": []}), Some(OUTPUT_CEILING));
+        let error = verify_prepared_spend_bound(
+            &prepared,
+            &authority,
+            &provider,
+            CONTEXT_WINDOW,
+            OUTPUT_CEILING,
+        )
+        .unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.left_unit, "usd");
+        assert_eq!(mismatch.right_unit, "eur");
+        assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Config);
+    }
+
+    #[test]
+    fn a_cap_in_another_unit_than_the_certificate_is_refused() {
+        let authority = cap_authority();
+        let mut other = cap_contract();
+        other.unit = "eur".to_string();
+        let provider = provider_with(Some(spend_authority(None, Some(other))));
+        let ok = prepared(
+            serde_json::json!({"messages": [], "max_cost_usd": "0.25"}),
+            Some(OUTPUT_CEILING),
+        );
+        let error =
+            verify_prepared_spend_bound(&ok, &authority, &provider, CONTEXT_WINDOW, OUTPUT_CEILING)
+                .unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(
+            (mismatch.left_unit.as_str(), mismatch.right_unit.as_str()),
+            ("usd", "eur")
         );
     }
 

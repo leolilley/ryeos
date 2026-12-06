@@ -82,7 +82,7 @@ pub(crate) fn populate_fixture(
     .unwrap();
     let tariff = ryeos_accounting::ResourceTariffDocument {
         version: ryeos_accounting::RESOURCE_TARIFF_VERSION,
-        currency: ryeos_accounting::Currency::Usd,
+        unit: "usd".to_string(),
         pricing_generation: "factory-fixture".into(),
         charge_class: ryeos_accounting::ResourceChargeClass::InternalAllocation,
         rate_per_million_milliseconds: ryeos_accounting::UsdNanos::parse_canonical("1").unwrap(),
