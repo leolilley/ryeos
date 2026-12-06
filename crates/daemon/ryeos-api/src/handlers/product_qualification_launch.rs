@@ -1012,6 +1012,7 @@ mod tests {
 
     #[test]
     fn gate_states_the_operators_own_identity_for_the_declared_name() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let stated = state_pinned_qualification_logical_project(
             &fixture.state,
@@ -1034,6 +1035,7 @@ mod tests {
 
     #[test]
     fn gate_refuses_a_non_operator_caller_even_with_a_matching_head() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let stranger = format!("fp:{}", "b".repeat(64));
         write_head(&fixture.state, &stranger, &fixture.name, &fixture.head);
@@ -1050,6 +1052,7 @@ mod tests {
 
     #[test]
     fn gate_refuses_when_only_another_principal_holds_the_head() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let name = project_name("other-project");
         let snapshot = store_ai_only_snapshot(
@@ -1074,6 +1077,7 @@ mod tests {
 
     #[test]
     fn gate_refuses_a_snapshot_that_is_not_the_callers_head() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let refused = state_pinned_qualification_logical_project(
             &fixture.state,
@@ -1091,6 +1095,7 @@ mod tests {
 
     #[test]
     fn gate_refuses_a_snapshot_that_declares_no_project_name() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let undeclared = store_ai_only_snapshot(
             &fixture.state,
@@ -1155,6 +1160,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_project_path_request_reaches_the_gate_before_anything_is_reserved() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("labelled-only");
@@ -1250,6 +1256,7 @@ mod tests {
     /// the effective root, and the effective root is not the checkout.
     #[tokio::test]
     async fn a_stated_project_path_is_a_label_and_the_live_checkout_is_never_resolved() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         let in_snapshot = ".ryeos/config/qlr/in-snapshot.yaml";
         let live_only = ".ryeos/config/qlr/live-only.yaml";
@@ -1328,6 +1335,7 @@ mod tests {
 
     #[tokio::test]
     async fn release_source_runs_the_gate_under_the_launching_principal() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = gate_fixture();
         // Another principal's head for a project the launcher has no head for.
         let name = project_name("release-project");
