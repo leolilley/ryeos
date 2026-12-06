@@ -213,12 +213,23 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     // registration. It rides the descriptor as display data; later acts
     // judge the project again in their own checks.
     let seat_project = crate::seat_project::resolve_for_binding(&state, &compiled_binding)?;
+    // The configured local operator's own seat: a launch naming no hosted
+    // principal, signed by the configured operator key on this mint's own
+    // context. Set here and nowhere else; each dispatch judges it again.
+    let operator_seat = if user_principal_id.is_none()
+        && ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok()
+    {
+        crate::browser_session::OperatorSeat::LocalOperatorSeat
+    } else {
+        crate::browser_session::OperatorSeat::NotOperatorSeat
+    };
     let launch_ctx = LaunchContext {
         compiled_binding: std::sync::Arc::new(compiled_binding),
         presentation,
         granted_caps: granted_caps.clone(),
         timing: SessionTiming::from_policy(session_policy),
         user_principal_id,
+        operator_seat,
         project_authority,
         registered_project_id,
         seat_project,

@@ -899,8 +899,8 @@ impl CalibrationLaneEnvironment {
 
 /// The evidence schema the development-platform verifier emits
 /// (`development-platform.py`); calibration accepts exactly this version.
-const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
-const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
+pub const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
+pub const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
 const PLATFORM_EVIDENCE_INVALID: &str = "calibration_platform_evidence_invalid";
 
 fn qualified_platform_target(

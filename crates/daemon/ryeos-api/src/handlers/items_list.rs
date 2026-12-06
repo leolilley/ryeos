@@ -162,6 +162,19 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
+    handle_bounded(req, ctx, state, MAX_REFS_SCANNED).await
+}
+
+/// `handle` with the walk's ref bound named. The bound is never a request
+/// field: the service always passes `MAX_REFS_SCANNED`, and only a test that
+/// must reach the bound with a few items passes a lower one.
+#[doc(hidden)]
+pub async fn handle_bounded(
+    req: Request,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+    scan_limit: usize,
+) -> HandlerResult<Value> {
     let space = parse_space(text_filter(req.space))?;
     let named_project = text_filter(req.project)
         .map(|project| parse_project(&project))
@@ -205,6 +218,7 @@ pub async fn handle(
         space,
         query.as_deref(),
         req.include_shadowed,
+        scan_limit,
     );
 
     let mut by_kind: BTreeMap<String, u64> = BTreeMap::new();
@@ -252,7 +266,7 @@ pub async fn handle(
     }
 
     let exact = !walk.bounded && walk.unenumerated_kinds == 0;
-    let coverage = coverage_of(&walk)
+    let coverage = coverage_of(&walk, scan_limit)
         .with_extra("by_kind", json!(by_kind))
         .with_extra("by_space", json!(by_space));
     let signers = shown
@@ -426,6 +440,7 @@ fn walk_items(
     space_filter: Option<ItemSpace>,
     query: Option<&str>,
     include_shadowed: bool,
+    scan_limit: usize,
 ) -> Walk {
     let logical = match project {
         Some(project) => project.logical.clone(),
@@ -466,7 +481,7 @@ fn walk_items(
         };
         refs.sort_by_cached_key(ToString::to_string);
         for item_ref in refs {
-            if scanned == MAX_REFS_SCANNED {
+            if scanned == scan_limit {
                 walk.bounded = true;
                 break 'kinds;
             }
@@ -631,7 +646,7 @@ fn read_whole_source(path: &Path, project: Option<&AdmittedProject>) -> Option<S
 /// How complete the walk was. A walk bound is named before an enumeration
 /// failure, and either before an unresolvable item; each count is a typed
 /// fact beside the reason.
-fn coverage_of(walk: &Walk) -> Coverage {
+fn coverage_of(walk: &Walk, scan_limit: usize) -> Coverage {
     let reason = if walk.bounded {
         Some("items_walk_bound")
     } else if walk.unenumerated_kinds > 0 {
@@ -646,7 +661,7 @@ fn coverage_of(walk: &Walk) -> Coverage {
         None => Coverage::complete(),
     };
     if walk.bounded {
-        coverage = coverage.with_extra("refs_scanned_max", json!(MAX_REFS_SCANNED));
+        coverage = coverage.with_extra("refs_scanned_max", json!(scan_limit));
     }
     if walk.unenumerated_kinds > 0 {
         coverage = coverage.with_extra("unenumerated_kinds", json!(walk.unenumerated_kinds));
@@ -826,16 +841,22 @@ mod tests {
     #[test]
     fn coverage_names_the_bound_before_any_other_shortfall() {
         let mut walk = Walk::default();
-        assert_eq!(coverage_of(&walk).state, CoverageState::Complete);
+        assert_eq!(
+            coverage_of(&walk, MAX_REFS_SCANNED).state,
+            CoverageState::Complete
+        );
         walk.unresolved = 2;
-        let coverage = coverage_of(&walk);
+        let coverage = coverage_of(&walk, MAX_REFS_SCANNED);
         assert_eq!(coverage.state, CoverageState::Partial);
         assert_eq!(coverage.reason, Some("item_unresolvable"));
         assert_eq!(coverage.extra.get("unresolved"), Some(&json!(2)));
         walk.unenumerated_kinds = 1;
-        assert_eq!(coverage_of(&walk).reason, Some("item_enumeration_failed"));
+        assert_eq!(
+            coverage_of(&walk, MAX_REFS_SCANNED).reason,
+            Some("item_enumeration_failed")
+        );
         walk.bounded = true;
-        let coverage = coverage_of(&walk);
+        let coverage = coverage_of(&walk, MAX_REFS_SCANNED);
         assert_eq!(coverage.reason, Some("items_walk_bound"));
         assert_eq!(
             coverage.extra.get("refs_scanned_max"),
