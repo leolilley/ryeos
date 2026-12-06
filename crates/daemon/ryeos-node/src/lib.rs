@@ -35,6 +35,7 @@ pub mod status;
 pub mod stop;
 pub mod supervision;
 pub mod trust_registry;
+pub mod unreapplied_sections;
 pub mod upgrade_lock;
 
 use std::net::SocketAddr;

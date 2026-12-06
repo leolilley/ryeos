@@ -351,6 +351,11 @@ pub struct OwnSection {
     /// The shipped profile's body in the same form; `None` when the profile
     /// has no such section.
     pub shipped_value: Option<String>,
+    /// The node's current body in full, for digests.
+    pub node_body: serde_json::Value,
+    /// The shipped profile's body in full; `None` when the profile has no
+    /// such section.
+    pub shipped_body: Option<serde_json::Value>,
     /// Recorded as applied by the operator; `None` when the generation
     /// predates the record and cannot say.
     pub applied_by_operator: Option<bool>,
@@ -1679,6 +1684,8 @@ fn own_sections(
             unparsed,
             node_value: compact_value(body),
             shipped_value: shipped.get(name).map(compact_value),
+            node_body: body.clone(),
+            shipped_body: shipped.get(name).cloned(),
             applied_by_operator,
         })
     });
@@ -1700,6 +1707,8 @@ fn own_sections(
                 unparsed,
                 node_value: "absent".to_owned(),
                 shipped_value: Some(compact_value(body)),
+                node_body: serde_json::Value::Null,
+                shipped_body: Some(body.clone()),
                 applied_by_operator: None,
             }
         });
@@ -1824,6 +1833,96 @@ fn policy_sections_of(app_root: &Path, profile: &NamedShippedProfile) -> Observe
             },
         },
     )
+}
+
+/// The operator-applied sections an upgrade's policy replacement resets to
+/// the shipped value, as the not-re-applied record names them.
+///
+/// A replacement carries every operator-applied section by default, so a
+/// section ends at the shipped value only when `--reset-section` names it.
+/// A section named in `--keep-section` keeps the operator's value, and a
+/// section whose origin is not recorded or that the profile already carries
+/// as the node has it is not the operator's change to lose.
+fn not_reapplied_entries(
+    own_sections: &[OwnSection],
+    choices: &SectionChoices,
+) -> Result<Vec<ryeos_node::unreapplied_sections::NotReappliedSection>> {
+    use ryeos_node::unreapplied_sections::{NotReappliedSection, section_value_digest};
+    own_sections
+        .iter()
+        .filter(|section| {
+            section.applied_by_operator == Some(true)
+                && section.difference != SectionDifference::NewInRelease
+                && choices.reset.contains(&section.name)
+                && !choices.keep.contains(&section.name)
+        })
+        .map(|section| {
+            Ok(NotReappliedSection {
+                section: section.name.clone(),
+                operator_digest: section_value_digest(&section.node_body)?,
+                shipped_digest: section
+                    .shipped_body
+                    .as_ref()
+                    .map(section_value_digest)
+                    .transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// Write the not-re-applied record for the plan's policy replacement, under
+/// the node's state lock, before the init that replaces the generation runs.
+/// Written first, a crash during the init leaves a record that the doctor row
+/// clears by itself (the generation still holds the operator's section), never
+/// a replacement the record does not name.
+fn record_not_reapplied_sections(facts: &Facts) -> Result<()> {
+    let Ok(PolicySections::Listed { own_sections, .. }) = &facts.policy_sections else {
+        return Ok(());
+    };
+    let entries = not_reapplied_entries(own_sections, &facts.section_choices)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&facts.app_root),
+    )
+    .context(
+        "recording the operator sections the replacement resets requires the daemon to be stopped",
+    )?;
+    let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(&facts.app_root)?;
+    ryeos_node::unreapplied_sections::record_not_reapplied(&facts.app_root, &node_key, entries)
+}
+
+/// The section bodies the not-re-applied record is judged against: the
+/// shipped profile the node's recorded substrate names (read and verified as
+/// an upgrade reads it), the node's installed generation, and which of its
+/// sections an operator applied.
+pub(crate) struct SectionBodies {
+    pub shipped: std::collections::BTreeMap<String, serde_json::Value>,
+    pub installed: std::collections::BTreeMap<String, serde_json::Value>,
+    pub operator_sections: Option<BTreeSet<String>>,
+}
+
+/// Read the shipped profile's section values and the installed generation's,
+/// from the bundle tree beside the running binary.
+pub(crate) fn current_section_bodies(app_root: &Path) -> Result<SectionBodies> {
+    let source = crate::lifecycle_commands::resolve_bundle_source(None)?;
+    let substrate = detect_recorded_substrate(app_root);
+    let (profile, trust) = load_named_shipped_profile(app_root, &source, &substrate)
+        .map_err(anyhow::Error::msg)?
+        .context("the node records no shipped profile to compare its sections with")?;
+    let installed =
+        ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(app_root, &trust)
+            .context("read the installed policy generation")?;
+    let (installed, operator_sections) = match installed {
+        Some(bodies) => (bodies.policies, bodies.operator_sections),
+        None => (Default::default(), None),
+    };
+    Ok(SectionBodies {
+        shipped: profile.policies,
+        installed,
+        operator_sections,
+    })
 }
 
 /// The policy sections the node checks against its kinds at start.
@@ -3144,7 +3243,21 @@ async fn apply_plan(
                 command_line(&step.argv)
             ))?;
         }
-        if let Err(error) = run_step(step, console).await {
+        let recorded = if step.kind == "init"
+            && step
+                .argv
+                .iter()
+                .any(|arg| arg == "--replace-node-policy-generation")
+        {
+            record_not_reapplied_sections(facts)
+        } else {
+            Ok(())
+        };
+        let outcome = match recorded {
+            Ok(()) => run_step(step, console).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = outcome {
             let mut remaining: Vec<Step> = runnable[index + 1..].to_vec();
             remaining.extend(rest.iter().cloned());
             let refusal = Refusal {
@@ -4275,6 +4388,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":2}".to_owned(),
                     shipped_value: Some("{\"a\":1}".to_owned()),
+                    node_body: json!({"a": 2}),
+                    shipped_body: Some(json!({"a": 1})),
                     applied_by_operator: Some(true),
                 },
                 OwnSection {
@@ -4284,6 +4399,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":3}".to_owned(),
                     shipped_value: None,
+                    node_body: json!({"a": 3}),
+                    shipped_body: None,
                     applied_by_operator: None,
                 },
             ],
@@ -4361,6 +4478,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":2}".to_owned(),
                     shipped_value: Some("{\"a\":1}".to_owned()),
+                    node_body: json!({"a": 2}),
+                    shipped_body: Some(json!({"a": 1})),
                     applied_by_operator: Some(true),
                 },
                 OwnSection {
@@ -4370,6 +4489,8 @@ mod tests {
                     unparsed: false,
                     node_value: "{\"a\":3}".to_owned(),
                     shipped_value: None,
+                    node_body: json!({"a": 3}),
+                    shipped_body: None,
                     applied_by_operator: Some(false),
                 },
                 OwnSection {
@@ -4379,6 +4500,8 @@ mod tests {
                     unparsed: false,
                     node_value: "absent".to_owned(),
                     shipped_value: Some("{\"a\":9}".to_owned()),
+                    node_body: serde_json::Value::Null,
+                    shipped_body: Some(json!({"a": 9})),
                     applied_by_operator: None,
                 },
             ]
@@ -4399,8 +4522,57 @@ mod tests {
             unparsed: false,
             node_value: "{\"n\":1}".to_owned(),
             shipped_value: Some("{\"s\":1}".to_owned()),
+            node_body: json!({"n": 1}),
+            shipped_body: Some(json!({"s": 1})),
             applied_by_operator,
         }
+    }
+
+    #[test]
+    fn only_a_reset_operator_section_is_recorded_as_not_reapplied() {
+        use ryeos_node::unreapplied_sections::section_value_digest;
+        let sections = vec![
+            section("reset_one", Judgement::NotWider, Some(true)),
+            section("kept_one", Judgement::NotWider, Some(true)),
+            section("carried_one", Judgement::NotWider, Some(true)),
+            section("retaken_one", Judgement::NotWider, Some(false)),
+            section("unrecorded_one", Judgement::NotWider, None),
+        ];
+        let choices = SectionChoices {
+            keep: ["kept_one".to_owned()].into(),
+            reset: [
+                "reset_one".to_owned(),
+                "retaken_one".to_owned(),
+                "unrecorded_one".to_owned(),
+            ]
+            .into(),
+        };
+        let entries = not_reapplied_entries(&sections, &choices).unwrap();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].section, "reset_one");
+        assert_eq!(
+            entries[0].operator_digest,
+            section_value_digest(&json!({"n": 1})).unwrap()
+        );
+        assert_eq!(
+            entries[0].shipped_digest,
+            Some(section_value_digest(&json!({"s": 1})).unwrap())
+        );
+    }
+
+    #[test]
+    fn a_dropped_operator_section_is_recorded_with_no_shipped_digest() {
+        let mut dropped = section("dropped", Judgement::NotJudged, Some(true));
+        dropped.difference = SectionDifference::NotInProfile;
+        dropped.shipped_value = None;
+        dropped.shipped_body = None;
+        let choices = SectionChoices {
+            keep: Default::default(),
+            reset: ["dropped".to_owned()].into(),
+        };
+        let entries = not_reapplied_entries(&[dropped], &choices).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].shipped_digest, None);
     }
 
     fn with_sections(sections: Vec<OwnSection>, operator_record: bool) -> Facts {
