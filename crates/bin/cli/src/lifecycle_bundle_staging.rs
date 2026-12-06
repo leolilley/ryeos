@@ -35,7 +35,7 @@ const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
 #[command(
     name = "ryeos node bundle-staging apply",
     about = "Queue the signed request that activates a staged bundle at the node's next start",
-    long_about = "Signs a `node.bundle.apply-staged` request with this node's operator key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. Only the node's own operator key can sign this operation. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`.",
+    long_about = "Signs a `node.bundle.apply-staged` request with this node's operator key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. Only the node's own operator key can sign this operation. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
     no_binary_name = true
 )]
 struct ApplyArgs {
@@ -66,8 +66,10 @@ struct ApplyArgs {
     app_root: Option<PathBuf>,
 
     /// Apply now: queue the request, stop the node, start it so its startup
-    /// applies the request, and print the receipt. A node that is already
-    /// stopped is only started.
+    /// applies the request, and print the receipt. The node is stopped
+    /// gracefully, as `ryeos stop` does: running threads are given their
+    /// grace and the rest are recovered when the node restarts; they are not
+    /// waited for or named. A node that is already stopped is only started.
     #[arg(long, conflicts_with = "json")]
     now: bool,
 
