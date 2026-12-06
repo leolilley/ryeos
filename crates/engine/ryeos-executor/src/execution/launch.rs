@@ -15348,6 +15348,35 @@ mod tests {
         .unwrap();
     }
 
+    /// Retry follows the type: every node requirement refusal is final, and
+    /// only an unreadable report is retryable.
+    #[test]
+    fn only_an_unreadable_report_is_a_retryable_launch_interruption() {
+        use ryeos_app::node_requirement_admission::{
+            NodeReportUnreadable, NodeRequirementRefused, NodeRequirementRefusedCode as Code,
+        };
+        for code in [
+            Code::Unmet,
+            Code::ReportAbsent,
+            Code::ReportInvalid,
+            Code::ReportUnreadablePersistent,
+            Code::CredentialKindRefused,
+            Code::DeclarationInvalid,
+        ] {
+            let error = BuildAndLaunchError::NodeRequirementRefused(NodeRequirementRefused::new(
+                code,
+                "launch refused",
+            ));
+            assert!(!error.retryable_launch_interruption(), "{}", code.as_str());
+            assert!(!error.node_report_unreadable(), "{}", code.as_str());
+        }
+        let unreadable = BuildAndLaunchError::Internal(anyhow::Error::new(NodeReportUnreadable(
+            "state directory busy".to_owned(),
+        )));
+        assert!(unreadable.retryable_launch_interruption());
+        assert!(unreadable.node_report_unreadable());
+    }
+
     #[test]
     fn a_report_that_does_not_stand_refuses_the_launch_permanently() {
         use ryeos_app::node_requirement_admission::NodeCapabilityReportReader;

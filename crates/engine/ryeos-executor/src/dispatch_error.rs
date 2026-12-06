@@ -1037,6 +1037,31 @@ mod tests {
     }
 
     #[test]
+    fn no_node_requirement_refusal_is_retryable() {
+        use ryeos_app::node_requirement_admission::{
+            NodeRequirementRefused, NodeRequirementRefusedCode as Code,
+        };
+        for code in [
+            Code::Unmet,
+            Code::ReportAbsent,
+            Code::ReportInvalid,
+            Code::ReportUnreadablePersistent,
+            Code::CredentialKindRefused,
+            Code::DeclarationInvalid,
+        ] {
+            let err = DispatchError::NodeRequirementRefused(NodeRequirementRefused::new(
+                code,
+                "launch refused",
+            ));
+            assert_eq!(err.code(), code.as_str());
+            assert_eq!(err.http_status(), StatusCode::BAD_REQUEST);
+            assert!(!err.retryable(), "{}", code.as_str());
+            let payload = crate::structured_error::dispatch_error_value(&err);
+            assert_eq!(payload["retryable"], false);
+        }
+    }
+
+    #[test]
     fn a_genuine_internal_error_stays_500_internal() {
         let err = DispatchError::Internal(anyhow::anyhow!("disk exploded"));
         assert_eq!(err.http_status(), StatusCode::INTERNAL_SERVER_ERROR);

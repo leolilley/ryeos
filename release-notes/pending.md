@@ -90,6 +90,10 @@ The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shi
 
 Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
 
+## Node requirement refusal codes
+
+A launch refused for a node requirement now carries a stable code in its own field: `node_requirement_unmet`, `node_capability_report_absent`, `node_capability_report_invalid`, `node_capability_report_unreadable_persistent`, `node_requirement_credential_kind_refused` or `node_requirement_declaration_invalid`. For an unmet requirement it also carries every unmet entry (list, label, capability names, reason) as structured details. The `/execute` error code for this refusal changes from `capability_rejected`, and the retained thread failure code from `launch_failure` or `node_requirement_refused`, to the specific code; the HTTP status is unchanged. Earlier thread history keeps the old codes. Existing nodes need no step.
+
 ## Setup steps
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.

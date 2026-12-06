@@ -11179,7 +11179,8 @@ fn admit_recovered_tool_node_requirements(
                 NodeRequirementRefused::new(
                     NodeRequirementRefusedCode::DeclarationInvalid,
                     format!("launch refused: {item_ref}: invalid `requires`: {reason}"),
-                ),
+                )
+                .with_facts(json!({"item": item_ref, "reason": reason.to_string()})),
             ));
         }
     };
@@ -11882,6 +11883,35 @@ mod tests {
             text.contains("requires.node persistence:durable_state"),
             "{text}"
         );
+        // A `requires` block that is not a declaration is refused with the
+        // item and the parse reason as structured details.
+        let bad = json!({"node": "not a list"});
+        let RecoveredToolAdmission::Refused(error) = admit_recovered_tool_node_requirements(
+            &lacking,
+            "T-recovered-bad",
+            "tool:fixture/durable",
+            Some(&bad),
+        ) else {
+            panic!("an invalid requires block was admitted");
+        };
+        let refused = error.downcast_ref::<NodeRequirementRefused>().unwrap();
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_declaration_invalid"
+        );
+        let details = refused.details().unwrap();
+        assert_eq!(details["item"], "tool:fixture/durable");
+        assert_eq!(
+            details["reason"].as_str().unwrap(),
+            ryeos_bundle::runtime_authority::parse_runtime_requires_block(&bad)
+                .unwrap_err()
+                .to_string()
+        );
+        assert_eq!(details.as_object().unwrap().len(), 2);
+        // The thread's failure record copies the code and the details.
+        let record = node_requirement_failure_record(&error);
+        assert_eq!(record["code"], "node_requirement_declaration_invalid");
+        assert_eq!(record["details"], details);
         // A report that does not stand is a refusal too.
         let stale = node(|| anyhow::bail!("the recorded node capability report is stale"));
         assert!(matches!(

@@ -311,6 +311,9 @@ pub struct NodeRequirementRefused {
     /// Every requirement entry the node does not prove, for
     /// [`NodeRequirementRefusedCode::Unmet`]; empty for every other cause.
     pub unmet: Vec<UnmetRequirement>,
+    /// Structured facts of a cause that names no unmet entry, such as the
+    /// declared and bound credential kinds; `None` when it has none.
+    pub facts: Option<Value>,
 }
 
 /// Why a launch's node requirements refused it. Each code names one cause,
@@ -371,18 +374,27 @@ impl NodeRequirementRefused {
             code,
             message: message.into(),
             unmet: Vec::new(),
+            facts: None,
         }
     }
 
+    /// This refusal with structured facts of its cause attached.
+    pub fn with_facts(mut self, facts: Value) -> Self {
+        self.facts = Some(facts);
+        self
+    }
+
     /// The structured details a refusal's record carries beside its code:
-    /// every unmet entry. `None` when the cause names none.
+    /// every unmet entry, or the facts of a cause that names none. `None`
+    /// when the cause carries neither.
     pub fn details(&self) -> Option<Value> {
-        (!self.unmet.is_empty()).then(|| {
-            serde_json::json!({
-                "unmet": serde_json::to_value(&self.unmet)
-                    .expect("unmet requirements always serialize"),
-            })
-        })
+        if self.unmet.is_empty() {
+            return self.facts.clone();
+        }
+        Some(serde_json::json!({
+            "unmet": serde_json::to_value(&self.unmet)
+                .expect("unmet requirements always serialize"),
+        }))
     }
 }
 
@@ -417,10 +429,16 @@ pub fn admit_item_requirements_met_by(
     if let Some(reason) =
         ryeos_bundle::runtime_authority::credential_kinds_refusal(&requires.credential_kinds)
     {
-        bail!(NodeRequirementRefused::new(
-            NodeRequirementRefusedCode::CredentialKindRefused,
-            format!("launch refused: {item_ref}: {reason}"),
-        ));
+        bail!(
+            NodeRequirementRefused::new(
+                NodeRequirementRefusedCode::CredentialKindRefused,
+                format!("launch refused: {item_ref}: {reason}"),
+            )
+            .with_facts(credential_kind_facts(
+                requires.credential_kinds.keys().map(String::as_str),
+                None,
+            ))
+        );
     }
     if requires.node.is_empty() && requires.credential_kinds.is_empty() {
         return Ok(RequirementsMet::new());
@@ -452,6 +470,18 @@ fn judge_item_requirements(
             .map(|(list, entries)| (list.as_str(), *entries)),
     );
     refuse_unmet(item_ref, &lists, view)
+}
+
+/// The facts of a credential-kind refusal: the kinds the declaration
+/// carries and the kind the launch binds, if it names one.
+fn credential_kind_facts<'a>(
+    declared: impl Iterator<Item = &'a str>,
+    bound: Option<&str>,
+) -> Value {
+    serde_json::json!({
+        "declared_kinds": declared.collect::<Vec<_>>(),
+        "bound_kind": bound,
+    })
 }
 
 /// Admit a structured-session profile's controller requirements while its
@@ -512,6 +542,10 @@ fn select_credential_kind<'a>(
     requirements: &'a ryeos_engine::structured_session_profile::PlacementRequirements,
     binding_kind: Option<&str>,
 ) -> Result<&'a [CapabilityRequirement]> {
+    let facts = credential_kind_facts(
+        requirements.credential_kinds.keys().map(String::as_str),
+        binding_kind,
+    );
     let declared = requirements
         .credential_kinds
         .keys()
@@ -527,6 +561,7 @@ fn select_credential_kind<'a>(
                 requirements.workload_class
             ),
         )
+        .with_facts(facts)
         .into());
     };
     match requirements.credential_kinds.get(kind) {
@@ -539,6 +574,7 @@ fn select_credential_kind<'a>(
                 requirements.workload_class
             ),
         )
+        .with_facts(facts)
         .into()),
     }
 }
@@ -588,6 +624,7 @@ fn refuse_unmet(
             }
         ),
         unmet,
+        facts: None,
     });
 }
 
@@ -1133,19 +1170,46 @@ mod tests {
         );
         let error =
             admit_item_requirements(&node_reporting(login_node()), "login", &several).unwrap_err();
-        assert_eq!(code(error), "node_requirement_credential_kind_refused");
+        let refused = refusal_of(&error);
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_credential_kind_refused"
+        );
+        assert_eq!(
+            refused.details().unwrap(),
+            json!({"declared_kinds": ["credential_profile", "provider_env"], "bound_kind": null})
+        );
         // A binding that names no credential kind, and one that is not declared.
         let contract = remote_contract();
         let error = admit_structured_session_start(&node_reporting(login_node()), &contract, None)
             .unwrap_err();
-        assert_eq!(code(error), "node_requirement_credential_kind_refused");
+        let refused = refusal_of(&error);
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_credential_kind_refused"
+        );
+        assert_eq!(
+            refused.details().unwrap(),
+            json!({"declared_kinds": ["credential_profile", "provider_env"], "bound_kind": null})
+        );
         let error = admit_structured_session_start(
             &node_reporting(login_node()),
             &contract,
             Some("unknown_kind"),
         )
         .unwrap_err();
-        assert_eq!(code(error), "node_requirement_credential_kind_refused");
+        let refused = refusal_of(&error);
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_credential_kind_refused"
+        );
+        assert_eq!(
+            refused.details().unwrap(),
+            json!({
+                "declared_kinds": ["credential_profile", "provider_env"],
+                "bound_kind": "unknown_kind",
+            })
+        );
     }
 
     fn remote_contract() -> Value {
