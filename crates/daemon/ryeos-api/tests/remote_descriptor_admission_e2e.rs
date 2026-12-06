@@ -821,7 +821,7 @@ fn public_key_response(remote: &RemoteIdentity) -> Value {
         "principal_id": remote.identity.principal_id(),
         "fingerprint": remote.identity.fingerprint(),
         "signing_key": signing_key,
-        "vault_fingerprint": "vault-test-fingerprint",
+        "vault_fingerprint": "sha256:vault-test-fingerprint",
         "site_id": remote.identity.site_id(),
     })
 }
