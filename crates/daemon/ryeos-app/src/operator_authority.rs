@@ -134,22 +134,34 @@ pub fn is_operator_key(
     trust_store: &ryeos_engine::trust::TrustStore,
     key: &str,
 ) -> bool {
+    operator_capabilities(app_root, trust_store, key).has(ryeos_runtime::operator_capability::ADMIT)
+}
+
+/// The operator capabilities `key` (`fp:<hex>` or bare) holds on this node:
+/// all five for the configured operator identity, the three an Active
+/// `Operator`-role registry signer holds for such a signer, none otherwise.
+/// A failure to load the operator identity is never the operator. The table
+/// of names and holders is `ryeos_runtime::operator_capability`.
+pub fn operator_capabilities(
+    app_root: &std::path::Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    key: &str,
+) -> ryeos_runtime::operator_capability::HeldCapabilities {
+    use ryeos_runtime::operator_capability::HeldCapabilities;
     // Callers pass a key as `fp:<hex>` or as the bare fingerprint (request
     // authentication strips the prefix); both name the same key.
     let bare = key.strip_prefix("fp:").unwrap_or(key);
     if bare.is_empty() {
-        return false;
+        return HeldCapabilities::none();
     }
     let canonical = format!("fp:{bare}");
-    if ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
-        .is_ok_and(|operator| operator.is_key(&canonical))
-    {
-        return true;
-    }
-    trust_store.signer(bare).is_some_and(|record| {
+    let configured = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+        .is_ok_and(|operator| operator.is_key(&canonical));
+    let active_signer = trust_store.signer(bare).is_some_and(|record| {
         record.role == ryeos_engine::trust::SignerRole::Operator
             && record.status == ryeos_engine::trust::SignerStatus::Active
-    })
+    });
+    HeldCapabilities::of(configured, active_signer)
 }
 
 impl crate::vault::NodeSecretRecipients for AppState {

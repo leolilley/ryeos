@@ -22,6 +22,7 @@ pub mod graph_result;
 pub mod hooks_eval;
 pub mod hooks_loader;
 pub mod method_wire;
+pub mod operator_capability;
 pub mod paths;
 pub mod progress;
 pub mod resolver;
