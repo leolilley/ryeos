@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T06:03:00Z:f1301bfedfd9772beb13c804ae3d390e690aa074d88358d469f5bc6323e5e2ab:IRk1BcoNR2WuqGTMlm9+HkknYWWSR0zSXx7SdpIoc+yzLTYJSppYQiaNEsvZbddakX6Hu9SIONGbNf85DwFFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T23:03:04Z:51703c34ff0022076c3fd2801a5a203b7436f2d8918af314fee1645760f5b695:7gkIkzAml540GOxtJMDWw+YuEpD2jdOsEBTFXYYWztYcXYn+4+lqJKD8QZAHDHkv9H96fB13eUlNbJ3SzOYQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -219,7 +219,9 @@ fi
 # 4. The record, request and complete.
 python3 -I - "$owner_a" "$(cat "$work/a.pub")" >"$work/record.json" <<'PY'
 import json, sys
-print(json.dumps({"principal": sys.argv[1], "root_public": sys.argv[2], "events": []}))
+# A record carries its keys tagged with their algorithm.
+root = sys.argv[2] if sys.argv[2].startswith("ed25519:") else "ed25519:" + sys.argv[2]
+print(json.dumps({"principal": sys.argv[1], "root_public": root, "events": []}))
 PY
 note "4. inception record: $(cat "$work/record.json")"
 fp_a="$(cat "$work/a.fp")"
