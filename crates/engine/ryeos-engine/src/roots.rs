@@ -259,6 +259,15 @@ pub fn app_root() -> Result<PathBuf, RootError> {
         return Ok(root.to_path_buf());
     }
     if let Some(p) = std::env::var_os("RYEOS_APP_ROOT") {
+        // A test build honours an inherited RYEOS_APP_ROOT only inside the
+        // temporary directory: a developer's shell may export the root of a
+        // real node, which a test must never write.
+        #[cfg(feature = "test-support")]
+        return Ok(
+            test_app_root::inherited_root_allowed(Path::new(&p), &std::env::temp_dir())
+                .unwrap_or_else(|refusal| panic!("{refusal}")),
+        );
+        #[cfg(not(feature = "test-support"))]
         return Ok(PathBuf::from(p));
     }
     #[cfg(feature = "test-support")]
@@ -287,6 +296,29 @@ pub mod test_app_root {
     use std::sync::OnceLock;
 
     static PINNED: OnceLock<PathBuf> = OnceLock::new();
+
+    /// Whether an inherited `RYEOS_APP_ROOT` may be used by a test build: only
+    /// when it lies inside `temp_dir` (compared as given and canonicalized).
+    /// Otherwise the refusal names the variable and the path.
+    pub fn inherited_root_allowed(root: &Path, temp_dir: &Path) -> Result<PathBuf, String> {
+        let canonical = |path: &Path| std::fs::canonicalize(path).ok();
+        let inside = root.starts_with(temp_dir)
+            || match (canonical(root), canonical(temp_dir)) {
+                (Some(root), Some(temp)) => root.starts_with(temp),
+                _ => false,
+            };
+        if inside {
+            Ok(root.to_path_buf())
+        } else {
+            Err(format!(
+                "RYEOS_APP_ROOT is {} in a test build; a test may use it only inside the \
+                 temporary directory {}, so it can never write a real node. Unset it for the \
+                 test run, or point it inside the temporary directory.",
+                root.display(),
+                temp_dir.display()
+            ))
+        }
+    }
 
     /// The pinned root, if this process has one.
     pub fn pinned() -> Option<&'static Path> {
