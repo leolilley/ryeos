@@ -2421,11 +2421,13 @@ fn detect_accounting_ledger(app_root: &Path) -> Observed<Vec<StoredRecordFinding
     else {
         return Ok(Vec::new());
     };
+    // A pending write-ahead log means the header may be stale (a node that
+    // is running, or stopped uncleanly, has one by design), so the version is
+    // not read here and the check must not block `ryeos start`: the daemon's
+    // own open gate reads the ledger through SQLite and refuses an older one
+    // with the reset cure.
     if !wal_is_empty(&runtime).map_err(|error| unobserved(&format!("{error:#}")))? {
-        return Err(unobserved(&format!(
-            "the ledger has a non-empty write-ahead log, so its header may be stale and its version is not read; with the node stopped, run `sqlite3 {} 'PRAGMA wal_checkpoint(TRUNCATE);'` (it needs the sqlite3 command-line tool, decodes no row and empties the log), then check again",
-            ledger.display()
-        )));
+        return Ok(Vec::new());
     }
     if header.application_id != ACCOUNTING_APP_ID || header.user_version < 1 {
         return Err(unobserved(&format!(
@@ -6055,7 +6057,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     }
 
     #[test]
-    fn an_accounting_ledger_with_a_pending_wal_is_an_unobserved_check_naming_the_checkpoint() {
+    fn an_accounting_ledger_with_a_pending_wal_gives_no_finding_and_never_blocks_a_start() {
         let app = tempfile::tempdir().unwrap();
         let path = plant_ledger(
             app.path(),
@@ -6065,13 +6067,11 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         let wal = path.with_file_name("accounting.sqlite3-wal");
         std::fs::write(&wal, b"").unwrap();
         assert!(detect_stored_records(app.path()).unwrap().len() == 1);
+        // A running or uncleanly stopped node has a pending log: its header
+        // may be stale, so it is neither read nor a blocker (the daemon's open
+        // gate decides).
         std::fs::write(&wal, b"x").unwrap();
-        let reason = detect_stored_records(app.path()).unwrap_err();
-        assert!(
-            reason.contains("PRAGMA wal_checkpoint(TRUNCATE);"),
-            "{reason}"
-        );
-        assert!(reason.contains(&path.display().to_string()), "{reason}");
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
     }
 
     #[test]
