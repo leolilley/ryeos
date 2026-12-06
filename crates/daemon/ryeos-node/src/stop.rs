@@ -21,6 +21,11 @@ impl Default for StopOptions {
     }
 }
 
+/// The start of the error a stop gives when the node was asked to stop and
+/// had not exited when the timeout ended. A reader that must tell this from
+/// the stop's other failures matches on it.
+pub const GRACEFUL_STOP_TIMEOUT: &str = "timed out waiting for graceful shutdown";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopReport {
     pub status: LifecycleStatus,
@@ -250,7 +255,7 @@ pub async fn stop_with_progress(
             if forced {
                 bail!("daemon remained live after pidfd SIGKILL escalation");
             }
-            bail!("timed out waiting for graceful shutdown; try: ryeos stop --force");
+            bail!("{GRACEFUL_STOP_TIMEOUT}; try: ryeos stop --force");
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
