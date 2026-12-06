@@ -220,7 +220,7 @@ Runtime operator epoch 157 covers the per-unit spend envelopes (launch metadata 
 
 Detector: D6
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157` once on the next upgrade (a node at epoch 156 uses `--schema-cut-from 156`; a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 156 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157` once on the next upgrade (a node at epoch 156 uses `--schema-cut-from 156`; a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. Epoch 157 follows epoch 156 (the unit-type and tariff cut, which merges first); if the numbers move at merge they move together.
 
 ### version crates/engine/ryeos-accounting/src/authority.rs::SPEND_TARIFF_SCHEMA_VERSION
 The signed spend tariff is schema 2: it states `unit` (an opaque label, 1 to 16 bytes of lower-case letters and digits with single hyphens, starting with a letter) where schema 1 stated `currency`, and the sealed spend certificate carries the same `unit`. A schema 1 tariff is refused, not read. A route whose tariff unit differs from its certificate or from the provider's `reported_cost_unit` is refused `amount_unit_mismatch` at config load or verification.
@@ -632,10 +632,12 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-signed opencode worker declares the recording depth it provides for its session protocol (`recording_depths`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
 
 ### bundle-resign directive
+The advisory `pricing` block of a provider config now requires `unit` (no default): a rate block without a unit would have an inferred unit. Its unit must equal the tariff's, the charge cap's and `reported_cost_unit`; a mismatch is refused at config load as `amount_unit_mismatch` (`at: config`). The shipped provider configs are re-signed with `unit: usd`. Directive `limits.spend_usd: N` is now `limits.spend: {usd: "N"}`; the five shipped directives, the shipped `limits.yaml` and the docs say so.
 
-Detector: D3b
+Detector: D3b, D8
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-signed directive runtime declares the recording depth it provides for the runtime protocol (`recording_depths`), and the directive kind schema gains a `display_name` block (see `kind-schema directive/directive`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+- If you author provider configs, add `unit: <label>` to each `pricing` block (the same label as the tariff's `unit`) and re-sign; `ryeos node upgrade` lists each pricing block without one. If you author directives or node limits, rewrite `limits.spend_usd: N` as `limits.spend: {usd: "N"}`.
 
 ### bundle-resign graph
 
@@ -931,14 +933,21 @@ Operator steps:
 
 ### version crates/state/ryeos-state/src/objects/persistent_session_capsule.rs::STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION
 The structured-session worker profile is schema 14: `result_cost` names the `unit` its outside tool's cost figure is in (the claude-code profile states `usd`), in place of the hard-coded micro-dollar reading. The five shipped profiles are re-signed.
-Detector: D3b
+Detector: D3b, D6
 
 Operator steps:
+- A stored persistent session capsule embeds the retained profile, and a stored schema-13 capsule is refused at load (`structured-session retained profile schema is not current`). The epoch 157 reset covers this: a store below epoch 157 is a predecessor reset that drops every runtime table including `dedicated_session`, the only rows that reference capsule hashes (the capsule objects stay in the content store as unreferenced orphans until maintenance GC), so run the single execution-history reset in the epoch entry above.
 - If you author a structured-session profile, add `unit: <label>` to its `result_cost` block and change its schema version to 14, then re-sign.
 
-### bundle-resign directive
-The advisory `pricing` block of a provider config now requires `unit` (no default): a rate block without a unit would have an inferred unit. Its unit must equal the tariff's, the charge cap's and `reported_cost_unit`; a mismatch is refused at config load as `amount_unit_mismatch` (`at: config`). The shipped provider configs are re-signed with `unit: usd`. Directive `limits.spend_usd: N` is now `limits.spend: {usd: "N"}`; the five shipped directives, the shipped `limits.yaml` and the docs say so.
-Detector: D3b, D8
+### bundle-resign local-inference
+
+Detector: D3b
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-signed local-inference provider configs state `unit: usd` on their `pricing` blocks (see `bundle-resign directive`); the re-init in "Upgrading an installed node from rc.1" installs them.
+
+### version crates/bin/daemon/src/maintenance_schedule.rs::MANAGED_SPEC_VERSION
+The node-managed maintenance schedule spec is version 3, matching the schedule spec contract (`limits.spend` as a per-unit map); a stored version-2 managed spec is refused at load, not read.
+Detector: D8
 
 Operator steps:
-- If you author provider configs, add `unit: <label>` to each `pricing` block (the same label as the tariff's `unit`) and re-sign. If you author directives or node limits, rewrite `limits.spend_usd: N` as `limits.spend: {usd: "N"}`.
+- With the node stopped, remove the older spec file from `.ryeos/node/schedules`; the node regenerates it from policy at start. `ryeos node upgrade` lists each older spec and says which cure applies (remove for a node-managed spec, re-register for one you registered).

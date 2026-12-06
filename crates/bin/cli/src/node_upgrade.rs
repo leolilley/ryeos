@@ -2476,6 +2476,10 @@ fn peek_yaml_document(bytes: &[u8]) -> std::result::Result<serde_json::Value, St
     serde_yaml::from_str(&body).map_err(|error| format!("is not YAML ({error})"))
 }
 
+/// What an operator does about a provider config `pricing` block with no
+/// `unit`: the config does not load until each block states its unit.
+const PROVIDER_PRICING_UNIT_CURE: &str = "add `unit: <label>` (the same label as the tariff's `unit`) to each pricing block and re-sign the config";
+
 /// Reader 6 over one provider config document: the `schema_version` of each
 /// tariff and charge-cap document its `spend_authority` carries, at the
 /// config's top level and in each of its profiles.
@@ -2548,7 +2552,7 @@ fn provider_config_findings(
             }
         }
     }
-    Ok(refused
+    let mut findings: Vec<StoredRecordFinding> = refused
         .into_iter()
         .map(|(record_kind, found, current)| StoredRecordFinding {
             record_kind,
@@ -2559,7 +2563,24 @@ fn provider_config_findings(
                 "rewrite the document: change `schema_version` to {current} and `currency` to `unit` (the same label), set `reported_cost_unit` to match, and re-sign the config; see the release notes entry for SPEND_TARIFF_SCHEMA_VERSION"
             ),
         })
-        .collect())
+        .collect();
+    // The config's top-level `pricing` block: `PricingConfig` requires its
+    // `unit` (a null or absent one does not load). Reported once per file.
+    if let Some(pricing) = top.get("pricing").filter(|value| !value.is_null()) {
+        let pricing = pricing
+            .as_object()
+            .ok_or_else(|| damaged("has a `pricing` that is not a mapping"))?;
+        if pricing.get("unit").is_none_or(serde_json::Value::is_null) {
+            findings.push(StoredRecordFinding {
+                record_kind: "provider config pricing",
+                file: file.display().to_string(),
+                found: "no unit".to_owned(),
+                expected: "unit".to_owned(),
+                cure: PROVIDER_PRICING_UNIT_CURE.to_owned(),
+            });
+        }
+    }
+    Ok(findings)
 }
 
 /// Reader 6 over the node-space provider config directory: a bounded
@@ -2618,6 +2639,17 @@ const MAX_SCHEDULE_SPEC_BYTES: u64 = 1024 * 1024;
 /// Reader 7 observes at most this many directory entries in the walk.
 const MAX_SCHEDULE_SPEC_TRAVERSAL_ENTRIES: usize = MAX_SCHEDULE_SPECS * 2;
 
+/// The `managed_by.type` a node-generated maintenance schedule spec carries.
+/// Private twin of `MANAGED_BY_TYPE` in the daemon's `maintenance_schedule.rs`
+/// (this crate cannot depend on the daemon): keep the two equal.
+const NODE_MAINTENANCE_MANAGED_BY_TYPE: &str = "node_maintenance_policy";
+
+/// What an operator does about a node-managed schedule spec at an older
+/// version: the node writes it from policy, so the file is removed rather
+/// than registered again.
+const SCHEDULE_SPEC_MANAGED_CURE: &str =
+    "with the node stopped, remove the file; the node regenerates it from policy at start";
+
 /// What an operator does about a schedule spec at an older version. The
 /// scheduler refuses to load it; its per-fire spend ceiling was `spend_usd`
 /// and is now `spend`, a map from unit to amount.
@@ -2629,7 +2661,7 @@ const SCHEDULE_SPEC_CURE: &str = "with the node stopped, move this spec file out
 /// spec requires `spec_version` as a `u32` and refuses any value other than
 /// the current constant, so a missing or non-`u32` version does not load
 /// (damaged here) and any other number is a finding. Nothing else in the spec
-/// is read.
+/// is read except `managed_by.type`, peeked to choose the cure.
 fn schedule_spec_finding(
     file: &Path,
     document: &serde_json::Value,
@@ -2640,12 +2672,21 @@ fn schedule_spec_finding(
         .and_then(|version| u32::try_from(version).ok())
         .ok_or_else(|| format!("{} has no `spec_version` number", file.display()))?;
     let current = ryeos_app::SCHEDULE_SPEC_VERSION;
+    let node_managed = document
+        .get("managed_by")
+        .and_then(|managed_by| managed_by.get("type"))
+        .and_then(serde_json::Value::as_str)
+        == Some(NODE_MAINTENANCE_MANAGED_BY_TYPE);
     Ok((found != current).then(|| StoredRecordFinding {
         record_kind: "schedule spec",
         file: file.display().to_string(),
         found: found.to_string(),
         expected: current.to_string(),
-        cure: SCHEDULE_SPEC_CURE.to_owned(),
+        cure: if node_managed {
+            SCHEDULE_SPEC_MANAGED_CURE.to_owned()
+        } else {
+            SCHEDULE_SPEC_CURE.to_owned()
+        },
     }))
 }
 
@@ -6204,6 +6245,37 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     }
 
     #[test]
+    fn a_pricing_block_without_a_unit_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let path = plant_provider(
+            app.path(),
+            "nounit.yaml",
+            "# ryeos:signed:x\nfamily: chat_completions\npricing:\n  input_per_million: \"1\"\n",
+        );
+        let found = detect_provider_config_spend_schemas(app.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].record_kind, "provider config pricing");
+        assert_eq!(found[0].found, "no unit");
+        assert_eq!(found[0].expected, "unit");
+        assert_eq!(found[0].file, path.display().to_string());
+        assert!(found[0].cure.contains("unit: <label>"));
+    }
+
+    #[test]
+    fn a_pricing_block_with_a_unit_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant_provider(
+            app.path(),
+            "unit.yaml",
+            "# ryeos:signed:x\nfamily: chat_completions\npricing:\n  unit: usd\n  input_per_million: \"1\"\n",
+        );
+        assert_eq!(
+            detect_provider_config_spend_schemas(app.path()),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
     fn an_older_provider_tariff_blocks_the_plan() {
         let app = tempfile::tempdir().unwrap();
         plant_provider(app.path(), "old.yaml", &provider_text(1, 2));
@@ -6262,6 +6334,36 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         assert_eq!(found[0].file, path.display().to_string());
         assert!(found[0].cure.contains("ryeos scheduler register"));
         assert!(found[0].cure.contains("limits.spend_usd"));
+    }
+
+    #[test]
+    fn an_older_node_managed_schedule_spec_gets_the_remove_and_regenerate_cure() {
+        let app = tempfile::tempdir().unwrap();
+        plant_schedule(
+            app.path(),
+            "maintenance.yaml",
+            "# ryeos:signed:x\nspec_version: 2\nschedule_id: maintenance\nmanaged_by:\n  type: node_maintenance_policy\n  source: x\n",
+        );
+        let found = detect_schedule_spec_versions(app.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].cure.contains("remove the file"));
+        assert!(found[0].cure.contains("regenerates it from policy"));
+        assert!(!found[0].cure.contains("ryeos scheduler register"));
+
+        let other = tempfile::tempdir().unwrap();
+        plant_schedule(other.path(), "nightly.yaml", &schedule_text(2));
+        plant_schedule(
+            other.path(),
+            "operator.yaml",
+            "# ryeos:signed:x\nspec_version: 2\nschedule_id: op\nmanaged_by: null\n",
+        );
+        let found = detect_schedule_spec_versions(other.path()).unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .all(|finding| finding.cure.contains("ryeos scheduler register"))
+        );
     }
 
     #[test]

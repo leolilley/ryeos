@@ -1488,18 +1488,39 @@ fn stamp_spend(
     ryeos_accounting::AmountSet::single(unit, usd).map_err(anyhow::Error::new)
 }
 
+// INTERIM: deleted by 2c together with the forward bridge (OWED x145-2c-delete-bridge)
+/// The only unit the unit-less thread usage snapshot can mean until 2c gives
+/// it a unit column. Private twin of `SNAPSHOT_UNIT_UNTIL_2C` in the node's
+/// terminal-envelope bridge (this crate cannot depend on the node state
+/// crate): keep the two equal.
+const SNAPSHOT_UNIT_UNTIL_2C: &str = "usd";
+
 // INTERIM: deleted by 2c (OWED x145-2c-delete-bridge)
 /// The unit-less `ThreadUsage.spend_usd` figure for a per-unit total: no spend
 /// is zero, exactly one unit is its amount, several units are refused
-/// `amount_unit_mismatch` at `arithmetic`. The unit itself is the route's
-/// (`provider_cost_unit`).
+/// `amount_unit_mismatch` at `arithmetic`, and so is one unit that is not the
+/// snapshot unit (the same refusal as the node's forward bridge, so a
+/// non-snapshot unit is never stored as `spend_usd`).
 fn thread_usage_spend(
     spend: &ryeos_accounting::AmountSet,
 ) -> anyhow::Result<ryeos_runtime::envelope::UsdNanos> {
     if spend.is_empty() {
         return Ok(ryeos_runtime::envelope::UsdNanos::ZERO);
     }
-    spend.single_unit_total().map_err(anyhow::Error::new)
+    let total = spend.single_unit_total().map_err(anyhow::Error::new)?;
+    if let Some(unit) = spend
+        .units()
+        .into_iter()
+        .find(|unit| *unit != SNAPSHOT_UNIT_UNTIL_2C)
+    {
+        return Err(anyhow::Error::new(ryeos_accounting::AmountUnitMismatch {
+            left_unit: SNAPSHOT_UNIT_UNTIL_2C.to_string(),
+            right_unit: unit.to_string(),
+            at: ryeos_accounting::RefusalAt::Arithmetic,
+            reservation_id: None,
+        }));
+    }
+    Ok(total)
 }
 
 /// One-way display figures for a hook event: a unit-keyed map of floats.
@@ -8803,6 +8824,21 @@ mod tests {
 
     fn usd_set(canonical: &str) -> ryeos_accounting::AmountSet {
         ryeos_accounting::AmountSet::single("usd", usd(canonical)).unwrap()
+    }
+
+    #[test]
+    fn an_eur_turn_cost_is_refused_and_never_emitted_as_spend_usd() {
+        let eur = ryeos_accounting::AmountSet::single("eur", usd("1.5")).unwrap();
+        // The refusal is the value computed for the snapshot, which both
+        // emit sites build before `emit_thread_usage_idempotent` runs, so an
+        // `Err` here means no usage event is emitted.
+        let error = thread_usage_spend(&eur).unwrap_err();
+        let mismatch = ryeos_accounting::AmountUnitMismatch::find(&error).expect("typed refusal");
+        assert_eq!(mismatch.code(), "amount_unit_mismatch");
+        assert_eq!(mismatch.left_unit, "usd");
+        assert_eq!(mismatch.right_unit, "eur");
+        assert_eq!(mismatch.at, ryeos_accounting::RefusalAt::Arithmetic);
+        assert_eq!(thread_usage_spend(&usd_set("1.5")).unwrap(), usd("1.5"));
     }
 
     fn tool_use_event(name: &str, malformed: Option<(usize, &str)>) -> StreamEvent {
