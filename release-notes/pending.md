@@ -649,13 +649,17 @@ Operator steps:
 
 ### bundle-resign ryeos-ui
 
-The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries).
+The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries). The three `projects/add` service items (`service:projects/add`, `service:ui/projects/add`, `service:ui/ryeos-ui/projects/add`) now declare `ryeos.write.project.live` beside their execute capability: registering a project root writes the owner's project registry at a path the caller names. A browser seat registers a project only when its node's browser-session ceiling (`ui_browser_sessions.session_scopes`) admits that capability, which no shipped profile does; a seat without it is refused with `capability_required`, naming the capability. Recorded service acts that write no project (Decline, Accept) run from a projectless browser seat without it. The Surfaces and presentation configs that offer the registration (lens, node, thread, workbench, and the browser and terminal presentations) list `ryeos.write.project.live` in their affordance lane beside `projects/add`, so the act reaches the session's own capability check.
 
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1".
 - A surface or view of your own that read `service:ui/ryeos-ui/items/list` must read `service:items/list` instead, and be re-signed.
 - A config of your own at `config:ryeos/ui/item-titles` now does nothing: move its names into `display_name` blocks on the kind schemas (see the kind-schema entries) and remove it.
+- To let a browser seat register projects on a node of your own, add `ryeos.write.project.live` to that node policy's `ui_browser_sessions.session_scopes`, and re-sign the policy.
+- A Surface or presentation of your own that binds `projects/add` must list `ryeos.write.project.live` in its affordance lane, and be re-signed; otherwise the registration is left out of it.
+
+Detector: D3b
 
 ### kind-schema directive/directive
 
