@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:30:31Z:f4b33cbb0dd5739d6adaaf86ebb2a4235b8a7463c462ee85887dcc5d1876bc6f:b6taRFO581SQnbFu6nqqC/GY1vmFjnVye6I0y1vs5+lPxumC4eBzsFShG4bOX44MyJWOrF8SQO4/fqCnIVn4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T01:20:18Z:720eb19f9ab263fde8e1a65a7679dd193f7861db356ab784fc35d7d913af8d07:nMobB3dTRbn6RIuW3cg6PAbuxlIGUl2cpxmBDvgl2HlOwsmZb2O7PdD4yh/6w2T3YjaoXbPEBZ/gI28lWH+tBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -59,7 +59,11 @@ file `release-notes/v<version>.md` when REF has it, otherwise
 paragraphs before the first `## ` heading) dropped. The body is the title line
 `# ryeos <version>` followed by everything from the first `## ` heading on. It
 exits 1 naming the file when there is no such file or the body has no `## `
-section, so a release never falls back to generated notes.
+section, so a release never falls back to generated notes. A stable version whose rc
+notes files exist at REF folds them in, oldest first, each under a
+`## <version>-rc.N` heading, then the entries added since the last rc (its own
+file, else pending) under `## Since <version>-rc.N`, every folded file's
+headings one level deeper.
 """
 
 from __future__ import annotations
@@ -426,19 +430,56 @@ def notes_files(to: str, version: str | None) -> dict[str, str]:
     return {path: text for path, text in files.items() if text is not None}
 
 
-def notes_body(to: str, version: str) -> str:
-    """The release page body for `version` as of `to`; SystemExit when empty."""
-    own = f"{NOTES_DIR}/v{version}.md"
-    path, text = own, show(to, own)
-    if text is None:
-        path, text = PENDING, show(to, PENDING)
-    if text is None:
-        raise SystemExit(f"error: neither {own} nor {PENDING} exists at {to[:12]}; there is no release body to publish")
+def _notes_sections(text: str) -> list[str] | None:
+    """The lines from a notes file's first `## ` heading on, or None when it has none."""
     lines = text.splitlines()
     first = next((i for i, line in enumerate(lines) if line.startswith("## ")), None)
-    if first is None:
-        raise SystemExit(f"error: {path} at {to[:12]} has no `## ` section; there is no release body to publish")
-    return f"# ryeos {version}\n\n" + "\n".join(lines[first:]).rstrip("\n") + "\n"
+    return None if first is None else lines[first:]
+
+
+def _demoted(lines: list[str]) -> str:
+    """Markdown lines with every heading one level deeper, so they nest under a new `## `."""
+    return "\n".join("#" + line if re.match(r"^#{1,5} ", line) else line for line in lines).rstrip("\n")
+
+
+def notes_body(to: str, version: str) -> str:
+    """The release page body for `version` as of `to`; SystemExit when empty.
+
+    An rc (or a version with no rc notes files) is its own notes file, or the
+    pending file's entries while that file does not exist yet. A stable version
+    with rc notes files folds in every rc's notes, oldest first, then the entries
+    added since the last rc (its own file, else pending), each under its own
+    `## ` heading with the file's headings one level deeper.
+    """
+    own = f"{NOTES_DIR}/v{version}.md"
+    post_path, post = own, show(to, own)
+    if post is None:
+        post_path, post = PENDING, show(to, PENDING)
+    rcs: list[tuple[int, str]] = []
+    if "-rc." not in version:
+        listing = subprocess.run(["git", "ls-tree", "--name-only", f"{to}:{NOTES_DIR}"], capture_output=True)
+        for name in listing.stdout.decode().split():
+            match = re.fullmatch(re.escape(f"v{version}-rc.") + r"(\d+)\.md", name)
+            if match:
+                rcs.append((int(match.group(1)), f"{NOTES_DIR}/{name}"))
+        rcs.sort()
+    if not rcs:
+        if post is None:
+            raise SystemExit(f"error: neither {own} nor {PENDING} exists at {to[:12]}; there is no release body to publish")
+        lines = _notes_sections(post)
+        if lines is None:
+            raise SystemExit(f"error: {post_path} at {to[:12]} has no `## ` section; there is no release body to publish")
+        return f"# ryeos {version}\n\n" + "\n".join(lines).rstrip("\n") + "\n"
+    parts = []
+    for n, path in rcs:
+        lines = _notes_sections(show(to, path) or "")
+        if lines is None:
+            raise SystemExit(f"error: {path} at {to[:12]} has no `## ` section; an rc's notes cannot be empty")
+        parts.append(f"## {version}-rc.{n}\n\n" + _demoted(lines))
+    since = _notes_sections(post) if post is not None else None
+    if since:
+        parts.append(f"## Since {version}-rc.{rcs[-1][0]}\n\n" + _demoted(since))
+    return f"# ryeos {version}\n\n" + "\n\n".join(parts) + "\n"
 
 
 def entries(files: dict[str, str]) -> dict[str, bool]:
