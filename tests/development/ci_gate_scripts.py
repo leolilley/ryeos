@@ -845,6 +845,530 @@ class AuthoritySelection(unittest.TestCase):
         self.assertIn("smoke suite 'one_e2e' is not tagged authority", "\n".join(faults))
 
 
+class DeltaSince(unittest.TestCase):
+    """Whether a branch that re-merged next needs a fresh gate."""
+
+    MAP = (
+        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
+        '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+    )
+    BASE_FILES = {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
+        "Cargo.lock": "# lock\n",
+        ".github/workflows/ci.yml": (
+            "name: ci\njobs:\n  static:\n    runs-on: ubuntu\n    steps:\n"
+            "      - run: python3 bundles/codex/test_contract.py\n"
+        ),
+        "bundles/codex/test_contract.py": "# contract\n",
+        "bundles/other/x.yaml": "x: 1\n",
+        "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
+        "crates/a/src/lib.rs": "pub fn f() {}\n",
+        "crates/b/Cargo.toml": '[package]\nname = "pkg-b"\nversion = "0"\n',
+        "crates/b/src/lib.rs": "pub fn f() {}\n",
+        "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
+        "crates/k/src/lib.rs": "pub fn f() {}\n",
+        "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n',
+        "crates/bin/daemon/src/main.rs": "fn main() {}\n",
+        "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+        "crates/state/ryeos-state/Cargo.toml": '[package]\nname = "ryeos-state"\nversion = "0"\n',
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-k\n",
+        **{f"crates/state/ryeos-state/tests/{binary}.rs": "// guard\n" for _, binary in classify_mod.SOURCE_GUARD_TESTS},
+    }
+    BASE_FILES["Cargo.toml"] = (
+        '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon", "crates/state/ryeos-state"]\n'
+    )
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        git(self.root, "init", "-q", "-b", "next")
+        for name, text in self.BASE_FILES.items():
+            write(self.root, name, text)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "base")
+        git(self.root, "checkout", "-q", "-b", "work")
+
+    def commit(self, files: dict[str, str], message: str = "c") -> None:
+        for name, text in files.items():
+            write(self.root, name, text)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", message)
+
+    def on_next(self, files: dict[str, str]) -> None:
+        git(self.root, "checkout", "-q", "next")
+        self.commit(files, "next change")
+        git(self.root, "update-ref", "refs/remotes/origin/next", "HEAD")
+        git(self.root, "checkout", "-q", "work")
+
+    def head(self) -> str:
+        return classify_mod.git(str(self.root), "rev-parse", "HEAD").decode().strip()
+
+    def merge_next(self) -> None:
+        git(self.root, "merge", "-q", "--no-edit", "next")
+
+    def scenario(self, branch: dict[str, str], upstream: dict[str, str]) -> str:
+        """Branch commit, OLD tip, then next's commit merged in; returns OLD."""
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit(branch, "branch")
+        old = self.head()
+        self.on_next(upstream)
+        self.merge_next()
+        return old
+
+    def run_mode(self, old: str) -> tuple[list[str], int]:
+        done = subprocess.run(
+            ["python3", "-B", str(CLASSIFY), "--root", str(self.root), f"--delta-since={old}"],
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.splitlines(), done.returncode
+
+    def test_same_package_regates_and_names_it(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/a/src/other.rs": "pub fn g() {}\n"})
+        lines, code = self.run_mode(old)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "regate=true")
+        self.assertTrue(any("packages in both selections: pkg-a" in line for line in lines), lines)
+        self.assertTrue(lines[-1].startswith("# delta-since: case: re-gate: "), lines)
+
+    def test_unrelated_crate_does_not_regate(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        lines, code = self.run_mode(old)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "regate=false", lines)
+        self.assertIn("# delta-since: case: no re-gate: next's commits since", lines[-1])
+        self.assertTrue(any(line.startswith("# delta-since: selection sizes:") for line in lines))
+
+    def test_shared_e2e_test_regates(self):
+        # pkg-a is covered by one_e2e; the branch touches pkg-a's tests via the map entry, next touches pkg-a too.
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/a/src/other.rs": "pub fn h() {}\n"})
+        lines, _ = self.run_mode(old)
+        self.assertEqual(lines[0], "regate=true")
+        self.assertTrue(any("e2e tests in both selections: one_e2e" in line for line in lines), lines)
+
+    def test_shared_full_ci_suite_regates(self):
+        old = self.scenario({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}, {"crates/k/src/proc/extra.rs": "pub fn q() {}\n"})
+        lines, _ = self.run_mode(old)
+        self.assertEqual(lines[0], "regate=true")
+        self.assertTrue(any("full-CI suites on in both" in line for line in lines), lines)
+
+    def test_both_refreshing_bundles_regates(self):
+        old = self.scenario({"crates/k/src/lib.rs": "pub fn f() { }\n"}, {"crates/k/src/proc/extra.rs": "pub fn q() {}\n"})
+        lines, _ = self.run_mode(old)
+        self.assertEqual(lines[0], "regate=true")
+        self.assertIn("# delta-since: both refresh bundles", lines)
+
+    def test_branch_commit_after_old_tip_regates(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        self.commit({"crates/a/src/other.rs": "pub fn g() {}\n"}, "after")
+        lines, code = self.run_mode(old)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "regate=true")
+        self.assertTrue(any("branch commits since the old tip:" in line for line in lines), lines)
+
+    def test_hand_edited_merge_regates(self):
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { }\n"}, "branch")
+        old = self.head()
+        self.on_next({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        git(self.root, "merge", "-q", "--no-commit", "--no-ff", "next")
+        write(self.root, "crates/a/src/sneaky.rs", "pub fn s() {}\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "merge with an edit")
+        lines, code = self.run_mode(old)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "regate=true")
+        self.assertTrue(any("differs from the automatic merge" in line for line in lines), lines)
+
+    def test_lock_or_workflow_change_regates(self):
+        for path in ("Cargo.lock", ".github/workflows/ci.yml", "Cargo.toml"):
+            with self.subTest(path=path):
+                self.setUp()
+                old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {path: self.BASE_FILES[path] + "# more\n"})
+                lines, _ = self.run_mode(old)
+                self.assertEqual(lines[0], "regate=true")
+                self.assertTrue(any("gate's own wiring or the dependency set: " + path in line for line in lines), lines)
+
+    def test_old_not_an_ancestor_or_bogus_regates(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        git(self.root, "checkout", "-q", "-b", "elsewhere", "next~1")
+        self.commit({"elsewhere.txt": "x"}, "elsewhere")
+        stranger = self.head()
+        git(self.root, "checkout", "-q", "work")
+        for bogus in (stranger, "0123456789abcdef0123456789abcdef01234567", "not-a-ref", "--help"):
+            with self.subTest(old=bogus):
+                lines, code = self.run_mode(bogus)
+                self.assertEqual(code, 0)
+                self.assertEqual(lines[0], "regate=true")
+        lines, _ = self.run_mode(stranger)
+        self.assertTrue(any("old tip is not an ancestor" in line for line in lines), lines)
+        self.assertNotEqual(old, stranger)
+
+    def test_empty_delta_does_not_regate(self):
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { }\n"}, "branch")
+        lines, code = self.run_mode(self.head())
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "regate=false")
+        self.assertIn("no paths changed since", lines[-1])
+
+    def new_base(self, files: dict[str, str]) -> None:
+        """Change next's base state before the branch forks from it."""
+        git(self.root, "checkout", "-q", "next")
+        self.commit(files, "base change")
+        git(self.root, "checkout", "-q", "-B", "work")
+
+    def regate(self, old: str) -> tuple[bool, list[str]]:
+        regate, found, _ = classify_mod.delta_since(str(self.root), old, "origin/next")
+        return regate, found
+
+    FULL_MAP = (
+        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
+        '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**", "tools/proc/**"]\n\n'
+        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+    )
+
+    def test_dependency_edge_regates_in_either_direction(self):
+        a_on_b = '[package]\nname = "pkg-a"\nversion = "0"\n\n[dependencies]\npkg-b = { path = "../b" }\n'
+        for label, branch_file, next_file, needle in (
+            ("branch depends on next", "crates/a/src/lib.rs", "crates/b/src/lib.rs", "pkg-a (branch) depends on pkg-b (next)"),
+            ("next depends on branch", "crates/b/src/lib.rs", "crates/a/src/lib.rs", "pkg-a (next) depends on pkg-b (branch)"),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.new_base({"crates/a/Cargo.toml": a_on_b})
+                old = self.scenario({branch_file: "pub fn f() { }\n"}, {next_file: "pub fn f() { }\n"})
+                regate, found = self.regate(old)
+                self.assertTrue(regate, found)
+                self.assertIn(needle, found)
+
+    def test_dev_dependency_edge_regates(self):
+        self.new_base({"crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n\n[dev-dependencies]\npkg-b = { path = "../b" }\n'})
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertIn("pkg-a (branch) depends on pkg-b (next)", found)
+
+    def test_guard_test_change_regates_a_rust_branch(self):
+        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: "// guard changed\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("source guard test" in line for line in found), found)
+
+    def test_guard_input_file_change_regates_a_rust_branch(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {classify_mod.GUARD_INPUT_FILES[0]: "// seat\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+
+    def test_guard_test_change_on_the_branch_regates_when_next_changes_rust(self):
+        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
+        old = self.scenario({guard: "// guard changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+
+    def test_unrelated_rust_on_both_sides_still_carries(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        self.assertFalse(self.regate(old)[0])
+
+    def test_wiring_paths_regate(self):
+        for path in (
+            "clippy.toml", "deny.toml", ".gitleaks.toml", "Cargo.lock.freeze", ".github/actions/x/action.yml",
+            "scripts/ci/check.sh", "scripts/pkg/x.sh", "scripts/release/x.py", "deploy/install/x.sh",
+            "tests/development/policy.py", "Dockerfile", "deploy/images/Dockerfile.release",
+            ".ryeos/tools/ryeos/development/dev-host/x.yaml", ".ryeos/tools/ryeos/development/release-rollover/x.yaml",
+        ):
+            with self.subTest(path=path):
+                self.setUp()
+                old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {path: "changed\n"})
+                regate, found = self.regate(old)
+                self.assertTrue(regate, found)
+                self.assertTrue(any("gate's own wiring" in line for line in found), found)
+
+    def test_every_path_ci_names_is_gate_wiring_or_selected_elsewhere(self):
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        tracked = subprocess.run(["git", "-C", str(TOP), "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
+        named = classify_mod.ci_named_paths(text, tracked)
+        self.assertGreater(len(named), 30, "the extraction found too few paths to be honest")
+        for known in ("integrations/mcp/ryeosd/", ".github/actions/", "scripts/ci/prepare-runner.sh"):
+            self.assertTrue(any(n.startswith(known) for n in named), known)
+        self.assertEqual(
+            classify_mod.unlisted_ci_paths(text, tracked), [],
+            "ci.yml names paths that are neither gate wiring nor selected by another rule",
+        )
+
+    def test_unlisted_ci_paths_positive_control(self):
+        tracked = ["newroot/tool.py", "newroot/sub/x.sh", "newroot/x", "scripts/ci/a.sh", "crates/a/src/lib.rs", "README.md"]
+        for label, text, expected in (
+            ("run token", "- run: python3 newroot/tool.py --flag\n", ["newroot/tool.py"]),
+            ("working directory", "working-directory: ./newroot\n", ["newroot/"]),
+            ("bare working directory", "working-directory: newroot\n", ["newroot/"]),
+            ("cd then run", "- run: cd newroot && ./x\n", ["newroot/"]),
+            ("quoted", "- run: 'bash \"newroot/sub/x.sh\"'\n", ["newroot/sub/x.sh"]),
+            ("glob", "paths: [newroot/**/*.py]\n", ["newroot/"]),
+            ("with value", "- uses: ./.github/actions/y\n  with:\n    path: newroot/tool.py\n", ["newroot/tool.py"]),
+            ("hashFiles", "key: ${{ hashFiles('newroot/tool.py') }}\n", ["newroot/tool.py"]),
+            ("matrix value", "strategy:\n  matrix:\n    tool: [newroot/tool.py]\nsteps:\n  - run: python3 ${{ matrix.tool }}\n", ["newroot/tool.py"]),
+            ("if expression", "- if: hashFiles('newroot/sub/x.sh') != ''\n  run: true\n", ["newroot/sub/x.sh"]),
+            ("job output", "outputs:\n  script: newroot/x\n", ["newroot/x"]),
+            ("step name", "- name: newroot things\n  run: true\n", []),
+            # Variable prefixes are dropped before the token is tested.
+            ("workspace expression", "- run: bash ${{ github.workspace }}/newroot/sub/x.sh\n", ["newroot/sub/x.sh"]),
+            ("workspace variable", "- run: bash $GITHUB_WORKSPACE/newroot/x\n", ["newroot/x"]),
+            ("braced quoted variable", "- run: bash \"${GITHUB_WORKSPACE}/newroot/x\"\n", ["newroot/x"]),
+            ("pwd prefix", "- run: bash $PWD/newroot/tool.py\n", ["newroot/tool.py"]),
+            ("stacked prefix", "- run: bash $A/${B}/newroot/x\n", ["newroot/x"]),
+            # A token naming nothing tracked resolves to its nearest tracked directory.
+            ("cut glob stem", "- run: for t in a; do bash newroot/prefix-$t.sh; done\n", ["newroot/"]),
+            ("glob in a name", "- run: python3 newroot/to*.py\n", ["newroot/"]),
+            ("generated file", "- run: bash newroot/build/out.sh\n", ["newroot/"]),
+            ("deep generated file", "- run: bash newroot/sub/gen/out.sh\n", ["newroot/sub/"]),
+            ("python module", "- run: python3 -m newroot.tool\n", ["newroot/tool.py"]),
+            ("python module package", "- run: python3 -m newroot.sub.missing\n", ["newroot/sub/"]),
+            ("backslash continuation", "- run: python3 newroot/tool.py\\\n    --flag\n", ["newroot/tool.py"]),
+            # `name:` is a label only on a job or a step.
+            ("matrix include name", "matrix:\n  include:\n    - name: newroot/tool.py\n      os: x\n", ["newroot/tool.py"]),
+            ("with name", "- uses: ./.github/actions/y\n  with:\n    name: newroot/x\n", ["newroot/x"]),
+            ("env name", "env:\n  name: newroot/x\n", ["newroot/x"]),
+            ("job name", "build:\n  name: newroot things\n  runs-on: x\n", []),
+            # The same forms under a wiring prefix or an exempt root are not reported.
+            ("wiring workspace expression", "- run: bash ${{ github.workspace }}/scripts/ci/a.sh\n", []),
+            ("wiring generated file", "- run: bash scripts/ci/gen/out.sh\n", []),
+            ("wiring module", "- run: python3 -m scripts.ci.a\n", []),
+            ("wiring continuation", "- run: bash scripts/ci/a.sh\\\n    x\n", []),
+            ("exempt cut glob", "- run: bash crates/a/gen-$t.sh\n", []),
+            ("bare word names nothing", "- run: echo hello\n", []),
+            ("matrix include name wiring", "matrix:\n  include:\n    - name: scripts/ci/a.sh\n", []),
+            ("wiring prefix", "- run: bash scripts/ci/a.sh\n", []),
+            ("selected elsewhere", "- run: cargo test --manifest-path crates/a/src/lib.rs\n", []),
+        ):
+            with self.subTest(label):
+                self.assertEqual(classify_mod.unlisted_ci_paths(text, tracked), expected)
+
+    def test_next_change_to_a_bundle_test_the_gate_runs_regates(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"bundles/codex/test_contract.py": "# changed\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("next changed a path the gate runs or reads: bundles/codex/test_contract.py" in line for line in found), found)
+
+    def test_branch_change_to_a_bundle_test_the_gate_runs_regates(self):
+        old = self.scenario({"bundles/codex/test_contract.py": "# changed\n"}, {"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("the branch changes a path the gate runs or reads: bundles/codex/test_contract.py" in line for line in found), found)
+
+    def test_next_change_to_an_unnamed_bundle_file_follows_the_normal_rules(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"bundles/other/x.yaml": "x: 2\n"})
+        regate, found = self.regate(old)
+        self.assertFalse(any("runs or reads" in line for line in found), found)
+        # No package or e2e selection is shared, so the normal rules let it through.
+        self.assertFalse(regate, found)
+
+    def test_integrations_change_regates_with_a_crate_change(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"integrations/mcp/ryeosd/x.py": "x\n", "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("gate's own wiring" in line for line in found), found)
+
+    def test_edge_added_by_the_branch_regates(self):
+        a_on_b = '[package]\nname = "pkg-a"\nversion = "0"\n\n[dependencies]\npkg-b = { path = "../b" }\n'
+        self.commit({"crates/a/Cargo.toml": a_on_b}, "branch adds the edge")
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertIn("pkg-a (branch) depends on pkg-b (next)", found)
+
+    def test_edge_added_by_next_regates(self):
+        b_on_a = '[package]\nname = "pkg-b"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../a" }\n'
+        old = self.scenario(
+            {"crates/a/src/lib.rs": "pub fn f() { }\n"},
+            {"crates/b/Cargo.toml": b_on_a, "crates/b/src/lib.rs": "pub fn f() { }\n"},
+        )
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertIn("pkg-b (next) depends on pkg-a (branch)", found)
+
+    def test_branch_with_no_selection_regates(self):
+        old = self.scenario({"assets/x.json": "{}\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("selection of the branch is empty" in line for line in found), found)
+
+    def test_next_with_no_selection_regates(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"assets/y.json": "{}\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("selection of next since" in line for line in found), found)
+
+    def test_branch_with_no_changed_paths_regates(self):
+        # The base ref already contains the branch: nothing of it is left to compare.
+        git(self.root, "checkout", "-q", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { }\n"}, "landed")
+        git(self.root, "update-ref", "refs/remotes/origin/next", "HEAD")
+        old = self.head()
+        self.on_next({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        git(self.root, "merge", "-q", "--no-edit", "next")
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("no changed paths" in line for line in found), found)
+
+    def test_documentation_only_next_delta_carries(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"README.md": "# hi\n"})
+        regate, found = self.regate(old)
+        self.assertFalse(regate, found)
+        _, _, case = classify_mod.delta_since(str(self.root), old, "origin/next")
+        self.assertIn("documentation only", case)
+
+    def test_documentation_under_crates_does_not_carry(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/a/README.md": "# hi\n"})
+        self.assertTrue(self.regate(old)[0])
+
+    def test_first_parent_must_be_on_the_old_line(self):
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { }\n"}, "branch")
+        old = self.head()
+        self.on_next({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        git(self.root, "checkout", "-q", "-b", "inverted", "next")
+        git(self.root, "merge", "-q", "--no-edit", "--no-ff", "work")
+        git(self.root, "checkout", "-q", "-B", "work", "inverted")
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("first-parent line" in line for line in found), found)
+
+    def test_octopus_merge_regates(self):
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { }\n"}, "branch")
+        old = self.head()
+        self.on_next({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        git(self.root, "checkout", "-q", "-b", "side", "next~1")
+        self.commit({"side.txt": "s\n"}, "side")
+        git(self.root, "checkout", "-q", "-b", "integration", "next")
+        git(self.root, "merge", "-q", "--no-edit", "side")
+        git(self.root, "update-ref", "refs/remotes/origin/next", "HEAD")
+        git(self.root, "checkout", "-q", "work")
+        git(self.root, "merge", "-q", "--no-edit", "next", "side")
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("more than two parents" in line for line in found), found)
+
+    def test_conflict_resolved_by_hand_regates(self):
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { 1 }\n"}, "branch")
+        old = self.head()
+        self.on_next({"crates/a/src/lib.rs": "pub fn f() { 2 }\n"})
+        # The merge must stop on a real conflict (exit 1, MERGE_HEAD present); it carries the same
+        # identity as git() so a runner with no global git identity builds the same fixture.
+        merged = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(self.root), "merge", "-q", "--no-edit", "next"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(merged.returncode, 1, merged.stdout + merged.stderr)
+        self.assertTrue((self.root / ".git" / "MERGE_HEAD").exists(), "the fixture merge did not stop on a conflict")
+        write(self.root, "crates/a/src/lib.rs", "pub fn f() { 3 }\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "resolve")
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("differs from the automatic merge" in line for line in found), found)
+
+    def test_old_tip_must_be_a_full_commit_id(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        self.assertFalse(self.regate(old)[0])
+        for form in ("HEAD", "HEAD~1", old[:12], "work", old.upper()):
+            with self.subTest(old=form):
+                lines, code = self.run_mode(form)
+                self.assertEqual(code, 0)
+                self.assertEqual(lines[0], "regate=true")
+                self.assertTrue(any("full commit id" in line for line in lines), lines)
+
+    def test_a_failed_selection_on_either_side_regates(self):
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        real = classify_mod.selection
+        damage = (
+            ("packages", None),
+            ("e2e_names", None),
+            ("suite_values", {"crash": "ERROR", "process_scope": "false"}),
+        )
+        for side in (0, 1):
+            for key, value in damage:
+                with self.subTest(side=side, key=key):
+                    calls = []
+
+                    def broken(*args, **kwargs):
+                        result = real(*args, **kwargs)
+                        calls.append(1)
+                        if len(calls) == side + 1:
+                            result = {**result, key: value}
+                        return result
+
+                    classify_mod.selection = broken
+                    try:
+                        regate, found = self.regate(old)
+                    finally:
+                        classify_mod.selection = real
+                    self.assertTrue(regate, found)
+                    self.assertTrue(any("failed on one side" in line for line in found), found)
+
+    def test_only_a_shared_e2e_test_regates(self):
+        # next edits the e2e test file; the branch edits a package that test covers.
+        # No shared package, dependency edge or wiring path.
+        branch = {"crates/a/src/lib.rs": "pub fn f() { }\n"}
+        old = self.scenario(branch, {"crates/bin/daemon/tests/one_e2e.rs": "// e2e changed\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("e2e tests in both selections: one_e2e" in line for line in found), found)
+        self.assertFalse(any("packages in both" in line or "depends on" in line for line in found), found)
+
+    def test_a_different_e2e_test_does_not_regate(self):
+        self.setUp()
+        self.new_base({"crates/bin/daemon/tests/two_e2e.rs": "// e2e\n"})
+        self.new_base({"crates/bin/daemon/Cargo.toml": self.BASE_FILES["crates/bin/daemon/Cargo.toml"] + '\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
+                       classify_mod.E2E_COVERAGE: self.MAP + '\n[tests.two_e2e]\ncovers = ["pkg-b"]\n'})
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertFalse(regate, found)
+
+    def test_only_a_shared_full_ci_suite_regates(self):
+        self.new_base({classify_mod.E2E_COVERAGE: self.FULL_MAP})
+        old = self.scenario({"tools/proc/a.json": "{}\n"}, {"tools/proc/b.json": "{}\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertTrue(any("full-CI suites on in both" in line for line in found), found)
+        self.assertFalse(any("packages in both" in line or "e2e tests in both" in line or "both refresh" in line for line in found), found)
+
+    def test_a_full_ci_suite_on_one_side_only_does_not_regate(self):
+        self.new_base({classify_mod.E2E_COVERAGE: self.FULL_MAP})
+        old = self.scenario({"tools/proc/a.json": "{}\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertFalse(regate, found)
+
+    def test_only_both_refreshing_bundles_regates(self):
+        old = self.scenario({"bundles/x/one.yaml": "a: 1\n"}, {"bundles/y/two.yaml": "b: 2\n"})
+        regate, found = self.regate(old)
+        self.assertTrue(regate, found)
+        self.assertIn("both refresh bundles", found)
+        self.assertFalse(any("packages in both" in line or "e2e tests in both" in line or "full-CI" in line for line in found), found)
+
+    def test_a_bundle_refresh_on_one_side_only_does_not_regate(self):
+        old = self.scenario({"bundles/x/one.yaml": "a: 1\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        regate, found = self.regate(old)
+        self.assertFalse(regate, found)
+
+    def test_default_mode_prints_no_regate_line(self):
+        git(self.root, "update-ref", "refs/remotes/origin/next", "next")
+        self.commit({"crates/a/src/lib.rs": "pub fn f() { }\n"}, "branch")
+        done = subprocess.run(
+            ["python3", "-B", str(CLASSIFY), "--root", str(self.root)], capture_output=True, text=True
+        )
+        self.assertFalse(any(line.startswith("regate=") for line in done.stdout.splitlines()))
+        self.assertIn("mode=full", done.stdout.splitlines())
+
+
 class BundleBins(unittest.TestCase):
     """A change that reaches a bundle bin needs the branch's own refresh."""
 

@@ -425,6 +425,10 @@ handler_fns = ["handle"]
 handler_fns = ["handle"]
 filter = ["granted_by: ctx.fingerprint"]
 
+[services."identity/grants/list"]
+handler_fns = ["handle", "rows_for", "visible"]
+filter = ["owner_for("]
+
 [services."identity/mint-admission-token"]
 handler_fns = ["handle"]
 
@@ -457,7 +461,7 @@ handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
 
 [services."items/list"]
-handler_fns = ["handle", "project_scope", "admit_project"]
+handler_fns = ["handle", "handle_bounded", "project_scope", "admit_project"]
 filter = ["ctx.thread_reader()", "admit_handler_live_path(", "admit_live_project_path("]
 
 [services."items/revised"]

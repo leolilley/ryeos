@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T21:43:59Z:386cf355686bc3eb2d1c2cdd7fcd6a00d373680acf852291928039804f178213:4cPNDYVn0/Cr6P4VYVREkASARavGaLpIk1qnTvi8yCVY1hpjyrGeeD5fjoty1lhOdu7xPDnoCuH0DgRzxMlEAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T23:32:39Z:5b0d0aec2e0128be11ac3c21a454e342f182c46a0843f1fd4ac479cf8ce1ef04:KO05Bh8wApHIU0x0Wj2Q6I8i0zGNE5qA5g0iem1pBsZFoMOR2kncqgTGLszg9mZK17mHufgJ6u11vnhetqlcCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: the node's operator mints the token and the node
@@ -104,25 +104,7 @@ sys.exit(1)
 }
 
 # One row per key and admitting node.
-record() {
-    grep -qxF -- "| $role | $fingerprint | $track |" "$registry" && return 0
-    python3 -I -c '
-import os, sys, tempfile
-path, role, fingerprint, track = sys.argv[1:5]
-lines = open(path, encoding="utf-8").read().split("\n")
-header = ["Role", "Fingerprint", "Admitting node track"]
-cells = lambda l: [c.strip() for c in l.strip().strip("|").split("|")]
-end = next(i for i, l in enumerate(lines) if l.strip().startswith("|") and cells(l) == header) + 2
-while end < len(lines) and lines[end].strip().startswith("|"):
-    end += 1
-lines.insert(end, f"| {role} | {fingerprint} | {track} |")
-handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
-with os.fdopen(handle, "w", encoding="utf-8") as out:
-    out.write("\n".join(lines))
-os.chmod(temporary, os.stat(path).st_mode & 0o777)
-os.replace(temporary, path)
-' "$registry" "$role" "$fingerprint" "$track"
-}
+record() { record_test_key "$registry" "$role" "$fingerprint" "$track"; }
 
 rc=0; granted || rc=$?
 if (( rc == 0 )); then

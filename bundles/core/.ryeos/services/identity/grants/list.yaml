@@ -1,0 +1,39 @@
+# ryeos:signed:2026-12-04T06:17:47Z:af304fb3a7b4f52473a3d9b04b0f2d58cb7ab68b43953145ab1b8b8dfb6bbac7:dAFVPuH2EyU3cYs85X6fkvBDjhTUTopjsFjB3F4eIbU2iencsXh4u3a3jPiIXKaQhU7WDxUjFjbTUrGGYSP0BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.grants.list
+class: owner_filtered
+issues_authority: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.identity/grants/list"]
+schema:
+  limit: integer?
+  cursor: string?
+  if_revision: string?
+description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and its linked keys'. A token-admitted member's row also names its membership class and that class's scope ceiling."
+disclosure:
+  max_result_bytes: 1048576
+  principal:
+    - "/rows/*/fingerprint"
+    - "/rows/*/label"
+    - "/rows/*/principal_class"
+    - "/rows/*/membership_class"
+    - "/rows/*/scopes"
+    - "/rows/*/created_at"
+    - "/rows/*/expires_at"
+    - "/rows/*/state"
+    - "/rows/*/scope_ceiling"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/signers/*/label"
+    - "/signers/*/role"

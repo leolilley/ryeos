@@ -867,6 +867,7 @@ mod tests {
         let bundle = CapturedSignedBundleManifest {
             identity: ryeos_engine::plan_builder::SignedBundleManifestIdentity {
                 name: source.bundle_name.clone(),
+                version: "1.0.0".to_owned(),
                 body_digest: lillux::sha256_hex(bundle_body.as_bytes()),
                 signer_fingerprint: source.recipe_publisher_fingerprint.clone(),
                 provides_kinds: vec![],

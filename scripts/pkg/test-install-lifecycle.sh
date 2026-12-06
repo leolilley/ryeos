@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ryeos:signed:2026-12-05T21:07:36Z:34d8fc2f77177e7eef2d6c976cb22e5263957b785d4f1435482f1fc066097cae:pDYJmdY8WS8opclWYeXgffrz3Zdgj2CGNe8mVSc9mZHxqvjowm7EKIoBeJhJI+t/3Yt6fd0rN1Iv5iFk0m8rAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Focused external-installer tests. No build, sudo, daemon or service mutation.
 set -euo pipefail
 
@@ -171,6 +172,30 @@ done
 for test_before_status in '' 'stale daemon metadata' 'unrecognized state'; do
     expect_refused_replacement
 done
+# `ryeos node status` exits non-zero on an uninitialized node and on a failed
+# daemon start; its report still decides. A non-zero exit with any other report
+# establishes nothing.
+(
+    ryeos_status_quick() {
+        if [[ -s "$test_log" ]]; then
+            printf '%s\n' "$test_after_status"
+        else
+            printf '%s\n' "$test_before_status"
+            return 1
+        fi
+    }
+    test_before_status='not initialized — run: ryeos init'
+    : > "$test_log"
+    replacement_boundary
+    [[ "$(<"$test_log")" == 'replace restart=0' ]]
+    test_before_status='failed — daemon (PID 7) could not start'
+    : > "$test_log"
+    replacement_boundary
+    [[ "$(<"$test_log")" == $'stop\nreplace restart=1' ]]
+    for test_before_status in running 'initialized, stopped — run: ryeos start' ''; do
+        expect_refused_replacement
+    done
+)
 test_before_status=running
 test_probe_result=1
 expect_refused_replacement
