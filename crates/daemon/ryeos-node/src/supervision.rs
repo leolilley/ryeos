@@ -1668,11 +1668,16 @@ impl InstalledService {
                 let crate::LifecycleStatus::Running { metadata, .. } = status else {
                     bail!("restored daemon has not reached lifecycle readiness");
                 };
-                if metadata.pid != Some(target.pid())
-                    || target.executable_digest_exact(observation.size())? != expected_daemon_sha256
-                {
+                if metadata.pid != Some(target.pid()) {
                     bail!("running daemon is not the exact restored installation generation");
                 }
+                // The daemon is not dumpable, so its image cannot be read from
+                // here. It proves the digest of its own image under the node
+                // key; a daemon that cannot sign proves nothing and is refused.
+                crate::daemon_identity::require_proven_digest(
+                    target.identity(),
+                    expected_daemon_sha256,
+                )?;
             }
             DesiredState::Down => {
                 if !matches!(

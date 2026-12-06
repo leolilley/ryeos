@@ -116,8 +116,9 @@ pub use host_service::{
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
-    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener,
-    authenticated_unix_peer_from_stream,
+    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener, PeerCredentials,
+    PeerPinMechanism, authenticated_unix_peer_from_stream, current_executable_sha256,
+    current_process_credentials, peer_credentials_from_stream,
 };
 pub use locks::{
     ExactExclusiveFileLock, ExactExclusiveFileLockObservation, ExactLockHeld, ExclusiveFileLock,

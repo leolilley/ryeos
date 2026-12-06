@@ -2991,7 +2991,7 @@ jobs:
           LILLUX_PRIVATE_SOURCE_NATIVE: "1"
         run: |
           "$RUNNER_TEMP/run-probe" private_source_owner \
-            cargo test -p lillux --locked --test private_source_owner
+            cargo test -p lillux --locked --features test-support --test private_source_owner
 
       - name: Native probe - root overlay (root)
         env:
