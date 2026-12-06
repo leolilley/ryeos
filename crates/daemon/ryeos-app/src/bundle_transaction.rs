@@ -191,6 +191,7 @@ impl BundleTransaction {
         if !valid_bundle_name(name) {
             anyhow::bail!("invalid bundle transaction name: {name}");
         }
+        crate::admission_events::refuse_reserved_bundle_id(name).map_err(anyhow::Error::new)?;
         let target = installed_bundles_directory(app_root).join(name);
         let journal = journal_directory(app_root).join(format!("{name}.json"));
         let lock = lillux::ExclusiveFileLock::acquire(&target)?;
@@ -661,6 +662,18 @@ mod tests {
     use super::*;
     use rand::rngs::OsRng;
     use ryeos_node_runtime::registry::BundleRegistryReadLock;
+
+    #[test]
+    fn a_transaction_on_the_reserved_node_bundle_id_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let error = BundleTransaction::acquire(root.path(), "ryeos-node")
+            .err()
+            .expect("the reserved id is refused");
+        assert!(
+            format!("{error:?}").contains("bundle_id_reserved"),
+            "{error:?}"
+        );
+    }
 
     #[test]
     fn first_registry_reader_establishes_shared_writer_anchor() {

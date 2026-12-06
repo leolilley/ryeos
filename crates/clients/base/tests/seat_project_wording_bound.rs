@@ -2,7 +2,7 @@
 //! sentence bound, so neither client ever draws one cut: a cut sentence can
 //! drop the word that carries its meaning.
 
-use ryeos_client_base::ui::dto::{COVERAGE_WORDING_CONTRACT, RyeOsCoverageWordingDto};
+use ryeos_client_base::ui::dto::{COVERAGE_WORDING_CONTRACT, RyeosCoverageWordingDto};
 use ryeos_client_base::ui::seat_project::{
     SEAT_PROJECT_CUT_MARK, SEAT_PROJECT_SENTENCE_DISPLAY_MAX, UiSeatAbsence, UiSeatProject,
     project_chip,
@@ -14,14 +14,14 @@ const SHIPPED: &str =
 
 /// The shipped wording as the daemon serves it: the config body without its
 /// envelope fields, under the wording contract.
-fn shipped_wording() -> RyeOsCoverageWordingDto {
+fn shipped_wording() -> RyeosCoverageWordingDto {
     let mut body: Value = serde_yaml::from_str(SHIPPED).expect("coverage wording parses");
     let object = body.as_object_mut().expect("coverage wording is a mapping");
     for envelope in ["category", "version", "description"] {
         object.remove(envelope);
     }
     object.insert("schema_version".into(), json!(COVERAGE_WORDING_CONTRACT));
-    RyeOsCoverageWordingDto::from_response(&body).expect("coverage wording reads")
+    RyeosCoverageWordingDto::from_response(&body).expect("coverage wording reads")
 }
 
 #[test]

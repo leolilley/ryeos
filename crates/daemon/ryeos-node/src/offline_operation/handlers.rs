@@ -825,6 +825,10 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         "signer trust document",
     )?)
     .map_err(|error| anyhow::anyhow!("{error}"))?;
+    // The key enters a signer role: judge its algorithm from the key-role
+    // table, keeping the typed refusal.
+    lillux::crypto::admit_tagged(&doc.public_key, role.as_str())
+        .map_err(|refusal| crate::trust_registry::TrustChangeError::KeyNotAdmitted { refusal })?;
     let key = doc
         .decode_verifying_key()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -1611,6 +1615,22 @@ pub(super) fn reset_execution_history_scratch(ctx: &HandlerContext<'_>) -> Resul
     Ok(serde_json::to_value(report)?)
 }
 
+pub(super) fn reset_accounting(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: crate::accounting_reset::ResetArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let signer = ctx.operator_authorized()?;
+    let config = config(ctx)?;
+    let receipt = crate::accounting_reset::apply(
+        &config.runtime_state_dir(),
+        &arguments,
+        signer,
+        ctx.node.fingerprint(),
+        ctx.request_digest,
+        &lillux::time::iso8601_now(),
+    )?;
+    Ok(serde_json::to_value(receipt)?)
+}
+
 pub(super) fn reset_replay_indexes(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
@@ -1957,6 +1977,24 @@ impl KeyUnlinkArguments {
     }
 }
 
+/// End the enrolled grant of every self-enrolled key the change just made no
+/// longer belongs to the owner its grant records. Runs in the same operation
+/// as the pin or unpin that moved the owner.
+fn end_moved_enrolments(
+    ctx: &HandlerContext<'_>,
+) -> Result<crate::signer_grants::SignerGrantsEnded> {
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    crate::signer_grants::end_moved_enrolments(
+        ctx.app_root,
+        &auth_dir,
+        ctx.node,
+        &operator_fp,
+        ctx.request_digest,
+        lillux::time::unix_secs_now(),
+    )
+}
+
 pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: KeyLinkArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -2010,11 +2048,14 @@ pub struct PrincipalPinArguments {
 
 impl PrincipalPinArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            is_digest(&self.expected_head_digest),
-            "expected_head_digest is not a lowercase SHA-256 digest"
-        );
-        Ok(())
+        match lillux::Sha256Digest::parse(&self.expected_head_digest) {
+            Ok(_) => Ok(()),
+            Err(lillux::DigestParseError::Untagged) => bail!(
+                "principal_head_untagged: pass the head as sha256:<hex>, the form the pin \
+                 preview and `ryeos trust principal list` print"
+            ),
+            Err(error) => bail!("expected_head_digest: {error}"),
+        }
     }
 }
 
@@ -2055,15 +2096,22 @@ pub fn principal_key_state_name(state: ryeos_engine::trust::PrincipalKeyState) -
     }
 }
 
-/// A principal record read from request input: bounded JSON, verified.
+/// A principal record read from request input: bounded JSON, verified under
+/// the row its owner takes on the node at `app_root`, as the pin write and
+/// the pin read judge it.
 pub fn parse_principal_record(
     bytes: &[u8],
+    app_root: &std::path::Path,
 ) -> Result<(
     ryeos_engine::trust::PrincipalRecord,
     ryeos_engine::trust::VerifiedPrincipalRecord,
 )> {
     let record: ryeos_engine::trust::PrincipalRecord = read_json(bytes, "principal record")?;
-    let verified = record.verify()?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let facts = ryeos_engine::trust::PrincipalOwnerFacts::load(app_root, &node_key)
+        .map_err(|error| anyhow::anyhow!("load the node's operator signers: {error}"))?;
+    let verified = record.verify_owned(&facts)?;
     Ok((record, verified))
 }
 
@@ -2088,7 +2136,7 @@ pub fn principal_pin_plan(
 pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: PrincipalPinArguments = ctx.arguments()?;
     arguments.validate()?;
-    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?)?;
+    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?, ctx.app_root)?;
     ensure!(
         verified.head_digest() == arguments.expected_head_digest,
         // The record's own head is not shown, so it is never copied into a
@@ -2126,7 +2174,10 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         .iter()
         .map(|(fp, state)| json!({ "fp": fp, "state": principal_key_state_name(*state) }))
         .collect();
-    let ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let mut ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let moved = end_moved_enrolments(ctx)?;
+    ended.revoked.extend(moved.revoked);
+    ended.operator_grant_ended |= moved.operator_grant_ended;
     let mut receipt = json!({
         "principal": verified.principal().to_string(),
         "head_seq": verified.head_seq(),
@@ -2195,7 +2246,12 @@ pub(super) fn principal_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
         &arguments.reason,
         ctx.request_digest,
     )?;
-    Ok(json!({ "principal": arguments.principal, "pin_id": pin_id }))
+    let moved = end_moved_enrolments(ctx)?;
+    let mut receipt = json!({ "principal": arguments.principal, "pin_id": pin_id });
+    if let (Some(fields), Value::Object(grants)) = (receipt.as_object_mut(), moved.to_receipt()) {
+        fields.extend(grants);
+    }
+    Ok(receipt)
 }
 
 pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {

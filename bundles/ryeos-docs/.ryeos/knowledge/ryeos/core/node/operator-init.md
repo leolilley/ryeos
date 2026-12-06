@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:34:09Z:32ac0f6d9577988d3d7e98f258e5968477080cff378d79e6757d3d2889470f67:tC3D5LBp+qQXQTducUi14PvkFBdNGNcdD7socm+ZBTo+KWUrAXkVGbgi1CGDLFYaz4+dtgs0w3D27bxRl8nxCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:25:47Z:ed8994eaee043c3e986a50916a2d77bc3124d7e4c71372c9cd94e5ce770e6812:wdqiID9UJa6e5i9MyPfXcF8SIDPyKELBOPJgm52UT11fXFZ4uNoLLXFjq3GTMXren7d87gFUIvYalyHOAwEaBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -17,7 +17,7 @@ registrations. The daemon must not substitute for it.
 ## Inputs
 
 ```bash
-ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>]
+ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>] [--operator-key <file>]
 ```
 
 Defaults are the bundle tree beside the running binary
@@ -41,7 +41,8 @@ default.
 
 1. Validate the bundle source directory exists.
 2. Create the app-root layout (`<app_root>/.ryeos/{node,state,bundles,config}`).
-3. Load-or-create the operator Ed25519 signing key.
+3. Load-or-create the operator Ed25519 signing key, or take the key given
+   with `--operator-key` (below).
 4. Load-or-create the node Ed25519 signing key.
 5. Initialize the signer registry under `<app_root>/.ryeos/node/trust/` and
    write the node-signed signer record for the operator key (the node key is
@@ -89,6 +90,76 @@ The init report includes the app root, operator/node key fingerprints,
 official publisher fingerprint, vault public-key fingerprint, and
 installed bundle names. It also names the explicitly selected node init profile,
 when present.
+
+## An operator key you already hold
+
+`--operator-key <file>` makes a key the operator already holds the node's
+operator, instead of a key init creates. One key can drive several nodes this
+way, each initialised with the same file.
+
+- The file is an absolute path to an owner-only (mode 0600) PKCS#8 Ed25519
+  key outside the app root. A path inside the app root is refused
+  (`operator_key_inside_app_root`), as is a key equal to the node key
+  (`operator_key_is_node_key`) or a node that already keeps a different
+  operator key on its volume (`operator_key_conflicts_volume_key`).
+- Init reads the PEM once (bounded, no symlink followed) and holds it in
+  memory only. It signs the operator's signer record, the operator genesis,
+  the init completion and the node's first capacity issuance, and seals a
+  copy at the node's operator key path like a generated key. An interactive
+  init seals it in a password slot, under the operator password it asks for.
+  A non-interactive init seals it under the platform unlock source (a
+  supplied-secret slot), and is refused where a non-interactive init is
+  refused today (no unlock source, or the official-publisher profile). The
+  plain PEM is never written under the app root; the init report says
+  `operator_key: supplied`.
+- Your file is left untouched. The report says it still exists as a plain
+  file outside the node: move it to sealed storage or remove it, and know that
+  a key that lay as plain text may survive in backups and snapshots.
+- Later operator commands find the key the way every operator-side command
+  does: the key named by `RYEOS_CLIENT_KEY` (or a command's `--signing-key`)
+  first, then the sealed key on the node's volume. A named key that cannot be
+  used is refused, never replaced by another, and it must be an active
+  operator signer of the node. With nothing named, a node initialised with
+  `--operator-key` signs with its sealed copy (under the operator password
+  when it was sealed that way).
+- `ryeos node doctor`'s `operator_key` row says where the key lives.
+- A node's first capacity issuance is minted only by the init that creates
+  the node's identity: the node key created then, no earlier completion
+  record, and no state of an earlier identity. An existing node whose issuance
+  is lost is refused with the retained-recovery code, whoever its operator is.
+  Each node's issuance is bound to its own node key.
+- **Limit:** one key on several nodes makes a compromise of that key a
+  compromise of every one of them. Rotating it on one node would split it, so
+  `ryeos node operator rotate` refuses a key that is not on the node's
+  volume (`operator_rotation_off_volume_key`). Rotating a shared key across its nodes
+  is not built yet; until it is, answer a compromised key by re-initialising
+  each node under a new key.
+
+## Who the operator is
+
+The node's operator is its configured operator key or an Active Operator-role
+signer in the node's signer registry. A key linked to your operator identity
+(a key link or a pinned principal record) is not the operator: a linked device
+acts on its own grant. To give a key on another of your nodes operator
+authority here, re-pin or re-issue the work under your operator key
+(preferred), or register the key with `ryeos trust pin --role operator <key>`,
+which gives that key full operator authority on this node.
+A signer registered so that it can endorse is no exception: an Active
+Operator-role signer is a full operator everywhere, and there is no narrower
+endorsing key.
+Only a signed act of the configured operator key, run on this node, makes a
+key an Operator-role signer: `ryeos init`, `ryeos node operator rotate`, or
+`ryeos trust pin --role operator <key>` (local-signer only). An Operator
+signer never adds another one.
+
+`ryeos node doctor` lists every Active Operator-role signer in its
+`operator_signers` row, and its `retained_operator_owners` row lists the
+retained sessions, requests, allocations and bindings whose pinning key is no
+longer the operator, each with its cure; other retained owners fail closed
+when used.
+Two kinds of retained authority are not re-judged at use: a running
+thread's callback capabilities last until the thread ends, and a guest
+scratch area keeps the authority judged when it was issued.
 
 ## Official publisher trust
 

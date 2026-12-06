@@ -77,7 +77,7 @@ fn only_the_cli_loads_the_operator_signing_key() {
         ("crates/bin/cli/src/client_handlers.rs", 843),
         ("crates/bin/cli/src/client_handlers.rs", 878),
         ("crates/bin/cli/src/client_handlers.rs", 930),
-        ("crates/bin/cli/src/client_key.rs", 115),
+        ("crates/bin/cli/src/client_key.rs", 111),
     ]
     .iter()
     .map(|(path, line)| ((*path).to_owned(), *line))

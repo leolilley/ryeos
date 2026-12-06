@@ -1327,8 +1327,8 @@ pub(super) async fn start(
         state,
         owner,
         &thread.origin_site_id,
-    )
-    .context("dedicated-session root owner no longer has exact admitted authority")?;
+        &request.thread_id,
+    )?;
     let profile = state
         .state_store
         .credential_profile(&request.credential_profile_id)?

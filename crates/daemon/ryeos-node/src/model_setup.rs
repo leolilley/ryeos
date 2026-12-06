@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -46,15 +45,9 @@ pub fn persist_default_model_route(
         .join("config")
         .join("ryeos-runtime")
         .join("model_routing.yaml");
-    let key_path =
-        ryeos_engine::roots::RuntimeRoot::new(options.app_root.clone()).operator_signing_key_path();
-    let key_metadata = fs::symlink_metadata(&key_path)
-        .with_context(|| format!("inspect operator key {}", key_path.display()))?;
-    if key_metadata.file_type().is_symlink() || !key_metadata.is_file() {
-        bail!("refusing unsafe operator key path {}", key_path.display());
-    }
-    let signing_key = lillux::crypto::load_signing_key(&key_path)
-        .with_context(|| format!("load operator key {}", key_path.display()))?;
+    // The operator key this process acts with: the selected key (an active
+    // operator signer), otherwise the key on the node's volume.
+    let signing_key = ryeos_engine::trust::load_acting_operator_key(&options.app_root)?;
     let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
     let parent_path = path.parent().expect("model route has a parent");
     let parent = lillux::PinnedDirectory::open_or_create(parent_path)
@@ -204,6 +197,7 @@ fn yaml_scalar(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn app_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().expect("temporary app root");

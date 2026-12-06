@@ -294,14 +294,34 @@ pub fn run_bundle_sign_consented(
     signing_key: &lillux::crypto::SigningKey,
     consented: &[String],
 ) -> Result<SignBundleReport> {
+    let trust_store = registry_root_trust(app_root)?;
+    run_bundle_sign_consented_with_trust(
+        app_root,
+        source,
+        registry_roots,
+        signing_key,
+        consented,
+        &trust_store,
+    )
+}
+
+/// [`run_bundle_sign_consented`] with the dependency trust given by the caller
+/// instead of read from the app root.
+pub fn run_bundle_sign_consented_with_trust(
+    app_root: &Path,
+    source: &Path,
+    registry_roots: Vec<PathBuf>,
+    signing_key: &lillux::crypto::SigningKey,
+    consented: &[String],
+    base_trust: &TrustStore,
+) -> Result<SignBundleReport> {
     let source_path = canonical_bundle_source(source)?;
     let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, app_root)?;
-    let trust_store = registry_root_trust(app_root)?;
     sign_bundle_generation(
         &source_path,
         &dependency_roots,
         signing_key,
-        Some(&trust_store),
+        Some(base_trust),
         true,
         Some(consented),
     )
@@ -318,14 +338,27 @@ pub fn run_bundle_sign(
     registry_roots: Vec<PathBuf>,
     signing_key: &lillux::crypto::SigningKey,
 ) -> Result<SignBundleReport> {
+    let trust_store = registry_root_trust(app_root)?;
+    run_bundle_sign_with_trust(app_root, source, registry_roots, signing_key, &trust_store)
+}
+
+/// [`run_bundle_sign`] with the dependency trust given by the caller instead of
+/// read from the app root. Everything else, including that the key is a
+/// parameter, is the same.
+pub fn run_bundle_sign_with_trust(
+    app_root: &Path,
+    source: &Path,
+    registry_roots: Vec<PathBuf>,
+    signing_key: &lillux::crypto::SigningKey,
+    base_trust: &TrustStore,
+) -> Result<SignBundleReport> {
     let source_path = canonical_bundle_source(source)?;
     let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, app_root)?;
-    let trust_store = registry_root_trust(app_root)?;
     rebuild_and_sign_bundle_items_with_trust(
         &source_path,
         &dependency_roots,
         signing_key,
-        Some(&trust_store),
+        Some(base_trust),
     )
     .context("bundle sign failed")
 }

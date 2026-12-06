@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use ryeos_engine::trust::{SignerRole, SignerStatus, TrustStore};
+use ryeos_engine::trust::TrustStore;
 
 use crate::error::CliError;
 use crate::transport::signing::{CLIENT_KEY_ENV, client_signing_key_path};
@@ -27,19 +27,15 @@ fn refusal(detail: String) -> CliError {
 /// The operator-key requirement for a key with this fingerprint under this
 /// node's signer registry.
 pub fn operator_key_required(fingerprint: &str, trust: &TrustStore) -> Result<(), CliError> {
-    match trust.signer(fingerprint) {
-        Some(record)
-            if record.role == SignerRole::Operator && record.status == SignerStatus::Active =>
-        {
-            Ok(())
-        }
-        _ => Err(refusal(format!(
-            "operator_key_required: this command acts on the node's own files and needs the \
-             node's operator key, but {CLIENT_KEY_ENV} selects key {fingerprint}, which is not an \
-             active operator signer of this node. Run it without {CLIENT_KEY_ENV}, as the \
-             operator"
-        ))),
+    if ryeos_engine::trust::is_active_operator(fingerprint, trust) {
+        return Ok(());
     }
+    Err(refusal(format!(
+        "operator_key_required: this command acts on the node's own files and needs the \
+         node's operator key, but {CLIENT_KEY_ENV} selects key {fingerprint}, which is not an \
+         active operator signer of this node. Run it without {CLIENT_KEY_ENV}, as the \
+         operator"
+    )))
 }
 
 /// Require that the key this process acts with is the node's active operator
@@ -146,7 +142,7 @@ pub fn load_operator_signing_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_engine::trust::{SignerRecord, SignerScope};
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
 
     fn store(
         operator: &lillux::crypto::SigningKey,
@@ -178,6 +174,48 @@ mod tests {
             .to_string();
         assert!(refused.starts_with("operator_key_required"), "{refused}");
         assert!(refused.contains(&fp(&other)), "{refused}");
+    }
+
+    /// The engine's acting-operator key selection is a copy of the client
+    /// transport's (the engine cannot depend on transport); this pins the two
+    /// to the same answer on every kind of selection.
+    #[test]
+    fn the_engine_and_the_transport_select_a_key_the_same_way() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let node_state = root.path().join(".ryeos").join("node");
+        std::fs::create_dir_all(&node_state).unwrap();
+        let accepted = outside.path().join("accepted.pem");
+        lillux::crypto::create_signing_key(&accepted).unwrap();
+        let pem = std::fs::read(&accepted).unwrap();
+        let group_readable = outside.path().join("group.pem");
+        lillux::atomic_fs::atomic_write_with_mode(&group_readable, &pem, 0o640).unwrap();
+        let inside = node_state.join("inside.pem");
+        lillux::atomic_fs::atomic_write_with_mode(&inside, &pem, 0o600).unwrap();
+        let missing = outside.path().join("missing.pem");
+        let selections: Vec<(&str, Option<std::ffi::OsString>)> = vec![
+            ("none", None),
+            ("relative", Some("relative.pem".into())),
+            ("missing", Some(missing.clone().into_os_string())),
+            ("inside node state", Some(inside.clone().into_os_string())),
+            (
+                "group readable",
+                Some(group_readable.clone().into_os_string()),
+            ),
+            ("accepted", Some(accepted.clone().into_os_string())),
+        ];
+        for (name, selected) in selections {
+            let transport =
+                ryeos_client_transport::signing::client_key_from(selected.as_deref(), root.path());
+            let engine = ryeos_engine::trust::acting_operator_key_path_from(
+                selected.as_deref(),
+                root.path(),
+            );
+            assert_eq!(transport.is_ok(), engine.is_ok(), "{name}");
+            if let (Ok(transport), Ok(engine)) = (transport, engine) {
+                assert_eq!(transport, engine.path, "{name}");
+            }
+        }
     }
 
     #[test]

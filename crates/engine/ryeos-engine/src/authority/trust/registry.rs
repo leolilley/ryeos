@@ -332,6 +332,15 @@ pub enum SignerRole {
 }
 
 impl SignerRole {
+    /// Every role. Each one's persisted string names a row of the key-role
+    /// table; a test pins that.
+    pub const ALL: [SignerRole; 4] = [
+        SignerRole::Publisher,
+        SignerRole::Operator,
+        SignerRole::ProjectAuthor,
+        SignerRole::Authoring,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             SignerRole::Publisher => "publisher",
@@ -673,7 +682,7 @@ impl SignerRecord {
     /// Decode `public_key` and check it hashes to `fingerprint`.
     pub fn verifying_key(&self) -> Result<VerifyingKey, String> {
         let key =
-            super::keys::tagged(&self.public_key, "trusted signer").map_err(
+            super::keys::tagged(&self.public_key, self.role.as_str()).map_err(
                 |error| match error {
                     super::keys::KeyRead::NotAdmitted(d) => {
                         format!("public_key must be ed25519:<base64>: {d}")
@@ -979,7 +988,7 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
         .get("signing_key")
         .and_then(|v| v.as_str())
         .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
-    let key = super::keys::tagged(encoded, "node").map_err(|error| {
+    let key = super::keys::tagged(encoded, lillux::crypto::role::NODE).map_err(|error| {
         unavailable(match error {
             super::keys::KeyRead::NotAdmitted(d) => {
                 format!("missing `signing_key` (ed25519:<base64>): {d}")
@@ -1402,7 +1411,7 @@ impl SuccessionStatement {
         if statement.old_fingerprint != old_record.fingerprint {
             return Err("succession statement names a different old key".to_string());
         }
-        let new_key = statement.new_verifying_key()?;
+        let new_key = statement.new_verifying_key(old_record.role)?;
         if super::compute_fingerprint(&new_key) != statement.new_fingerprint {
             return Err(
                 "succession statement's new key does not match its fingerprint".to_string(),
@@ -1411,10 +1420,12 @@ impl SuccessionStatement {
         Ok(statement)
     }
 
-    pub fn new_verifying_key(&self) -> Result<VerifyingKey, String> {
+    /// The new key, judged under `role`: the successor enters the role of the
+    /// key it replaces.
+    pub fn new_verifying_key(&self, role: SignerRole) -> Result<VerifyingKey, String> {
         let key =
-            super::keys::tagged(&self.new_public_key, "successor signer").map_err(|error| {
-                match error {
+            super::keys::tagged(&self.new_public_key, role.as_str()).map_err(
+                |error| match error {
                     super::keys::KeyRead::NotAdmitted(d) => {
                         format!("new_public_key must be ed25519:<base64>: {d}")
                     }
@@ -1425,10 +1436,66 @@ impl SuccessionStatement {
                         "new_public_key must decode to 32 bytes".to_string()
                     }
                     super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
-                }
-            })?;
+                },
+            )?;
         key.as_ed25519()
             .copied()
             .ok_or_else(|| "invalid new public key".to_string())
+    }
+}
+
+#[cfg(test)]
+mod signer_role_rows_tests {
+    use super::*;
+
+    /// The role after `role` in [`SignerRole::ALL`]. The match is exhaustive,
+    /// so a new variant does not compile until it is placed here, and the
+    /// chain test then fails until [`SignerRole::ALL`] lists it too.
+    fn next(role: SignerRole) -> Option<SignerRole> {
+        match role {
+            SignerRole::Publisher => Some(SignerRole::Operator),
+            SignerRole::Operator => Some(SignerRole::ProjectAuthor),
+            SignerRole::ProjectAuthor => Some(SignerRole::Authoring),
+            SignerRole::Authoring => None,
+        }
+    }
+
+    #[test]
+    fn all_lists_every_variant_in_declaration_order() {
+        let mut chain = vec![SignerRole::Publisher];
+        while let Some(role) = next(*chain.last().unwrap()) {
+            chain.push(role);
+        }
+        assert_eq!(chain, SignerRole::ALL);
+        for role in SignerRole::ALL {
+            assert_eq!(SignerRole::parse(role.as_str()), Some(role));
+        }
+    }
+
+    #[test]
+    fn every_signer_role_has_exactly_one_key_role_row_and_an_unknown_string_admits_nothing() {
+        for role in SignerRole::ALL {
+            let rows = lillux::crypto::KEY_ROLES
+                .iter()
+                .filter(|entry| entry.role == role.as_str())
+                .count();
+            assert_eq!(
+                rows,
+                1,
+                "{} must have exactly one KEY_ROLES row",
+                role.as_str()
+            );
+            let row = lillux::crypto::KEY_ROLES
+                .iter()
+                .find(|entry| entry.role == role.as_str())
+                .unwrap();
+            assert!(!row.person_held, "{} is not person-held", role.as_str());
+            assert_eq!(
+                lillux::crypto::admitted_algorithms(role.as_str()),
+                [lillux::crypto::KeyAlgorithm::Ed25519]
+            );
+        }
+        assert!(lillux::crypto::admitted_algorithms("not a signer role").is_empty());
+        assert!(lillux::crypto::admitted_algorithms("trusted signer").is_empty());
     }
 }

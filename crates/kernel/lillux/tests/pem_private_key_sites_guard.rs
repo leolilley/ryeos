@@ -3,10 +3,12 @@
 //!
 //! Every private key ryeos writes is a `ryeos/key-file/v1` file and is read
 //! through the one Lillux loader. The only places that touch a PEM private
-//! key are in `crates/kernel/lillux/src/crypto.rs`: the known-public
-//! development-key reader, the one-time `key import` reader, and the test
-//! helper that makes a plain PEM to prove both refuse or convert it. A new
-//! site anywhere else fails this test until it is reviewed.
+//! key are in `crates/kernel/lillux/src/crypto.rs`, each listed here by file
+//! and function: the known-public development-key reader, the one-time
+//! `key import` reader, the `ryeos init --operator-key` import reader, and the
+//! test helper that makes a plain PEM to prove the loader refuses it. A new
+//! site anywhere else, or a new function in that file, fails this test until
+//! it is reviewed.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +46,28 @@ fn needles() -> Vec<String> {
     ]
 }
 
+/// The name of the function a line sits in: the nearest `fn` declaration at or
+/// above it, or `(module)` for an unindented line (a `use` at module level).
+fn enclosing_fn(lines: &[&str], index: usize) -> String {
+    if !lines[index].starts_with(char::is_whitespace) {
+        return "(module)".to_owned();
+    }
+    for line in lines[..=index].iter().rev() {
+        let trimmed = line.trim_start();
+        let rest = ["pub fn ", "pub(crate) fn ", "pub(super) fn ", "fn "]
+            .iter()
+            .find_map(|prefix| trimmed.strip_prefix(prefix));
+        if let Some(rest) = rest {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            return name;
+        }
+    }
+    "(module)".to_owned()
+}
+
 #[test]
 fn only_the_pinned_lillux_sites_touch_a_pem_private_key() {
     let root = workspace_root();
@@ -52,37 +76,60 @@ fn only_the_pinned_lillux_sites_touch_a_pem_private_key() {
     let this_file = root.join("crates/kernel/lillux/tests/pem_private_key_sites_guard.rs");
     let needles = needles();
 
-    let mut found: Vec<(String, usize)> = Vec::new();
+    // (file, function, number of lines) for every needle line.
+    let mut found: Vec<(String, String, usize)> = Vec::new();
     for file in files {
         if file == this_file {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
-        for (index, line) in text.lines().enumerate() {
+        let lines: Vec<&str> = text.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
             if needles.iter().any(|needle| line.contains(needle.as_str())) {
-                let relative = file.strip_prefix(&root).unwrap().to_string_lossy();
-                found.push((relative.into_owned(), index + 1));
+                let relative = file
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let function = enclosing_fn(&lines, index);
+                match found
+                    .iter_mut()
+                    .find(|(path, name, _)| *path == relative && *name == function)
+                {
+                    Some((_, _, count)) => *count += 1,
+                    None => found.push((relative, function, 1)),
+                }
             }
         }
     }
     found.sort();
 
-    // (path, number of lines): the known-public reader, the import reader and
-    // the test helper in the same file; nothing else.
-    let allowed = [("crates/kernel/lillux/src/crypto.rs", 5usize)];
-    let mut counted: Vec<(String, usize)> = Vec::new();
-    for (path, _) in &found {
-        match counted.last_mut() {
-            Some((last, count)) if last == path => *count += 1,
-            _ => counted.push((path.clone(), 1)),
-        }
-    }
-    let expected: Vec<(String, usize)> = allowed
+    // The pinned sites, all in one file: the module-level decode import, the
+    // known-public development-key reader, the one-time `key import` reader,
+    // the `init --operator-key` import reader, and the test helper that makes
+    // a plain PEM to prove the loader refuses it. Nothing else.
+    let allowed: [(&str, &str, usize); 5] = [
+        ("crates/kernel/lillux/src/crypto.rs", "(module)", 1),
+        ("crates/kernel/lillux/src/crypto.rs", "import_plain_key", 1),
+        (
+            "crates/kernel/lillux/src/crypto.rs",
+            "load_known_public_signing_key_pem",
+            1,
+        ),
+        ("crates/kernel/lillux/src/crypto.rs", "plain_pem_of", 2),
+        (
+            "crates/kernel/lillux/src/crypto.rs",
+            "read_plain_pem_signing_key_for_import",
+            1,
+        ),
+    ];
+    let mut expected: Vec<(String, String, usize)> = allowed
         .iter()
-        .map(|(path, count)| ((*path).to_owned(), *count))
+        .map(|(path, name, count)| ((*path).to_owned(), (*name).to_owned(), *count))
         .collect();
+    expected.sort();
     assert_eq!(
-        counted, expected,
-        "a PEM private key may be parsed or written only at the pinned Lillux sites: {found:?}"
+        found, expected,
+        "a PEM private key may be parsed or written only at the pinned Lillux sites"
     );
 }

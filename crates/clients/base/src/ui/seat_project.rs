@@ -254,7 +254,7 @@ fn bounded(text: &str, max: usize) -> String {
 /// `seat_project_<code>`.
 pub fn project_chip(
     seat_project: &UiSeatProject,
-    wording: Option<&super::dto::RyeOsCoverageWordingDto>,
+    wording: Option<&super::dto::RyeosCoverageWordingDto>,
 ) -> Option<UiSeatProjectChip> {
     match seat_project {
         UiSeatProject::Projectless => None,
@@ -289,8 +289,8 @@ mod tests {
         format!("pid:v1:{}/{name}", "ab".repeat(32))
     }
 
-    fn wording() -> super::super::dto::RyeOsCoverageWordingDto {
-        super::super::dto::RyeOsCoverageWordingDto::from_response(&json!({
+    fn wording() -> super::super::dto::RyeosCoverageWordingDto {
+        super::super::dto::RyeosCoverageWordingDto::from_response(&json!({
             "schema_version": "ryeos.ui.coverage_wording.v1",
             "fallback": {"label": "Not known.", "tone": "none"},
             "states": {},
@@ -416,7 +416,7 @@ mod tests {
             project_chip(&absent, None).unwrap().text,
             SEAT_PROJECT_UNKNOWN_LABEL
         );
-        let without = super::super::dto::RyeOsCoverageWordingDto::from_response(&json!({
+        let without = super::super::dto::RyeosCoverageWordingDto::from_response(&json!({
             "schema_version": "ryeos.ui.coverage_wording.v1",
             "fallback": {"label": "Not known.", "tone": "none"},
             "states": {},
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn a_long_absence_sentence_is_cut_with_the_mark() {
         let long = "w".repeat(SEAT_PROJECT_SENTENCE_DISPLAY_MAX + 40);
-        let words = super::super::dto::RyeOsCoverageWordingDto::from_response(&json!({
+        let words = super::super::dto::RyeosCoverageWordingDto::from_response(&json!({
             "schema_version": "ryeos.ui.coverage_wording.v1",
             "fallback": {"label": "Not known.", "tone": "none"},
             "states": {},

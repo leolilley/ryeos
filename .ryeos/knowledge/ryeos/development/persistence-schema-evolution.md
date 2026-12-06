@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-26T01:04:20Z:5e5b3d144cfd43675dfc3c8fe4a867a4d92e66340fb7fb9218f5d7cad8e585be:Z1TBaDEz0EZjo1Qw1bZO2C+TucrEnX6FU+mxNfOI0ze4kUezFfJAAcIo/9ZdziF/1cnfKFLtlE26JYC4KLM+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T07:38:03Z:4991d6adbc6c252c9789991517c6c54649c00b46d4e1667a0b51c85596d47461:3p8gBd5FaZHpkRPYDEFF/E8fI0BSA8B0u3rebOvxhxTR5tBFhU1FW2V/Q6wgdYPt5pG3IR6R/OIkunwuMjRXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "persistence-schema-evolution"
@@ -387,10 +387,12 @@ rows, dispatch-effect rows, or all replay rows were selected for retirement.
 `accounting.sqlite3` is the durable financial source of truth paired with its
 node-local external financial anchor. Its schema is exact: startup accepts only
 the current version (8) and refuses every earlier version (1 through 7) with a
-typed error that names the file. There is no migration and no compatibility
-reader; hard admission stays fail-closed until the old ledger is removed and
-the node starts with a fresh one. The ledger is not covered by
-`reset execution-history`, so removing it is a separate operator step. The
+typed `ledger_version_unsupported {stored, expected, cure}` error. There is no
+migration and no compatibility reader; hard admission stays fail-closed until
+`ryeos node reset accounting-ledger` has removed the old ledger and its
+financial anchor under a signed `accounting.resets` record and the node starts
+with a fresh one. The ledger is not covered by `reset execution-history`; the
+reset runs only on an older stored schema and refuses a current or newer one. The
 current contract carries launch-gate directive bindings (a gate with no
 directive binding is an explicit null, never inferred from per-attempt rows) and
 the operation-keyed cross-site allowance export/import tables described below.

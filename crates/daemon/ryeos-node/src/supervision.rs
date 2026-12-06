@@ -378,19 +378,47 @@ fn require_current_binding_schema(raw: &[u8], app_root: &Path) -> Result<()> {
         .get("schema_version")
         .and_then(serde_json::Value::as_u64);
     if version != Some(u64::from(HOST_SERVICE_BINDING_SCHEMA_VERSION)) {
-        let app = app_root.display();
-        bail!(
-            "host_service_binding_stale: this node's host association has schema {} and this \
+        return Err(HostServiceBindingStale {
+            found: version,
+            app_root: app_root.to_path_buf(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// A host association written under another binding schema. It is never read
+/// or converted; the cure is to retire it and set it up again.
+#[derive(Debug)]
+pub struct HostServiceBindingStale {
+    /// The schema the association declares, if it declares one.
+    pub found: Option<u64>,
+    pub app_root: PathBuf,
+}
+
+impl HostServiceBindingStale {
+    pub const CODE: &'static str = "host_service_binding_stale";
+}
+
+impl std::fmt::Display for HostServiceBindingStale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let app = self.app_root.display();
+        write!(
+            f,
+            "{}: this node's host association has schema {} and this \
              daemon reads {HOST_SERVICE_BINDING_SCHEMA_VERSION}. Set it up again, in order: \
              (1) `ryeos stop --app-root {app}`; \
              (2) `ryeos node host retire --confirm --app-root {app}`; \
              (3) `ryeos node host setup --confirm --app-root {app} --node-memory-bytes <n> \
              --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`",
-            version.map_or_else(|| "none".to_owned(), |v| v.to_string())
-        );
+            Self::CODE,
+            self.found
+                .map_or_else(|| "none".to_owned(), |v| v.to_string())
+        )
     }
-    Ok(())
 }
+
+impl std::error::Error for HostServiceBindingStale {}
 
 pub fn provision_host_service(
     app_root: &Path,
@@ -1399,6 +1427,13 @@ impl InstalledService {
         )?;
         intent.require_target(&self.binding_digest, &intent.expected_daemon_sha256)?;
         Ok(Some(intent))
+    }
+
+    /// The phase of an open host upgrade journal, or `None` when no upgrade
+    /// is open. The journal is root-owned and world-readable, so this is a
+    /// read-only observation any account may make.
+    pub fn open_upgrade_phase(&self) -> Result<Option<UpgradePhase>> {
+        Ok(self.upgrade_intent()?.map(|intent| intent.phase))
     }
 
     fn write_upgrade_intent(&self, intent: &UpgradeIntent) -> Result<()> {

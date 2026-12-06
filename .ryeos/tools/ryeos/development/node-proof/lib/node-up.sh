@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T10:30:26Z:80e045a05d330182f5d251bccf77e93bae71ad3258ae90b500b15b70e9feb442:mFgLd/iYGlxpTXM9vpanIbafE9u0O/qSQxbNslHUFyK4+uki2eeoJGZvG5iG9qx9h2PVZ+roFSxZhK2b/hqLAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:05:02Z:7183c01ce686160be3b1954bc24638be09007a4592b80e9afc099f5a4d1b1b6f:ke8oywkjTwFpJosEiVdprH1g0hY724X5OlGqUf+caswIUqqzWUvbwE+7D+pvdFOKmT3HIZtwnnEadLloxEIuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -292,11 +292,11 @@ fi
 #   --non-interactive             no onboarding prompts on a runner
 #   --app-root                    this node's own durable root
 #   --source                      the bundle tree to install from
-#   --substrate-image-digest      init requires a substrate identity; a
-#                                 throwaway node is not a deployed substrate,
-#                                 so it is given the digest of the daemon
-#                                 binary under test. It satisfies init's input
-#                                 and decides nothing afterwards
+#   --substrate-image-digest      the native substrate identity of the
+#                                 ryeosd and ryeos binaries under test, as
+#                                 `ryeos node substrate-digest` computes it;
+#                                 `ryeos start` refuses a node whose binaries
+#                                 no longer match the recorded identity
 #   --substrate-protocol          the substrate protocol version init expects
 #   --node-profile                the publisher-signed profile to initialise
 #   --host-class                  the kind of host the node runs on
@@ -321,7 +321,7 @@ save_state
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
 init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
     --platform-unlock-file "$platform_unlock_file"
-    --substrate-image-digest "sha256:$(sha256sum -- "$ryeosd_bin" | awk '{print $1}')"
+    --substrate-image-digest "$("$ryeos_bin" node substrate-digest --bin-dir "$bin_dir")"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")

@@ -112,7 +112,8 @@ enum Cmd {
         /// Init profile file (`.ryeos/node/init/profiles/<name>.yaml`).
         profile: Option<PathBuf>,
 
-        /// Signing key PEM file. Defaults to the app root's operator key.
+        /// Signing key PEM file. Defaults to the acting operator key: the key
+        /// `RYEOS_CLIENT_KEY` selects, else the app root's operator key.
         #[arg(long)]
         key: Option<PathBuf>,
     },
@@ -969,22 +970,41 @@ fn run_profile_sign(
         (profile, key)
     };
 
-    let key_path = match key {
-        Some(path) => path,
-        None => ryeos_engine::roots::runtime_root()
-            .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?
-            .operator_signing_key_path(),
-    };
-    if !key_path.exists() {
-        anyhow::bail!("signing key not found at {}", key_path.display());
-    }
     let targets = vec![profile.display().to_string()];
-    let (signing_key, _consent) = ryeos_core_tools::actions::build_bundle::load_signing_key(
-        &key_path,
-        &targets,
-        consent_count,
-    )
-    .with_context(|| format!("load signing key from {}", key_path.display()))?;
+    let (signing_key, _consent) = match key {
+        Some(key_path) => {
+            if !key_path.exists() {
+                anyhow::bail!("signing key not found at {}", key_path.display());
+            }
+            ryeos_core_tools::actions::build_bundle::load_signing_key(
+                &key_path,
+                &targets,
+                consent_count,
+            )
+            .with_context(|| format!("load signing key from {}", key_path.display()))?
+        }
+        // With no `--key` the acting operator key signs: the key
+        // `RYEOS_CLIENT_KEY` selects (it must be an active operator signer
+        // of the app root's node), else the app root's volume key. Either
+        // way the key opens through the item-signing consent.
+        None => {
+            let app_root = ryeos_engine::roots::runtime_root()
+                .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?;
+            let acting = ryeos_engine::trust::acting_operator_key_path(app_root.as_path())?;
+            let loaded = ryeos_core_tools::actions::build_bundle::load_signing_key(
+                &acting.path,
+                &targets,
+                consent_count,
+            )
+            .with_context(|| format!("load signing key from {}", acting.path.display()))?;
+            if acting.selected {
+                let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root.as_path())
+                    .context("operator_key_required: read the node's signer registry")?;
+                ryeos_engine::trust::require_active_operator(&loaded.0, &trust)?;
+            }
+            loaded
+        }
+    };
     let report = ryeos_core_tools::actions::profile_sign::profile_sign(&profile, &signing_key)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
