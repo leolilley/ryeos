@@ -20,7 +20,7 @@ mod rust_source_text;
 const EXPECTED: &[(&str, usize)] = &[
     ("require_admitted_operator(", 112),
     ("require_admitted_operator_or_this_node(", 1),
-    ("disclosure_class_for(", 13),
+    ("disclosure_class_for(", 14),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
@@ -191,6 +191,12 @@ const CALLERS: &[Caller] = &[
         class: "DATA",
         unlocks: "disclosure_class_for shapes every service answer and what an execution may disclose; the staged bundle list is operator-only (bundle_release.rs and execute_mode.rs also call it and are in their own rows)",
         test: "the service_invocation path only (disclosure_class.rs, disclosure_session_class.rs)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/grants_list.rs"],
+        class: "DATA",
+        unlocks: "the grants list: the operator sees every grant on the node with its granting authority; any other key sees only the grants of keys with its own owner, without the granting authority",
+        test: "grants_list.rs (another_members_grant_never_appears_and_never_moves_the_count; a_key_linked_to_the_operators_owner_and_its_forwarded_remote_get_the_principal_tier; the_principal_answer_leaves_out_the_granting_authority_and_the_key)",
     },
     Caller {
         files: &[
