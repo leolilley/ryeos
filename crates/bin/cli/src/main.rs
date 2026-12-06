@@ -28,7 +28,7 @@ async fn main() {
             if !matches!(e, error::CliError::Reported { .. }) {
                 let _ = console.error(&e.diagnostic());
                 if json_requested {
-                    println!("{}", e.json_error());
+                    let _ = tty::write_json(&e.json_error());
                 }
             }
             std::process::exit(code);
