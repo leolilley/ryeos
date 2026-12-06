@@ -94,6 +94,15 @@ Signing an item whose content starts with a signing-domain line (for example `ry
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
 
+## Fingerprint spelling
+
+A key fingerprint, signer fingerprint or principal id has one spelling: 64 lowercase hex characters (after any `fp:` or `pid:v1:` prefix). Every place that reads one now refuses any other spelling, uppercase included, with its existing code and the reason `fingerprint is not 64 lowercase hex characters`. Before, some places accepted uppercase and then matched nothing. Where you type a fingerprint (CLI arguments such as `--node`, `--fingerprint` and `--registry-publisher`, and request fields you send through the CLI), the refusal also prints the lowercase form to use. `ryeos thread verify-attestation --node` and `ryeos bundle resign --fingerprint` and `--registry-publisher` used to lowercase what you typed; they now refuse uppercase in the same way. Content digests are unchanged.
+
+Detector: D8 (registry pin records). Policy sections, the bundle-publication policy and the external-execution configuration already refused an uppercase fingerprint, so nothing stored there changes.
+Operator steps:
+- If `ryeos node upgrade` or `ryeos node doctor` reports a registry pin whose `node_fingerprint` is not 64 lowercase hex, remove the file it names, then pin the registry again with `ryeos registry add`, giving the fingerprint in lowercase. A pin written with an uppercase fingerprint never matched its node, so no pull that worked before is lost.
+- In your own scripts and hand-written node files, write fingerprints in lowercase, and sign again any file you change.
+
 ## Cuts
 
 ### clean-cut
