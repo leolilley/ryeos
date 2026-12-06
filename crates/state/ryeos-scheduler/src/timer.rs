@@ -169,6 +169,14 @@ pub async fn run_now<Ctx: SchedulerContext>(
     if !overlap::check_overlap(spec, ctx.as_ref()).await? {
         return Ok(RunNowOutcome::OverlapSkip);
     }
+    if let Err(error) = ctx.precheck_scheduled_authority(spec).await {
+        return match ScheduledAuthorityRefusal::find(&error) {
+            Some(refusal) => Ok(RunNowOutcome::AuthorityRefused {
+                outcome: refusal.kind.fire_outcome().to_owned(),
+            }),
+            None => Err(error.context("check the schedule's authority before a manual fire")),
+        };
+    }
     let now = lillux::time::timestamp_millis();
     let fire_id = types::fire_id(&spec.schedule_id, now);
     let thread_id = types::thread_id_from_fire(&fire_id);
@@ -987,6 +995,20 @@ mod tests {
             Ok(())
         }
 
+        async fn precheck_scheduled_authority(
+            &self,
+            _spec: &ScheduleSpecRecord,
+        ) -> anyhow::Result<()> {
+            let refusal = *self.refuse_authority.lock().unwrap();
+            match refusal {
+                Some(kind) => Err(anyhow::Error::new(ScheduledAuthorityRefusal::new(
+                    kind,
+                    "the pinned grant is gone",
+                ))),
+                None => Ok(()),
+            }
+        }
+
         async fn bind_scheduled_project_authority(
             &self,
             _spec: &ScheduleSpecRecord,
@@ -1760,7 +1782,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_now_passes_the_same_authority_refusal_a_timed_fire_does() {
+    async fn run_now_refuses_an_authority_that_cannot_hold_before_any_claim() {
         let store = crate::test_native::TestSchedulerDb::open();
         let ctx = Arc::new(MockContext::new(store.shared()));
         *ctx.refuse_authority.lock().unwrap() =
@@ -1768,20 +1790,19 @@ mod tests {
         let spec = make_spec("expired-by-hand", "allow");
         ctx.db.upsert_spec(&spec).unwrap();
 
-        // Admission is detached, as for a timed fire: the manual fire is
-        // enqueued, then refused with the code a timed fire gets, and the
-        // schedule pauses for the lapsed grant the same way.
         let outcome = run_now(&ctx, &spec).await.unwrap();
         finish_detached_work(&ctx).await;
 
-        let types::RunNowOutcome::Dispatched { fire_id, .. } = outcome else {
-            panic!("expected an enqueued manual fire, got {outcome:?}");
-        };
-        let fire = ctx.db.get_fire(&fire_id).unwrap().expect("fire recorded");
-        assert_eq!(fire.trigger_reason, "manual");
-        assert_eq!(fire.status, "failed");
-        assert_eq!(fire.outcome.as_deref(), Some("authority_expired"));
-        assert_eq!(ctx.auto_pauses.lock().unwrap().len(), 1);
+        assert_eq!(
+            outcome,
+            types::RunNowOutcome::AuthorityRefused {
+                outcome: "authority_expired".to_owned()
+            }
+        );
+        // No fire row, no auto-pause, nothing dispatched; the schedule is as it was.
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 0);
+        assert!(ctx.auto_pauses.lock().unwrap().is_empty());
         assert!(ctx.dispatched.lock().unwrap().is_empty());
+        assert!(ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
     }
 }

@@ -499,6 +499,10 @@ pub enum RunNowOutcome {
     /// The fire was claimed and then refused (authority or launch); the
     /// recorded outcome says why.
     Refused { fire_id: String, outcome: String },
+    /// The schedule's authority no longer holds. Nothing was claimed and the
+    /// schedule was not paused; `outcome` is the typed code a timed fire's
+    /// refusal would record (`authority_revoked`, `authority_expired`, ...).
+    AuthorityRefused { outcome: String },
 }
 
 /// A pending fire to dispatch (from misfire catch-up or recovery).

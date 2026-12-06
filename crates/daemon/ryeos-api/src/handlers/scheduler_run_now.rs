@@ -95,6 +95,15 @@ fn outcome_response(schedule_id: &str, outcome: RunNowOutcome) -> Result<Value, 
             RUN_NOW_COLLISION,
             "another fire already holds this instant; try again",
         )),
+        RunNowOutcome::AuthorityRefused { outcome } => Err(HandlerError::Structured {
+            code: outcome.clone(),
+            status: 409,
+            body: json!({
+                "code": outcome,
+                "error": "the schedule's authority no longer holds; nothing was run",
+                "schedule_id": schedule_id,
+            }),
+        }),
         RunNowOutcome::Refused { fire_id, outcome } => Err(HandlerError::Structured {
             code: outcome.clone(),
             status: 409,
@@ -157,5 +166,13 @@ mod tests {
         assert_eq!(code(paused), SCHEDULE_PAUSED);
         assert_eq!(code(skip), SCHEDULE_OVERLAP_SKIP);
         assert_eq!(code(collision), RUN_NOW_COLLISION);
+        let lapsed = outcome_response(
+            "s",
+            RunNowOutcome::AuthorityRefused {
+                outcome: "authority_expired".to_owned(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(code(lapsed), "authority_expired");
     }
 }

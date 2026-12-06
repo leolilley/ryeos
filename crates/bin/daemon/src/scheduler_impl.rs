@@ -338,6 +338,20 @@ impl SchedulerContext for AppSchedulerContext {
         ryeos_app::recovery_execution_gate::wait_if_armed().await
     }
 
+    async fn precheck_scheduled_authority(&self, spec: &ScheduleSpecRecord) -> Result<()> {
+        let handler_context =
+            ryeos_app::scheduled_execution_authority::revalidate_scheduled_execution(
+                &self.0,
+                &spec.execution,
+            )?;
+        ryeos_api::routes::response_modes::execute_mode::preauthorize_execution_policy(
+            &spec.execution.policy,
+            &handler_context.scopes,
+            &self.0,
+        )?;
+        Ok(())
+    }
+
     async fn bind_scheduled_project_authority(
         &self,
         spec: &ScheduleSpecRecord,
