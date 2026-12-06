@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T06:19:41Z:60569290d6b48d2a193167c9c27f58323603753740f149e40b9fcc1964b652af:aW4N1Pis+Sihxyav0GqXNuxnPpxxEikggMmFUBdYG2g2PDXgIpn/6pbbPe1rE/q/exGhTgxLE5QYkoli4ZdZBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T21:49:47Z:50ae46968805777a50f292c12fa0593794d8f70f24ffb109638bed107e5bb0de:YUADjxfBZU/p2f6HqX6EPK3HSN49GJPc1g+zbHIvkjmZd40XCzMmkvKX8POZWBDlCFe9sk6GnZ8ju/+A3nc9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 name: cargo-vendor-lock-intent
 version: "1.0.0"
@@ -8,4 +8,4 @@ schema: ryeos.cargo_vendor_lock_intent.v1
 # Standard manifest to share the installed publisher's trusted signature.
 # Exact lock for this authored source generation; later changes require
 # a newly signed intent, never a runtime-derived expected value.
-expected_sha256: 704a9861517575af507f13f2f187e279f67fd741617d6851cbdb5e27f13241b8
+expected_sha256: b5d5de12104c9a60a3351079eb9de6fee9af5ae074fa2c80794848611381c374

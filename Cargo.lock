@@ -3918,6 +3918,7 @@ dependencies = [
  "encoding_rs",
  "regex",
  "reqwest",
+ "ryeos-http-egress",
  "scraper",
  "serde",
  "serde_json",

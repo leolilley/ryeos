@@ -1885,10 +1885,11 @@ class RustCacheSteps(unittest.TestCase):
 class ReleaseBodyIsNeverGenerated(unittest.TestCase):
     """The release page body comes from the tagged tree's release notes. GitHub's
     generated notes (`gh release create --generate-notes`, or the
-    `generate_release_notes` input of a release action) are refused in every
-    workflow and composite action."""
+    `generate_release_notes` input of a release action, or the REST endpoint
+    `releases/generate-notes`) are refused in every workflow and composite
+    action."""
 
-    FORBIDDEN = ("--generate-notes", "generate_release_notes")
+    FORBIDDEN = ("--generate-notes", "generate_release_notes", "releases/generate-notes")
 
     def violations(self, name: str, text: str) -> list[str]:
         out = []
@@ -1912,6 +1913,9 @@ class ReleaseBodyIsNeverGenerated(unittest.TestCase):
     def test_the_scan_refuses_generated_notes_in_either_form(self):
         self.assertEqual(len(self.violations("w", "        run: gh release create v1 --generate-notes\n")), 1)
         self.assertEqual(len(self.violations("w", "        with:\n          generate_release_notes: true\n")), 1)
+
+    def test_the_scan_refuses_the_rest_endpoint(self):
+        self.assertEqual(len(self.violations("w", "        run: gh api repos/o/r/releases/generate-notes -f tag_name=v1\n")), 1)
 
     def test_the_scan_accepts_a_notes_file_and_comments(self):
         self.assertEqual(self.violations("w", "        run: gh release create v1 --notes-file body.md\n"), [])

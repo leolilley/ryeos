@@ -716,6 +716,7 @@ pub async fn try_dispatch(
         }
         ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
             crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
+                .await
                 .map_err(map_local_err)?;
             Ok(true)
         }
@@ -8148,7 +8149,27 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
     }
 }
 
-async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+/// The refusals `ryeos start` gives before it launches a node: a half-applied
+/// upgrade, and a node that needs the upgrade. Read-only, so a command that
+/// would stop a node and then start it can ask first, instead of taking down a
+/// node the start will refuse.
+pub(crate) async fn refuse_start_if_blocked(
+    app_root: Option<PathBuf>,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let config = ryeos_node::NodeConfig::load_local(app_root.clone())?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root)?;
+    let env = LocalLifecycleEnv::load(app_root)?;
+    if let Some(refusal) = crate::node_upgrade::upgrade_required(&env).await? {
+        return Err(crate::node_upgrade::report_refusal(console, &refusal));
+    }
+    Ok(())
+}
+
+pub(crate) async fn run_start_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
     let Some(args) = parse_or_render_help::<StartArgs>(argv, console)? else {
         return Ok(());
     };
@@ -8386,16 +8407,24 @@ struct StopArgs {
     /// Fall back to signaling the confirmed live ryeosd process if graceful shutdown times out.
     #[arg(long)]
     force: bool,
+
+    /// How long to wait for the node to stop, in seconds. Defaults to 10; at
+    /// most 600.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=600))]
+    timeout_secs: Option<u64>,
 }
 
-async fn run_stop_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+pub(crate) async fn run_stop_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<StopArgs>(argv, console)? else {
         return Ok(());
     };
-    let options = StopOptions {
+    let mut options = StopOptions {
         force: args.force,
         ..StopOptions::default()
     };
+    if let Some(secs) = args.timeout_secs {
+        options.timeout = std::time::Duration::from_secs(secs);
+    }
     let mut progress = crate::tty::LifecycleProgress::new(
         crate::tty::LifecycleProgressAction::Shutdown,
         console.capabilities(),

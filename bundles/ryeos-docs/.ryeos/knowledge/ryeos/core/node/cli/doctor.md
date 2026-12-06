@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T16:59:28Z:ccbe339a80129e86f1ca2cdc963b92a76237c4d6fc276736340804c8238bed40:Ph1qbnkUdprlZ93DbGdEgSLXmWVmvSJdHOZVc1leGJh/oc2XWx/pJWqB47CXA7IfY4OlGbdfCeplnj5O1cfpDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T21:51:00Z:b05c5b80d2d000cef45d75c02bc59e03f492fb70355696a030c1911fad091ef2:QJk/yiupHDP7kJ8ay5uH8PTfIhsMJBpbNMhdrYIntvFj55wKctJawfVWGEPLmC//dm84EkBWyBpuwPqYexLiCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -175,6 +175,10 @@ Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 
 Operator note for the turn metrics cut, epoch 155.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` on its next upgrade (a node at epoch 154 uses `--schema-cut-from 154`). The thread snapshot is now schema 16: a terminal snapshot records the run's turn metrics, the daemon's own elapsed time, paused time, step count and compaction count. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
+
+Operator note for the spend unit cut, epoch 156.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` on its next upgrade; the reset accepts any earlier epoch in one step. The admitted launch capsule is now schema 44: the sealed financial authority names the unit of its spend bound, where schema 43 named a currency. Capsules sealed earlier are refused rather than read, so the reset clears them.
 
 Operator note for the settled recording depth cut, epoch 154.
 
