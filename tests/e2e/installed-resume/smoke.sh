@@ -363,9 +363,10 @@ init_args=(init --non-interactive --platform-unlock-file "$UNLOCK_FILE" --source
 START_UNLOCK=()
 [[ "$HOST_SERVICE" == "1" ]] || START_UNLOCK=(--platform-unlock-file "$UNLOCK_FILE")
 # A fresh node binds to an explicit substrate identity. This isolated node runs
-# the installed binaries directly, so name the installed ryeos executable.
-substrate_digest="$(sha256sum -- "$(command -v ryeos)")"
-init_args+=(--substrate-image-digest "sha256:${substrate_digest%% *}" --substrate-protocol 1)
+# the installed binaries directly, so offer their native substrate identity;
+# `ryeos start` refuses a node whose binaries no longer match it.
+substrate_digest="$(ryeos node substrate-digest --bin-dir "$(dirname -- "$(command -v ryeos)")")"
+init_args+=(--substrate-image-digest "$substrate_digest" --substrate-protocol 1)
 if [[ -n "$TRUST_FILE" ]]; then
   [[ -f "$TRUST_FILE" ]] || {
     ryeos_term_fail "RYEOS_SMOKE_TRUST_FILE does not exist: $TRUST_FILE"
