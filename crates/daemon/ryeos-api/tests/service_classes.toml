@@ -457,7 +457,7 @@ handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
 
 [services."items/list"]
-handler_fns = ["handle", "project_scope", "admit_project"]
+handler_fns = ["handle", "handle_bounded", "project_scope", "admit_project"]
 filter = ["ctx.thread_reader()", "admit_handler_live_path(", "admit_live_project_path("]
 
 [services."items/revised"]
