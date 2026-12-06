@@ -67,6 +67,7 @@ use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
 mod bundle_install;
 mod derived_views;
+mod rollback;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -805,7 +806,7 @@ fn run_init_on_storage(
         &ryeos_node_runtime::state_lock::default_lock_path(&opts.app_root),
     )
     .context("acquire stopped-node authority for initialization")?;
-    run_init_under_lock_on_storage(
+    run_init_journaled(
         opts,
         InitAuthority::OperatorProcess,
         ceremony,
@@ -855,7 +856,7 @@ pub fn run_init_under_lock(
     expected_policy_generation: Option<&str>,
     authority: InitAuthority<'_>,
 ) -> Result<InitReport> {
-    run_init_under_lock_on_storage(
+    run_init_journaled(
         opts,
         authority,
         None,
@@ -864,6 +865,66 @@ pub fn run_init_under_lock(
         lillux::process_control::RootStorageFacts::observe,
         |_| Ok(()),
     )
+}
+
+/// Whether this run is a first initialization: no operator key exists on the
+/// app root, so a failure after the first write may roll back what it made. A
+/// run on a root that already holds a key (a re-init, or a request applied by
+/// the daemon) never rolls anything back.
+fn is_first_init(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<bool> {
+    if !matches!(authority, InitAuthority::OperatorProcess) {
+        return Ok(false);
+    }
+    let key_path =
+        ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).operator_signing_key_path();
+    match fs::symlink_metadata(&key_path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error).with_context(|| format!("inspect key {}", key_path.display())),
+    }
+}
+
+/// Initialization with the first-run guarantee: a first initialization that
+/// fails after its first write leaves the app root as it found it. A run on an existing node never
+/// rolls anything back.
+fn run_init_journaled(
+    opts: &InitOptions,
+    authority: InitAuthority<'_>,
+    ceremony: Option<InitOperatorCeremony>,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    expected_policy_generation: Option<&str>,
+    observe_storage: impl FnOnce(&Path) -> lillux::process_control::RootStorageFacts,
+    observe: impl FnMut(&InitProgress) -> Result<()>,
+) -> Result<InitReport> {
+    let journal = if is_first_init(opts, authority)? {
+        Some(rollback::FirstInitJournal::begin(&opts.app_root)?)
+    } else {
+        None
+    };
+    let result = run_init_under_lock_on_storage(
+        opts,
+        authority,
+        ceremony,
+        state_lock,
+        expected_policy_generation,
+        observe_storage,
+        observe,
+    );
+    match (result, journal) {
+        (Err(error), Some(journal)) => match journal.roll_back() {
+            Ok(removed) => {
+                tracing::warn!(
+                    removed = removed.len(),
+                    "first initialization failed; removed what it created"
+                );
+                Err(error)
+            }
+            Err(rollback) => Err(error.context(format!(
+                "first initialization also failed to roll back: {rollback:#}"
+            ))),
+        },
+        (result, _) => result,
+    }
 }
 
 fn run_init_under_lock_on_storage(
@@ -993,6 +1054,7 @@ fn run_init_under_lock_on_storage(
         let profile = load_trusted_init_node_profile(&opts.source_dir, name, &bootstrap_trust)?;
         let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
         require_profile_storage(name, &profile, &opts.app_root, observe_storage)?;
+        require_profile_host_check(name, &profile)?;
     }
 
     // ── 4. User key ──
@@ -2835,6 +2897,64 @@ fn require_profile_storage(
     )
 }
 
+/// Probe, with no key or identity yet minted, the one host fact an enforced
+/// lane cannot do without: an unprivileged user namespace. A host that
+/// refuses it fails here, naming the cause and the cure, instead of at the
+/// late admission after keys exist.
+fn require_profile_host_check(
+    name: &str,
+    profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+) -> Result<()> {
+    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        Path::new("selected-node-profile"),
+    )?;
+    if isolation.mode != ryeos_engine::isolation::IsolationMode::Enforce {
+        return Ok(());
+    }
+    let Err(refusal) = host_userns_probe() else {
+        return Ok(());
+    };
+    let cure = if refusal.apparmor_restricted {
+        "This host restricts unprivileged user namespaces through AppArmor \
+         (kernel.apparmor_restrict_unprivileged_userns=1). Install the AppArmor profile that \
+         lets the ryeos sandbox helper create them (a per-binary profile; do not lift the \
+         sysctl machine-wide), then run `ryeos init` again."
+    } else {
+        "Enable unprivileged user namespaces for this host (the kernel refused the request), \
+         or choose a host class that does not enforce execution isolation, then run \
+         `ryeos init` again."
+    };
+    bail!(
+        "init_host_check_refused: profile {name} enforces execution isolation, and this host \
+         refused an unprivileged user namespace ({} failed: errno {}). {cure} No identity or key \
+         was created.",
+        refusal.stage,
+        refusal.errno
+    )
+}
+
+#[cfg(not(test))]
+fn host_userns_probe() -> Result<(), lillux::userns_probe::UsernsRefusal> {
+    lillux::userns_probe::probe_unprivileged_user_namespace()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the host probe reports in a test: the refusal to simulate, or
+    /// nothing for a host that passes.
+    pub(crate) static HOST_USERNS_PROBE: std::cell::RefCell<Option<lillux::userns_probe::UsernsRefusal>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn host_userns_probe() -> Result<(), lillux::userns_probe::UsernsRefusal> {
+    HOST_USERNS_PROBE.with(|probe| match probe.borrow().clone() {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    })
+}
+
 /// A node that pins a known-public key while its profile or any bundle it will
 /// install is signed by an official publisher key is mixed: refuse before any
 /// key or identity exists. An all-development set (a rehearsal), or one with
@@ -4191,6 +4311,131 @@ mod tests {
         run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
             .expect("a durable root must admit the member profile");
         assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
+    }
+
+    fn tree_of(root: &Path) -> std::collections::BTreeSet<PathBuf> {
+        let mut paths = std::collections::BTreeSet::new();
+        rollback::walk(root, root, &mut paths).unwrap();
+        paths
+    }
+
+    fn member_opts(state: &Path, tmp: &Path) -> InitOptions {
+        let mut opts = make_opts(state, tmp);
+        opts.node_profile = Some("member".to_owned());
+        opts.host_class = Some("hosted".to_owned());
+        opts.substrate_identity = Some(
+            SubstrateIdentity::new(
+                format!("sha256:{}", "1".repeat(64)),
+                1,
+                Some("member".to_owned()),
+                Some("hosted".to_owned()),
+            )
+            .unwrap(),
+        );
+        opts
+    }
+
+    fn refuse_userns() {
+        HOST_USERNS_PROBE.with(|probe| {
+            *probe.borrow_mut() = Some(lillux::userns_probe::UsernsRefusal {
+                stage: "unshare",
+                errno: 13,
+                apparmor_restricted: true,
+            });
+        });
+    }
+
+    fn allow_userns() {
+        HOST_USERNS_PROBE.with(|probe| *probe.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_refused_host_check_names_cause_and_cure_and_leaves_the_root_as_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        let before = tree_of(&state);
+        refuse_userns();
+        let error = run_init_on_storage(&make_opts(&state, tmp.path()), None, durable_root, |_| {
+            Ok(())
+        })
+        .expect_err("a host that refuses user namespaces must refuse init");
+        allow_userns();
+        let text = format!("{error:#}");
+        assert!(text.starts_with("init_host_check_refused:"), "{text}");
+        assert!(text.contains("AppArmor"), "{text}");
+        assert!(
+            text.contains("do not lift the sysctl machine-wide"),
+            "{text}"
+        );
+        assert!(text.contains("No identity or key was created"), "{text}");
+        let after: Vec<_> = tree_of(&state)
+            .into_iter()
+            .filter(|path| !path.starts_with(".ryeos/state") && path != Path::new(".ryeos"))
+            .collect();
+        let before: Vec<_> = before
+            .into_iter()
+            .filter(|path| !path.starts_with(".ryeos/state") && path != Path::new(".ryeos"))
+            .collect();
+        assert_eq!(after, before, "the refused run left paths behind");
+    }
+
+    #[test]
+    fn a_late_failure_of_a_first_init_leaves_no_created_file_and_a_retry_succeeds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        let error = run_init_on_storage(&opts, None, durable_root, |progress| {
+            if progress.phase == InitPhase::Finalizing {
+                bail!("simulated late failure");
+            }
+            Ok(())
+        })
+        .expect_err("the injected failure must surface");
+        // Where the bundle binaries are not built, admission fails first; the
+        // rollback is the same either way.
+        let _ = error;
+        let leftover: Vec<_> = tree_of(&state)
+            .into_iter()
+            .filter(|path| !path.starts_with(".ryeos/state") && path != Path::new(".ryeos"))
+            .collect();
+        assert!(leftover.is_empty(), "left behind: {leftover:?}");
+        assert!(
+            !tree_of(&state)
+                .iter()
+                .any(|path| path.extension().is_some_and(|ext| ext == "pem")),
+            "a key file survived the rollback"
+        );
+        run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect("a retry after the failure must succeed");
+        assert!(
+            state
+                .join(".ryeos/node/operator/signing/private_key.pem")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn a_failed_run_on_a_root_with_an_operator_key_never_rolls_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        let key_path =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        fs::write(&key_path, b"not a key").unwrap();
+        let marker = state.join(".ryeos/node/identity/kept.txt");
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, b"kept").unwrap();
+        run_init_on_storage(&opts, None, durable_root, |progress| {
+            if progress.phase == InitPhase::Finalizing {
+                bail!("simulated late failure");
+            }
+            Ok(())
+        })
+        .expect_err("a root with an unreadable operator key cannot initialise");
+        assert!(key_path.exists(), "an existing operator key was removed");
+        assert!(marker.exists(), "an existing node file was removed");
     }
 
     fn authored_profile(

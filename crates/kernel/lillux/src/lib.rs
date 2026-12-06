@@ -45,6 +45,7 @@ pub mod task;
 pub mod test_hooks;
 pub mod time;
 pub mod tree_entry;
+pub mod userns_probe;
 pub mod vault;
 
 pub use character_device::{
