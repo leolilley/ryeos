@@ -471,6 +471,7 @@ fn effort_provider_json(effort_keys: Value) -> Value {
 /// An options source that serves one provider's effort schema, resolved from
 /// the provider config's JSON the way the daemon's source resolves it.
 struct EffortSource {
+    provider_id: String,
     inputs: ProviderEffortInputs,
 }
 
@@ -495,9 +496,13 @@ impl OptionsSource for EffortSource {
     }
     fn effort_schema(
         &self,
-        _provider_id: &str,
+        provider_id: &str,
         model: &str,
     ) -> Result<Option<EffortSchemaFacts>, HandlerError> {
+        // Keyed by the provider id, as the daemon's source is.
+        if provider_id != self.provider_id {
+            return Ok(None);
+        }
         Ok(self.inputs.effective_effort_schema(model))
     }
 }
@@ -507,12 +512,21 @@ fn launch_effort(
     provider_json: &Value,
     block: &Value,
 ) -> Result<(), ryeos_directive_definition::DirectivePreparationError> {
+    launch_effort_as("fixture", provider_json, block)
+}
+
+/// `launch_effort` with the provider config filed under `provider_id`.
+fn launch_effort_as(
+    provider_id: &str,
+    provider_json: &Value,
+    block: &Value,
+) -> Result<(), ryeos_directive_definition::DirectivePreparationError> {
     use ryeos_directive_definition::{
         DirectiveLaunchPreparationInput, ProviderConfigSource, SnapshotItemSpace,
         SnapshotTrustClass, VerifiedConfigItem, prepare_directive_launch,
     };
     let composed = serde_json::json!({ "model": block });
-    let config_id = "ryeos-runtime/model-providers/fixture".to_string();
+    let config_id = format!("ryeos-runtime/model-providers/{provider_id}");
     let catalog = std::collections::BTreeMap::from([(
         config_id.clone(),
         VerifiedConfigItem {
@@ -542,9 +556,19 @@ fn launch_effort(
 /// The options read's judgement of the same block over the same provider
 /// config: `None` when the row stays enabled, else its reason code and facts.
 fn options_effort(provider_json: &Value, block: &Value) -> Option<(&'static str, Value)> {
+    options_effort_as("fixture", provider_json, block)
+}
+
+/// `options_effort` with the provider inputs keyed by `provider_id`.
+fn options_effort_as(
+    provider_id: &str,
+    provider_json: &Value,
+    block: &Value,
+) -> Option<(&'static str, Value)> {
     let routing: Routing = serde_json::from_value(shipped_routing()).unwrap();
     let target = resolve_block(block, &routing).expect("the block resolves");
     let source = EffortSource {
+        provider_id: provider_id.to_string(),
         inputs: serde_json::from_value(provider_json.clone()).unwrap(),
     };
     judge_target_effort(&source, &target)
@@ -644,6 +668,26 @@ fn a_ceiling_against_a_provider_without_an_order_is_refused_the_same_way_by_both
     assert_eq!(reason, "effort_order_absent");
     assert_eq!(detail["provider_id"], "fixture");
     assert_eq!(detail["order"], serde_json::json!([]));
+}
+
+#[test]
+fn a_provider_id_with_a_dot_is_admitted_the_same_way_by_both() {
+    // `acme.eu` is a valid config identity segment, so the launch admits it;
+    // the options read must not list it disabled on a hand-copied alphabet.
+    let provider =
+        effort_provider_json(serde_json::json!({"order": ["high", "max"], "default": "high"}));
+    let mut block = effort_block(serde_json::json!({"mode": "enabled", "max_effort": "max"}));
+    block["provider"] = serde_json::json!("acme.eu");
+    launch_effort_as("acme.eu", &provider, &block).expect("the launch admits");
+    assert_eq!(options_effort_as("acme.eu", &provider, &block), None);
+
+    // An id outside the shared rule is refused by both before any effort.
+    let mut bad = block.clone();
+    bad["provider"] = serde_json::json!("a b");
+    let launch = launch_effort_as("a b", &provider, &bad).expect_err("the launch refuses");
+    assert_eq!(launch.code, "provider_id_invalid");
+    let routing: Routing = serde_json::from_value(shipped_routing()).unwrap();
+    assert!(resolve_block(&bad, &routing).is_err());
 }
 
 #[test]

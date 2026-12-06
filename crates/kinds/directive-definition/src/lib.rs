@@ -2734,6 +2734,13 @@ pub fn prepare_directive_launch(
         effort_facts.as_ref(),
     )
     .map_err(effort_ceiling_error)?;
+    // What was judged is what runs: a declared provider default that stands in
+    // for an effort the binding does not name is sealed as the effort, so the
+    // wire writer sends it instead of the provider's own wire default.
+    let sealed_effort = ryeos_runtime::model_target::effective_effort(
+        target.reasoning.as_ref(),
+        effort_facts.as_ref(),
+    );
     let config_hash =
         ResolvedProviderSnapshot::compute_hash(&resolved_provider).map_err(|error| {
             DirectivePreparationError::internal(
@@ -2763,6 +2770,7 @@ pub fn prepare_directive_launch(
         // `{mode, effort}` shape the runtime reads.
         reasoning: target.reasoning.map(|reasoning| ReasoningConfig {
             max_effort: None,
+            effort: sealed_effort,
             ..reasoning
         }),
         matched_profile,
@@ -3919,6 +3927,15 @@ mod reasoning_tests {
         let reasoning = serde_json::json!({"mode": "enabled"});
         let sealed = prepare_with(&first, reasoning.clone()).expect("first launch");
         let sealed_value = serde_json::to_value(&sealed.snapshot).expect("snapshot");
+        // The declared default at launch time is what was sealed.
+        assert_eq!(
+            sealed
+                .snapshot
+                .reasoning
+                .as_ref()
+                .and_then(|r| r.effort.as_deref()),
+            Some("high")
+        );
 
         // A later config edit does not touch the sealed snapshot: it is a value
         // a continuation reads back as it was written.
@@ -3941,6 +3958,84 @@ mod reasoning_tests {
         // yields a different hash.
         let again = prepare_with(&changed, reasoning).expect("re-prepared launch");
         assert_ne!(again.snapshot.config_hash, sealed.snapshot.config_hash);
+        assert_eq!(
+            again
+                .snapshot
+                .reasoning
+                .as_ref()
+                .and_then(|r| r.effort.as_deref()),
+            Some("max")
+        );
+        // The sealed one still reads back what it was sealed with.
+        assert_eq!(
+            reread.reasoning.as_ref().and_then(|r| r.effort.as_deref()),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn a_declared_provider_default_effort_is_what_the_launch_seals() {
+        let provider =
+            effort_provider(serde_json::json!({"order": ["high", "max"], "default": "high"}));
+        // No effort named: the declared default is sealed and carried in the
+        // runtime facts; a ceiling never enters the snapshot.
+        let prepared = prepare_with(
+            &provider,
+            serde_json::json!({"mode": "enabled", "max_effort": "max"}),
+        )
+        .expect("admitted");
+        let expected = ReasoningConfig {
+            mode: ReasoningMode::Enabled,
+            effort: Some("high".to_string()),
+            max_effort: None,
+        };
+        assert_eq!(prepared.snapshot.reasoning, Some(expected.clone()));
+        assert_eq!(
+            prepared.runtime_facts.get("reasoning"),
+            Some(&serde_json::to_value(expected).expect("reasoning fact"))
+        );
+
+        // An explicit effort keeps its own.
+        let explicit = prepare_with(
+            &provider,
+            serde_json::json!({"mode": "enabled", "effort": "max"}),
+        )
+        .expect("admitted");
+        assert_eq!(
+            explicit
+                .snapshot
+                .reasoning
+                .as_ref()
+                .and_then(|r| r.effort.as_deref()),
+            Some("max")
+        );
+
+        // Disabled reasoning sends no effort, so none is sealed.
+        let disabled =
+            prepare_with(&provider, serde_json::json!({"mode": "disabled"})).expect("admitted");
+        assert_eq!(
+            disabled
+                .snapshot
+                .reasoning
+                .as_ref()
+                .and_then(|r| r.effort.clone()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_provider_without_a_default_seals_the_binding_reasoning_unchanged() {
+        let provider = effort_provider(serde_json::json!({"order": ["high", "max"]}));
+        let prepared =
+            prepare_with(&provider, serde_json::json!({"mode": "enabled"})).expect("admitted");
+        assert_eq!(
+            prepared.snapshot.reasoning,
+            Some(ReasoningConfig {
+                mode: ReasoningMode::Enabled,
+                effort: None,
+                max_effort: None,
+            })
+        );
     }
 
     // Rebind: threads_input.rs -> launch.rs prepare_operator_rebind_successor_launch -> prepare_rebound_runtime_launch -> prepare_runtime_launch_cached -> directive_launch.rs prepare_inner -> prepare_directive_launch (fresh preparation against the current provider catalog)

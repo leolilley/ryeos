@@ -4689,6 +4689,25 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
     }
 
     #[test]
+    fn a_sealed_default_effort_is_written_on_the_wire() {
+        // The launch seals the declared provider default as the effort of the
+        // reasoning it records; the wire writer sends exactly that value.
+        let mut body = json!({});
+        apply_declared_reasoning(
+            &mut body,
+            Some(&reasoning_schema()),
+            Some(&ReasoningConfig {
+                mode: ReasoningMode::Enabled,
+                effort: Some("high".to_string()),
+                max_effort: None,
+            }),
+        )
+        .unwrap();
+        assert_eq!(body["thinking"]["type"], "on");
+        assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
     fn reasoning_mapping_fails_if_a_declared_parent_is_not_an_object() {
         let mut body = json!({"thinking": false});
         let error = apply_declared_reasoning(

@@ -269,6 +269,24 @@ impl ProviderEffortInputs {
     }
 }
 
+/// The effort a request runs at: the binding's own, else the schema's declared
+/// default (never when reasoning is disabled, which sends no effort). `None`
+/// when the binding declares no reasoning block at all, so a binding that does
+/// not speak of reasoning keeps the provider's own request shape. The one
+/// computation the judgement and the launch's sealed reasoning both use, so
+/// what is judged is what is sealed and sent.
+pub fn effective_effort(
+    reasoning: Option<&ReasoningConfig>,
+    facts: Option<&EffortSchemaFacts>,
+) -> Option<String> {
+    let reasoning = reasoning?;
+    reasoning.effort.clone().or_else(|| {
+        (reasoning.mode != ReasoningMode::Disabled)
+            .then(|| facts.and_then(|facts| facts.default.clone()))
+            .flatten()
+    })
+}
+
 /// Judge a binding's reasoning policy against the effort schema of its route:
 /// the effective effort is the binding's own, else the schema's default (never
 /// when reasoning is disabled, which sends no effort), and it must not exceed
@@ -282,14 +300,10 @@ pub fn judge_binding_effort(
     let Some(reasoning) = reasoning else {
         return Ok(());
     };
-    let effective = reasoning.effort.as_deref().or_else(|| {
-        (reasoning.mode != ReasoningMode::Disabled)
-            .then(|| facts.and_then(|facts| facts.default.as_deref()))
-            .flatten()
-    });
+    let effective = effective_effort(Some(reasoning), facts);
     judge_effort_ceiling(
         provider_id,
-        effective,
+        effective.as_deref(),
         reasoning.max_effort.as_deref(),
         facts.and_then(|facts| facts.order.as_deref()),
     )

@@ -839,13 +839,9 @@ impl OptionsSource for EngineSource<'_> {
         provider_id: &str,
         model: &str,
     ) -> Result<Option<EffortSchemaFacts>, HandlerError> {
-        // The launch refuses an id outside this alphabet, so it names no file.
-        if provider_id.is_empty()
-            || provider_id.len() > 128
-            || !provider_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        {
+        // The launch's own rule, shared: an id it refuses names no file. (The
+        // options read refuses such an id in `resolve_block` before this point.)
+        if validate_provider_id(provider_id).is_err() {
             return Ok(None);
         }
         // The same trusted loader the routing read uses: every layer verified.

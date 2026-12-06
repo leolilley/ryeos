@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T16:46:56Z:73fbf874f40690faf64808153b93df2bbce234cd53bfe62c6820e3ae831f5a2b:/mkzN391ERrvXxVBEjtRmbNE9IsLqTD/yTHupMquAkCDsQNRQGKLF5MrdXQAstfRxAcMWjtD+jRyTg2JLON3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T19:50:04Z:573bc91e67bdb1ee5e656b1f1e2a61b75f53d6ffc69674158e57d8bb26198025:wkjaoZbCze+rlRFkYhYU71RfB6JolpZu/g4B4uNQqq8Yga3kW5UJGXms2jsYYjHJTfWifj8IjTGaiEVQdr6IBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -137,8 +137,12 @@ as `values`. Two optional keys make effort data a binding can be judged
 against:
 
 - `default`: the effort a request runs at when the binding names none. It must
-  be one of the `values` keys. Without it the provider applies its own default
-  on the wire, which nothing here can judge.
+  be one of the `values` keys. It is judged against a ceiling, sealed with the
+  launch as the thread's effort, and sent on the wire. It applies to a binding
+  that declares a `reasoning` block (and not when its mode is `disabled`); a
+  binding with no `reasoning` block keeps the provider's own request shape.
+  Without a `default` the provider applies its own default on the wire, which
+  nothing here can judge.
 - `order`: the efforts from lowest to highest. It must name every `values` key
   exactly once, with no extras and no repeats; a config that does not is
   refused when it loads. Order never comes from the `values` map or from the
@@ -162,7 +166,8 @@ that binding may run at. The launch judges it before any provider contact:
 
 `max_effort` is judged and then dropped: the reasoning sealed with a thread
 keeps its `{mode, effort}` shape, so a thread launched under a ceiling seals
-the same snapshot as one without. A thread's effort is fixed by its sealed
+the same snapshot as one without. When the effort came from the provider's
+`default`, that effort is what is sealed, so what was judged is what runs. A thread's effort is fixed by its sealed
 binding and the hash-pinned provider config, so changing a provider's `default`
 later never moves a running thread or a plain continuation; only a new launch,
 or an operator rebind, judges the current config again.
