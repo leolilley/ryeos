@@ -233,6 +233,7 @@ fn structured(error: RouteDispatchError) -> (String, u16) {
 
 #[tokio::test]
 async fn a_hash_the_sessions_binding_names_is_served_with_the_signed_headers() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -281,6 +282,7 @@ async fn a_hash_the_sessions_binding_names_is_served_with_the_signed_headers() {
 
 #[tokio::test]
 async fn a_hash_only_another_sessions_binding_names_is_a_404_for_this_session() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let (webp, png) = (Picture::webp(), Picture::png());
     install(&state, &[Picture::webp(), Picture::png()]);
@@ -344,6 +346,7 @@ async fn a_hash_only_another_sessions_binding_names_is_a_404_for_this_session() 
 
 #[tokio::test]
 async fn path_traversal_and_malformed_keys_are_a_404_and_never_read_a_file() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -383,6 +386,7 @@ async fn path_traversal_and_malformed_keys_are_a_404_and_never_read_a_file() {
 
 #[tokio::test]
 async fn only_get_is_answered_and_other_methods_are_a_405() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -406,6 +410,7 @@ async fn only_get_is_answered_and_other_methods_are_a_405() {
 
 #[tokio::test]
 async fn a_binding_that_declares_another_media_type_than_the_signed_record_is_a_404() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -419,6 +424,7 @@ async fn a_binding_that_declares_another_media_type_than_the_signed_record_is_a_
 
 #[tokio::test]
 async fn the_grant_set_serves_what_no_binding_names_and_is_per_session_and_bounded() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -475,6 +481,7 @@ async fn the_grant_set_serves_what_no_binding_names_and_is_per_session_and_bound
 
 #[tokio::test]
 async fn bytes_that_are_not_the_declared_image_are_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     // A VP8X header with the animation flag set.
     let mut animated = Vec::new();
@@ -548,6 +555,7 @@ async fn bytes_that_are_not_the_declared_image_are_refused() {
 
 #[tokio::test]
 async fn bytes_changed_after_signing_are_an_integrity_failure() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -580,6 +588,7 @@ async fn bytes_changed_after_signing_are_an_integrity_failure() {
 
 #[tokio::test]
 async fn pictures_without_a_verifying_signed_manifest_are_not_served() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let webp = Picture::webp();
     install(&state, std::slice::from_ref(&webp));
@@ -611,6 +620,7 @@ async fn pictures_without_a_verifying_signed_manifest_are_not_served() {
 
 #[tokio::test]
 async fn a_record_over_the_size_cap_keeps_the_whole_bundle_out_of_the_index() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let big = Picture {
         bytes: vec![0u8; 2 * 1024 * 1024 + 1],
@@ -629,6 +639,7 @@ async fn a_record_over_the_size_cap_keeps_the_whole_bundle_out_of_the_index() {
 
 #[test]
 fn the_route_compiles_only_for_browser_session_get_with_the_hash_capture() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state) = test_support::build_test_state_with_live_bundles();
     let ui = ryeos_ui::state::get_ui_state(&state).expect("UI state");
     let compile = |auth: &str, methods: serde_json::Value, path: &str| {
