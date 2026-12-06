@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:21:33Z:952a75c46acefbfc8762f8cb3337ce435e1f279fb98e0e2cad6223fd94f1ae91:HZHd7suIkrsNVnmfdTF74hA7lTx9/XEhJY9ewLs2LdZLe6w8LW/+JRXxZR2tuysSEBTiepUrQN5FNkDyVc0OCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:22:09Z:c67179049244dc432d7b6d4594dffb1d9b6793b418c0761639adf6c87c936474:m43RrR+75NneLXXa3K2iemgz177IEHkAVtuXh+zRVcQKmCQ0fL1dOPu2kpLPcFZcYcwgnt/ZXRXtePxpi6aZAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -11,8 +11,10 @@
 #      them;
 #   2. `ryeos node doctor`, offline, reports `key_links_retired` and lists the
 #      planted link's key, principal and expiry;
-#   3. the node refuses to start with `key_links_retired`, listing the same
-#      key, and the cure, before anything is removed;
+#   3. the node refuses to start (`ryeos start`'s upgrade check names the
+#      link file as a stored-record finding, and the daemon itself refuses
+#      `key_links_retired`), listing the same key and the cure, before
+#      anything is removed;
 #   4. after the cure (the links directory removed with the node stopped) the
 #      node starts and becomes ready, and doctor's `key_links_retired` row is
 #      clear and its `principal_keys_without_grant` row is present.

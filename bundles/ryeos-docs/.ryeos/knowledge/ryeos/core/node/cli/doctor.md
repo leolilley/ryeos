@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:12:30Z:7c52394d20a86aec2bb3bfc8f129fb0fef14ecd3c3bb7095f1e14bc2d4ba39b0:nr8gESW9eXlqyzjPrc+G/swP9WPl8oK6oFfB7+m/OJSNQV3Zd5LYQeWfv1zDRYV4gJA37O5wkDr5Vt2oqVFlBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:22:09Z:00730afdae0ce2567c6dad3cdebb79412c98c870ae02f185b64a2c3ca3b419b9:3FTZSD3+va8zExOsE0qhLXvj7E6vuEDY7W3qRYfOgOdZthBuPqLkEkPxLAISqSxZhfCWk28iSNgKyWA32VfzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -221,9 +221,11 @@ Rotation and keys:
   pin the record again. The row is information only. A key that is the
   operator is never listed.
 - Key links are gone. A node that still holds files under
-  `.ryeos/node/trust/links/` refuses to start with `key_links_retired`, and
-  doctor's `key_links_retired` row lists the same files: each link's key, the
-  principal it joined and its expiry. Note the keys, then, with the node
+  `.ryeos/node/trust/links/` does not start: `ryeos start` refuses
+  `node_upgrade_required`, naming the first link file as a stored-record
+  finding of `ryeos node upgrade --dry-run`, and the daemon itself refuses
+  `key_links_retired`. Doctor's `key_links_retired` row lists the same files:
+  each link's key, the principal it joined and its expiry. Note the keys, then, with the node
   stopped, add each key that should keep its owner to the owner's principal
   record and pin it; remove `.ryeos/node/trust/links/`; start the node. Until
   the release that writes record events, you may give the key its own grant

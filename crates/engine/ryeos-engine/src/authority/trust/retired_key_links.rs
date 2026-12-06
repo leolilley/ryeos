@@ -1,8 +1,9 @@
 //! Key links are no longer a way for a key to join an owner. A node that
 //! recorded links before they were removed still has their files under
 //! `<app_root>/.ryeos/node/trust/links/`. This module finds those files so
-//! daemon start can refuse with `key_links_retired` and doctor can list them,
-//! each with the key it joined, the principal it joined it to and its expiry.
+//! daemon start can refuse with `key_links_retired`, and doctor and the node
+//! upgrade check can list them, each with the key it joined, the principal it
+//! joined it to and its expiry.
 //!
 //! The read is for display only. Nothing here verifies a signature, and
 //! nothing here is an owner source: the resolver never reads this directory,

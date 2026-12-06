@@ -2157,13 +2157,28 @@ fn detect_retired_key_links(app_root: &Path) -> Observed<Vec<StoredRecordFinding
         ryeos_engine::trust::KEY_LINKS_RETIRED,
         directory.display()
     );
+    use ryeos_engine::trust::RetiredKeyLinkFile;
     Ok(links
         .iter()
         .map(|link| StoredRecordFinding {
             record_kind: "key link",
             file: directory.join(&link.path).display().to_string(),
-            found: link.describe(),
-            expected: "no key link files (key links are removed)".to_owned(),
+            found: match &link.file {
+                RetiredKeyLinkFile::Link {
+                    key,
+                    principal,
+                    not_after,
+                } => format!(
+                    "the removed ryeos/key-link/v1 (key {key} joined to {principal}, until {not_after})"
+                ),
+                RetiredKeyLinkFile::Tombstone { link_id, .. } => {
+                    format!("the removed ryeos/key-link/v1 withdrawal (link {link_id})")
+                }
+                RetiredKeyLinkFile::Unreadable { reason } => {
+                    format!("an unreadable removed key link file ({reason})")
+                }
+            },
+            expected: "no key link records (key links are removed)".to_owned(),
             cure: cure.clone(),
         })
         .collect())
@@ -5443,8 +5458,21 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         let found = detect_stored_records(app.path()).unwrap();
         assert_eq!(kinds_found(&found), ["key link", "key link"]);
         assert!(found[0].file.ends_with("aa.json"), "{:?}", found[0]);
-        assert!(found[0].found.contains("key fp:11"), "{:?}", found[0]);
-        assert!(found[1].found.contains("withdrawal of link bb"));
+        assert!(
+            found[0].found.contains("key fp:11 joined to pid:v1:22"),
+            "{:?}",
+            found[0]
+        );
+        assert!(
+            found[1].found.contains("withdrawal (link bb)"),
+            "{:?}",
+            found[1]
+        );
+        assert!(
+            found[0].describe().starts_with("key link "),
+            "{}",
+            found[0].describe()
+        );
         assert!(found[0].cure.contains("key_links_retired"));
         assert!(found[0].cure.contains("ryeos trust principal pin"));
     }
