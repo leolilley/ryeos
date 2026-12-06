@@ -534,6 +534,8 @@ pub struct IsolationInspection {
     /// Whether that same probe installed and read back scope-wide limits on
     /// its own scope. Never inferred from the lifecycle guarantees above.
     pub process_scope_resource_limits: lillux::ScopeLimitsQualification,
+    /// The memory ceiling each job scope receives, or why none applies.
+    pub job_memory_ceiling: JobMemoryCeiling,
     pub process_scope_readiness: ProcessScopeReadiness,
     pub filesystem: IsolationFilesystemPolicy,
     pub network: IsolationNetworkPolicy,
@@ -541,7 +543,135 @@ pub struct IsolationInspection {
     pub limits: IsolationLimitsPolicy,
 }
 
+/// The envelope and per-job ceiling a host runtime binding names. The engine
+/// applies the ceiling only once the delegation shows the envelope in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobMemoryBudget {
+    pub envelope: lillux::ProcessScopeResourceLimits,
+    pub ceiling_bytes: u64,
+}
+
+/// Whether every job scope on this node receives its own memory ceiling.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum JobMemoryCeiling {
+    /// Each job scope gets `memory.max` = `bytes`, swap 0 and the envelope's
+    /// task ceiling, installed before its first process runs.
+    Applied {
+        bytes: u64,
+        maximum_processes: u32,
+        /// The memory kept for the daemon: the envelope less `bytes`.
+        controller_reserve_bytes: u64,
+        /// The delegation's `cgroup.max.descendants` and `pids.max`, None
+        /// when unbounded or unreadable; reaching either at allocation
+        /// refuses the launch.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_scopes: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delegation_pids_max: Option<u64>,
+    },
+    /// No job gets a ceiling of its own; `reason` says why.
+    Absent { reason: String },
+}
+
+impl JobMemoryCeiling {
+    /// Apply the binding's ceiling only when the provider qualified scope
+    /// limits and the delegation's own memory.max holds at least the binding's
+    /// envelope. Anything else reports the ceiling absent, with its reason.
+    pub fn judge(
+        provider: Option<&lillux::ProcessScopeProvider>,
+        scope_limits: &lillux::ScopeLimitsQualification,
+        budget: Option<JobMemoryBudget>,
+    ) -> Self {
+        let Some(provider) = provider else {
+            return Self::Absent {
+                reason: "no process-scope provider is open on this node".to_owned(),
+            };
+        };
+        let Some(budget) = budget else {
+            return Self::Absent {
+                reason: "the host runtime binding carries no controller reserve, so no \
+                         per-job ceiling is defined"
+                    .to_owned(),
+            };
+        };
+        if let lillux::ScopeLimitsQualification::Refused { reason } = scope_limits {
+            return Self::Absent {
+                reason: format!("scope limits did not qualify: {reason}"),
+            };
+        }
+        let mut ceiling = Self::from_delegation(provider.delegation_memory_max(), budget);
+        if let Self::Applied {
+            max_scopes,
+            delegation_pids_max,
+            ..
+        } = &mut ceiling
+            && let Ok((scopes, pids)) = provider.delegation_scope_budgets()
+        {
+            *max_scopes = scopes;
+            *delegation_pids_max = pids;
+        }
+        ceiling
+    }
+
+    fn from_delegation(delegation: Result<Option<u64>, String>, budget: JobMemoryBudget) -> Self {
+        let envelope = budget.envelope.maximum_memory_bytes;
+        match delegation {
+            Ok(Some(bytes)) if bytes >= envelope => Self::Applied {
+                bytes: budget.ceiling_bytes,
+                maximum_processes: budget.envelope.maximum_processes,
+                controller_reserve_bytes: envelope.saturating_sub(budget.ceiling_bytes),
+                max_scopes: None,
+                delegation_pids_max: None,
+            },
+            Ok(Some(bytes)) => Self::Absent {
+                reason: format!(
+                    "the delegation's memory.max ({bytes} bytes) is below the binding's \
+                     envelope ({envelope} bytes)"
+                ),
+            },
+            Ok(None) => Self::Absent {
+                reason: "the delegation's memory.max is unbounded: the node envelope is not \
+                         in force"
+                    .to_owned(),
+            },
+            Err(error) => Self::Absent {
+                reason: format!("the delegation's memory.max could not be read: {error}"),
+            },
+        }
+    }
+}
+
 impl IsolationInspection {
+    /// Why a job could reach its own scope's cgroup controls, or None when it
+    /// cannot. Observed, never configured: an available enforced backend
+    /// that qualified a private root (no cgroup filesystem in view) and a
+    /// /proc of each job's own PID namespace, on a class that grants no
+    /// host-direct launch (those run as the node on the host).
+    pub fn job_controls_gap(&self) -> Option<String> {
+        if self.backend.status != IsolationBackendStatus::Available {
+            return Some("jobs run without an enforced sandbox".to_owned());
+        }
+        for (capability, what) in [
+            (IsolationCapability::FilesystemPrivateRoot, "a private root"),
+            (
+                IsolationCapability::FilesystemPidNamespaceProc,
+                "a /proc of its own PID namespace",
+            ),
+        ] {
+            if !self.backend.effective_capabilities.contains(&capability) {
+                return Some(format!("the backend did not qualify {what} for each job"));
+            }
+        }
+        if self.host_direct == super::policy::IsolationHostDirect::OperatorGranted {
+            return Some(
+                "the host class grants host-direct launches, which run as the node on the host"
+                    .to_owned(),
+            );
+        }
+        None
+    }
+
     /// Node permission to grant scoped launches a nested sandbox, read from
     /// the signed floor and proc ceiling exactly as the policy derives it.
     pub fn nested_sandbox(&self) -> bool {
@@ -582,6 +712,46 @@ pub enum IsolationBackendStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_ceiling_applies_only_with_the_envelope_in_force() {
+        let budget = JobMemoryBudget {
+            envelope: lillux::ProcessScopeResourceLimits {
+                maximum_memory_bytes: 8 << 30,
+                maximum_processes: 512,
+            },
+            ceiling_bytes: 7 << 30,
+        };
+        assert_eq!(
+            JobMemoryCeiling::from_delegation(Ok(Some(8 << 30)), budget),
+            JobMemoryCeiling::Applied {
+                bytes: 7 << 30,
+                maximum_processes: 512,
+                controller_reserve_bytes: 1 << 30,
+                max_scopes: None,
+                delegation_pids_max: None,
+            }
+        );
+        for (delegation, expected) in [
+            (Ok(Some((8 << 30) - 1)), "below the binding's envelope"),
+            (Ok(None), "unbounded"),
+            (Err("EACCES".to_owned()), "could not be read: EACCES"),
+        ] {
+            match JobMemoryCeiling::from_delegation(delegation, budget) {
+                JobMemoryCeiling::Absent { reason } => {
+                    assert!(reason.contains(expected), "{reason}")
+                }
+                applied => panic!("{applied:?}"),
+            }
+        }
+        let refused = lillux::ScopeLimitsQualification::Refused {
+            reason: "pids.max".to_owned(),
+        };
+        assert!(matches!(
+            JobMemoryCeiling::judge(None, &refused, Some(budget)),
+            JobMemoryCeiling::Absent { reason } if reason.contains("no process-scope provider")
+        ));
+    }
 
     fn required_policy() -> IsolationProcessScopePolicy {
         IsolationProcessScopePolicy::Required {

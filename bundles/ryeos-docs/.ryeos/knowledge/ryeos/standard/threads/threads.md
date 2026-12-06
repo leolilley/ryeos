@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T16:05:39Z:f45923c10dd9122c4491d2ab3c6a9325040d7d86a52c7cc26e00d10cf52a7409:NbD9v/9tFt+BLP+wvlLKWhBQGLRnSPVRhVTE8X7t5dqTnbAqE/Gy6X1IQx7Dzgb+zMsu329ChEwuLjr8UosoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T07:48:25Z:23823ea9c0be941834b3faf5d8d44799e4732a169c6a3f8e5fb618591d796018:gPE9rC4ogL0zdxfwvUveBvESActKxZkhRTqjD5PbXnHTp5EwP4WSCGh0f/qv95iHi1ANAI0dY1uDsXgAuWYaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -81,6 +81,19 @@ Threads can have parent-child relationships:
 | `ryeos thread chain <id>` | Get full parent chain                |
 | `ryeos events replay <id>` | Replay persisted events             |
 | `ryeos events chain-replay <id>` | Replay chain events        |
+
+### Edit counts
+
+A settled thread that ran on a pinned project snapshot has `edit_counts` beside `thread` in its `threads/get` answer: the files it touched, the lines it added and the lines it removed. They are counted when the thread is read, from the project snapshot the thread started on against the snapshot it retained at settle, so they are the daemon's own count and never a tool's claim, and nothing about them is stored.
+
+| Field | Meaning |
+|---|---|
+| `files_touched` | Files added, deleted, changed or given a different mode. Always exact. |
+| `lines_added`, `lines_removed` | Line counts over text files. A changed line is one removed and one added. A final line without a newline is a different line from the same text with one. |
+| `binary_files` | Touched files with a NUL byte in their first 8 KiB, counted in `files_touched` and in no line count. A binary file over 1 MiB on a side is not read, so it is counted in `truncated_by` (`blob_bytes`) and not here. |
+| `truncated`, `truncated_by` | True when a bound left some line counts short, with the bounds that fired as codes: `files` (more than 500 changed files), `blob_bytes` (a side over 1 MiB), `total_bytes` (more than 16 MiB read in all), `edit_distance` (a file needing more than 2000 line edits, counted as wholly replaced). `truncated_by` is empty when `truncated` is false. |
+
+A thread whose start and retained snapshots are the same reads zeros. When there is nothing to count, `edit_counts` is null and `edit_counts_unavailable` says why: `not_pinned` (projectless, or a live checkout, which keeps no start snapshot), `not_settled` (still running), `no_result_snapshot` (settled without a retained result), or `snapshot_unavailable` (a retained snapshot has been collected). `threads/get` counts on every read, so a client reads it on an event or a settle rather than polling.
 
 ### Turn metrics
 
