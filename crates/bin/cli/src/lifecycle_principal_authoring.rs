@@ -389,14 +389,23 @@ fn extend_record(
 ) -> Result<(PrincipalRecord, VerifiedPrincipalRecord)> {
     let mut extended = record.clone();
     extended.events.push(event);
-    let verified = extended.verify()?;
+    let verified = verify_offline(&extended)?;
     Ok((extended, verified))
+}
+
+/// Verify `record` with no node's owner facts. These verbs read no node, so
+/// every key is judged under the principal-key row; the node judges the record
+/// again with its own facts when it is pinned.
+fn verify_offline(
+    record: &PrincipalRecord,
+) -> std::result::Result<VerifiedPrincipalRecord, ryeos_engine::trust::PrincipalRecordRefusal> {
+    record.verify_owned(&ryeos_engine::trust::PrincipalOwnerFacts::default())
 }
 
 /// The verified view of `record`, refused with the engine's own code when it
 /// does not verify.
 fn verified_of(record: &PrincipalRecord) -> Result<VerifiedPrincipalRecord> {
-    record.verify().map_err(anyhow::Error::from)
+    verify_offline(record).map_err(anyhow::Error::from)
 }
 
 /// Build and sign the half-signed request that admits `subject`.
@@ -637,8 +646,7 @@ fn read_record(path: &Path) -> Result<PrincipalRecord> {
 fn parse_record(bytes: &[u8]) -> Result<PrincipalRecord> {
     let record: PrincipalRecord = serde_json::from_slice(bytes)
         .map_err(|error| anyhow!("principal record is not a valid record: {error}"))?;
-    record
-        .verify()
+    verify_offline(&record)
         .map_err(|error| anyhow!("principal record does not verify: {error}"))?;
     Ok(record)
 }
