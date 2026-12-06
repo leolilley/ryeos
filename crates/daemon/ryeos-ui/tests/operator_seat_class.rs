@@ -471,7 +471,7 @@ async fn a_members_projectless_decline_is_refused_operator_only_not_for_live_wri
     );
 }
 
-async fn register_folder(scopes: Vec<String>) -> (String, std::path::PathBuf) {
+async fn register_folder(scopes: Vec<String>) -> String {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let operator = test_state::local_operator_context(&state, scopes);
     let own = test_state::live_surface_presentation_as(&state, operator, NODE, None, None)
@@ -486,32 +486,22 @@ async fn register_folder(scopes: Vec<String>) -> (String, std::path::PathBuf) {
         json!({"kind": "selection", "record": {"root": folder.path()}}),
     )
     .await;
-    let text = match answer {
+    match answer {
         Ok(value) => value.to_string(),
         Err(error) => format!("{error:#}"),
-    };
-    (text, folder.keep())
+    }
 }
 
 /// Ruling 1.254 item 7: registering a project root writes the owner's project
 /// registry at a caller-named path, so projects/add declares live write. The
-/// operator's own projectless seat registers a folder when its session holds
-/// ryeos.write.project.live, and is refused naming the capability when it
-/// does not; the act still runs projectless (no live-project authority is
-/// manufactured).
+/// operator's own projectless seat without ryeos.write.project.live is refused
+/// naming the capability, before anything runs. (A registering leg would
+/// write the local operator principal's registry, which resolves through the
+/// process-wide app root rather than the test state's, so it is not run
+/// in-process; the holder's success leg comes with 1.254 item 8.)
 #[tokio::test]
-async fn registering_a_folder_needs_the_declared_live_write_capability() {
-    let mut holder = real_seat_scopes();
-    holder.push("ryeos.write.project.live".to_owned());
-    let (registered, folder) = register_folder(holder).await;
-    assert!(
-        registered.contains("\"created\":true"),
-        "a seat holding live write registers the folder: {registered}"
-    );
-    let _ = std::fs::remove_dir_all(folder);
-
-    let (refused, folder) = register_folder(real_seat_scopes()).await;
-    let _ = std::fs::remove_dir_all(folder);
+async fn registering_a_folder_without_the_declared_live_write_is_refused_naming_it() {
+    let refused = register_folder(real_seat_scopes()).await;
     assert!(
         refused.contains("capability_required") && refused.contains("ryeos.write.project.live"),
         "a seat without live write is refused naming the capability: {refused}"

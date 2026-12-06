@@ -365,8 +365,15 @@ fn every_root_ceiling_is_exactly_its_subtree_union() {
             {
                 // A child with its own ceiling lists a non-service entry
                 // exactly when an act its own body reaches declares it.
+                // The child's own affordance lane decides whether its acts
+                // count: an observation child compiles them out.
+                let own_acts = member_doc
+                    .get("capabilities")
+                    .and_then(|lanes| lanes.get("affordances"))
+                    .and_then(serde_yaml::Value::as_sequence)
+                    .is_some_and(|lane| !lane.is_empty());
                 let mut own_used = BTreeSet::new();
-                reach(&body(member_doc), acts, &mut own_used);
+                reach(&body(member_doc), own_acts, &mut own_used);
                 let own_non_service: BTreeSet<String> = own
                     .iter()
                     .filter(|entry| NON_SERVICE_LANE_ENTRIES.contains(&entry.as_str()))

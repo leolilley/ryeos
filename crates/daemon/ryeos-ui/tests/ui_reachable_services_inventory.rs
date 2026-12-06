@@ -18,8 +18,9 @@
 //!
 //! Who holds live write afterwards: a browser session whose node's
 //! `session_scopes` admits `ryeos.write.project.live`. No shipped profile does,
-//! so no shipped browser seat registers a project; the in-process
-//! `operator_seat_class` success leg mints under such a ceiling.
+//! so no shipped browser seat registers a project (refused naming the
+//! capability; `operator_seat_class`). Which seat should register is
+//! suspended with ruling 1.254 item 8 pending Leo's answer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
