@@ -2021,7 +2021,9 @@ async fn execute_prepared_item_ref(
             ));
         }
         RecordedActAuthority::ExplicitProjectless => {
-            return execute_projectless_service_act(
+            // The service executor's future is large; it lives on the heap,
+            // as the unrecorded path's does.
+            return Box::pin(execute_projectless_service_act(
                 item_ref,
                 params,
                 state,
@@ -2030,7 +2032,7 @@ async fn execute_prepared_item_ref(
                 local_handler_context,
                 usage_subject,
                 usage_asserted_by,
-            )
+            ))
             .await;
         }
         RecordedActAuthority::LiveProject => {}
