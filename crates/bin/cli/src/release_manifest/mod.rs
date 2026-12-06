@@ -19,7 +19,10 @@ use lillux::Sha256Digest;
 use lillux::crypto::{Fingerprint, PublicKey, TaggedSignature};
 use serde::Deserialize;
 
+mod official;
 mod version;
+
+pub use official::{OFFICIAL_PUBLIC_KEY, official_pinned_keys};
 
 pub use version::Version;
 
