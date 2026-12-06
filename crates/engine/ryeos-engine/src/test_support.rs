@@ -390,112 +390,6 @@ macro_rules! __skip_without_live_bundles_with {
     };
 }
 
-#[cfg(test)]
-mod skip_hook_tests {
-    use super::*;
-
-    #[test]
-    fn only_absent_bins_with_env_one_skip() {
-        for present in [true, false] {
-            for env in [
-                None,
-                Some("1"),
-                Some("0"),
-                Some("true"),
-                Some(""),
-                Some("yes"),
-            ] {
-                let expected = if !present && env == Some("1") {
-                    LiveBundleSkip::Skip
-                } else {
-                    LiveBundleSkip::Run
-                };
-                assert_eq!(
-                    live_bundle_skip_decision(present, env, false),
-                    expected,
-                    "present={present} env={env:?}"
-                );
-                if env != Some("1") {
-                    assert_eq!(
-                        live_bundle_skip_decision(present, env, true),
-                        LiveBundleSkip::Run,
-                        "on ci: present={present} env={env:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "never valid on CI")]
-    fn the_variable_on_ci_panics_with_bins_absent() {
-        live_bundle_skip_decision(false, Some("1"), true);
-    }
-
-    #[test]
-    #[should_panic(expected = "RYEOS_TEST_SKIP_LIVE_BUNDLES")]
-    fn the_variable_on_ci_panics_with_bins_present() {
-        live_bundle_skip_decision(true, Some("1"), true);
-    }
-
-    fn forced(decision: LiveBundleSkip, reached_the_body: &mut bool) {
-        crate::__skip_without_live_bundles_with!(decision);
-        *reached_the_body = true;
-    }
-
-    fn forced_value(decision: LiveBundleSkip) -> Result<u8, ()> {
-        crate::__skip_without_live_bundles_with!(decision, Ok(1));
-        Ok(2)
-    }
-
-    #[test]
-    fn macro_returns_early_only_on_skip() {
-        let mut reached = false;
-        forced(LiveBundleSkip::Skip, &mut reached);
-        assert!(!reached);
-        forced(LiveBundleSkip::Run, &mut reached);
-        assert!(reached);
-        assert_eq!(forced_value(LiveBundleSkip::Skip), Ok(1));
-        assert_eq!(forced_value(LiveBundleSkip::Run), Ok(2));
-    }
-
-    #[test]
-    fn skip_report_has_the_line_format_and_appends_to_the_file() {
-        let dir = std::env::temp_dir().join(format!("skip-report-{}", std::process::id()));
-        let path = dir.join("nested").join("skips.txt");
-        let _ = std::fs::remove_dir_all(&dir);
-        report_live_bundle_skip_to(&path, "a::first");
-        report_live_bundle_skip_to(&path, "a::second");
-        let text = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            text,
-            format!(
-                "SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): a::first\n\
-                 SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): a::second\n"
-            )
-        );
-        assert!(live_bundle_skip_report_path().ends_with("ryeos-live-bundle-skips.txt"));
-    }
-
-    #[test]
-    fn failure_message_names_the_env_var() {
-        let misuse = live_registry_failure_message("boom", Some("1"), false, "t::my_test");
-        assert!(misuse.contains(SKIP_LIVE_BUNDLES_ENV));
-        assert!(misuse.contains("t::my_test"));
-        assert!(misuse.contains("skip_without_live_bundles!()"));
-
-        let plain = live_registry_failure_message("boom", None, true, "t::my_test");
-        assert!(plain.contains(SKIP_LIVE_BUNDLES_ENV));
-        assert!(plain.contains("never CI"));
-        assert!(!plain.contains("reached the live HandlerRegistry"));
-
-        let trust = live_registry_failure_message("x not in trust store", None, false, "t");
-        assert!(trust.contains("PRECONDITION FAILED"));
-        assert!(trust.contains(SKIP_LIVE_BUNDLES_ENV));
-    }
-}
-
 /// Build a `ParserDispatcher` whose handler resolutions go through the
 /// live registry while the parser-descriptor table is supplied by the
 /// caller. Lets tests assemble bespoke parser tables without
@@ -732,4 +626,110 @@ pub fn write_retired_holdings(
             .as_bytes(),
     )
     .expect("write fixture holdings");
+}
+
+#[cfg(test)]
+mod skip_hook_tests {
+    use super::*;
+
+    #[test]
+    fn only_absent_bins_with_env_one_skip() {
+        for present in [true, false] {
+            for env in [
+                None,
+                Some("1"),
+                Some("0"),
+                Some("true"),
+                Some(""),
+                Some("yes"),
+            ] {
+                let expected = if !present && env == Some("1") {
+                    LiveBundleSkip::Skip
+                } else {
+                    LiveBundleSkip::Run
+                };
+                assert_eq!(
+                    live_bundle_skip_decision(present, env, false),
+                    expected,
+                    "present={present} env={env:?}"
+                );
+                if env != Some("1") {
+                    assert_eq!(
+                        live_bundle_skip_decision(present, env, true),
+                        LiveBundleSkip::Run,
+                        "on ci: present={present} env={env:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "never valid on CI")]
+    fn the_variable_on_ci_panics_with_bins_absent() {
+        live_bundle_skip_decision(false, Some("1"), true);
+    }
+
+    #[test]
+    #[should_panic(expected = "RYEOS_TEST_SKIP_LIVE_BUNDLES")]
+    fn the_variable_on_ci_panics_with_bins_present() {
+        live_bundle_skip_decision(true, Some("1"), true);
+    }
+
+    fn forced(decision: LiveBundleSkip, reached_the_body: &mut bool) {
+        crate::__skip_without_live_bundles_with!(decision);
+        *reached_the_body = true;
+    }
+
+    fn forced_value(decision: LiveBundleSkip) -> Result<u8, ()> {
+        crate::__skip_without_live_bundles_with!(decision, Ok(1));
+        Ok(2)
+    }
+
+    #[test]
+    fn macro_returns_early_only_on_skip() {
+        let mut reached = false;
+        forced(LiveBundleSkip::Skip, &mut reached);
+        assert!(!reached);
+        forced(LiveBundleSkip::Run, &mut reached);
+        assert!(reached);
+        assert_eq!(forced_value(LiveBundleSkip::Skip), Ok(1));
+        assert_eq!(forced_value(LiveBundleSkip::Run), Ok(2));
+    }
+
+    #[test]
+    fn skip_report_has_the_line_format_and_appends_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("skip-report-{}", std::process::id()));
+        let path = dir.join("nested").join("skips.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+        report_live_bundle_skip_to(&path, "a::first");
+        report_live_bundle_skip_to(&path, "a::second");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            text,
+            format!(
+                "SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): a::first\n\
+                 SKIPPED (bundle bins absent, {SKIP_LIVE_BUNDLES_ENV}=1): a::second\n"
+            )
+        );
+        assert!(live_bundle_skip_report_path().ends_with("ryeos-live-bundle-skips.txt"));
+    }
+
+    #[test]
+    fn failure_message_names_the_env_var() {
+        let misuse = live_registry_failure_message("boom", Some("1"), false, "t::my_test");
+        assert!(misuse.contains(SKIP_LIVE_BUNDLES_ENV));
+        assert!(misuse.contains("t::my_test"));
+        assert!(misuse.contains("skip_without_live_bundles!()"));
+
+        let plain = live_registry_failure_message("boom", None, true, "t::my_test");
+        assert!(plain.contains(SKIP_LIVE_BUNDLES_ENV));
+        assert!(plain.contains("never CI"));
+        assert!(!plain.contains("reached the live HandlerRegistry"));
+
+        let trust = live_registry_failure_message("x not in trust store", None, false, "t");
+        assert!(trust.contains("PRECONDITION FAILED"));
+        assert!(trust.contains(SKIP_LIVE_BUNDLES_ENV));
+    }
 }
