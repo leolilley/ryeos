@@ -585,19 +585,35 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
         return true;
     };
-    if !candidate.enabled() {
+    // Every field is named, so a field added to the policy is a compile error
+    // here until it is given a rule or stated to grant nothing.
+    let SelfEnrolmentPolicy {
+        // Checked on reading; grants nothing.
+        schema: _,
+        principals: base_principals,
+        scopes: base_scopes,
+        grant_lifetime_secs: base_lifetime,
+        // How early a grant may be renewed changes when a grant is renewed,
+        // not what it holds or for how long.
+        renew_before_secs: _,
+    } = &base;
+    let SelfEnrolmentPolicy {
+        schema: _,
+        principals,
+        scopes,
+        grant_lifetime_secs,
+        renew_before_secs: _,
+    } = &candidate;
+    // No principals is off: nobody enrols, whatever else the body holds.
+    if principals.is_empty() {
         return false;
     }
-    !base.enabled()
-        || candidate
-            .principals
+    base_principals.is_empty()
+        || principals
             .iter()
-            .any(|principal| !base.principals.contains(principal))
-        || candidate
-            .scopes
-            .iter()
-            .any(|scope| !base.scopes.contains(scope))
-        || candidate.grant_lifetime_secs > base.grant_lifetime_secs
+            .any(|principal| !base_principals.contains(principal))
+        || scopes.iter().any(|scope| !base_scopes.contains(scope))
+        || grant_lifetime_secs > base_lifetime
 }
 
 #[cfg(test)]

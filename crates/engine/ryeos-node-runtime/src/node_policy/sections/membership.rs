@@ -371,38 +371,113 @@ fn gains_entry<T: PartialEq>(base: &[T], candidate: &[T]) -> bool {
 }
 
 fn class_widens(base: &MembershipClass, candidate: &MembershipClass) -> bool {
-    let (b, c) = (&base.quotas, &candidate.quotas);
-    gains_entry(&base.admitted_through, &candidate.admitted_through)
-        || gains_entry(&base.scope_ceiling, &candidate.scope_ceiling)
-        || gains_entry(&base.surfaces, &candidate.surfaces)
-        || gains_entry(&base.execute_allowlist, &candidate.execute_allowlist)
-        || gains_entry(
-            &base.runtime_cap_bundles_reviewed,
-            &candidate.runtime_cap_bundles_reviewed,
-        )
-        || gains_entry(&base.interpreter_products, &candidate.interpreter_products)
+    // Every field is named, so a field added to the class is a compile error
+    // here until it is given a rule or stated to grant nothing.
+    let MembershipClass {
+        admitted_through: base_admitted_through,
+        scope_ceiling: base_scope_ceiling,
+        surfaces: base_surfaces,
+        execute_allowlist: base_execute_allowlist,
+        runtime_cap_bundles_reviewed: base_reviewed,
+        interpreter_products: base_interpreter_products,
+        quotas: base_quotas,
+        lifetime: base_lifetime,
+        directory_listed_by_default: base_listed,
+        self_enrolment: base_self_enrolment,
+        owner_head_statements: base_owner_head,
+        record_self_extension: base_record_extension,
+    } = base;
+    let MembershipClass {
+        admitted_through,
+        scope_ceiling,
+        surfaces,
+        execute_allowlist,
+        runtime_cap_bundles_reviewed,
+        interpreter_products,
+        quotas,
+        lifetime,
+        directory_listed_by_default,
+        self_enrolment,
+        owner_head_statements,
+        record_self_extension,
+    } = candidate;
+    let MembershipQuotas {
+        sessions: base_sessions,
+        requests_per_minute: base_requests,
+        max_request_bytes: base_request_bytes,
+        max_response_bytes: base_response_bytes,
+        enrolled_keys: base_enrolled_keys,
+        storage_bytes: base_storage,
+        live_threads: base_threads,
+        schedules: base_schedules,
+        provider_contacts_per_day: base_contacts,
+    } = base_quotas;
+    let MembershipQuotas {
+        sessions,
+        requests_per_minute,
+        max_request_bytes,
+        max_response_bytes,
+        enrolled_keys,
+        storage_bytes,
+        live_threads,
+        schedules,
+        provider_contacts_per_day,
+    } = quotas;
+    let MembershipLifetime {
+        session_sliding_days: base_sliding,
+        retention_days_after_last_renewal: base_retention,
+        // Whether expired records are purged takes nothing away from a
+        // member and grants nothing.
+        purge_after_retention: _,
+    } = base_lifetime;
+    let MembershipLifetime {
+        session_sliding_days,
+        retention_days_after_last_renewal,
+        purge_after_retention: _,
+    } = lifetime;
+    let MembershipSelfEnrolment {
+        enabled: base_self_enrolment_enabled,
+    } = base_self_enrolment;
+    let MembershipSelfEnrolment {
+        enabled: self_enrolment_enabled,
+    } = self_enrolment;
+    let owner_head_loosened = match (base_owner_head, owner_head_statements) {
+        (OwnerHeadStatements::Required, OwnerHeadStatements::NotRequired) => true,
+        (OwnerHeadStatements::Required, OwnerHeadStatements::Required)
+        | (OwnerHeadStatements::NotRequired, OwnerHeadStatements::Required)
+        | (OwnerHeadStatements::NotRequired, OwnerHeadStatements::NotRequired) => false,
+    };
+    let extension_opened = match (base_record_extension, record_self_extension) {
+        (RecordSelfExtension::NotAllowed, RecordSelfExtension::Allowed) => true,
+        (RecordSelfExtension::NotAllowed, RecordSelfExtension::NotAllowed)
+        | (RecordSelfExtension::Allowed, RecordSelfExtension::Allowed)
+        | (RecordSelfExtension::Allowed, RecordSelfExtension::NotAllowed) => false,
+    };
+    gains_entry(base_admitted_through, admitted_through)
+        || gains_entry(base_scope_ceiling, scope_ceiling)
+        || gains_entry(base_surfaces, surfaces)
+        || gains_entry(base_execute_allowlist, execute_allowlist)
+        || gains_entry(base_reviewed, runtime_cap_bundles_reviewed)
+        || gains_entry(base_interpreter_products, interpreter_products)
         || [
-            (b.sessions, c.sessions),
-            (b.requests_per_minute, c.requests_per_minute),
-            (b.max_request_bytes, c.max_request_bytes),
-            (b.max_response_bytes, c.max_response_bytes),
-            (b.enrolled_keys, c.enrolled_keys),
-            (b.storage_bytes, c.storage_bytes),
-            (b.live_threads, c.live_threads),
-            (b.schedules, c.schedules),
-            (b.provider_contacts_per_day, c.provider_contacts_per_day),
+            (base_sessions, sessions),
+            (base_requests, requests_per_minute),
+            (base_request_bytes, max_request_bytes),
+            (base_response_bytes, max_response_bytes),
+            (base_enrolled_keys, enrolled_keys),
+            (base_storage, storage_bytes),
+            (base_threads, live_threads),
+            (base_schedules, schedules),
+            (base_contacts, provider_contacts_per_day),
         ]
         .into_iter()
-        .any(|(base, candidate)| limit_widens(base, candidate))
-        || candidate.lifetime.session_sliding_days > base.lifetime.session_sliding_days
-        || candidate.lifetime.retention_days_after_last_renewal
-            > base.lifetime.retention_days_after_last_renewal
-        || (candidate.directory_listed_by_default && !base.directory_listed_by_default)
-        || (candidate.self_enrolment.enabled && !base.self_enrolment.enabled)
-        || (candidate.owner_head_statements == OwnerHeadStatements::NotRequired
-            && base.owner_head_statements == OwnerHeadStatements::Required)
-        || (candidate.record_self_extension == RecordSelfExtension::Allowed
-            && base.record_self_extension == RecordSelfExtension::NotAllowed)
+        .any(|(base, candidate)| limit_widens(*base, *candidate))
+        || session_sliding_days > base_sliding
+        || retention_days_after_last_renewal > base_retention
+        || (*directory_listed_by_default && !base_listed)
+        || (*self_enrolment_enabled && !base_self_enrolment_enabled)
+        || owner_head_loosened
+        || extension_opened
 }
 
 /// Whether `candidate` grants more than `base`: a class `base` lacks, an entry
@@ -418,8 +493,14 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
         return true;
     };
-    candidate.classes.iter().any(|(id, class)| {
-        base.classes
+    // The schema number was checked on reading and grants nothing.
+    let MembershipPolicy {
+        schema: _,
+        classes: base_classes,
+    } = &base;
+    let MembershipPolicy { schema: _, classes } = &candidate;
+    classes.iter().any(|(id, class)| {
+        base_classes
             .get(id)
             .is_none_or(|known| class_widens(known, class))
     })

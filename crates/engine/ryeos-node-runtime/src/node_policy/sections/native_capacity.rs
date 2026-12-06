@@ -409,11 +409,25 @@ pub fn grants_nothing() -> Value {
 }
 
 fn units_widen(base: &NativeCapacityUnits, candidate: &NativeCapacityUnits) -> bool {
-    candidate.storage_bytes > base.storage_bytes
-        || candidate.host_control_storage_bytes > base.host_control_storage_bytes
-        || candidate.allocator_steps > base.allocator_steps
-        || candidate.connection_tickets > base.connection_tickets
-        || candidate.cleanup_steps > base.cleanup_steps
+    let NativeCapacityUnits {
+        storage_bytes: base_storage,
+        host_control_storage_bytes: base_host_control,
+        allocator_steps: base_steps,
+        connection_tickets: base_tickets,
+        cleanup_steps: base_cleanup,
+    } = base;
+    let NativeCapacityUnits {
+        storage_bytes,
+        host_control_storage_bytes,
+        allocator_steps,
+        connection_tickets,
+        cleanup_steps,
+    } = candidate;
+    storage_bytes > base_storage
+        || host_control_storage_bytes > base_host_control
+        || allocator_steps > base_steps
+        || connection_tickets > base_tickets
+        || cleanup_steps > base_cleanup
 }
 
 /// Whether `candidate` allows more than `base`: any unit of the allowance or
@@ -427,29 +441,88 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
         return true;
     };
-    let (bi, ci) = (&base.incarnation, &candidate.incarnation);
-    let (br, cr) = (&base.recovery, &candidate.recovery);
-    let epochs_widen = match (
-        base.renewal.maximum_epochs,
-        candidate.renewal.maximum_epochs,
-    ) {
-        (_, None) => base.renewal.maximum_epochs.is_some(),
+    // Every field of the policy and of each nested struct is named, so a
+    // field added later is a compile error here until it is given a rule or
+    // stated to grant nothing.
+    let NodeNativeCapacityPolicy {
+        // Both current schemas are read; the number grants nothing.
+        schema: _,
+        issuance_nonce: base_nonce,
+        allowance: base_allowance,
+        incarnation: base_incarnation,
+        recovery: base_recovery,
+        renewal: base_renewal,
+    } = &base;
+    let NodeNativeCapacityPolicy {
+        schema: _,
+        issuance_nonce,
+        allowance,
+        incarnation,
+        recovery,
+        renewal,
+    } = &candidate;
+    let NativeIncarnationEnvelope {
+        units: base_units,
+        maximum_occupancy_ms: base_occupancy,
+        cleanup_occupancy_ms: base_cleanup_occupancy,
+        // A margin moves when a planned rollover begins; it adds no
+        // allowance.
+        rollover_drain_margin_ms: _,
+        rollover_work_margin_steps: _,
+        host_release_steps: base_host_release,
+        outside_cleanup_steps: base_outside_cleanup,
+    } = base_incarnation;
+    let NativeIncarnationEnvelope {
+        units,
+        maximum_occupancy_ms,
+        cleanup_occupancy_ms,
+        rollover_drain_margin_ms: _,
+        rollover_work_margin_steps: _,
+        host_release_steps,
+        outside_cleanup_steps,
+    } = incarnation;
+    let NativeRecoveryEnvelope {
+        maximum_attempts: base_attempts,
+        work_per_attempt: base_work,
+        control_storage_bytes: base_control_storage,
+        maximum_duration_ms: base_duration,
+    } = base_recovery;
+    let NativeRecoveryEnvelope {
+        maximum_attempts,
+        work_per_attempt,
+        control_storage_bytes,
+        maximum_duration_ms,
+    } = recovery;
+    let NativeRenewalEnvelope {
+        at_orderly_rollover: base_at_rollover,
+        operator_reissue: base_reissue,
+        maximum_epochs: base_epochs,
+    } = base_renewal;
+    let NativeRenewalEnvelope {
+        at_orderly_rollover,
+        operator_reissue,
+        maximum_epochs,
+    } = renewal;
+    // Another issuance nonce issues a new allowance. `None` epochs is
+    // unbounded: removing the bound widens.
+    let epochs_widen = match (base_epochs, maximum_epochs) {
+        (_, None) => base_epochs.is_some(),
         (None, Some(_)) => false,
         (Some(base), Some(candidate)) => candidate > base,
     };
-    candidate.issuance_nonce != base.issuance_nonce
-        || units_widen(&base.allowance, &candidate.allowance)
-        || units_widen(&bi.units, &ci.units)
-        || ci.maximum_occupancy_ms > bi.maximum_occupancy_ms
-        || ci.cleanup_occupancy_ms > bi.cleanup_occupancy_ms
-        || ci.host_release_steps > bi.host_release_steps
-        || ci.outside_cleanup_steps > bi.outside_cleanup_steps
-        || cr.maximum_attempts > br.maximum_attempts
-        || cr.work_per_attempt > br.work_per_attempt
-        || cr.control_storage_bytes > br.control_storage_bytes
-        || cr.maximum_duration_ms > br.maximum_duration_ms
-        || (candidate.renewal.at_orderly_rollover && !base.renewal.at_orderly_rollover)
-        || (candidate.renewal.operator_reissue && !base.renewal.operator_reissue)
+    issuance_nonce != base_nonce
+        || units_widen(base_allowance, allowance)
+        || units_widen(base_units, units)
+        || maximum_occupancy_ms > base_occupancy
+        || cleanup_occupancy_ms > base_cleanup_occupancy
+        || host_release_steps > base_host_release
+        || outside_cleanup_steps > base_outside_cleanup
+        || maximum_attempts > base_attempts
+        || work_per_attempt > base_work
+        || control_storage_bytes > base_control_storage
+        || maximum_duration_ms > base_duration
+        || (*at_orderly_rollover && !base_at_rollover)
+        || (*operator_reissue && !base_reissue)
         || epochs_widen
 }
 

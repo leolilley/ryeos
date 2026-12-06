@@ -377,55 +377,108 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
         return true;
     };
-    let (bs, cs) = (&base.shared_presentation, &candidate.shared_presentation);
-    let (bt, ct) = (&base.seat, &candidate.seat);
+    // Every field of the policy and of each nested struct is named, so a
+    // field added later is a compile error here until it is given a rule or
+    // stated to grant nothing.
+    let UiBrowserSessionPolicy {
+        // Checked on reading; grants nothing.
+        schema: _,
+        session_ttl_secs: base_session_ttl,
+        session_idle_secs: base_session_idle,
+        launch_token_ttl_secs: base_launch_token_ttl,
+        session_scopes: base_scopes,
+        max_session_bootstrap_bytes: base_bootstrap_bytes,
+        max_live_binding_attachments_per_session: base_attachments,
+        max_presentations_per_session: base_presentations,
+        max_surface_instances_per_presentation: base_surface_instances,
+        max_art_grants: base_art_grants,
+        shared_presentation: base_shared,
+        seat: base_seat,
+        // The address browsers reach the node at selects the launch URL and
+        // the cookie's `Secure` attribute; it grants a session nothing.
+        public_origin: _,
+    } = &base;
+    let UiBrowserSessionPolicy {
+        schema: _,
+        session_ttl_secs,
+        session_idle_secs,
+        launch_token_ttl_secs,
+        session_scopes,
+        max_session_bootstrap_bytes,
+        max_live_binding_attachments_per_session,
+        max_presentations_per_session,
+        max_surface_instances_per_presentation,
+        max_art_grants,
+        shared_presentation,
+        seat,
+        public_origin: _,
+    } = &candidate;
+    let SharedPresentationPolicyLimits {
+        max_declaration_bytes: base_declaration_bytes,
+        max_dialogs: base_dialogs,
+        max_initial_surfaces: base_initial_surfaces,
+        max_label_bytes: base_label_bytes,
+        max_mount_id_bytes: base_mount_id_bytes,
+    } = base_shared;
+    let SharedPresentationPolicyLimits {
+        max_declaration_bytes,
+        max_dialogs,
+        max_initial_surfaces,
+        max_label_bytes,
+        max_mount_id_bytes,
+    } = shared_presentation;
+    let SeatPolicy {
+        // The fenced chain kind a seat binds names which thread kind holds
+        // the seat's history; it is not an allowance.
+        kind: _,
+        max_replay_frame_events: base_replay_events,
+        max_replay_frame_bytes: base_replay_bytes,
+    } = base_seat;
+    let SeatPolicy {
+        kind: _,
+        max_replay_frame_events,
+        max_replay_frame_bytes,
+    } = seat;
     [
-        (base.session_ttl_secs, candidate.session_ttl_secs),
-        (base.session_idle_secs, candidate.session_idle_secs),
-        (base.launch_token_ttl_secs, candidate.launch_token_ttl_secs),
+        (*base_session_ttl, *session_ttl_secs),
+        (*base_session_idle, *session_idle_secs),
+        (*base_launch_token_ttl, *launch_token_ttl_secs),
+        (*base_bootstrap_bytes, *max_session_bootstrap_bytes),
         (
-            base.max_session_bootstrap_bytes,
-            candidate.max_session_bootstrap_bytes,
+            u64::from(*base_attachments),
+            u64::from(*max_live_binding_attachments_per_session),
         ),
         (
-            u64::from(base.max_live_binding_attachments_per_session),
-            u64::from(candidate.max_live_binding_attachments_per_session),
+            u64::from(*base_presentations),
+            u64::from(*max_presentations_per_session),
         ),
         (
-            u64::from(base.max_presentations_per_session),
-            u64::from(candidate.max_presentations_per_session),
+            u64::from(*base_surface_instances),
+            u64::from(*max_surface_instances_per_presentation),
+        ),
+        (u64::from(*base_art_grants), u64::from(*max_art_grants)),
+        (*base_declaration_bytes, *max_declaration_bytes),
+        (u64::from(*base_dialogs), u64::from(*max_dialogs)),
+        (
+            u64::from(*base_initial_surfaces),
+            u64::from(*max_initial_surfaces),
+        ),
+        (u64::from(*base_label_bytes), u64::from(*max_label_bytes)),
+        (
+            u64::from(*base_mount_id_bytes),
+            u64::from(*max_mount_id_bytes),
         ),
         (
-            u64::from(base.max_surface_instances_per_presentation),
-            u64::from(candidate.max_surface_instances_per_presentation),
+            u64::from(*base_replay_events),
+            u64::from(*max_replay_frame_events),
         ),
-        (
-            u64::from(base.max_art_grants),
-            u64::from(candidate.max_art_grants),
-        ),
-        (bs.max_declaration_bytes, cs.max_declaration_bytes),
-        (u64::from(bs.max_dialogs), u64::from(cs.max_dialogs)),
-        (
-            u64::from(bs.max_initial_surfaces),
-            u64::from(cs.max_initial_surfaces),
-        ),
-        (u64::from(bs.max_label_bytes), u64::from(cs.max_label_bytes)),
-        (
-            u64::from(bs.max_mount_id_bytes),
-            u64::from(cs.max_mount_id_bytes),
-        ),
-        (
-            u64::from(bt.max_replay_frame_events),
-            u64::from(ct.max_replay_frame_events),
-        ),
-        (bt.max_replay_frame_bytes, ct.max_replay_frame_bytes),
+        (*base_replay_bytes, *max_replay_frame_bytes),
     ]
     .into_iter()
     .any(|(base, candidate)| candidate > base)
-        || candidate
-            .session_scopes
+        || session_scopes
             .iter()
-            .any(|scope| !base.session_scopes.contains(scope))
+            .any(|scope| !base_scopes.contains(scope))
 }
 
 #[cfg(test)]

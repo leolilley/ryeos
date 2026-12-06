@@ -145,9 +145,25 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
         return true;
     };
-    candidate.routes.iter().any(|(id, limits)| {
-        base.routes.get(id).is_none_or(|known| {
-            limits.daily_bytes > known.daily_bytes || limits.concurrent_max > known.concurrent_max
+    // Every field is named, so a field added to the policy or to a route's
+    // limits is a compile error here until it is given a rule or stated to
+    // grant nothing. The schema number was checked on reading.
+    let PublicRoutesPolicy {
+        schema: _,
+        routes: base_routes,
+    } = &base;
+    let PublicRoutesPolicy { schema: _, routes } = &candidate;
+    routes.iter().any(|(id, limits)| {
+        base_routes.get(id).is_none_or(|known| {
+            let PublicRouteLimits {
+                daily_bytes: base_daily_bytes,
+                concurrent_max: base_concurrent_max,
+            } = known;
+            let PublicRouteLimits {
+                daily_bytes,
+                concurrent_max,
+            } = limits;
+            daily_bytes > base_daily_bytes || concurrent_max > base_concurrent_max
         })
     })
 }
