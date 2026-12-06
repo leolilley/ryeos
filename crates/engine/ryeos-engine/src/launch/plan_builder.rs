@@ -38,8 +38,7 @@ const MAX_CHAIN_DEPTH: usize = 16;
 #[serde(deny_unknown_fields)]
 struct RuntimeSourceBundleManifest {
     name: String,
-    #[serde(rename = "version")]
-    _version: String,
+    version: String,
     #[serde(default, rename = "description")]
     _description: String,
     provides_kinds: Vec<String>,
@@ -250,6 +249,8 @@ fn validate_runtime_source_item_author_pattern(kind: &str, namespace: &str) -> R
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedBundleManifestIdentity {
     pub name: String,
+    /// The version the signed manifest declares, as written.
+    pub version: String,
     pub body_digest: String,
     pub signer_fingerprint: String,
     pub provides_kinds: Vec<String>,
@@ -528,6 +529,7 @@ fn validate_runtime_source_bundle_manifest_body(
     }
     Ok(SignedBundleManifestIdentity {
         name: manifest.name,
+        version: manifest.version,
         body_digest: lillux::sha256_hex(body.as_bytes()),
         signer_fingerprint: signer_fingerprint.to_owned(),
         provides_kinds: manifest.provides_kinds,
