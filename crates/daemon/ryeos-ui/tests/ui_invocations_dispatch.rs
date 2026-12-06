@@ -288,11 +288,13 @@ async fn session_cookie_required() {
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn session_local_invocation_publishes_to_session_bus() {
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
-    let (session_id, ctx, producer, coordinate) = test_state::live_shipped_presentation_in_project(
-        &state,
-        &test_state::fixture_project_root(&state),
-    )
-    .await;
+    // Registering a host folder is the operator's own seat's act.
+    let (session_id, ctx, producer, coordinate) =
+        test_state::live_shipped_operator_seat_in_project(
+            &state,
+            &test_state::fixture_project_root(&state),
+        )
+        .await;
     let state = Arc::new(state);
     let folder = tempfile::TempDir::new().expect("folder to register");
 
