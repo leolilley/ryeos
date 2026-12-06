@@ -289,9 +289,9 @@ fn is_private_v6(ip: Ipv6Addr) -> bool {
     }
     let embedded = if let Some(v4) = ip.to_ipv4_mapped() {
         Some(v4)
-    } else if segments[..6] == [0, 0, 0, 0, 0, 0] {
-        Some(embedded_v4(segments[6], segments[7]))
-    } else if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+    } else if segments[..6] == [0, 0, 0, 0, 0, 0] || segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        // IPv4-compatible (::a.b.c.d) and NAT64 (64:ff9b::/96) carry the
+        // address in the last two segments.
         Some(embedded_v4(segments[6], segments[7]))
     } else if segments[0] == 0x2002 {
         Some(embedded_v4(segments[1], segments[2]))
