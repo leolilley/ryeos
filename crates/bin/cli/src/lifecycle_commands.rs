@@ -8110,16 +8110,21 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     // A half-applied upgrade leaves the node between its steps: no start.
     let config = ryeos_node::NodeConfig::load_local(args.app_root.clone())?;
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root)?;
-    // The upgrade check below opens the node key; the unlock is installed at
-    // that first open (a descriptor source is left for the daemon).
-    if args.platform_unlock_fd.is_none() {
-        let _ = lillux::crypto::key_file::register_unlock_provider(
-            ryeos_node::platform_unlock::lazy_start_unlock_provider(
-                config.app_root.clone(),
-                args.platform_unlock_file.clone(),
-            ),
-        );
-    }
+    // The source is resolved once, here: a descriptor is read exactly once
+    // into memory. The upgrade check below opens the node key; the unlock is
+    // installed at that first open, and the same resolved source is what the
+    // launched daemon is handed.
+    let platform_unlock = ryeos_node::platform_unlock::resolve_start_unlock(
+        &config.app_root,
+        args.platform_unlock_file.clone(),
+        args.platform_unlock_fd,
+    )?;
+    let _ = lillux::crypto::key_file::register_unlock_provider(
+        ryeos_node::platform_unlock::lazy_start_unlock_provider(
+            config.app_root.clone(),
+            platform_unlock.clone(),
+        ),
+    );
     // Operator-signed requests queued for start apply first: one of them may
     // be the cure for what the check below would find.
     apply_offline_operations_before_start(args.app_root.clone(), console);
@@ -8137,10 +8142,7 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
         uds_path: args.uds_path,
-        platform_unlock: ryeos_node::platform_unlock::resolve_source(
-            args.platform_unlock_file,
-            args.platform_unlock_fd,
-        )?,
+        platform_unlock,
     };
     let mut progress = crate::tty::LifecycleProgress::new(
         crate::tty::LifecycleProgressAction::Boot,

@@ -30,7 +30,7 @@ pub struct StartEndpointConfiguration {
     /// key files with. It is forwarded as a path or a fresh sealed
     /// descriptor, never through the environment, and is not an endpoint: it
     /// is never persisted.
-    pub platform_unlock: Option<lillux::crypto::platform_unlock::PlatformUnlockSource>,
+    pub platform_unlock: Option<crate::platform_unlock::StartUnlock>,
 }
 
 pub async fn start(env: &LocalLifecycleEnv, timeout: Duration) -> Result<StartReport> {
@@ -184,7 +184,7 @@ pub async fn start_with_endpoint_configuration(
         bail!("node is uninitialized or its live control socket is unusable; refusing launch");
     }
     match (&service, &endpoints.platform_unlock) {
-        (Some(_), Some(lillux::crypto::platform_unlock::PlatformUnlockSource::Fd(_))) => bail!(
+        (Some(_), Some(crate::platform_unlock::StartUnlock::Secret(_))) => bail!(
             "platform_unlock_fd_refused_for_supervised_service: a supervised service restarts \
              without this process, so a descriptor cannot be handed to it; record a file with \
              `ryeos node host setup --platform-unlock-file <path>`"
@@ -229,14 +229,12 @@ pub async fn start_with_endpoint_configuration(
             .stderr(Stdio::from(stderr_log));
         // The source named for this start, or else the file path init recorded
         // beside the node identity: a start needs no flag or variable.
-        let unlock = match &endpoints.platform_unlock {
-            Some(source) => Some(source.clone()),
-            None => crate::platform_unlock::recorded_source(&config.app_root)?.map(|record| {
-                lillux::crypto::platform_unlock::PlatformUnlockSource::File(record.path)
-            }),
-        };
+        let unlock = crate::platform_unlock::effective_start_unlock(
+            endpoints.platform_unlock.as_ref(),
+            &config.app_root,
+        )?;
         if let Some(source) = &unlock {
-            crate::platform_unlock::forward_to_daemon(
+            crate::platform_unlock::forward_start_unlock(
                 source,
                 &config.app_root,
                 command.as_std_mut(),

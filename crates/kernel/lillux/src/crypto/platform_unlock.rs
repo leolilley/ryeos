@@ -89,6 +89,7 @@ impl fmt::Display for PlatformUnlockRefusal {
 impl std::error::Error for PlatformUnlockRefusal {}
 
 /// The secret a source held, zeroized on drop.
+#[derive(Clone)]
 pub struct PlatformSecret(Zeroizing<Vec<u8>>);
 
 impl fmt::Debug for PlatformSecret {

@@ -156,6 +156,23 @@ pub fn resolve_source(
     file: Option<PathBuf>,
     fd: Option<i32>,
 ) -> Result<Option<PlatformUnlockSource>> {
+    resolve_source_from(
+        file,
+        fd,
+        std::env::var_os(FILE_ENV),
+        std::env::var_os(FD_ENV),
+    )
+}
+
+/// [`resolve_source`] over explicit environment values (an empty value counts
+/// as unset), so the precedence can be decided without reading the process
+/// environment.
+pub fn resolve_source_from(
+    file: Option<PathBuf>,
+    fd: Option<i32>,
+    env_file: Option<std::ffi::OsString>,
+    env_fd: Option<std::ffi::OsString>,
+) -> Result<Option<PlatformUnlockSource>> {
     match (file, fd) {
         (Some(_), Some(_)) => bail!(
             "platform_unlock_source_refused: reason=both_named: name one of {FILE_FLAG} and {FD_FLAG}"
@@ -164,8 +181,8 @@ pub fn resolve_source(
         (None, Some(fd)) => return Ok(Some(PlatformUnlockSource::Fd(fd))),
         (None, None) => {}
     }
-    let env_file = std::env::var_os(FILE_ENV).filter(|value| !value.is_empty());
-    let env_fd = std::env::var_os(FD_ENV).filter(|value| !value.is_empty());
+    let env_file = env_file.filter(|value| !value.is_empty());
+    let env_fd = env_fd.filter(|value| !value.is_empty());
     match (env_file, env_fd) {
         (Some(_), Some(_)) => bail!(
             "platform_unlock_source_refused: reason=both_named: name one of {FILE_ENV} and {FD_ENV}"
@@ -305,23 +322,93 @@ pub fn lazy_local_unlock_provider(
     })
 }
 
+/// The platform unlock a `ryeos start` was given, resolved once. A file
+/// source stays a path (the daemon is handed the path); a descriptor source
+/// is read exactly once into memory and travels as that secret, so the one
+/// descriptor is never read twice nor named after it has been closed.
+#[derive(Debug, Clone)]
+pub enum StartUnlock {
+    /// A file path.
+    File(PathBuf),
+    /// The secret an inherited descriptor held.
+    Secret(source_reader::PlatformSecret),
+}
+
+fn refusal_error(refusal: PlatformUnlockRefusal) -> anyhow::Error {
+    if refusal.reason() == REASON_TOO_SHORT {
+        anyhow!("platform_unlock_source_weak: {}", refusal.detail())
+    } else {
+        anyhow!("platform_unlock_source_refused: reason={refusal}")
+    }
+}
+
+/// Turn a named source into a [`StartUnlock`]: a file stays a path, a
+/// descriptor is read once through `read_descriptor`.
+pub fn start_unlock_from_source(
+    source: Option<PlatformUnlockSource>,
+    read_descriptor: impl FnOnce(i32) -> Result<source_reader::PlatformSecret, PlatformUnlockRefusal>,
+) -> Result<Option<StartUnlock>> {
+    match source {
+        None => Ok(None),
+        Some(PlatformUnlockSource::File(path)) => Ok(Some(StartUnlock::File(path))),
+        Some(PlatformUnlockSource::Fd(descriptor)) => read_descriptor(descriptor)
+            .map(|secret| Some(StartUnlock::Secret(secret)))
+            .map_err(refusal_error),
+    }
+}
+
+/// Resolve the source a `ryeos start` names (flags, else the environment)
+/// exactly once; a descriptor is consumed here.
+pub fn resolve_start_unlock(
+    app_root: &Path,
+    file: Option<PathBuf>,
+    fd: Option<i32>,
+) -> Result<Option<StartUnlock>> {
+    start_unlock_from_source(resolve_source(file, fd)?, |descriptor| {
+        read_secret(&PlatformUnlockSource::Fd(descriptor), app_root)
+    })
+}
+
+/// The unlock a start uses: the one it was given, else the file path the
+/// node recorded.
+pub fn effective_start_unlock(
+    given: Option<&StartUnlock>,
+    app_root: &Path,
+) -> Result<Option<StartUnlock>> {
+    if let Some(unlock) = given {
+        return Ok(Some(unlock.clone()));
+    }
+    Ok(recorded_source(app_root)?.map(|record| StartUnlock::File(record.path)))
+}
+
+/// Install a resolved start unlock as this process's unlock.
+pub fn install_start_unlock(unlock: &StartUnlock, app_root: &Path) -> Result<()> {
+    match unlock {
+        StartUnlock::File(path) => {
+            install_for_start(&PlatformUnlockSource::File(path.clone()), app_root)
+        }
+        StartUnlock::Secret(secret) => source_reader::install_platform_held_unlock(secret)
+            .map_err(anyhow::Error::new)
+            .context("install the platform unlock"),
+    }
+}
+
 /// The provider `ryeos start` registers so its own pre-launch reads of node
 /// config (the upgrade check opens the node key) run under the node's
-/// platform unlock: the file the command was given, else the source the node
-/// recorded. A descriptor source is not installed here: it is read once and
-/// closed, and the spawned daemon still needs it. A source that cannot be
-/// installed is a warning on standard error, as for
+/// platform unlock: the source the command was given (already resolved, a
+/// descriptor already read), else the source the node recorded. A source
+/// that cannot be installed is a warning on standard error, as for
 /// [`lazy_local_unlock_provider`].
 pub fn lazy_start_unlock_provider(
     app_root: PathBuf,
-    explicit_file: Option<PathBuf>,
+    given: Option<StartUnlock>,
 ) -> Box<dyn Fn() + Send + Sync> {
     Box::new(move || {
-        let installed = match &explicit_file {
-            Some(path) => install_for_start(&PlatformUnlockSource::File(path.clone()), &app_root)
-                .map(|()| true),
-            None => install_local_unlock_if_available(&app_root),
-        };
+        let installed =
+            effective_start_unlock(given.as_ref(), &app_root).and_then(|unlock| match unlock {
+                Some(unlock) => install_start_unlock(&unlock, &app_root),
+                None => Ok(()),
+            });
         if let Err(error) = installed {
             eprintln!("{error:#}");
         }
@@ -405,6 +492,28 @@ pub fn forward_to_daemon(
     Ok(())
 }
 
+/// Arrange for a daemon spawned from `command` to receive a resolved start
+/// unlock: a file by path (read and checked here first), a secret as a fresh
+/// sealed descriptor. Nothing goes through the environment.
+pub fn forward_start_unlock(
+    unlock: &StartUnlock,
+    app_root: &Path,
+    command: &mut std::process::Command,
+) -> Result<()> {
+    match unlock {
+        StartUnlock::File(path) => {
+            forward_to_daemon(&PlatformUnlockSource::File(path.clone()), app_root, command)
+        }
+        StartUnlock::Secret(secret) => {
+            source_reader::forward_to_command(command, secret).map_err(|error| anyhow!(error))?;
+            command
+                .arg(FD_FLAG)
+                .arg(source_reader::FORWARDED_DESCRIPTOR.to_string());
+            Ok(())
+        }
+    }
+}
+
 /// Check a file source the way the daemon will at every start, before host
 /// setup records its path. Nothing is installed.
 pub fn check_source_before_setup(path: &Path, app_root: &Path) -> Result<()> {
@@ -483,6 +592,115 @@ mod tests {
         file.write_all(bytes).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         path
+    }
+
+    fn long_secret() -> source_reader::PlatformSecret {
+        source_reader::PlatformSecret::from_content(zeroize::Zeroizing::new(vec![b'k'; 48]))
+            .unwrap()
+    }
+
+    fn forwarded_args(command: &std::process::Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_flag_or_env_named_descriptor_is_read_once_and_kept_as_a_secret() {
+        let flag_reads = std::cell::Cell::new(0);
+        let from_flag = start_unlock_from_source(
+            resolve_source_from(None, Some(7), None, None).unwrap(),
+            |descriptor| {
+                assert_eq!(descriptor, 7);
+                flag_reads.set(flag_reads.get() + 1);
+                Ok(long_secret())
+            },
+        )
+        .unwrap();
+        assert_eq!(flag_reads.get(), 1);
+        assert!(matches!(from_flag, Some(StartUnlock::Secret(_))));
+
+        let env_reads = std::cell::Cell::new(0);
+        let from_env = start_unlock_from_source(
+            resolve_source_from(None, None, None, Some("9".into())).unwrap(),
+            |descriptor| {
+                assert_eq!(descriptor, 9);
+                env_reads.set(env_reads.get() + 1);
+                Ok(long_secret())
+            },
+        )
+        .unwrap();
+        assert_eq!(env_reads.get(), 1);
+        assert!(matches!(from_env, Some(StartUnlock::Secret(_))));
+    }
+
+    #[test]
+    fn a_secret_start_unlock_forwards_as_the_sealed_descriptor_and_never_rereads() {
+        let dir = tempfile::tempdir().unwrap();
+        let unlock = StartUnlock::Secret(long_secret());
+        // Effective resolution and forwarding take the in-memory secret; no
+        // descriptor is consulted again.
+        let effective = effective_start_unlock(Some(&unlock), dir.path()).unwrap();
+        let mut command = std::process::Command::new("ryeosd");
+        forward_start_unlock(&effective.unwrap(), dir.path(), &mut command).unwrap();
+        assert_eq!(
+            forwarded_args(&command),
+            vec![
+                FD_FLAG.to_owned(),
+                source_reader::FORWARDED_DESCRIPTOR.to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_start_unlock_still_forwards_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let path = source_file(outside.path(), "secret", &[b'k'; 48], 0o600);
+        let unlock = start_unlock_from_source(
+            resolve_source_from(Some(path.clone()), None, None, None).unwrap(),
+            |_| panic!("a file source reads no descriptor"),
+        )
+        .unwrap()
+        .unwrap();
+        let mut command = std::process::Command::new("ryeosd");
+        forward_start_unlock(&unlock, dir.path(), &mut command).unwrap();
+        assert_eq!(
+            forwarded_args(&command),
+            vec![FILE_FLAG.to_owned(), path.display().to_string()]
+        );
+    }
+
+    #[test]
+    fn a_direct_start_with_no_given_source_forwards_the_recorded_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        let outside = tempfile::tempdir().unwrap();
+        let path = source_file(outside.path(), "secret", &[b'k'; 48], 0o600);
+        let identity_dir = source_record_path(&app_root);
+        std::fs::create_dir_all(identity_dir.parent().unwrap()).unwrap();
+        record_source(
+            &app_root,
+            &PlatformUnlockSource::File(path.clone()),
+            SourceKind::LocalFile,
+        )
+        .unwrap();
+        let given =
+            start_unlock_from_source(resolve_source_from(None, None, None, None).unwrap(), |_| {
+                panic!("no descriptor")
+            })
+            .unwrap();
+        assert!(given.is_none());
+        let effective = effective_start_unlock(given.as_ref(), &app_root)
+            .unwrap()
+            .expect("the recorded source is chosen");
+        let mut command = std::process::Command::new("ryeosd");
+        forward_start_unlock(&effective, &app_root, &mut command).unwrap();
+        assert_eq!(
+            forwarded_args(&command),
+            vec![FILE_FLAG.to_owned(), path.display().to_string()]
+        );
     }
 
     fn refusal(result: Result<&'static str>) -> String {
