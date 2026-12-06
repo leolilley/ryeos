@@ -260,6 +260,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The release-notes check below reads the tags to find the last release.
+          fetch-depth: 0
 
       - name: Install checksum-pinned workflow and shell linters
         run: ./scripts/ci/install-static-linters.sh "$RUNNER_TEMP/ryeos-linters"
@@ -315,6 +318,14 @@ jobs:
 
       - name: A release refuses cuts with no release-notes entry (planted repositories)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
+      # The same check the release runs, on this tree's own notes, so a branch
+      # that adds a cut without a complete entry fails here, not at publish.
+      - name: Every cut since the last release has a complete release-notes entry
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            check --to HEAD --version "$version"
 
       - name: The official publisher claims check refuses unverifiable documents (planted trees)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
@@ -3686,10 +3697,10 @@ jobs:
           # machine's root disk: the scratch volume the runner step mounts.
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
-          digest="$(sha256sum -- "$(command -v ryeos)")"
+          digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
-            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
+            --substrate-image-digest "$digest" --substrate-protocol 1
           setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
           if [ "$PLANT" = "wrong-log-owner" ]; then
             if out="$(timeout 120 "${setup[@]}" 2>&1)"; then
