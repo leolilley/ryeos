@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-05T21:21:01Z:eee909b1e090c8686fc18c316670f8f1664dd76023534c9304a9787f944a2855:5wK+9wW9ip04JZeVRXRZKBS+oDPpyfDoY2eXAu6watE1yvNuqfryPjwJyTySolcEtvd0IPN/VSsCxh6KEIc1Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, commitment, accountability, governance]

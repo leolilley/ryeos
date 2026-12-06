@@ -82,7 +82,16 @@ pub fn acting_operator_key_path_from(
 /// active operator signer in the node's signer registry; the volume key is
 /// the node's own operator key by where it lives.
 pub fn load_acting_operator_key(app_root: &Path) -> Result<SigningKey> {
-    let acting = acting_operator_key_path(app_root)?;
+    load_acting_operator_key_from(std::env::var_os(ACTING_KEY_ENV).as_deref(), app_root)
+}
+
+/// [`load_acting_operator_key`] with the selection passed in instead of read
+/// from the environment.
+pub fn load_acting_operator_key_from(
+    selected: Option<&std::ffi::OsStr>,
+    app_root: &Path,
+) -> Result<SigningKey> {
+    let acting = acting_operator_key_path_from(selected, app_root)?;
     // One no-follow read, and the bytes it returned are what is parsed: no
     // second open of the path after the inspection.
     let bytes = lillux::read_optional_regular_file_bounded_no_follow(&acting.path, 64 * 1024)
@@ -143,6 +152,24 @@ mod tests {
         assert_eq!(
             acting.path,
             crate::roots::RuntimeRoot::new(root.path().to_path_buf()).operator_signing_key_path()
+        );
+    }
+
+    #[test]
+    fn loading_with_a_bad_selection_is_refused_and_never_uses_the_volume_key() {
+        let root = tempfile::tempdir().unwrap();
+        let volume =
+            crate::roots::RuntimeRoot::new(root.path().to_path_buf()).operator_signing_key_path();
+        std::fs::create_dir_all(volume.parent().unwrap()).unwrap();
+        std::fs::write(&volume, b"not a key").unwrap();
+        let error = load_acting_operator_key_from(
+            Some(std::ffi::OsStr::new("/nonexistent/acting/key.pem")),
+            root.path(),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("client_key_unreadable"),
+            "{error:#}"
         );
     }
 

@@ -418,6 +418,19 @@ pub fn admit_key_into_class(
         ryeos_node_runtime::identity::sign_node_toml(&body, &state.identity),
     )
     .expect("claimed token record");
+    ryeos_node_runtime::admission_token::record_admitted_member(
+        &state.config.app_root,
+        &state.identity,
+        &fp,
+        class,
+        &state
+            .engine
+            .trust_store
+            .owner_for(&fp)
+            .map(|owner| owner.principal.to_string())
+            .expect("the admitted key's principal"),
+    )
+    .expect("admitted-member record");
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,

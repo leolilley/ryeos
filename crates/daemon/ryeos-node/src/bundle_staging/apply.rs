@@ -60,10 +60,15 @@ pub enum ApplyRefusalCode {
     /// bundle: the detail starts with the audit's stable code.
     LaneRefused,
     /// The publication evidence the stage carries does not verify again, or
-    /// disagrees with the signed record or the tree, or its publisher is no
-    /// longer a signer this node trusts, or the record names a source this
-    /// build does not know.
+    /// disagrees with the signed record or the tree, or the record names a
+    /// source this build does not know.
     LaneEvidenceInvalid,
+    /// The stage's publisher has no standing on this node now: it is retired,
+    /// revoked, no longer pinned, or has no standing for the manifest's digest.
+    /// The evidence may be sound; the detail starts with the standing check's
+    /// stable code (`trust_signer_retired`, `publication_publisher_revoked`
+    /// and the like), and a reader branches on this code, not on the text.
+    PublisherStandingRefused,
     /// The node's `publication_lane` policy could not be loaded as it stands
     /// now. A missing section means the lane is off, never a default.
     LanePolicyUnavailable,
@@ -103,7 +108,7 @@ pub enum ApplyRefusalCode {
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -117,6 +122,7 @@ impl ApplyRefusalCode {
         Self::AdmissionRefused,
         Self::LaneRefused,
         Self::LaneEvidenceInvalid,
+        Self::PublisherStandingRefused,
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
         Self::BundleIdReserved,
@@ -148,6 +154,7 @@ impl ApplyRefusalCode {
             Self::AdmissionRefused => "admission_refused",
             Self::LaneRefused => "lane_refused",
             Self::LaneEvidenceInvalid => "lane_evidence_invalid",
+            Self::PublisherStandingRefused => "publisher_standing_refused",
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
             Self::BundleIdReserved => "bundle_id_reserved",

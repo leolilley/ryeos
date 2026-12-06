@@ -564,7 +564,7 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
 
     let result = receipt_result(&b, &request_digest);
     assert_eq!(result["outcome"], "refused", "{result:#}");
-    assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
+    assert_eq!(result["code"], "publisher_standing_refused", "{result:#}");
     let detail = result["detail"].as_str().unwrap_or_default();
     assert!(detail.contains("trust_signer_retired"), "{result:#}");
     assert!(detail.contains(&signer), "{result:#}");
