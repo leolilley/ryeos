@@ -185,7 +185,7 @@ pub struct NodeAuthorizationPolicySection;
 
 impl NodePolicySection for NodeAuthorizationPolicySection {
     fn accepted_schemas(&self) -> &'static [u32] {
-        &[2]
+        &[3]
     }
 
     fn name(&self) -> &'static str {
