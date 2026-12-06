@@ -3460,16 +3460,21 @@ fn refuse_operator_key_equal_to_existing_node_key(
     node_key_path: &Path,
     operator_fingerprint: &str,
 ) -> Result<()> {
-    let Some(bytes) =
-        lillux::read_optional_regular_file_bounded_no_follow(node_key_path, 64 * 1024)
-            .with_context(|| format!("inspect node key {}", node_key_path.display()))?
+    let Some(bytes) = lillux::read_optional_regular_file_bounded_no_follow(
+        node_key_path,
+        lillux::crypto::key_file::MAX_KEY_FILE_BYTES,
+    )
+    .with_context(|| format!("inspect node key {}", node_key_path.display()))?
     else {
         return Ok(());
     };
-    let node_key = lillux::crypto::signing_key_from_pem_bytes(&bytes, node_key_path)
+    // The key file's clear header names its fingerprint; nothing is unsealed.
+    let node_fingerprint = lillux::crypto::key_file::read_header(&bytes)
+        .map_err(anyhow::Error::new)
+        .and_then(|header| header.fingerprint_hex().map_err(anyhow::Error::new))
         .with_context(|| format!("node key at {}", node_key_path.display()))?;
     ensure!(
-        compute_fingerprint(&node_key.verifying_key()) != operator_fingerprint,
+        node_fingerprint != operator_fingerprint,
         "operator_key_is_node_key: the operator key and the node key are the same key; they \
          must be distinct"
     );
