@@ -260,11 +260,19 @@ killed_daemon_check() {
   if [[ -n "$unit" ]]; then
     # The unit must read down and must not have restarted across the kill, or
     # a fresh daemon's reconcile, not the manager, would have ended the job.
+    # A main process killed by a signal leaves the unit `failed`, not
+    # `inactive`: both are down.
+    unit_is_down() {
+      case "$(systemctl show -p ActiveState --value "$unit")" in
+        inactive | failed) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
     deadline=$((SECONDS + 30))
-    while [[ "$(systemctl show -p ActiveState --value "$unit")" != inactive ]] && ((SECONDS < deadline)); do
+    while ! unit_is_down && ((SECONDS < deadline)); do
       sleep 0.2
     done
-    [[ "$(systemctl show -p ActiveState --value "$unit")" == inactive ]] || {
+    unit_is_down || {
       ryeos_term_fail "$unit did not read down after the forced kill"
       return 1
     }
