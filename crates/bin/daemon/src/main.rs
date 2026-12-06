@@ -4186,7 +4186,7 @@ async fn run(
     lillux::process_control::establish_own_process_session().map_err(anyhow::Error::msg)?;
     // Prove the kernel features process control needs before any state is
     // touched; a kernel below the floor refuses here, not on first use.
-    kernel_floor::require_kernel_floor()?;
+    kernel_floor::require_kernel_floor().map_err(kernel_floor::refusal_with_fix)?;
     if let Some(service) = &host_service {
         // An association is not placement: only a process the host supervisor
         // put in the controller leaf may take the supervised node route. The
@@ -5332,6 +5332,15 @@ async fn run(
                     as Arc<dyn ryeos_app::scheduler_boundary::SchedulerParticipant>)?;
             }
             app_state.seal_thread_pin_sources()?;
+            // Judge the operator's self_enrolment policy against the installed
+            // services, the offline-operation table, the operator's own grant
+            // and the host class. A scope that cannot be enrolled refuses the
+            // start, naming the scope; a node with no section or no listed
+            // principal leaves self-enrolment off.
+            let self_enrolment_on =
+                ryeos_api::handlers::self_enrol::admit_policy_at_startup(&app_state)
+                    .context("self_enrolment policy refused at load")?;
+            tracing::info!(self_enrolment_on, "self-enrolment policy loaded");
             // Move the completed AppState under outer custody before the
             // fallible generation arm and recovery sequence. This preserves
             // the exact pool allocation installed above.

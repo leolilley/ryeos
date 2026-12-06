@@ -464,12 +464,15 @@ fn load_node_config_two_phase_with_socket(
         .require_generation(app_root, policy_generation.digest())
         .context("Phase 1: bind the startup provider environment to the loaded policy")?;
     let node_identity = NodeIdentity::load(&config.node_signing_key_path)?;
-    let node_policy = Arc::new(ryeos_node_runtime::node_policy::compile_generation(
-        app_root,
-        &policy_table,
-        &policy_generation,
-        node_identity.fingerprint(),
-    )?);
+    let node_policy = Arc::new(
+        ryeos_node_runtime::node_policy::compile_generation(
+            app_root,
+            &policy_table,
+            &policy_generation,
+            node_identity.fingerprint(),
+        )?
+        .with_authorized_keys_dir(config.authorized_keys_dir.clone()),
+    );
     let command_registration = node_policy.require::<
         ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority,
     >()?;

@@ -81,6 +81,7 @@ pub mod launch_status;
 pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
+pub mod models_options;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -158,6 +159,7 @@ pub mod scheduler_register;
 pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
+pub mod self_enrol;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
@@ -182,6 +184,7 @@ pub mod trace_branch;
 pub mod trace_inspect;
 pub mod trust_list;
 pub mod usage_summary;
+pub mod usage_window;
 pub mod vault_delete;
 pub mod vault_list;
 pub mod vault_set;
@@ -250,6 +253,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
+    usage_window::DESCRIPTOR,
+    models_options::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,
@@ -385,6 +390,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
+    self_enrol::DESCRIPTOR,
+    self_enrol::RENEW_DESCRIPTOR,
     endorsements::RECORD,
     endorsements::REVOKE,
     endorsements::LIST,

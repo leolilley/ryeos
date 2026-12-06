@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T21:11:24Z:0111b69313dda3b62f10a311bb4873048d3955befd63a6dedee7ca311e3bed05:HFLb3Ci0BbKEZr4HLFXCohuZ8rkRsK+RjVIyUlM3w5Is/17j8YfX8j96xQvCz+aPpo6KtAToawX7zgaI0yTwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T09:46:16Z:7735461f44c670262cf8a9644318d81ee9edccceeda494d914d75263138843d1:gVfSqhsASj8MBLibCZgWUikM0lJfuMDGcFNTgt2yivoKnZvnATNL/5dNQ3I+wsmaNTQ48gGXRoA1khsBUVwICA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: gruvbox
 title: Gruvbox
 palette:
@@ -14,15 +14,24 @@ surface_grounds:
   "surface:ryeos/ui/base": { picture: "picture:ryeos/marble-youth", role: hero }
   "surface:ryeos/ui/lens": { picture: "picture:ryeos/marble-youth", role: hero }
   "surface:ryeos/ui/workbench": { picture: "picture:ryeos/marble-youth", role: hero }
-  "surface:ryeos/ui/project": { picture: "picture:ryeos/piranesi-tower", role: hero }
+  "surface:ryeos/ui/project": { picture: "picture:ryeos/youth-wide", role: hero }
   "surface:ryeos/ui/node": { picture: "picture:ryeos/piranesi-tower", role: hero }
   "surface:ryeos/ui/base-observe": { picture: "picture:ryeos/marble-youth", role: hero }
   "surface:ryeos/ui/lens-observe": { picture: "picture:ryeos/marble-youth", role: hero }
   "surface:ryeos/ui/member-home": { picture: "picture:ryeos/marble-youth", role: hero }
-# Pictures for a subject that has none of its own, by slot. A subject takes
-# the entry at sha256(subject key) mod list length.
+# Pictures for a subject that has none of its own, by slot: the look study's
+# card set. A subject takes the entry at sha256(subject key) mod list length.
 grounds:
   project:
-    - { picture: "picture:ryeos/marble-youth", role: card }
+    - { picture: "picture:ryeos/eros-sleeping", role: card }
+    - { picture: "picture:ryeos/martin-joshua", role: card }
+    - { picture: "picture:ryeos/hokusai-wave", role: card }
+    - { picture: "picture:ryeos/piranesi-well", role: card }
+    - { picture: "picture:ryeos/martin-paradise", role: card }
     - { picture: "picture:ryeos/marble-polykleitos", role: card }
-    - { picture: "picture:ryeos/piranesi-tower", role: card }
+    - { picture: "picture:ryeos/atlas-grey", role: card }
+    - { picture: "picture:ryeos/atlas-clodion", role: card }
+    - { picture: "picture:ryeos/dionysus-torso", role: card }
+    - { picture: "picture:ryeos/nike-torso", role: card }
+    - { picture: "picture:ryeos/piranesi-platform", role: card }
+    - { picture: "picture:ryeos/martin-feast", role: card }

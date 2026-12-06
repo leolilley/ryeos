@@ -248,6 +248,7 @@
       "schema": 2,
       "id": "overview",
       "title": "Overview",
+      "presentation": "page",
       "root": {
         "type": "split",
         "axis": "horizontal",
@@ -396,6 +397,7 @@
       "schema": 2,
       "id": "member-overview",
       "title": "Overview",
+      "presentation": "page",
       "root": {
         "type": "split",
         "axis": "horizontal",
