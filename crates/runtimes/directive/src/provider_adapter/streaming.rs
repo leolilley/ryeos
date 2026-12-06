@@ -4638,6 +4638,8 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                     ("high".to_string(), json!("high")),
                     ("max".to_string(), json!("max")),
                 ]),
+                default: None,
+                order: None,
             }),
             capture: Vec::new(),
             replay: None,
@@ -4661,6 +4663,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Disabled,
                 effort: None,
+                max_effort: None,
             }),
         )
         .unwrap();
@@ -4677,6 +4680,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             Some(&ReasoningConfig {
                 mode: ReasoningMode::ProviderDefault,
                 effort: Some("max".to_string()),
+                max_effort: None,
             }),
         )
         .unwrap();
@@ -4693,6 +4697,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Enabled,
                 effort: None,
+                max_effort: None,
             }),
         )
         .expect_err("invalid provider template shape must fail closed");

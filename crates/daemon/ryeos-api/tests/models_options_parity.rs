@@ -329,3 +329,50 @@ fn a_malformed_explicit_target_is_refused_the_same_way_by_both() {
         assert_both_refuse(&block, &routing_value, &routing, code);
     }
 }
+
+#[test]
+fn a_max_effort_ceiling_is_read_the_same_way_by_both() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    // A well-formed ceiling parses on both sides, and neither side's
+    // `{mode, effort}` form carries it: the ceiling is judged against the
+    // provider's order at launch and never sealed.
+    let block = serde_json::json!({
+        "provider": "p", "name": "m", "context_window": 1000,
+        "reasoning": {"mode": "enabled", "effort": "high", "max_effort": "high"}
+    });
+    compare("ceiling", &block, &routing_value, &routing);
+    let options = resolve_block(&block, &routing).unwrap();
+    assert_eq!(
+        options.reasoning,
+        serde_json::json!({"mode": "enabled", "effort": "high"})
+    );
+    // A malformed ceiling is refused by both.
+    let block = serde_json::json!({
+        "provider": "p", "name": "m", "context_window": 1000,
+        "reasoning": {"mode": "enabled", "max_effort": 3}
+    });
+    assert_both_refuse(&block, &routing_value, &routing, "model_target_invalid");
+}
+
+/// The options read cannot yet judge a ceiling (it has no provider config
+/// source), so the shared judgement is compared directly with the launch's
+/// own refusal vocabulary: the same function the launch calls.
+#[test]
+fn the_shared_ceiling_judgement_uses_the_launchs_codes() {
+    use ryeos_runtime::model_target::judge_effort_ceiling;
+    let order: Vec<String> = ["high", "max"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        judge_effort_ceiling("p", Some("max"), Some("high"), Some(order.as_slice()))
+            .unwrap_err()
+            .code,
+        "effort_above_ceiling"
+    );
+    assert_eq!(
+        judge_effort_ceiling("p", Some("max"), Some("high"), None)
+            .unwrap_err()
+            .code,
+        "effort_order_absent"
+    );
+    assert!(judge_effort_ceiling("p", Some("max"), None, None).is_ok());
+}

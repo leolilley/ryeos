@@ -697,6 +697,15 @@ pub struct ReasoningModeValues {
 pub struct ReasoningEffortSchemaConfig {
     pub path: String,
     pub values: BTreeMap<String, Value>,
+    /// The effort a request runs at when the binding names none, one of the
+    /// `values` keys. Absent: the provider applies its own default on the wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// The efforts from lowest to highest, a permutation of the `values` keys.
+    /// Only a binding's `max_effort` ceiling needs it; ordering never comes
+    /// from the `values` map or the file's key order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2705,6 +2714,7 @@ pub fn prepare_directive_launch(
             )
         })?;
     validate_reasoning_selection(
+        &target.provider_id,
         target.reasoning.as_ref(),
         resolved_provider
             .schemas
@@ -2736,7 +2746,12 @@ pub fn prepare_directive_launch(
         model_name: target.model_name,
         context_window: target.context_window,
         sampling: target.sampling,
-        reasoning: target.reasoning,
+        // The ceiling was judged above; the sealed policy keeps the closed
+        // `{mode, effort}` shape the runtime reads.
+        reasoning: target.reasoning.map(|reasoning| ReasoningConfig {
+            max_effort: None,
+            ..reasoning
+        }),
         matched_profile,
         config_value_digest: provider_entry.value_digest.clone(),
         config_sources: provider_entry.contributors.clone(),
@@ -2966,6 +2981,7 @@ fn validate_provider_id(value: &str) -> std::result::Result<(), DirectivePrepara
 }
 
 fn validate_reasoning_selection(
+    provider_id: &str,
     reasoning: Option<&ReasoningConfig>,
     schema: Option<&ReasoningSchemaConfig>,
 ) -> std::result::Result<(), DirectivePreparationError> {
@@ -3000,7 +3016,48 @@ fn validate_reasoning_selection(
             ));
         }
     }
+    let effort_schema = schema.and_then(|schema| schema.effort.as_ref());
+    // Disabled reasoning sends no effort, so the provider default is not in play.
+    let effective = reasoning.effort.as_deref().or_else(|| {
+        (reasoning.mode != ReasoningMode::Disabled)
+            .then(|| effort_schema.and_then(|config| config.default.as_deref()))
+            .flatten()
+    });
+    ryeos_runtime::model_target::judge_effort_ceiling(
+        provider_id,
+        effective,
+        reasoning.max_effort.as_deref(),
+        effort_schema.and_then(|config| config.order.as_deref()),
+    )
+    .map_err(effort_ceiling_error)?;
     Ok(())
+}
+
+/// The launch's typed error for a refused effort ceiling: the shared code, and
+/// the structured facts as details.
+fn effort_ceiling_error(
+    refusal: ryeos_runtime::model_target::EffortCeilingRefusal,
+) -> DirectivePreparationError {
+    let mut error = DirectivePreparationError::configuration(refusal.code, refusal.message);
+    error.details.insert(
+        "provider_id".to_string(),
+        DirectiveDiagnosticScalar::String(refusal.provider_id),
+    );
+    if let Some(requested) = refusal.requested {
+        error.details.insert(
+            "requested".to_string(),
+            DirectiveDiagnosticScalar::String(requested),
+        );
+    }
+    error.details.insert(
+        "ceiling".to_string(),
+        DirectiveDiagnosticScalar::String(refusal.ceiling),
+    );
+    error.details.insert(
+        "order".to_string(),
+        DirectiveDiagnosticScalar::String(refusal.order.join(",")),
+    );
+    error
 }
 
 fn validate_reasoning_schema(config: &ReasoningSchemaConfig, context: &str) -> Result<()> {
@@ -3042,6 +3099,33 @@ fn validate_reasoning_schema(config: &ReasoningSchemaConfig, context: &str) -> R
                 anyhow::anyhow!("provider config{context}: reasoning effort key: {message}")
             })?;
             validate_reasoning_wire_value("reasoning.effort.values", value, context)?;
+        }
+        if let Some(default) = effort.default.as_deref()
+            && !effort.values.contains_key(default)
+        {
+            bail!(
+                "provider config{context}: reasoning.effort.default {default:?} is not one of the declared values"
+            );
+        }
+        if let Some(order) = effort.order.as_ref() {
+            let mut seen = std::collections::BTreeSet::new();
+            for name in order {
+                if !effort.values.contains_key(name) {
+                    bail!(
+                        "provider config{context}: reasoning.effort.order names {name:?}, which is not a declared value"
+                    );
+                }
+                if !seen.insert(name.as_str()) {
+                    bail!(
+                        "provider config{context}: reasoning.effort.order names {name:?} more than once"
+                    );
+                }
+            }
+            if seen.len() != effort.values.len() {
+                bail!(
+                    "provider config{context}: reasoning.effort.order must name every declared value exactly once"
+                );
+            }
         }
     }
     if let (Some(mode), Some(effort)) = (config.mode.as_ref(), config.effort.as_ref())
@@ -3509,6 +3593,8 @@ mod reasoning_tests {
                     ("high".to_string(), Value::String("high".to_string())),
                     ("max".to_string(), Value::String("max".to_string())),
                 ]),
+                default: None,
+                order: None,
             }),
             capture: Vec::new(),
             replay: None,
@@ -3517,11 +3603,14 @@ mod reasoning_tests {
 
     #[test]
     fn absent_reasoning_policy_preserves_provider_default_without_schema() {
-        validate_reasoning_selection(None, None).expect("absent policy must remain compatible");
+        validate_reasoning_selection("fixture", None, None)
+            .expect("absent policy must remain compatible");
         validate_reasoning_selection(
+            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::ProviderDefault,
                 effort: None,
+                max_effort: None,
             }),
             None,
         )
@@ -3531,9 +3620,11 @@ mod reasoning_tests {
     #[test]
     fn explicit_reasoning_mode_requires_a_signed_provider_mapping() {
         let error = validate_reasoning_selection(
+            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Disabled,
                 effort: None,
+                max_effort: None,
             }),
             None,
         )
@@ -3549,9 +3640,11 @@ mod reasoning_tests {
     #[test]
     fn disabled_reasoning_rejects_effort_even_when_both_are_mapped() {
         let error = validate_reasoning_selection(
+            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Disabled,
                 effort: Some("high".to_string()),
+                max_effort: None,
             }),
             Some(&schema()),
         )
@@ -3562,9 +3655,11 @@ mod reasoning_tests {
     #[test]
     fn unsupported_effort_fails_closed_at_launch_preparation() {
         let error = validate_reasoning_selection(
+            "fixture",
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Enabled,
                 effort: Some("low".to_string()),
+                max_effort: None,
             }),
             Some(&schema()),
         )
@@ -3598,6 +3693,7 @@ mod reasoning_tests {
         let expected = ReasoningConfig {
             mode: ReasoningMode::Disabled,
             effort: None,
+            max_effort: None,
         };
         let snapshot = snapshot(Some(expected.clone()));
         let authority = resolve_accounting_authority(
@@ -3655,12 +3751,218 @@ mod reasoning_tests {
         let expected = ReasoningConfig {
             mode: ReasoningMode::Disabled,
             effort: None,
+            max_effort: None,
         };
         assert_eq!(prepared.snapshot.reasoning, Some(expected.clone()));
         assert_eq!(
             prepared.runtime_facts.get("reasoning"),
             Some(&serde_json::to_value(expected).expect("reasoning fact"))
         );
+    }
+
+    fn effort_provider(extra: Value) -> ProviderConfig {
+        let mut value = serde_json::to_value(launch_provider()).expect("provider value");
+        let effort = value
+            .pointer_mut("/schemas/reasoning/effort")
+            .and_then(Value::as_object_mut)
+            .expect("effort schema object");
+        for (key, item) in extra.as_object().expect("extra keys") {
+            effort.insert(key.clone(), item.clone());
+        }
+        serde_json::from_value(value).expect("provider with effort keys")
+    }
+
+    fn prepare_with(
+        provider: &ProviderConfig,
+        reasoning: Value,
+    ) -> std::result::Result<DirectiveLaunchPreparation, DirectivePreparationError> {
+        let composed = serde_json::json!({
+            "model": {
+                "provider": "fixture",
+                "name": "fixture-model",
+                "context_window": 16384,
+                "reasoning": reasoning
+            }
+        });
+        let config_id = "ryeos-runtime/model-providers/fixture".to_string();
+        let provider_catalog = BTreeMap::from([(
+            config_id.clone(),
+            VerifiedConfigItem {
+                value: serde_json::to_value(provider).expect("provider value"),
+                value_digest: "0".repeat(64),
+                contributors: vec![ProviderConfigSource {
+                    space: SnapshotItemSpace::Bundle,
+                    root_label: "bundle:fixture".to_string(),
+                    canonical_id: config_id,
+                    content_digest: "1".repeat(64),
+                    trust_class: SnapshotTrustClass::TrustedBundle,
+                }],
+            },
+        )]);
+        prepare_directive_launch(DirectiveLaunchPreparationInput {
+            primary_ref: "directive:test/model",
+            primary_composed: &composed,
+            model_ref: "directive:test/model",
+            model_composed: &composed,
+            model_routing: None,
+            provider_catalog: &provider_catalog,
+            execution: None,
+        })
+    }
+
+    #[test]
+    fn an_order_that_is_not_a_permutation_of_the_values_is_refused_at_config_load() {
+        for bad in [
+            vec!["high"],
+            vec!["high", "high"],
+            vec!["high", "max", "low"],
+            vec!["high", "max", "max"],
+        ] {
+            let mut schema = schema();
+            schema.effort.as_mut().expect("effort schema").order =
+                Some(bad.iter().map(|name| name.to_string()).collect());
+            validate_reasoning_schema(&schema, " test")
+                .expect_err("an order that is not a permutation must be refused");
+        }
+        let mut schema = schema();
+        schema.effort.as_mut().expect("effort schema").order =
+            Some(vec!["max".to_string(), "high".to_string()]);
+        validate_reasoning_schema(&schema, " test").expect("a permutation is accepted");
+    }
+
+    #[test]
+    fn an_effort_default_outside_the_values_is_refused_at_config_load() {
+        let mut schema = schema();
+        schema.effort.as_mut().expect("effort schema").default = Some("low".to_string());
+        validate_reasoning_schema(&schema, " test").expect_err("default outside the values");
+        schema.effort.as_mut().expect("effort schema").default = Some("high".to_string());
+        validate_reasoning_schema(&schema, " test").expect("default inside the values");
+    }
+
+    #[test]
+    fn a_provider_config_without_the_new_keys_hashes_as_before() {
+        let provider = launch_provider();
+        let value = serde_json::to_value(&provider).expect("provider value");
+        let effort = value
+            .pointer("/schemas/reasoning/effort")
+            .and_then(Value::as_object)
+            .expect("effort schema object");
+        assert!(!effort.contains_key("default"));
+        assert!(!effort.contains_key("order"));
+        // With the keys declared they are part of the hashed config.
+        let ordered = effort_provider(serde_json::json!({"order": ["high", "max"]}));
+        assert_ne!(
+            ResolvedProviderSnapshot::compute_hash(&provider).expect("hash"),
+            ResolvedProviderSnapshot::compute_hash(&ordered).expect("hash")
+        );
+    }
+
+    #[test]
+    fn a_binding_with_max_effort_above_a_providers_order_is_refused_before_contact() {
+        // No order declared: refused on the binding.
+        let no_order = launch_provider();
+        let error = prepare_with(
+            &no_order,
+            serde_json::json!({"mode": "enabled", "effort": "high", "max_effort": "high"}),
+        )
+        .expect_err("a ceiling needs an order");
+        assert_eq!(error.code, "effort_order_absent");
+        assert_eq!(error.binding, Some(MODEL_BINDING));
+        assert_eq!(
+            error.details.get("provider_id"),
+            Some(&DirectiveDiagnosticScalar::String("fixture".to_string()))
+        );
+
+        // Order declared: an effort above the ceiling is refused with details.
+        let ordered = effort_provider(serde_json::json!({"order": ["high", "max"]}));
+        let error = prepare_with(
+            &ordered,
+            serde_json::json!({"mode": "enabled", "effort": "max", "max_effort": "high"}),
+        )
+        .expect_err("max is above the ceiling");
+        assert_eq!(error.code, "effort_above_ceiling");
+        assert_eq!(
+            error.details.get("requested"),
+            Some(&DirectiveDiagnosticScalar::String("max".to_string()))
+        );
+        assert_eq!(
+            error.details.get("ceiling"),
+            Some(&DirectiveDiagnosticScalar::String("high".to_string()))
+        );
+        assert_eq!(
+            error.details.get("order"),
+            Some(&DirectiveDiagnosticScalar::String("high,max".to_string()))
+        );
+
+        // A provider default above the ceiling is refused too, not clamped.
+        let default_max =
+            effort_provider(serde_json::json!({"order": ["high", "max"], "default": "max"}));
+        let error = prepare_with(
+            &default_max,
+            serde_json::json!({"mode": "enabled", "max_effort": "high"}),
+        )
+        .expect_err("the provider default is above the ceiling");
+        assert_eq!(error.code, "effort_above_ceiling");
+
+        // At the ceiling it is admitted.
+        prepare_with(
+            &ordered,
+            serde_json::json!({"mode": "enabled", "effort": "high", "max_effort": "high"}),
+        )
+        .expect("an effort at the ceiling is admitted");
+    }
+
+    #[test]
+    fn a_snapshot_with_a_ceiling_serializes_the_same_as_one_without() {
+        let provider = effort_provider(serde_json::json!({"order": ["high", "max"]}));
+        let with_ceiling = prepare_with(
+            &provider,
+            serde_json::json!({"mode": "enabled", "effort": "high", "max_effort": "max"}),
+        )
+        .expect("admitted with a ceiling");
+        let without = prepare_with(
+            &provider,
+            serde_json::json!({"mode": "enabled", "effort": "high"}),
+        )
+        .expect("admitted without a ceiling");
+        assert_eq!(
+            serde_json::to_value(&with_ceiling.snapshot).expect("snapshot"),
+            serde_json::to_value(&without.snapshot).expect("snapshot")
+        );
+        assert_eq!(with_ceiling.runtime_facts, without.runtime_facts);
+        let reasoning = with_ceiling.runtime_facts.get("reasoning").expect("fact");
+        assert!(reasoning.get("max_effort").is_none());
+    }
+
+    #[test]
+    fn the_sealed_snapshot_keeps_its_effort_when_the_provider_default_changes_later() {
+        let first =
+            effort_provider(serde_json::json!({"order": ["high", "max"], "default": "high"}));
+        let reasoning = serde_json::json!({"mode": "enabled"});
+        let sealed = prepare_with(&first, reasoning.clone()).expect("first launch");
+        let sealed_value = serde_json::to_value(&sealed.snapshot).expect("snapshot");
+
+        // A later config edit does not touch the sealed snapshot: it is a value
+        // a continuation reads back as it was written.
+        let changed =
+            effort_provider(serde_json::json!({"order": ["high", "max"], "default": "max"}));
+        let reread: ResolvedProviderSnapshot =
+            serde_json::from_value(sealed_value.clone()).expect("sealed snapshot parses");
+        assert_eq!(reread.config_hash, sealed.snapshot.config_hash);
+        assert_eq!(reread.reasoning, sealed.snapshot.reasoning);
+        assert_eq!(
+            serde_json::to_value(&reread).expect("snapshot"),
+            sealed_value
+        );
+        assert_eq!(
+            ResolvedProviderSnapshot::compute_hash(&reread.provider).expect("hash"),
+            reread.config_hash
+        );
+
+        // Preparing again (an operator rebind) reads the changed config and
+        // yields a different hash.
+        let again = prepare_with(&changed, reasoning).expect("re-prepared launch");
+        assert_ne!(again.snapshot.config_hash, sealed.snapshot.config_hash);
     }
 }
 

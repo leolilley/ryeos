@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T15:57:09Z:ea1a82151038421b9bb746b6b633fa7ceec344aa134fb8cacc90d5c0676df065:41mIlPWSwyIYp8sIAjBxA10n/Ok1xdVOicQ4cutA4qXyrZwcZJ3uH3pvad90c2gSk/hXl2sgUkMamiAJH3h8DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T16:40:51Z:b1ec4961ea4225189aee68d119c34df4c3042b1aae308695d100c5cc064a8ca2:xSqaJH562ufSClYeDmSq9MoF61oJh+68pkZBjIRowZr6rtV6JhpE+3bKF/MAkS5lWhIJbWWhUIuBznbQ3rD3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -129,6 +129,51 @@ project-root model-routing override that points at a provider is only
 honored under the daemon's project-config policy (e.g.
 `RYEOS_ALLOW_PROJECT_PROVIDER_CONFIG=1`); otherwise sign the override into
 the active bundle.
+
+## Effort ceilings and variants
+
+A provider config's `schemas.reasoning.effort` declares the efforts it accepts
+as `values`. Two optional keys make effort data a binding can be judged
+against:
+
+- `default`: the effort a request runs at when the binding names none. It must
+  be one of the `values` keys. Without it the provider applies its own default
+  on the wire, which nothing here can judge.
+- `order`: the efforts from lowest to highest. It must name every `values` key
+  exactly once, with no extras and no repeats; a config that does not is
+  refused when it loads. Order never comes from the `values` map or from the
+  order of keys in the file.
+
+A model binding's `reasoning` block may set `max_effort`, the highest effort
+that binding may run at. The launch judges it before any provider contact:
+
+- the effective effort is the binding's `effort`, else the provider's
+  `default`;
+- a binding that sets `max_effort` against a provider that declares no `order`
+  is refused with `effort_order_absent`. The refusal is on the binding, and
+  names the provider;
+- an effective effort above `max_effort` by `order` is refused with
+  `effort_above_ceiling`, carrying the `requested` effort, the `ceiling` and
+  the `order`. A provider `default` above the ceiling is refused the same way,
+  at admission. Nothing is clamped: an effort is run as written or refused;
+- a `max_effort` or an effort that is not in `order` is refused as an unknown
+  effort (`model_reasoning_unsupported`);
+- a binding with no `max_effort` is not judged and needs no `order`.
+
+`max_effort` is judged and then dropped: the reasoning sealed with a thread
+keeps its `{mode, effort}` shape, so a thread launched under a ceiling seals
+the same snapshot as one without. A thread's effort is fixed by its sealed
+binding and the hash-pinned provider config, so changing a provider's `default`
+later never moves a running thread or a plain continuation; only a new launch,
+or an operator rebind, judges the current config again.
+
+An effort variant of a model is its own signed binding item (for example one
+binding for a tier at `high` and another at `max`). Each is a separate option
+with its own opaque `option_id`, so each is one sealable configuration and a
+rebind is judged per option. There is no variant field on a row.
+
+A node older than this change refuses a provider config that carries `default`
+or `order`, and a binding that carries `max_effort`, as unknown keys.
 
 ## Reading the model choices
 
