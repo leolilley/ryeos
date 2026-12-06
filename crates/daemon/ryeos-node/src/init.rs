@@ -2794,8 +2794,35 @@ pub fn preflight_host_service_adapter(
     opts: &InitOptions,
     init: lillux::host_floor::InitSystem,
 ) -> Result<()> {
-    let Some(name) = opts.node_profile.as_deref() else {
+    let Some((name, profile)) = selected_init_profile(opts)? else {
         return Ok(());
+    };
+    require_host_service_adapter(&name, &profile, init)
+}
+
+/// Whether the selected node profile's host class runs its jobs under a host
+/// service (its isolation policy requires process scopes), judged from the
+/// options alone, before anything is written. A run with no node profile
+/// needs none.
+pub fn init_needs_host_service(opts: &InitOptions) -> Result<bool> {
+    let Some((name, profile)) = selected_init_profile(opts)? else {
+        return Ok(false);
+    };
+    profile_needs_host_service(&profile)
+}
+
+/// The signed node profile `opts` selects, with its host class chosen; `None`
+/// when no profile is named.
+fn selected_init_profile(
+    opts: &InitOptions,
+) -> Result<
+    Option<(
+        String,
+        ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+    )>,
+> {
+    let Some(name) = opts.node_profile.as_deref() else {
+        return Ok(None);
     };
     require_source_dir(opts)?;
     let mut publisher_pins = vec![(
@@ -2812,7 +2839,20 @@ pub fn preflight_host_service_adapter(
     let trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
     let profile = load_trusted_init_node_profile(&opts.source_dir, name, &trust)?;
     let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
-    require_host_service_adapter(name, &profile, init)
+    Ok(Some((name.to_owned(), profile)))
+}
+
+fn profile_needs_host_service(
+    profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+) -> Result<bool> {
+    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        Path::new("selected-node-profile"),
+    )?;
+    Ok(matches!(
+        isolation.process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    ))
 }
 
 /// A host class whose jobs need process scopes runs under a host service;
@@ -2823,14 +2863,7 @@ fn require_host_service_adapter(
     profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
     init: lillux::host_floor::InitSystem,
 ) -> Result<()> {
-    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
-        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
-        Path::new("selected-node-profile"),
-    )?;
-    let needs_service = matches!(
-        isolation.process_scopes,
-        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
-    );
+    let needs_service = profile_needs_host_service(profile)?;
     if needs_service && !init.has_host_service_adapter() {
         bail!(
             "host_service_init_unsupported: node profile `{name}`'s selected host class needs a \
