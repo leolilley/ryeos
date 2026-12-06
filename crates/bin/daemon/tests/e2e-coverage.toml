@@ -334,7 +334,7 @@ paths = ["bundles/core/.ryeos/services/identity/**", "crates/daemon/ryeos-api/sr
 authority = true
 
 [tests.graph_action_completes_with_permitted_cap_e2e]
-covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
+covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/callback_token.rs"]
 
 [tests.graph_crash_recovery_e2e]
@@ -394,7 +394,7 @@ paths = ["crates/daemon/ryeos-app/src/host_access.rs"]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
 [tests.inline_in_process_child_lineage_e2e]
-covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
+covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]
 
 [tests.install_boundary_guard]
