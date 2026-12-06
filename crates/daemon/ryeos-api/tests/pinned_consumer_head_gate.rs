@@ -56,6 +56,7 @@ fn store_declared_snapshot(cas: &lillux::CasStore, name: &str, marker: &str) -> 
 
 #[test]
 fn a_pinned_project_consumer_is_prepared_only_for_the_principals_current_head() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_node, _state_owner, state) = test_state::build_test_state_with_bundles();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)

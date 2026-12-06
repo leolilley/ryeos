@@ -117,6 +117,7 @@ fn observation_context() -> ryeos_ui::browser_session::LaunchContext {
 #[test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 fn dispatch_transport_is_unrecorded() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let ctx = PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -287,12 +288,15 @@ async fn session_cookie_required() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn session_local_invocation_publishes_to_session_bus() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
-    let (session_id, ctx, producer, coordinate) = test_state::live_shipped_presentation_in_project(
-        &state,
-        &test_state::fixture_project_root(&state),
-    )
-    .await;
+    // Registering a host folder is the operator's own seat's act.
+    let (session_id, ctx, producer, coordinate) =
+        test_state::live_shipped_operator_seat_in_project(
+            &state,
+            &test_state::fixture_project_root(&state),
+        )
+        .await;
     let state = Arc::new(state);
     let folder = tempfile::TempDir::new().expect("folder to register");
 
@@ -392,6 +396,7 @@ async fn session_local_invocation_publishes_to_session_bus() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn read_only_thread_sources_replay_without_recording_service_threads() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (session_id, ctx, producer, coordinate) = mint_live_session(&state).await;
     let state = Arc::new(state);
@@ -618,6 +623,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
 /// not in the compiled binding either.
 #[tokio::test]
 async fn a_crafted_call_outside_the_surface_ceiling_is_refused_at_dispatch() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (_session_id, ctx, producer, coordinate) =
         test_state::live_presentation_with_surface(&state, "surface:ryeos/ui/base-observe").await;

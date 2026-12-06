@@ -110,6 +110,27 @@ fn evidence_invalid(detail: impl Into<String>) -> anyhow::Error {
     refusal(ApplyRefusalCode::LaneEvidenceInvalid, detail)
 }
 
+fn standing_refused(detail: impl Into<String>) -> anyhow::Error {
+    refusal(ApplyRefusalCode::PublisherStandingRefused, detail)
+}
+
+/// Whether the stage's publisher still stands on this node: pinned, neither
+/// retired nor revoked, and with standing for the manifest's digest. Any
+/// refusal is `publisher_standing_refused`, whose detail carries the check's
+/// own stable code.
+fn check_publisher_standing(
+    trust: &ryeos_engine::trust::TrustStore,
+    manifest: &ryeos_engine::trust::PublicationManifest,
+) -> Result<()> {
+    check_publisher_pinned(trust, manifest).map_err(|error| {
+        standing_refused(format!(
+            "the publisher is not a signer this node trusts now: {error}"
+        ))
+    })?;
+    check_manifest_standing(trust, manifest)
+        .map_err(|error| standing_refused(format!("the publisher has no standing now: {error}")))
+}
+
 fn evidence<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Result<&'a [u8]> {
     files
         .get(name)
@@ -245,13 +266,7 @@ pub(crate) fn prepare_apply_lane(
             "the publication's file list does not hash to the stage's tree digest",
         ));
     }
-    check_publisher_pinned(authority.node_trust_store, &verified.manifest).map_err(|error| {
-        evidence_invalid(format!(
-            "the publisher is not a signer this node trusts now: {error}"
-        ))
-    })?;
-    check_manifest_standing(authority.node_trust_store, &verified.manifest)
-        .map_err(|error| evidence_invalid(format!("the publisher has no standing now: {error}")))?;
+    check_publisher_standing(authority.node_trust_store, &verified.manifest)?;
 
     // The policy as it is now, through the loader that verifies it. A missing
     // or unreadable section turns the lane off for this apply.
@@ -346,7 +361,89 @@ pub(crate) fn applied_lane_report(lane: &LaneInstall) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lillux::crypto::SigningKey;
+    use lillux::signature::compute_fingerprint;
+    use ryeos_engine::trust::{
+        PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationManifest, SignerRecord,
+        SignerRole, SignerScope, SignerStatus, TrustStore,
+    };
     use ryeos_node_runtime::node_policy::NodePolicySnapshot;
+
+    fn node_verifying_key() -> lillux::crypto::VerifyingKey {
+        SigningKey::from_bytes(&[7; 32]).verifying_key()
+    }
+
+    fn publisher_key() -> lillux::crypto::VerifyingKey {
+        SigningKey::from_bytes(&[11; 32]).verifying_key()
+    }
+
+    fn publisher_manifest() -> PublicationManifest {
+        PublicationManifest {
+            kind: PUBLICATION_MANIFEST_KIND.to_owned(),
+            schema: PUBLICATION_MANIFEST_SCHEMA.to_owned(),
+            bundle_name: "demo".to_owned(),
+            bundle_version: "1.2.3".to_owned(),
+            bundle_manifest_digest: "b".repeat(64),
+            publisher_fingerprint: format!("fp:{}", compute_fingerprint(&publisher_key())),
+            file_count: 0,
+            total_bytes: 0,
+            entries: vec![],
+        }
+    }
+
+    fn trust_with(status: SignerStatus) -> TrustStore {
+        let mut record = SignerRecord::new(
+            &publisher_key(),
+            "publisher",
+            SignerRole::Publisher,
+            SignerScope::publisher_default(),
+            status,
+        );
+        record.event = "e".repeat(64);
+        TrustStore::from_registry(node_verifying_key(), vec![record]).unwrap()
+    }
+
+    fn standing_refusal(trust: &TrustStore) -> ApplyRefusal {
+        let error = check_publisher_standing(trust, &publisher_manifest()).unwrap_err();
+        ApplyRefusal::find(&error)
+            .expect("a typed apply refusal")
+            .clone()
+    }
+
+    #[test]
+    fn a_publisher_that_stands_passes_the_apply_standing_check() {
+        check_publisher_standing(&trust_with(SignerStatus::Active), &publisher_manifest()).unwrap();
+    }
+
+    #[test]
+    fn a_retired_revoked_or_unpinned_publisher_is_refused_under_the_standing_code() {
+        for (trust, stable) in [
+            (trust_with(SignerStatus::Retired), "trust_signer_retired"),
+            (
+                trust_with(SignerStatus::Revoked),
+                "publication_publisher_revoked",
+            ),
+            (
+                TrustStore::from_registry(node_verifying_key(), vec![]).unwrap(),
+                "publication_publisher_unpinned",
+            ),
+        ] {
+            let refusal = standing_refusal(&trust);
+            assert_eq!(
+                refusal.code(),
+                ApplyRefusalCode::PublisherStandingRefused,
+                "{stable}"
+            );
+            assert!(refusal.detail().contains(stable), "{}", refusal.detail());
+            assert!(
+                refusal
+                    .detail()
+                    .contains(&compute_fingerprint(&publisher_key())),
+                "{}",
+                refusal.detail()
+            );
+        }
+    }
 
     #[test]
     fn a_snapshot_without_the_section_has_no_grants_and_predicts_the_lane_off() {
@@ -390,6 +487,7 @@ mod tests {
         for code in [
             ApplyRefusalCode::LaneRefused,
             ApplyRefusalCode::LaneEvidenceInvalid,
+            ApplyRefusalCode::PublisherStandingRefused,
             ApplyRefusalCode::LanePolicyUnavailable,
             ApplyRefusalCode::LaneNameRefused,
             ApplyRefusalCode::BundleIdReserved,
@@ -397,7 +495,9 @@ mod tests {
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        assert_eq!(ApplyRefusalCode::ALL.len(), 27);
+        // The 29th code, apply_mode_mismatch, is refused by apply itself and
+        // is not one a lane makes, so it is not in the list above.
+        assert_eq!(ApplyRefusalCode::ALL.len(), 29);
     }
 
     #[test]
