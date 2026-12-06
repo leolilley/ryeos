@@ -218,6 +218,25 @@ fn select_valid_slot(file: &mut File) -> Result<Option<(usize, AnchorRecord)>> {
     Ok(best)
 }
 
+/// The anchor's last structurally valid record, read from the file under
+/// `runtime` without taking its lock, creating anything or consulting the
+/// ledger. For a stopped-node command that records what an anchor held before
+/// it is removed. `None` when the file is absent, shorter than its two slots,
+/// or holds no valid slot (torn, foreign or checksum-invalid): the caller
+/// records the anchor as unreadable.
+pub fn read_last_valid_record(runtime: &lillux::PinnedDirectory) -> Result<Option<AnchorRecord>> {
+    let Some(mut file) = runtime
+        .open_regular(std::ffi::OsStr::new(ACCOUNTING_ANCHOR_FILENAME), false)
+        .context("open the financial anchor file")?
+    else {
+        return Ok(None);
+    };
+    Ok(select_valid_slot(&mut file)
+        .ok()
+        .flatten()
+        .map(|(_, record)| record))
+}
+
 impl AccountingAnchor {
     /// Open the anchor for `(site_id, epoch)`, creating and fsyncing the file
     /// AND its parent directory on first initialization. Holds an exclusive
@@ -535,6 +554,26 @@ mod tests {
 
     fn open(dir: &Path) -> AccountingAnchor {
         AccountingAnchor::open_or_init(dir, SITE, EPOCH).unwrap()
+    }
+
+    #[test]
+    fn the_last_valid_record_reads_without_the_site_and_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = lillux::PinnedDirectory::open(dir.path()).unwrap().unwrap();
+        assert_eq!(read_last_valid_record(&runtime).unwrap(), None);
+        {
+            let anchor = open(dir.path());
+            anchor
+                .compare_and_advance(SITE, EPOCH, 1, &digest_of("c1"))
+                .unwrap();
+        }
+        let record = read_last_valid_record(&runtime).unwrap().unwrap();
+        assert_eq!(record.budget_authority_site_id, SITE);
+        assert_eq!(record.ledger_epoch, EPOCH);
+        assert_eq!(record.financial_high_water, 1);
+        assert_eq!(record.financial_chain_digest, digest_of("c1"));
+        std::fs::write(dir.path().join(ACCOUNTING_ANCHOR_FILENAME), [0_u8; 512]).unwrap();
+        assert_eq!(read_last_valid_record(&runtime).unwrap(), None);
     }
 
     #[test]

@@ -714,6 +714,34 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.reset.accounting-ledger",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: crate::accounting_reset::ResetArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::reset_accounting),
+        recovery: Recovery {
+            record: "the accounting.resets record in runtime state, whose body names the request digest",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "a request whose record is already written finishes the removal and reports the recorded facts without writing a second record",
+        },
+    },
+    OperationSpec {
         id: "node.reset.replay-indexes",
         authority_bearing: false,
         local_signer_only: false,
@@ -1860,6 +1888,7 @@ mod tests {
             "node.allow-restart",
             "node.reset.execution-history",
             "node.reset.execution-history-scratch",
+            "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
             "node.large-objects.purge-quarantine",
@@ -1893,7 +1922,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 44);
+        assert_eq!(operations().len(), 45);
     }
 
     #[test]
@@ -1934,6 +1963,7 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.reset.accounting-ledger",
                 "node.authorize-client",
                 "node.remote.pin",
                 "node.registry.pin",
@@ -2054,7 +2084,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 24);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 25);
     }
 
     #[test]

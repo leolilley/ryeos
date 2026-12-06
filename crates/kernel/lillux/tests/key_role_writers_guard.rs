@@ -86,6 +86,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "pin_remote",
     ),
     (
+        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
+        "handle",
+        "create_authorized_key_toml",
+    ),
+    (
         "crates/daemon/ryeos-api/src/remote/config.rs",
         "pin_remote",
         "write_remote_pin",
