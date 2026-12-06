@@ -4,7 +4,15 @@ Notes for the next release. At release this file's content moves to
 `release-notes/v<version>.md` and this file starts again from this header.
 
 The release workflow (publish-ryeosd, job `qualify`) refuses a release while
-any cut since the last release has no entry under `## Cuts` here, in the
+any cut since the last release has no entry under `## CLI errors under `--json`
+
+A failing command run with `--json` now writes `{"error": {"code", "message"}}`
+(plus `details` when the source refusal had typed fields) as the whole of
+stdout; stderr keeps the text and the exit status is unchanged. Programs that
+parsed the text for a refusal can read `code` instead. The codes are listed in
+the CLI reference under "Failures with `--json`".
+
+## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
 
@@ -862,12 +870,3 @@ The core read service `service:items/list` answers on the schema `ryeos.read.ite
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
-
-## CLI errors under `--json`
-
-A failing command run with `--json` now writes `{"error": {"code", "message"}}`
-(plus `details` when the source refusal had typed fields) as the whole of
-stdout; stderr keeps the text and the exit status is unchanged. Programs that
-parsed the text for a refusal can read `code` instead. The codes are listed in
-the CLI reference under "Failures with `--json`".
-

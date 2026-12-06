@@ -119,9 +119,11 @@ impl CodedRefusal {
     /// Returns nothing when the text does not begin with a valid code.
     pub fn from_prefixed(text: &str) -> Option<Self> {
         let (code, rest) = text.split_once(": ")?;
-        Self::new(code, text, None)
-            .ok()
-            .filter(|_| !rest.is_empty())
+        // A bare word ("error", "warning") is a label, not a code.
+        if rest.is_empty() || !code.contains('_') {
+            return None;
+        }
+        Self::new(code, text, None).ok()
     }
 
     pub fn code(&self) -> &str {
@@ -306,6 +308,20 @@ mod tests {
         );
         assert!(CodedRefusal::from_prefixed("Not a code: text").is_none());
         assert!(CodedRefusal::from_prefixed("no colon here").is_none());
+    }
+
+    #[test]
+    fn a_code_survives_the_context_lines_above_it() {
+        let cause = anyhow::anyhow!("trust_node_identity_unavailable: node identity unreadable");
+        let wrapped = cause
+            .context("load trust store for verified node config")
+            .context("load verified node config");
+        let error = CliError::from_local_chain(None, wrapped.as_ref(), format!("{wrapped:#}"));
+        assert_eq!(error.code(), "trust_node_identity_unavailable");
+        assert!(error.to_string().starts_with("load verified node config:"));
+        let plain = anyhow::anyhow!("error: something broke");
+        let error = CliError::from_local_chain(None, plain.as_ref(), format!("{plain:#}"));
+        assert_eq!(error.code(), "cli_internal");
     }
 
     /// Every variant answers with a code that is valid and, unless the
