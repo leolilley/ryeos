@@ -16,6 +16,9 @@ use ryeos_node::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+use super::first_run_steps::{
+    FirstRunStep, HostServiceOutcome, around, first_run_steps, host_service_stop_lines,
+};
 use super::interaction::{
     Event, EventReader, Frame, InputAction, Key, Pager, SecretInput, TerminalGuard, TextInput,
 };
@@ -107,6 +110,27 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
             &journal,
             "Core initialization is preserved; optional provider setup was not changed.",
         );
+    }
+    let host_service_ready = journal.contains(Phase::HostServiceReady)
+        || ryeos_node::supervision::NodeHostService::discover_app_root(&options.init.app_root)?
+            .is_some();
+    let needs_host_service =
+        !host_service_ready && ryeos_node::init_needs_host_service(&options.init)?;
+    if first_run_steps(needs_host_service, host_service_ready).contains(&FirstRunStep::HostService)
+    {
+        match host_service_step(&mut ui, &options.init).await? {
+            HostServiceOutcome::Ready => {
+                journal.mark(Phase::HostServiceReady);
+                journal.save(&options.init.app_root)?;
+            }
+            HostServiceOutcome::Stopped { reason, next } => {
+                let detail = format!(
+                    "The node was not started: {reason}. Initialization is preserved.\n{}",
+                    next.join("\n")
+                );
+                return cancelled(ui, console, &journal, &detail);
+            }
+        }
     }
     #[cfg(feature = "model-provider-setup")]
     let setup = configure_provider(&mut ui, &options.init.app_root, &mut journal).await?;
@@ -365,6 +389,94 @@ async fn run_core_initialization(
                 }
             }
         }
+    }
+}
+
+/// Show the proposed node ceilings, confirm them, and provision the host
+/// service through the same function `ryeos node host setup` runs. Declined or
+/// failed: stop before the node starts and say how to finish by hand.
+async fn host_service_step(ui: &mut FlowUi, init: &InitOptions) -> Result<HostServiceOutcome> {
+    let app_root = init.app_root.as_path();
+    let start = crate::lifecycle_commands::start_command(app_root);
+    let stop = |reason: &str, resources: Option<&lillux::NodeHostResources>| {
+        let setup = match resources {
+            Some(resources) => crate::lifecycle_commands::host_setup_command(app_root, resources),
+            None => format!(
+                "ryeos node host setup --confirm --app-root {} --node-memory-bytes <bytes> --node-processes <count> --controller-reserve-bytes <bytes> --controller-oom-score-adj <value>",
+                app_root.display()
+            ),
+        };
+        host_service_stop_lines(reason, &setup, &start)
+    };
+    let Some(proposal) = ryeos_node::init_host_service_proposal(init)? else {
+        return Ok(stop("host_service_proposal_absent", None));
+    };
+    let resources = match proposed_for_this_machine(&proposal) {
+        Ok(resources) => resources,
+        Err(reason) => return Ok(stop(&reason, None)),
+    };
+    let daemon = crate::lifecycle_commands::installed_daemon()?;
+    if let Err(refusal) = lillux::check_administrator_request(&daemon) {
+        return Ok(stop(
+            &format!("{}: {refusal}", refusal.code()),
+            Some(&resources),
+        ));
+    }
+    let command = crate::lifecycle_commands::host_setup_command(app_root, &resources);
+    let body = format!(
+        "This node runs its jobs under an administrator-owned host service. It will be limited to {} of memory and {} processes, with {} kept for the controller. Confirming asks for your administrator password on the terminal, once; ryeos never sees it.\n\nThe same step by hand:\n{command}",
+        format_bytes(resources.maximum_memory_bytes),
+        resources.maximum_processes,
+        format_bytes(resources.controller_reserve_bytes),
+    );
+    if !ui.confirm("Host service", &body).await? {
+        return Ok(stop("host_service_declined", Some(&resources)));
+    }
+    let request = crate::lifecycle_commands::HostServiceRequest {
+        app_root: Some(init.app_root.clone()),
+        bind: init.bind,
+        uds_path: init.uds_path.clone(),
+        node_resources: resources,
+        bundle_publisher: None,
+    };
+    match ui.on_plain_terminal(|| crate::lifecycle_commands::provision_host_service(request)) {
+        Ok(_) => Ok(HostServiceOutcome::Ready),
+        Err(error) => Ok(stop(
+            &format!("host_service_failed: {error:#}"),
+            Some(&resources),
+        )),
+    }
+}
+
+/// The proposal as shown on this machine, or the typed reason there is none.
+fn proposed_for_this_machine(
+    proposal: &ryeos_node_runtime::node_policy::host_service_proposal::HostServiceProposal,
+) -> std::result::Result<lillux::NodeHostResources, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let capacity = lillux::machine_capacity::machine_capacity()
+            .map_err(|refusal| format!("{}: {refusal}", refusal.code()))?;
+        proposal
+            .for_machine(capacity.memory_bytes, capacity.tasks)
+            .map_err(|refusal| format!("{}: {refusal}", refusal.code()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = proposal;
+        Err(
+            "host_service_unsupported_platform: host service setup is only available on Linux"
+                .to_owned(),
+        )
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    if bytes.is_multiple_of(GIB) {
+        format!("{} GiB", bytes / GIB)
+    } else {
+        format!("{} MiB", bytes / MIB)
     }
 }
 
@@ -725,7 +837,7 @@ enum ValidationChoice {
 struct FlowUi {
     guard: TerminalGuard,
     frame: Frame<std::io::Stdout>,
-    events: EventReader,
+    events: Option<EventReader>,
     capabilities: TerminalCapabilities,
     started: std::time::Instant,
     width: u16,
@@ -740,12 +852,42 @@ impl FlowUi {
         Ok(Self {
             guard,
             frame: Frame::stdout(),
-            events,
+            events: Some(events),
             capabilities: console.capabilities(),
             started: std::time::Instant::now(),
             width,
             height,
         })
+    }
+
+    async fn next_event(&mut self) -> Result<Event> {
+        let reader = self
+            .events
+            .as_mut()
+            .context("the terminal event reader is suspended")?;
+        Ok(reader.next().await?)
+    }
+
+    /// Run `work` on the plain terminal: raw mode off, cursor shown, the event
+    /// reader dropped so nothing else reads the keyboard (an administrator
+    /// password prompt needs it). The alternate state is re-entered on every
+    /// exit path.
+    fn on_plain_terminal<T>(&mut self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        around(
+            self,
+            |ui| {
+                ui.frame.clear()?;
+                ui.events = None;
+                ui.guard.restore()?;
+                Ok(())
+            },
+            work,
+            |ui| {
+                ui.guard = TerminalGuard::enter()?;
+                ui.events = Some(EventReader::new(EVENT_TICK)?);
+                Ok(())
+            },
+        )
     }
 
     fn resize(&mut self, width: u16, height: u16) {
@@ -762,7 +904,7 @@ impl FlowUi {
         loop {
             tokio::select! {
                 output = &mut future => return Ok(Some(output)),
-                event = self.events.next() => match event? {
+                event = self.next_event() => match event? {
                     Event::Key(key) if key.is_control('c') || key.key == Key::Escape => {
                         return Ok(None)
                     }
@@ -814,7 +956,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push(format!("  {}", self.muted("enter continue  ·  esc cancel")));
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) if key.key == Key::Enter => return Ok(true),
                 Event::Key(key) if key.key == Key::Escape || key.is_control('c') => {
                     return Ok(false);
@@ -839,7 +981,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  enter accept  ·  esc cancel".to_string());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) => match input.handle_key(key) {
                     InputAction::Submit => return Ok(Some(input.value().to_string())),
                     InputAction::Cancel => return Ok(None),
@@ -878,7 +1020,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  input hidden  ·  enter accept  ·  esc cancel".to_string());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) => match input.handle_key(key) {
                     InputAction::Submit if allow_empty || !input.is_empty() => {
                         return Ok(Some(input));
@@ -908,7 +1050,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  y confirm  ·  n/esc no".to_string());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) if key.key == Key::Char('y') || key.key == Key::Enter => {
                     return Ok(true);
                 }
@@ -933,7 +1075,7 @@ impl FlowUi {
             let next = "enter complete initialization";
             let lines = identity_reveal_lines(&Identities::of(journal), full, next, self.sized());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) if key.key == Key::Enter => return Ok(true),
                 Event::Key(key) if key.key == Key::Char('f') => full = !full,
                 Event::Key(key) if key.key == Key::Escape || key.is_control('c') => {
@@ -1028,7 +1170,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  enter select  ·  j/k move  ·  esc skip".to_string());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) if matches!(key.key, Key::Down | Key::Char('j')) => list.next(),
                 Event::Key(key) if matches!(key.key, Key::Up | Key::Char('k')) => list.previous(),
                 Event::Key(key) if key.key == Key::PageDown || key.is_control('d') => {
@@ -1132,7 +1274,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  enter select  ·  j/k move  ·  esc skip".to_string());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) if matches!(key.key, Key::Down | Key::Char('j')) => list.next(),
                 Event::Key(key) if matches!(key.key, Key::Up | Key::Char('k')) => list.previous(),
                 Event::Key(key) if key.key == Key::Enter => {
@@ -1171,7 +1313,7 @@ impl FlowUi {
                     .to_string(),
             );
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key) if key.is_control('c') => return Ok(ValidationChoice::Skip),
                 Event::Key(key) if key.key == Key::Char('r') => return Ok(ValidationChoice::Retry),
                 Event::Key(key) if key.key == Key::Char('c') => {
@@ -1217,7 +1359,7 @@ impl FlowUi {
             let lines = completion_lines(&Identities::of(journal), &facts, full, self.sized());
             self.frame.render(&lines)?;
             let drawn_at = *drawn_at.get_or_insert_with(Instant::now);
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(_) if drawn_at.elapsed() < CARD_SETTLE => {}
                 Event::Key(key) if key.key == Key::Char('t') => return Ok(true),
                 Event::Key(key) if key.key == Key::Char('f') => full = !full,
@@ -1244,7 +1386,7 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  enter continue".to_string());
             self.frame.render(&lines)?;
-            match self.events.next().await? {
+            match self.next_event().await? {
                 Event::Key(key)
                     if key.key == Key::Enter || key.key == Key::Escape || key.is_control('c') =>
                 {

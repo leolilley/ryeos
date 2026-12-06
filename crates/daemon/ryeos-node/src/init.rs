@@ -2811,6 +2811,15 @@ pub fn init_needs_host_service(opts: &InitOptions) -> Result<bool> {
     profile_needs_host_service(&profile)
 }
 
+/// The host-service values the selected node profile proposes (shown to the
+/// person, editable, never applied unconfirmed); `None` when no profile is
+/// named or the profile declares none.
+pub fn init_host_service_proposal(
+    opts: &InitOptions,
+) -> Result<Option<ryeos_node_runtime::node_policy::host_service_proposal::HostServiceProposal>> {
+    Ok(selected_init_profile(opts)?.and_then(|(_, profile)| profile.host_service_proposal))
+}
+
 /// The signed node profile `opts` selects, with its host class chosen; `None`
 /// when no profile is named.
 fn selected_init_profile(

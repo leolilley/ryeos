@@ -1091,7 +1091,7 @@ pub(crate) fn provision_host_service(request: HostServiceRequest) -> Result<Stri
 }
 
 /// The daemon installed beside this CLI: host maintenance runs exactly it.
-fn installed_daemon() -> Result<PathBuf> {
+pub(crate) fn installed_daemon() -> Result<PathBuf> {
     Ok(std::env::current_exe()
         .context("locate installed ryeos CLI")?
         .parent()
@@ -7518,6 +7518,23 @@ fn next_after_start(app_root: Option<&std::path::Path>) -> String {
         None => "ryeos tui".to_owned(),
     };
     next_line(&command, Some("open the workspace"))
+}
+
+/// The exact `ryeos node host setup` command for confirmed values.
+pub(crate) fn host_setup_command(app_root: &Path, resources: &lillux::NodeHostResources) -> String {
+    format!(
+        "ryeos node host setup --confirm --app-root {} --node-memory-bytes {} --node-processes {} --controller-reserve-bytes {} --controller-oom-score-adj {}",
+        shell_word(app_root),
+        resources.maximum_memory_bytes,
+        resources.maximum_processes,
+        resources.controller_reserve_bytes,
+        resources.controller_oom_score_adj
+    )
+}
+
+/// The exact `ryeos start` command for an app root.
+pub(crate) fn start_command(app_root: &Path) -> String {
+    format!("ryeos start --app-root {}", shell_word(app_root))
 }
 
 /// After host setup, the next step is the start of that node.

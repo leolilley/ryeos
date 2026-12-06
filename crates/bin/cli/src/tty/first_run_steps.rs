@@ -73,17 +73,20 @@ pub(crate) fn host_service_stop_lines(
     }
 }
 
-/// Run `work` with the terminal handed back: `leave` first, then `work`, then
-/// `enter` on every exit path. A failing `work` keeps its error; a failing
-/// `enter` is reported only when `work` succeeded.
-pub(crate) fn around<T, E>(
-    leave: impl FnOnce() -> Result<(), E>,
+/// Run `work` with the terminal handed back: `leave(state)` first, then
+/// `work`, then `enter(state)` on every exit path. A failing `work` keeps its
+/// error; a failing `enter` is reported only when `work` succeeded. `state` is
+/// whatever `leave` and `enter` both change (the terminal), so neither closure
+/// needs to borrow it while the other exists.
+pub(crate) fn around<S, T, E>(
+    state: &mut S,
+    leave: impl FnOnce(&mut S) -> Result<(), E>,
     work: impl FnOnce() -> Result<T, E>,
-    enter: impl FnOnce() -> Result<(), E>,
+    enter: impl FnOnce(&mut S) -> Result<(), E>,
 ) -> Result<T, E> {
-    leave()?;
+    leave(state)?;
     let outcome = work();
-    let restored = enter();
+    let restored = enter(state);
     match (outcome, restored) {
         (Ok(value), Ok(())) => Ok(value),
         (Ok(_), Err(error)) => Err(error),
@@ -94,7 +97,6 @@ pub(crate) fn around<T, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     fn position(steps: &[FirstRunStep], step: FirstRunStep) -> Option<usize> {
         steps.iter().position(|candidate| *candidate == step)
@@ -157,70 +159,76 @@ mod tests {
         );
     }
 
+    type Log = Vec<&'static str>;
+
     #[test]
     fn around_restores_on_success() {
-        let log = RefCell::new(Vec::new());
+        let mut log = Log::new();
         let value: Result<u32, String> = around(
-            || {
-                log.borrow_mut().push("leave");
+            &mut log,
+            |log| {
+                log.push("leave");
                 Ok(())
             },
-            || {
-                log.borrow_mut().push("work");
-                Ok(7)
-            },
-            || {
-                log.borrow_mut().push("enter");
+            || Ok(7),
+            |log| {
+                log.push("enter");
                 Ok(())
             },
         );
         assert_eq!(value, Ok(7));
-        assert_eq!(*log.borrow(), ["leave", "work", "enter"]);
+        assert_eq!(log, ["leave", "enter"]);
     }
 
     #[test]
     fn around_restores_when_work_fails_and_keeps_its_error() {
-        let log = RefCell::new(Vec::new());
+        let mut log = Log::new();
         let value: Result<u32, String> = around(
-            || {
-                log.borrow_mut().push("leave");
+            &mut log,
+            |log| {
+                log.push("leave");
                 Ok(())
             },
-            || {
-                log.borrow_mut().push("work");
-                Err("sudo failed".to_owned())
-            },
-            || {
-                log.borrow_mut().push("enter");
+            || Err("sudo failed".to_owned()),
+            |log| {
+                log.push("enter");
                 Err("redraw failed".to_owned())
             },
         );
         assert_eq!(value, Err("sudo failed".to_owned()));
-        assert_eq!(*log.borrow(), ["leave", "work", "enter"]);
+        assert_eq!(log, ["leave", "enter"]);
     }
 
     #[test]
     fn around_does_not_run_work_when_leaving_fails() {
-        let log = RefCell::new(Vec::new());
+        let mut log = Log::new();
+        let mut worked = false;
         let value: Result<u32, String> = around(
-            || Err("raw mode stuck".to_owned()),
+            &mut log,
+            |_| Err("raw mode stuck".to_owned()),
             || {
-                log.borrow_mut().push("work");
+                worked = true;
                 Ok(1)
             },
-            || {
-                log.borrow_mut().push("enter");
+            |log| {
+                log.push("enter");
                 Ok(())
             },
         );
         assert_eq!(value, Err("raw mode stuck".to_owned()));
-        assert!(log.borrow().is_empty());
+        assert!(!worked);
+        assert!(log.is_empty());
     }
 
     #[test]
     fn around_reports_a_failed_restore_after_good_work() {
-        let value: Result<u32, String> =
-            around(|| Ok(()), || Ok(1), || Err("redraw failed".to_owned()));
+        let mut unit = ();
+        let value: Result<u32, String> = around(
+            &mut unit,
+            |_| Ok(()),
+            || Ok(1),
+            |_| Err("redraw failed".to_owned()),
+        );
         assert_eq!(value, Err("redraw failed".to_owned()));
     }
 }
