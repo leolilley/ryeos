@@ -2603,6 +2603,7 @@ impl DirectivePreparationError {
 
 #[derive(Debug)]
 struct ResolvedTarget {
+    tier: Option<String>,
     provider_id: String,
     model_name: String,
     context_window: u64,
@@ -2823,18 +2824,29 @@ pub fn resolve_unknown_outcome_policy(
     Ok(Some(policy))
 }
 
-/// The provider, model and context window a launch resolves a `model` block to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Everything a launch resolves a `model` block to: the tier it names (if
+/// any), the provider, model and context window, and the sampling and
+/// reasoning the block carries.
+#[derive(Debug, Clone)]
 pub struct ModelTarget {
+    pub tier: Option<String>,
     pub provider_id: String,
     pub model_name: String,
     pub context_window: u64,
+    pub sampling: Option<SamplingConfig>,
+    pub reasoning: Option<ReasoningConfig>,
 }
 
 /// Resolve a `model` block against a routing config value exactly as a launch
 /// does (the same function launch preparation calls), for a reader that must
 /// agree with it. `routing` is the parsed routing configuration, or `None`
 /// when the node has none.
+///
+/// It shares the launch's checks, including `validate_nonempty` on the
+/// provider, `validate_model_name` on the model name and
+/// `validate_context_window` on the window, for routed tiers and explicit
+/// targets alike. Readers that do not run them (the options resolver) accept
+/// a malformed routed tier that the launch refuses.
 pub fn resolve_model_target(
     model: &ModelSpec,
     routing: Option<&Value>,
@@ -2846,9 +2858,12 @@ pub fn resolve_model_target(
     });
     let target = resolve_target(model, item.as_ref())?;
     Ok(ModelTarget {
+        tier: target.tier,
         provider_id: target.provider_id,
         model_name: target.model_name,
         context_window: target.context_window,
+        sampling: target.sampling,
+        reasoning: target.reasoning,
     })
 }
 
@@ -2915,6 +2930,7 @@ fn resolve_target(
         validate_model_name("tier model", &selected.model)?;
         validate_context_window(selected.context_window)?;
         return Ok(ResolvedTarget {
+            tier: Some(tier.clone()),
             provider_id: selected.provider.clone(),
             model_name: selected.model.clone(),
             context_window: selected.context_window,
@@ -2930,6 +2946,7 @@ fn resolve_target(
     validate_model_name("model.name", &model_name)?;
     validate_context_window(context_window)?;
     Ok(ResolvedTarget {
+        tier: None,
         provider_id,
         model_name,
         context_window,

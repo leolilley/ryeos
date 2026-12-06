@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T00:25:26Z:e68672e8763595cde895bd3859a6193fe89a061582283bea44c441be96b8faca:k92JYY+IUNwkhdCHKjhxx09GmlCRFCE2P6EqSQ619/gb+oL3bEppQABHIqTuL9P7QKvdtNTHcaTFuZu3yh3fAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T02:49:10Z:2458c24a0002e0eec9bc4b9558b64fc62a2d39d79d8d5f46f57e1f1dd4ba2d41:Hty9JjlIBmg39xXrye0HKzm7z5BPd8IGv2deAm/FaLQv09mDykjRMknCP+X/CTHPc8u9m4BCmmXgCtdOMRVjCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -148,8 +148,9 @@ reference is refused with `model_options_item_ref_invalid`. It needs the capabil
   operator rebind. Each row has an opaque `option_id`, `tier`, `provider`,
   `model`, `context_window` and `enabled`. A disabled row carries a `reason`:
   `rebind_operator_only` (every row, for a caller who is not the operator),
-  `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable` or
-  `context_window_below_carry_minimum` (the window is under `carry_minimum`,
+  `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable`,
+  `binding_untrusted` (the binding is installed but signed by a key this node
+  does not trust) or `context_window_below_carry_minimum` (the window is under `carry_minimum`,
   the signed floor for a rebind). A runtime whose binding is signed
   `continuation_rebind: never` (the default when the field is absent) lets no
   one replace the model, the operator included: the read says
@@ -168,8 +169,15 @@ own is not found. No cost or spend is returned.
 A continuation that names a different model at the `model` ref binding is
 checked before any successor thread exists, and refused with a typed code:
 
-- `rebind_operator_only` (HTTP 403): the caller is not the operator. Any
-  rebind is the operator's; the refusal says nothing about the thread or the
+- `rebind_operator_only` (HTTP 403): the caller is not the operator. It is
+  judged on the names the request asks to replace, before anything about their
+  values is read: what the thread's sealed runtime contract declares as
+  `continuation_rebind` for each name decides. `operator` means only the
+  operator may replace it, so any other caller is refused this way, whatever
+  the value is (an offered choice, the current binding, a malformed reference).
+  `never`, or a name the contract does not declare, means no one may replace
+  it, and the refusal is `continuation_rebind_never` (HTTP 403) for everyone,
+  the operator included. The refusal says nothing about the thread or the
   choices.
 - `model_choice_not_offered` (HTTP 409): the model named is not an enabled
   choice in the `models.options` list for that thread. The check is made over

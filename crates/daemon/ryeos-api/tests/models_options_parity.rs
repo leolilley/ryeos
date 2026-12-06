@@ -1,8 +1,9 @@
 //! The model choices `models.options` lists and the model a launch resolves
 //! must never differ. Every shipped model binding is resolved against the
 //! shipped routing by the options resolver and by the launch's own resolver,
-//! and the two must agree on the provider, model and context window, and on
-//! the category of refusal when the tier is missing.
+//! and the two must agree on every field (tier, provider, model, context
+//! window and reasoning), and on the category of refusal when the tier is
+//! missing.
 
 use std::path::{Path, PathBuf};
 
@@ -66,6 +67,20 @@ fn category_of_launch_error(code: &str) -> Reason {
     }
 }
 
+/// The launch's reasoning as the options side normalises it: only the mode
+/// and the effort, each a string or null; null when the block has none.
+fn project_reasoning(reasoning: &Option<ryeos_directive_definition::ReasoningConfig>) -> Value {
+    let Some(reasoning) = reasoning else {
+        return Value::Null;
+    };
+    let value = serde_json::to_value(reasoning).unwrap();
+    let field = |key: &str| match value.get(key) {
+        Some(v) if v.is_string() => v.clone(),
+        _ => Value::Null,
+    };
+    serde_json::json!({"mode": field("mode"), "effort": field("effort")})
+}
+
 fn compare(name: &str, block: &Value, routing_value: &Value, routing: &Routing) {
     let spec: ModelSpec = serde_json::from_value(block.clone())
         .unwrap_or_else(|error| panic!("binding {name}: {error}"));
@@ -73,12 +88,23 @@ fn compare(name: &str, block: &Value, routing_value: &Value, routing: &Routing) 
     let options = resolve_block(block, routing);
     match (launch, options) {
         (Ok(launch), Ok(options)) => {
-            assert_eq!(launch.provider_id, options.provider, "binding {name}");
-            assert_eq!(launch.model_name, options.model, "binding {name}");
+            assert_eq!(
+                launch.provider_id, options.provider,
+                "binding {name}: provider"
+            );
+            assert_eq!(launch.model_name, options.model, "binding {name}: model");
             assert_eq!(
                 launch.context_window, options.context_window,
-                "binding {name}"
+                "binding {name}: context_window"
             );
+            assert_eq!(
+                project_reasoning(&launch.reasoning),
+                options.reasoning,
+                "binding {name}: reasoning"
+            );
+            assert_eq!(launch.tier, options.tier, "binding {name}: tier (launch)");
+            let block_tier = block.get("tier").and_then(Value::as_str).map(str::to_owned);
+            assert_eq!(block_tier, options.tier, "binding {name}: tier (block)");
         }
         (Err(launch), Err(options)) => {
             assert_eq!(
@@ -143,4 +169,72 @@ fn a_mixed_or_partial_binding_is_refused_the_same_way_by_both() {
     ] {
         compare("planted", &block, &routing_value, &routing);
     }
+}
+
+#[test]
+fn reasoning_is_compared_normalised_for_explicit_and_tier_blocks() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let tier = routing.tiers.keys().next().unwrap().clone();
+
+    // Explicit block: the options side drops fields beyond mode and effort,
+    // so it is given the extra field; the launch's own parser refuses unknown
+    // reasoning fields, so it is given the block without it.
+    let with_extra = serde_json::json!({
+        "provider": "p", "name": "m", "context_window": 1000,
+        "reasoning": {"mode": "enabled", "effort": "high", "extra": "ignored"}
+    });
+    let without_extra = serde_json::json!({
+        "provider": "p", "name": "m", "context_window": 1000,
+        "reasoning": {"mode": "enabled", "effort": "high"}
+    });
+    let spec: ModelSpec = serde_json::from_value(without_extra).unwrap();
+    let launch = resolve_model_target(&spec, Some(&routing_value)).unwrap();
+    let options = resolve_block(&with_extra, &routing).unwrap();
+    let expected = serde_json::json!({"mode": "enabled", "effort": "high"});
+    assert_eq!(options.reasoning, expected);
+    assert_eq!(project_reasoning(&launch.reasoning), expected);
+    assert_eq!(launch.tier, None);
+    assert_eq!(options.tier, None);
+
+    // Tier block carrying reasoning.
+    let block = serde_json::json!({
+        "tier": tier,
+        "reasoning": {"mode": "enabled", "effort": "high"}
+    });
+    compare("planted-tier-reasoning", &block, &routing_value, &routing);
+    let spec: ModelSpec = serde_json::from_value(block.clone()).unwrap();
+    let launch = resolve_model_target(&spec, Some(&routing_value)).unwrap();
+    let options = resolve_block(&block, &routing).unwrap();
+    assert_eq!(project_reasoning(&launch.reasoning), expected);
+    assert_eq!(options.reasoning, expected);
+    assert_eq!(launch.tier.as_deref(), Some(tier.as_str()));
+    assert_eq!(options.tier.as_deref(), Some(tier.as_str()));
+
+    // The comparison bites: a different reasoning does not project equal.
+    let other = serde_json::json!({"tier": tier, "reasoning": {"mode": "disabled"}});
+    let spec: ModelSpec = serde_json::from_value(other).unwrap();
+    let launch = resolve_model_target(&spec, Some(&routing_value)).unwrap();
+    assert_ne!(project_reasoning(&launch.reasoning), expected);
+}
+
+#[test]
+fn a_malformed_routed_tier_is_a_known_difference() {
+    let routing_value = serde_json::json!({
+        "tiers": {"broken": {"provider": "p", "model": "", "context_window": 1000}}
+    });
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let block = serde_json::json!({"tier": "broken"});
+    let spec: ModelSpec = serde_json::from_value(block.clone()).unwrap();
+    // KNOWN DIFFERENCE (W-67 branch 3 binds it): the launch validates the
+    // routed tier's provider, model name and context window and refuses an
+    // empty model name; `resolve_block` does not run those checks, so the
+    // options list the choice as enabled and preparation refuses it later.
+    assert_eq!(
+        resolve_model_target(&spec, Some(&routing_value))
+            .unwrap_err()
+            .code,
+        "model_target_invalid"
+    );
+    assert!(resolve_block(&block, &routing).is_ok());
 }

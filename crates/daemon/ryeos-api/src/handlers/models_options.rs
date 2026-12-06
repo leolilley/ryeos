@@ -90,6 +90,7 @@ pub enum Reason {
     ModelTierNotFound,
     ContextWindowBelowCarryMinimum,
     ContinuationRebindNever,
+    BindingUntrusted,
 }
 
 impl Reason {
@@ -101,6 +102,7 @@ impl Reason {
             Reason::ModelTierNotFound => "model_tier_not_found",
             Reason::ContextWindowBelowCarryMinimum => "context_window_below_carry_minimum",
             Reason::ContinuationRebindNever => "continuation_rebind_never",
+            Reason::BindingUntrusted => "binding_untrusted",
         }
     }
 }
@@ -144,6 +146,12 @@ pub trait OptionsSource {
     /// The `model` block of an item: `Ok(None)` when it has none and
     /// `Err(NotFound)` when the item does not resolve.
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError>;
+    /// Whether the item's signer is trusted to launch it. Listing verifies
+    /// nothing, so an installed binding signed by a key this node does not
+    /// trust is listed but must not be offered.
+    fn is_trusted(&self, _item_ref: &str) -> Result<bool, HandlerError> {
+        Ok(true)
+    }
     /// The rule of the runtime that serves `kind` now.
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError>;
     /// The sealed launch of a thread; `None` when it has no managed launch.
@@ -322,7 +330,13 @@ fn choice_rows(
     let mut rows = Vec::new();
     for reference in source.binding_refs()? {
         let target = match source.model_block(&reference) {
-            Ok(Some(block)) => resolve_block(&block, routing),
+            Ok(Some(block)) => {
+                if source.is_trusted(&reference)? {
+                    resolve_block(&block, routing)
+                } else {
+                    Err(Reason::BindingUntrusted)
+                }
+            }
             Ok(None) | Err(HandlerError::NotFound) => Err(Reason::BindingUnresolvable),
             Err(error) => return Err(error),
         };
@@ -532,6 +546,31 @@ fn rule_of(runtime: &ryeos_engine::runtime_registry::RuntimeYaml) -> RebindRule 
     }
 }
 
+impl EngineSource<'_> {
+    /// The effective item of a ref, read projectless. An item that does not
+    /// resolve is not found.
+    fn effective(
+        &self,
+        item_ref: &str,
+    ) -> Result<ryeos_engine::engine::EffectiveItem, HandlerError> {
+        let item_ref =
+            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
+        self.state
+            .engine
+            .effective_item(ryeos_engine::engine::EffectiveItemRequest {
+                logical_project: ryeos_engine::contracts::LogicalProject::Absent(
+                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                ),
+                item_ref,
+                expected_kind: None,
+                project_root: None,
+                subject_resolution_authority:
+                    ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+            })
+            .map_err(|_| HandlerError::NotFound)
+    }
+}
+
 impl OptionsSource for EngineSource<'_> {
     fn routing(&self) -> Result<Routing, HandlerError> {
         let value = self
@@ -567,27 +606,16 @@ impl OptionsSource for EngineSource<'_> {
     }
 
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError> {
-        let item_ref =
-            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
-        let effective = self
-            .state
-            .engine
-            .effective_item(ryeos_engine::engine::EffectiveItemRequest {
-                logical_project: ryeos_engine::contracts::LogicalProject::Absent(
-                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
-                ),
-                item_ref,
-                expected_kind: None,
-                project_root: None,
-                subject_resolution_authority:
-                    ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
-            })
-            .map_err(|_| HandlerError::NotFound)?;
+        let effective = self.effective(item_ref)?;
         Ok(effective
             .composed_value
             .get(MODEL_BINDING)
             .filter(|value| value.is_object())
             .cloned())
+    }
+
+    fn is_trusted(&self, item_ref: &str) -> Result<bool, HandlerError> {
+        Ok(self.effective(item_ref)?.trusted)
     }
 
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError> {

@@ -35,6 +35,8 @@ const SECRET: &str = "sk-live-planted-secret-value";
 
 struct Fake {
     rule: RebindRule,
+    /// Refs of installed bindings whose signer this node does not trust.
+    untrusted: &'static [&'static str],
 }
 
 impl Fake {
@@ -44,6 +46,7 @@ impl Fake {
                 rebind: ContinuationRebind::Operator,
                 carry_minimum: Some(16_000),
             },
+            untrusted: &[],
         }
     }
 }
@@ -73,6 +76,10 @@ impl OptionsSource for Fake {
                 _ => Err(HandlerError::NotFound),
             },
         }
+    }
+
+    fn is_trusted(&self, item_ref: &str) -> Result<bool, HandlerError> {
+        Ok(!self.untrusted.contains(&item_ref))
     }
 
     fn runtime_rule(&self, _kind: &str) -> Result<RebindRule, HandlerError> {
@@ -345,6 +352,7 @@ fn a_binding_signed_never_is_not_rebindable_for_the_operator_either() {
             rebind: ContinuationRebind::Never,
             carry_minimum: Some(16_000),
         },
+        untrusted: &[],
     };
     let read = ask(
         &state,
@@ -427,6 +435,7 @@ fn a_runtime_that_seals_the_binding_offers_no_choices() {
             rebind: ContinuationRebind::Never,
             carry_minimum: None,
         },
+        untrusted: &[],
     };
     let read = ask(
         &state,
@@ -573,6 +582,7 @@ fn a_runtime_signed_never_offers_no_model_choice() {
             rebind: ContinuationRebind::Never,
             carry_minimum: None,
         },
+        untrusted: &[],
     };
     let (code, _, body) =
         refusal(offered(&state, &ctx, &fake, "T-op", "directive:test/models/big").unwrap_err());
@@ -624,4 +634,31 @@ fn a_requested_rebind_is_judged_by_the_declared_value_of_each_name() {
     assert_eq!(structured_code(error), "continuation_rebind_never");
     // An empty request judges nothing.
     assert!(judge_requested_rebind(Some(&declared), std::iter::empty::<&str>(), false).is_ok());
+}
+
+#[test]
+fn an_untrusted_binding_is_listed_disabled_and_a_rebind_to_it_is_refused() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    create_thread(&state, "T-op", &operator_id(&state));
+    let fake = Fake {
+        untrusted: &["directive:test/models/big"],
+        ..Fake::new()
+    };
+    // The options read shows the binding, disabled, with its own reason.
+    let read = ask(&state, &ctx, json!({"thread_id": "T-op"}), &fake).unwrap();
+    let big = choice(&read, "model-big");
+    assert_eq!(big["enabled"], false);
+    assert_eq!(big["reason"], "binding_untrusted");
+    // The binding's trust does not change another choice.
+    assert_eq!(
+        choice(&read, "model-small")["reason"],
+        "context_window_below_carry_minimum"
+    );
+    // A rebind to it is refused before any successor, with that reason.
+    let (code, status, body) =
+        refusal(offered(&state, &ctx, &fake, "T-op", "directive:test/models/big").unwrap_err());
+    assert_eq!(code, "model_choice_not_offered");
+    assert_eq!(status, 409);
+    assert_eq!(body["reason"], "binding_untrusted");
 }
