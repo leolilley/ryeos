@@ -594,7 +594,7 @@ fn refuse_unmet(
             let names: Vec<String> = entries
                 .iter()
                 .find(|entry| entry.label() == label)
-                .map(|entry| entry.names().iter().cloned().collect())
+                .map(|entry| entry.names().to_vec())
                 .unwrap_or_default();
             unmet.push(UnmetRequirement {
                 list: (*list).to_owned(),
