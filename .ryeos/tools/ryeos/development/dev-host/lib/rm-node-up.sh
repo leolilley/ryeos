@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:01:45Z:d9056c54f8c0493e67494166ba60e7d45a97861fb1f22d2de3b9e2c1d8881288:UmY+wnrnG1/9jPRbm47H4Zk0YSP+kZcX+zsctgsIcAWL7VSqFGNS0CcuAZeiOT3cpw9WGvBQJJD/F0cJIOSuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T00:14:22Z:f004db0f034c38ac1f063517da202cf743ed76de7aab880ed7530e96df8edeb5:/zLOhHXRA5U9JvaXGf8Z0jJ+r6x0iPKLxR312vgztVXylm8leRdZTdalvutRO9Sd2OU+C/5imkuEqeXT5UmcAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -39,6 +39,11 @@
 #                        rm-node-keys.sh when absent) as its operator key, and record
 #                        its fingerprint for this track in --registry. Given with
 #                        --registry, or neither; without them the node makes its own.
+#                        Such a node holds no operator private key in its app root, so
+#                        every command that calls its daemon as the operator (doctor's
+#                        daemon-call rows among them) needs
+#                        RYEOS_CLIENT_KEY=DIR/roadmap-operator.pem beside RYEOS_APP_ROOT;
+#                        without it they report the operator signing key not found.
 #     --registry PATH    the registered test keys (G-7) to record the operator key in
 #     --no-dev-trust     initialise the node with no development trust file at all, so
 #                        it pins the official key only (the init default). Refused
