@@ -4708,6 +4708,17 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
     }
 
     #[test]
+    fn a_binding_with_no_reasoning_block_sends_no_effort_field() {
+        // No reasoning block means nothing is judged, sealed or sent: the
+        // provider's own default applies and the request body is untouched.
+        let mut body = json!({});
+        apply_declared_reasoning(&mut body, Some(&reasoning_schema()), None).unwrap();
+        assert_eq!(body, json!({}));
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("thinking").is_none());
+    }
+
+    #[test]
     fn reasoning_mapping_fails_if_a_declared_parent_is_not_an_object() {
         let mut body = json!({"thinking": false});
         let error = apply_declared_reasoning(
