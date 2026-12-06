@@ -11136,6 +11136,26 @@ enum RecoveredToolAdmission {
     Refused(anyhow::Error),
 }
 
+/// The failure record of a thread refused for what its node requirements
+/// declare. A [`NodeRequirementRefused`] puts its own code and its unmet
+/// entries in structured fields beside the message; any other failure keeps
+/// the coarse class code and the message alone.
+///
+/// [`NodeRequirementRefused`]: ryeos_app::node_requirement_admission::NodeRequirementRefused
+fn node_requirement_failure_record(error: &anyhow::Error) -> Value {
+    let message = format!("{error:#}");
+    let Some(refused) = error.chain().find_map(|cause| {
+        cause.downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
+    }) else {
+        return json!({"code": "node_requirement_refused", "message": message});
+    };
+    let mut record = json!({"code": refused.code.as_str(), "message": message});
+    if let Some(details) = refused.details() {
+        record["details"] = details;
+    }
+    record
+}
+
 /// Judge a recovered direct tool's `requires.node` list and declared
 /// credential kind's list with the same admission a fresh tool launch
 /// applies, bounding how long `row` may meet an unreadable report.
@@ -11146,8 +11166,8 @@ fn admit_recovered_tool_node_requirements(
     requires: Option<&Value>,
 ) -> RecoveredToolAdmission {
     use ryeos_app::node_requirement_admission::{
-        NodeRequirementRefused, admit_item_requirements, bound_unreadable_report_retries,
-        is_report_unreadable,
+        NodeRequirementRefused, NodeRequirementRefusedCode, admit_item_requirements,
+        bound_unreadable_report_retries, is_report_unreadable,
     };
     let Some(requires) = requires else {
         return RecoveredToolAdmission::Admitted;
@@ -11155,9 +11175,12 @@ fn admit_recovered_tool_node_requirements(
     let requires = match ryeos_bundle::runtime_authority::parse_runtime_requires_block(requires) {
         Ok(requires) => requires,
         Err(reason) => {
-            return RecoveredToolAdmission::Refused(anyhow::Error::new(NodeRequirementRefused(
-                format!("launch refused: {item_ref}: invalid `requires`: {reason}"),
-            )));
+            return RecoveredToolAdmission::Refused(anyhow::Error::new(
+                NodeRequirementRefused::new(
+                    NodeRequirementRefusedCode::DeclarationInvalid,
+                    format!("launch refused: {item_ref}: invalid `requires`: {reason}"),
+                ),
+            ));
         }
     };
     match bound_unreadable_report_retries(row, admit_item_requirements(node, item_ref, &requires)) {
@@ -11252,10 +11275,7 @@ async fn run_existing_recovered_thread(
     if let Some(error) = node_refusal {
         guard.fail_thread_with_error(
             "node_requirement_refused",
-            json!({
-                "code": "node_requirement_refused",
-                "message": format!("{error:#}"),
-            }),
+            node_requirement_failure_record(&error),
         );
         guard.cleanup();
         return Err(ResumeError::Other(error));
@@ -11854,7 +11874,10 @@ mod tests {
         ) else {
             panic!("a node without the guarantee admitted the recovered tool");
         };
-        let text = &error.downcast_ref::<NodeRequirementRefused>().unwrap().0;
+        let text = &error
+            .downcast_ref::<NodeRequirementRefused>()
+            .unwrap()
+            .message;
         assert!(
             text.contains("requires.node persistence:durable_state"),
             "{text}"

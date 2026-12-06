@@ -111,6 +111,12 @@ pub enum DispatchError {
     /// etc.). The variant name carries the diagnostic context.
     #[error("{reason}")]
     CapabilityRejected { reason: String },
+    /// A launch declares a node requirement this node's signed capability
+    /// report does not meet, or cannot be judged against. The refusal keeps
+    /// its own code and, for an unmet requirement, every unmet entry as data.
+    /// `Display` is the refusal's message.
+    #[error("{}", .0.message)]
+    NodeRequirementRefused(ryeos_app::node_requirement_admission::NodeRequirementRefused),
     #[error("streaming dispatch outcome is not implemented")]
     StreamingNotImplemented,
     /// The daemon is shutting down and admits no new dispatch.
@@ -590,6 +596,7 @@ impl DispatchError {
             | Self::AliasCycle { .. }
             | Self::AliasChainTooLong { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::SchemaMisconfigured { .. }
             | Self::RootExecutorMissing { .. }
             | Self::DirectContinuationUnsupported { .. } => StatusCode::BAD_REQUEST,
@@ -716,6 +723,7 @@ impl DispatchError {
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
             Self::SchemaMisconfigured { .. } => "schema_misconfigured",
             Self::CapabilityRejected { .. } => "capability_rejected",
+            Self::NodeRequirementRefused(refused) => refused.code.as_str(),
             Self::StreamingNotImplemented => "streaming_not_implemented",
             Self::ShuttingDown => "daemon_shutting_down",
             Self::ProjectSource(_) => "project_source",
