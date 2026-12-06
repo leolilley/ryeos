@@ -1409,6 +1409,7 @@ mod tests {
     /// arms are covered by the predicate's own unit test.
     #[test]
     fn relationship_resolution_records_project_dependence_from_its_real_source() {
+        ryeos_engine::skip_without_live_bundles!();
         use lillux::crypto::SigningKey;
         use ryeos_engine::trust::TrustedSigner;
 
