@@ -206,7 +206,7 @@ async fn pin_then_revoke(h: &mut DaemonHarness, operator: &SigningKey, key: &Sig
     for (operation, arguments, inputs) in [
         (
             "node.trust.pin",
-            serde_json::json!({"role": "project_author", "spaces": [], "kinds": [], "projects": []}),
+            serde_json::json!({"role": "project_author", "expected_fingerprint": fingerprint, "spaces": [], "kinds": [], "projects": []}),
             std::collections::BTreeMap::from([("signer".to_owned(), document.into_bytes())]),
         ),
         (
