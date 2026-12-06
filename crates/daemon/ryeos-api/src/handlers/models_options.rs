@@ -26,7 +26,7 @@ use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::ThreadStatus;
 
 /// The ref binding a model choice replaces.
-const MODEL_BINDING: &str = "model";
+pub const MODEL_BINDING: &str = "model";
 /// Kind and id prefix of the signed model binding items.
 const BINDING_KIND: &str = "directive";
 const BINDING_PREFIX: &str = "ryeos/models/";
@@ -90,6 +90,7 @@ pub enum Reason {
     ModelTierNotFound,
     ContextWindowBelowCarryMinimum,
     ContinuationRebindNever,
+    BindingUntrusted,
 }
 
 impl Reason {
@@ -101,6 +102,7 @@ impl Reason {
             Reason::ModelTierNotFound => "model_tier_not_found",
             Reason::ContextWindowBelowCarryMinimum => "context_window_below_carry_minimum",
             Reason::ContinuationRebindNever => "continuation_rebind_never",
+            Reason::BindingUntrusted => "binding_untrusted",
         }
     }
 }
@@ -135,6 +137,14 @@ pub struct Sealed {
     pub rule: RebindRule,
 }
 
+/// Which runtime contract declares the model binding a choice is judged
+/// against: the one sealed with a thread, or the one that serves an item kind.
+#[derive(Debug, Clone, Copy)]
+pub enum BindingScope<'a> {
+    Thread(&'a str),
+    Kind(&'a str),
+}
+
 /// Where the answer's data comes from. The daemon's source reads the engine
 /// and the state store; a test supplies fixed data.
 pub trait OptionsSource {
@@ -144,6 +154,12 @@ pub trait OptionsSource {
     /// The `model` block of an item: `Ok(None)` when it has none and
     /// `Err(NotFound)` when the item does not resolve.
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError>;
+    /// Whether a launch under the contract of `scope` admits the item at the
+    /// model binding. The daemon's source answers by the launch's own
+    /// admission function (`binding_item_admitted`), so this read and the
+    /// launch cannot disagree. Listing verifies nothing, so an installed
+    /// binding the launch would refuse is listed but must not be offered.
+    fn is_trusted(&self, item_ref: &str, scope: BindingScope<'_>) -> Result<bool, HandlerError>;
     /// The rule of the runtime that serves `kind` now.
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError>;
     /// The sealed launch of a thread; `None` when it has no managed launch.
@@ -312,6 +328,7 @@ fn choice_rows(
     source: &dyn OptionsSource,
     routing: &Routing,
     rule: RebindRule,
+    scope: BindingScope<'_>,
     operator: bool,
     ctx: &HandlerContext,
     state: &AppState,
@@ -322,7 +339,13 @@ fn choice_rows(
     let mut rows = Vec::new();
     for reference in source.binding_refs()? {
         let target = match source.model_block(&reference) {
-            Ok(Some(block)) => resolve_block(&block, routing),
+            Ok(Some(block)) => {
+                if source.is_trusted(&reference, scope)? {
+                    resolve_block(&block, routing)
+                } else {
+                    Err(Reason::BindingUntrusted)
+                }
+            }
             Ok(None) | Err(HandlerError::NotFound) => Err(Reason::BindingUnresolvable),
             Err(error) => return Err(error),
         };
@@ -393,7 +416,15 @@ pub fn answer(
         let sealed_ref = sealed.model_ref.clone().ok_or_else(no_binding)?;
         let rows = if sealed.rule.rebindable() {
             let routing = source.routing()?;
-            choice_rows(source, &routing, sealed.rule, operator, ctx, state)?
+            choice_rows(
+                source,
+                &routing,
+                sealed.rule,
+                BindingScope::Thread(thread_id),
+                operator,
+                ctx,
+                state,
+            )?
         } else {
             Vec::new()
         };
@@ -434,7 +465,15 @@ pub fn answer(
         ),
         None => (None, Some("model_comes_from_the_binding")),
     };
-    let rows = choice_rows(source, &routing, rule, operator, ctx, state)?;
+    let rows = choice_rows(
+        source,
+        &routing,
+        rule,
+        BindingScope::Kind(&canonical.kind),
+        operator,
+        ctx,
+        state,
+    )?;
     let mut response = json!({
         "target": "item",
         "rebindable": rule.rebindable(),
@@ -448,6 +487,75 @@ pub fn answer(
         response["current_unavailable"] = json!(reason);
     }
     Ok(response)
+}
+
+/// The refusal of a rebind by a caller who is not the operator. The caller
+/// passes the operator judgement it already made; the refusal carries no
+/// detail of the thread or of any choice.
+pub fn require_operator_rebind(operator: bool) -> Result<(), HandlerError> {
+    if operator {
+        return Ok(());
+    }
+    Err(typed_refusal(
+        Reason::RebindOperatorOnly.code(),
+        403,
+        "only the operator may rebind a model binding",
+    ))
+}
+
+/// Whether the operator's rebind of `thread_id` to `new_ref` at the model
+/// binding names a choice the options read lists as enabled for that thread.
+/// It judges with the same rows and the same reasons the read answers with,
+/// for an operator caller. A thread with no sealed model binding, or whose
+/// runtime does not let the binding be replaced, offers nothing.
+///
+/// The refusal is `model_choice_not_offered` (409). It names the opaque option
+/// id of the refused ref, never the ref, and a `reason` when the ref is listed
+/// but disabled.
+pub fn model_choice_offered(
+    source: &dyn OptionsSource,
+    thread_id: &str,
+    new_ref: &str,
+    ctx: &HandlerContext,
+    state: &AppState,
+) -> Result<(), HandlerError> {
+    let refuse = |reason: &str| {
+        let code = "model_choice_not_offered";
+        HandlerError::Structured {
+            code: code.to_owned(),
+            status: 409,
+            body: json!({
+                "code": code,
+                "error": "the model is not one of the choices offered for this thread",
+                "retryable": false,
+                "option_id": option_id(new_ref),
+                "reason": reason,
+            }),
+        }
+    };
+    let Some(sealed) = source.sealed(thread_id)? else {
+        return Err(refuse("not_listed"));
+    };
+    if !sealed.rule.rebindable() {
+        return Err(refuse(Reason::ContinuationRebindNever.code()));
+    }
+    let routing = source.routing()?;
+    let rows = choice_rows(
+        source,
+        &routing,
+        sealed.rule,
+        BindingScope::Thread(thread_id),
+        true,
+        ctx,
+        state,
+    )?;
+    match rows.iter().find(|row| row.reference == new_ref) {
+        Some(row) => match row.reason {
+            None => Ok(()),
+            Some(reason) => Err(refuse(reason.code())),
+        },
+        None => Err(refuse("not_listed")),
+    }
 }
 
 /// The daemon's source: the engine for routing, items and runtimes, the state
@@ -468,6 +576,31 @@ fn rule_of(runtime: &ryeos_engine::runtime_registry::RuntimeYaml) -> RebindRule 
             .runtime_facts
             .get(MINIMUM_FACT)
             .and_then(|fact| fact.rebind_minimum),
+    }
+}
+
+impl EngineSource<'_> {
+    /// The effective item of a ref, read projectless. An item that does not
+    /// resolve is not found.
+    fn effective(
+        &self,
+        item_ref: &str,
+    ) -> Result<ryeos_engine::engine::EffectiveItem, HandlerError> {
+        let item_ref =
+            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
+        self.state
+            .engine
+            .effective_item(ryeos_engine::engine::EffectiveItemRequest {
+                logical_project: ryeos_engine::contracts::LogicalProject::Absent(
+                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                ),
+                item_ref,
+                expected_kind: None,
+                project_root: None,
+                subject_resolution_authority:
+                    ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+            })
+            .map_err(|_| HandlerError::NotFound)
     }
 }
 
@@ -506,27 +639,57 @@ impl OptionsSource for EngineSource<'_> {
     }
 
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError> {
-        let item_ref =
-            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
-        let effective = self
-            .state
-            .engine
-            .effective_item(ryeos_engine::engine::EffectiveItemRequest {
-                logical_project: ryeos_engine::contracts::LogicalProject::Absent(
-                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
-                ),
-                item_ref,
-                expected_kind: None,
-                project_root: None,
-                subject_resolution_authority:
-                    ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
-            })
-            .map_err(|_| HandlerError::NotFound)?;
+        let effective = self.effective(item_ref)?;
         Ok(effective
             .composed_value
             .get(MODEL_BINDING)
             .filter(|value| value.is_object())
             .cloned())
+    }
+
+    fn is_trusted(&self, item_ref: &str, scope: BindingScope<'_>) -> Result<bool, HandlerError> {
+        let declaration = match scope {
+            BindingScope::Thread(thread_id) => {
+                sealed_launch(self.state, thread_id)?.and_then(|(_, runtime)| {
+                    runtime
+                        .launch_contract
+                        .ref_bindings
+                        .get(MODEL_BINDING)
+                        .cloned()
+                })
+            }
+            BindingScope::Kind(kind) => {
+                self.state
+                    .engine
+                    .runtimes
+                    .lookup_for(kind)
+                    .ok()
+                    .and_then(|runtime| {
+                        runtime
+                            .yaml
+                            .launch_contract
+                            .ref_bindings
+                            .get(MODEL_BINDING)
+                            .cloned()
+                    })
+            }
+        };
+        let Some(declaration) = declaration else {
+            return Ok(false);
+        };
+        let effective = self.effective(item_ref)?;
+        Ok(
+            ryeos_executor::execution::launch_preparation::binding_item_admitted(
+                &self.state.engine.kinds,
+                Some(&*self.state.node_policy),
+                MODEL_BINDING,
+                &effective.canonical_ref,
+                effective.provenance.root.source_space,
+                effective.trust_class,
+                &declaration,
+            )
+            .is_ok(),
+        )
     }
 
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError> {
@@ -540,26 +703,9 @@ impl OptionsSource for EngineSource<'_> {
     }
 
     fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {
-        let Some(capsule) = self
-            .state
-            .state_store
-            .admitted_launch_capsule(thread_id)
-            .map_err(internal)?
-        else {
+        let Some((prepared_runtime_launch, runtime)) = sealed_launch(self.state, thread_id)? else {
             return Ok(None);
         };
-        let ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
-            prepared_runtime_launch,
-            runtime_descriptor_document,
-            ..
-        } = &capsule.execution_closure
-        else {
-            return Ok(None);
-        };
-        let runtime: ryeos_engine::runtime_registry::RuntimeYaml = serde_yaml::from_str(
-            &lillux::signature::strip_signature_lines(runtime_descriptor_document),
-        )
-        .map_err(internal)?;
         Ok(Some(Sealed {
             facts: prepared_runtime_launch
                 .get("runtime_facts")
@@ -574,6 +720,83 @@ impl OptionsSource for EngineSource<'_> {
             rule: rule_of(&runtime),
         }))
     }
+}
+
+/// The sealed prepared launch and the runtime descriptor a thread was admitted
+/// with, or `None` when it was not admitted under a managed runtime.
+fn sealed_launch(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<Option<(Value, ryeos_engine::runtime_registry::RuntimeYaml)>, HandlerError> {
+    let Some(capsule) = state
+        .state_store
+        .admitted_launch_capsule(thread_id)
+        .map_err(internal)?
+    else {
+        return Ok(None);
+    };
+    let ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
+        prepared_runtime_launch,
+        runtime_descriptor_document,
+        ..
+    } = &capsule.execution_closure
+    else {
+        return Ok(None);
+    };
+    let runtime: ryeos_engine::runtime_registry::RuntimeYaml = serde_yaml::from_str(
+        &lillux::signature::strip_signature_lines(runtime_descriptor_document),
+    )
+    .map_err(internal)?;
+    Ok(Some((prepared_runtime_launch.clone(), runtime)))
+}
+
+/// What the runtime contract sealed with a thread declares as
+/// `continuation_rebind` for each ref binding name, or `None` when the thread
+/// has no sealed managed runtime. A name the contract does not declare is not
+/// in the map and is judged `never`.
+pub fn declared_continuation_rebinds(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<Option<BTreeMap<String, ContinuationRebind>>, HandlerError> {
+    Ok(sealed_launch(state, thread_id)?.map(|(_, runtime)| {
+        runtime
+            .launch_contract
+            .ref_bindings
+            .iter()
+            .map(|(name, binding)| (name.clone(), binding.continuation_rebind))
+            .collect()
+    }))
+}
+
+/// Judge a requested rebind by what the sealed contract declares for each
+/// requested name, before anything about the request's values is read. A name
+/// declared `never`, or not declared at all, is refused to everyone
+/// (`continuation_rebind_never`); a name declared `operator` is refused to a
+/// caller who is not the operator (`rebind_operator_only`). The judgement is
+/// of the names alone, so a malformed ref, the current binding and an offered
+/// choice all get the same answer.
+pub fn judge_requested_rebind<'a>(
+    declared: Option<&BTreeMap<String, ContinuationRebind>>,
+    requested_names: impl IntoIterator<Item = &'a str>,
+    operator: bool,
+) -> Result<(), HandlerError> {
+    for name in requested_names {
+        let value = declared
+            .and_then(|declared| declared.get(name))
+            .copied()
+            .unwrap_or_default();
+        match value {
+            ContinuationRebind::Never => {
+                return Err(typed_refusal(
+                    Reason::ContinuationRebindNever.code(),
+                    403,
+                    "this binding cannot be replaced on a continuation",
+                ));
+            }
+            ContinuationRebind::Operator => require_operator_rebind(operator)?,
+        }
+    }
+    Ok(())
 }
 
 pub async fn handle(

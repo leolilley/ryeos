@@ -11,6 +11,7 @@ pub mod bundle_staging;
 pub mod capability_report;
 mod control;
 pub mod credential_backup;
+pub mod daemon_identity;
 pub mod host_runtime;
 pub mod init;
 pub mod init_check;

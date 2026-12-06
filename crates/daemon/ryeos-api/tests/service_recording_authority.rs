@@ -66,6 +66,7 @@ fn failing_route_handler(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
+    ryeos_engine::skip_without_live_bundles!();
     HANDLER_CALLS.store(0, Ordering::SeqCst);
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
@@ -126,6 +127,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn compiled_recorded_route_returns_thread_identity_and_persists_attribution() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
     services.register_raw("admission.claim", route_handler);
@@ -198,6 +200,7 @@ async fn compiled_recorded_route_returns_thread_identity_and_persists_attributio
 
 #[tokio::test(flavor = "multi_thread")]
 async fn public_identity_bootstrap_is_unrecorded() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_bundles();
     let invoker = CompiledServiceInvocation {
         service_ref: "service:identity/public_key".to_string(),
@@ -237,6 +240,7 @@ async fn public_identity_bootstrap_is_unrecorded() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
     services.register_raw("admission.claim", route_handler);
@@ -309,6 +313,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
     services.register_raw("admission.claim", failing_route_handler);
@@ -374,6 +379,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn anonymous_cap_protected_route_is_unauthorized_before_service_execution() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_bundles();
     let invoker = CompiledServiceInvocation {
         service_ref: "service:threads/cancel".to_string(),
@@ -420,6 +426,7 @@ async fn anonymous_cap_protected_route_is_unauthorized_before_service_execution(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn authenticated_route_cap_denial_is_forbidden_without_a_durable_thread() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_bundles();
     let invoker = CompiledServiceInvocation {
         service_ref: "service:threads/cancel".to_string(),

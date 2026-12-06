@@ -167,16 +167,22 @@ impl HostBackedQualificationEndpoint {
         service.binding.runtime.account.require_current_process()?;
         #[cfg(unix)]
         let peer = {
-            use std::os::fd::AsFd as _;
-            let stream = std::os::unix::net::UnixStream::connect(&config.uds_path)
+            let mut stream = lillux::LocalDuplexStream::connect(&config.uds_path)
                 .context("connect exact supervised diagnostic control endpoint")?;
-            let peer = lillux::local_ipc::AuthenticatedUnixPeer::capture(stream.as_fd())?;
-            peer.require_executable_name(std::ffi::OsStr::new("ryeosd"))?;
+            let proven = ryeos_node::daemon_identity::prove_connected_daemon(
+                &mut stream,
+                &state_path,
+                std::time::Duration::from_secs(10),
+            )?;
             ensure!(
-                peer.executable_digest_exact(observed.size())? == expected_sha256,
+                matches!(
+                    &proven.identity,
+                    ryeos_node::daemon_identity::DaemonIdentity::Proven { executable_sha256, .. }
+                        if *executable_sha256 == expected_sha256
+                ),
                 "running supervised daemon differs from pinned final installed candidate"
             );
-            peer
+            proven.peer
         };
         #[cfg(not(unix))]
         anyhow::bail!("native host-backed diagnostic requires Unix process identity");

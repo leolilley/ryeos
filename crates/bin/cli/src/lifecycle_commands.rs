@@ -3970,6 +3970,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // recovery pass; the rows stay the authority.
     if initialized {
         checks.push(process_quarantine_check(&config.app_root));
+        checks.push(stranded_job_scopes_check(&config.app_root));
         checks.push(detached_birth_refusal_check(&config.app_root));
         checks.push(sync_apply_quarantine_check(&config.app_root));
         checks.push(stale_publication_check(&config.app_root));
@@ -3987,6 +3988,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
         checks.push(check(
             "process_quarantine",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "stranded_job_scopes",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -5079,6 +5085,66 @@ fn process_quarantine_check(
             serde_json::json!({
                 "error": format!("{error:#}"),
                 "path": ryeos_app::process_quarantine_report::report_path(&state_dir),
+            }),
+        ),
+    }
+}
+
+/// Doctor row for job scope leaves the last start-up sweep found stranded and
+/// could not remove, or removed nothing because recovery was unsettled. The
+/// daemon mirrors each sweep's outcome into a report.
+fn stranded_job_scopes_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+    let state_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    match ryeos_app::stranded_job_scopes_report::read_report(&state_dir) {
+        Ok(None) => check(
+            "stranded_job_scopes",
+            NA,
+            serde_json::json!({ "note": "no sweep report recorded" }),
+        ),
+        Ok(Some(report)) => {
+            let removal_failed = report
+                .kept
+                .iter()
+                .any(|leaf| leaf.reason == "removal_failed");
+            if let Some(error) = report.sweep_error.as_ref() {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": "the start-up sweep could not list job scope leaves or their owners",
+                        "written_at": report.written_at,
+                        "error": error,
+                        "fix": "read the error and the daemon log, then restart the daemon",
+                    }),
+                )
+            } else if report.stranded_remaining.is_empty() && !removal_failed {
+                check("stranded_job_scopes", OK, serde_json::json!({}))
+            } else {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": format!(
+                            "{} stranded job scope leaf(s) remain",
+                            report.stranded_remaining.len()
+                        ),
+                        "written_at": report.written_at,
+                        "stranded_remaining": report.stranded_remaining,
+                        "kept": report.kept,
+                        "fix": "restart the daemon once recovery settles every thread so the start-up sweep can remove the empty leaves; a leaf reported as removal_failed needs its error in the daemon log read first",
+                    }),
+                )
+            }
+        }
+        Err(error) => check(
+            "stranded_job_scopes",
+            WARN,
+            serde_json::json!({
+                "error": format!("{error:#}"),
+                "path": ryeos_app::stranded_job_scopes_report::report_path(&state_dir),
             }),
         ),
     }
@@ -8244,13 +8310,11 @@ fn acts_on_node_files(argv: &[String]) -> bool {
     })
 }
 
+/// The app root the CLI acts on when none is given: the engine's one
+/// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
+/// never resolves the platform default).
 fn default_app_root() -> PathBuf {
-    if let Ok(p) = std::env::var("RYEOS_APP_ROOT") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir()
-        .map(|d| d.join("ryeos"))
-        .expect("could not determine XDG data directory")
+    ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 
 fn parse_binding_ref(value: &str) -> Result<ryeos_app::node_config::coherence::BindingRef> {
