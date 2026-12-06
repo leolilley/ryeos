@@ -760,3 +760,12 @@ The core read service `service:items/list` answers on the schema `ryeos.read.ite
 
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
+
+## CLI errors under `--json`
+
+A failing command run with `--json` now writes `{"error": {"code", "message"}}`
+(plus `details` when the source refusal had typed fields) as the whole of
+stdout; stderr keeps the text and the exit status is unchanged. Programs that
+parsed the text for a refusal can read `code` instead. The codes are listed in
+the CLI reference under "Failures with `--json`".
+

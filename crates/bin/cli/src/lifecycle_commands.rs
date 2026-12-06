@@ -2363,9 +2363,7 @@ fn map_local_err(e: anyhow::Error) -> CliError {
     if let Some(error) = e.downcast_ref::<std::io::Error>() {
         return CliError::Io(std::io::Error::new(error.kind(), error.to_string()));
     }
-    CliError::Local {
-        detail: format!("{e:#}"),
-    }
+    CliError::from_local_chain(None, e.as_ref(), format!("{e:#}"))
 }
 
 // ── ryeos identity ────────────────────────────────────────────────
