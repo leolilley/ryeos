@@ -601,26 +601,9 @@ impl OptionsSource for EngineSource<'_> {
     }
 
     fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {
-        let Some(capsule) = self
-            .state
-            .state_store
-            .admitted_launch_capsule(thread_id)
-            .map_err(internal)?
-        else {
+        let Some((prepared_runtime_launch, runtime)) = sealed_launch(self.state, thread_id)? else {
             return Ok(None);
         };
-        let ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
-            prepared_runtime_launch,
-            runtime_descriptor_document,
-            ..
-        } = &capsule.execution_closure
-        else {
-            return Ok(None);
-        };
-        let runtime: ryeos_engine::runtime_registry::RuntimeYaml = serde_yaml::from_str(
-            &lillux::signature::strip_signature_lines(runtime_descriptor_document),
-        )
-        .map_err(internal)?;
         Ok(Some(Sealed {
             facts: prepared_runtime_launch
                 .get("runtime_facts")
@@ -635,6 +618,83 @@ impl OptionsSource for EngineSource<'_> {
             rule: rule_of(&runtime),
         }))
     }
+}
+
+/// The sealed prepared launch and the runtime descriptor a thread was admitted
+/// with, or `None` when it was not admitted under a managed runtime.
+fn sealed_launch(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<Option<(Value, ryeos_engine::runtime_registry::RuntimeYaml)>, HandlerError> {
+    let Some(capsule) = state
+        .state_store
+        .admitted_launch_capsule(thread_id)
+        .map_err(internal)?
+    else {
+        return Ok(None);
+    };
+    let ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
+        prepared_runtime_launch,
+        runtime_descriptor_document,
+        ..
+    } = &capsule.execution_closure
+    else {
+        return Ok(None);
+    };
+    let runtime: ryeos_engine::runtime_registry::RuntimeYaml = serde_yaml::from_str(
+        &lillux::signature::strip_signature_lines(runtime_descriptor_document),
+    )
+    .map_err(internal)?;
+    Ok(Some((prepared_runtime_launch.clone(), runtime)))
+}
+
+/// What the runtime contract sealed with a thread declares as
+/// `continuation_rebind` for each ref binding name, or `None` when the thread
+/// has no sealed managed runtime. A name the contract does not declare is not
+/// in the map and is judged `never`.
+pub fn declared_continuation_rebinds(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<Option<BTreeMap<String, ContinuationRebind>>, HandlerError> {
+    Ok(sealed_launch(state, thread_id)?.map(|(_, runtime)| {
+        runtime
+            .launch_contract
+            .ref_bindings
+            .iter()
+            .map(|(name, binding)| (name.clone(), binding.continuation_rebind))
+            .collect()
+    }))
+}
+
+/// Judge a requested rebind by what the sealed contract declares for each
+/// requested name, before anything about the request's values is read. A name
+/// declared `never`, or not declared at all, is refused to everyone
+/// (`continuation_rebind_never`); a name declared `operator` is refused to a
+/// caller who is not the operator (`rebind_operator_only`). The judgement is
+/// of the names alone, so a malformed ref, the current binding and an offered
+/// choice all get the same answer.
+pub fn judge_requested_rebind<'a>(
+    declared: Option<&BTreeMap<String, ContinuationRebind>>,
+    requested_names: impl IntoIterator<Item = &'a str>,
+    operator: bool,
+) -> Result<(), HandlerError> {
+    for name in requested_names {
+        let value = declared
+            .and_then(|declared| declared.get(name))
+            .copied()
+            .unwrap_or_default();
+        match value {
+            ContinuationRebind::Never => {
+                return Err(typed_refusal(
+                    Reason::ContinuationRebindNever.code(),
+                    403,
+                    "this binding cannot be replaced on a continuation",
+                ));
+            }
+            ContinuationRebind::Operator => require_operator_rebind(operator)?,
+        }
+    }
+    Ok(())
 }
 
 pub async fn handle(

@@ -773,13 +773,7 @@ pub async fn handle(
                 "notice": Value::Null,
             }));
         }
-        Target::Thread { thread_id, rebind } => {
-            // Checked before the thread is even looked up, so a malformed
-            // rebind is a bad request on every path, including input folded
-            // into a running thread, where the rebind is otherwise unused.
-            validate_rebind_request(&rebind)?;
-            (thread_id, rebind)
-        }
+        Target::Thread { thread_id, rebind } => (thread_id, rebind),
     };
 
     // Resolve the prior turn. Eligibility only — a
@@ -792,6 +786,23 @@ pub async fn handle(
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
         ctx.require_owner(detail.requested_by.as_deref())?;
+
+        // A rebind is judged by the names it asks to replace, first of all:
+        // what the thread's sealed contract declares for each name decides
+        // whether anyone, only the operator, or no one may replace it. Nothing
+        // about the request's values is read first, so a caller who may not
+        // rebind learns nothing of the sealed binding, of the shape of its
+        // ref or of any choice. A malformed rebind is a bad request on every
+        // path after that, including input folded into a running thread,
+        // where the rebind is otherwise unused.
+        if !rebind.is_empty() {
+            super::models_options::judge_requested_rebind(
+                super::models_options::declared_continuation_rebinds(&state, &thread_id)?.as_ref(),
+                rebind.keys().map(String::as_str),
+                ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
+            )?;
+        }
+        validate_rebind_request(&rebind)?;
 
         // Kind eligibility, enforced at the API boundary, applies to BOTH
         // live delivery and settled continuation: a kind that cannot
@@ -961,12 +972,7 @@ pub async fn handle(
         &rebind,
     )
     .map_err(build_and_launch_error)?;
-    // A rebind is the operator's, whatever it names. This is judged first so a
-    // caller who is not the operator learns nothing of any choice.
     if !rebind_changes.is_empty() {
-        super::models_options::require_operator_rebind(
-            ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
-        )?;
         authorize_execution_refs(&prior_resume.item_ref, &rebind_changes, &ctx, &state)?;
     }
 
