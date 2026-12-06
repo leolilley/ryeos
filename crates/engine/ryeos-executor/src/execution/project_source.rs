@@ -205,6 +205,29 @@ impl ResolvedProjectContext {
     }
 }
 
+/// The request that constructed this workspace owns it until a launch claims
+/// it. If the last holder of its guard drops first (a refusal, an error, a
+/// cancelled or panicking request), the workspace is retired. The removal is
+/// handed to its own thread: the drop may run on an async worker, and a
+/// removal that fails is left for the startup reconcile.
+fn release_unless_claimed(
+    state: &AppState,
+    guard: &TempDirGuard,
+    checkout_id: &str,
+    executions_root: PathBuf,
+) -> Result<(), ProjectSourceError> {
+    let token = state
+        .state_store
+        .mint_workspace_release_token(checkout_id)
+        .map_err(|error| ProjectSourceError::CheckoutFailed(format!("{error:#}")))?;
+    let store = Arc::clone(&state.state_store);
+    let workspace_id = checkout_id.to_owned();
+    guard.release_on_last_drop(move || {
+        store.release_unclaimed_on_drop(workspace_id.clone(), token, executions_root.clone());
+    });
+    Ok(())
+}
+
 /// Resolve a `ProjectSource` into a concrete execution context.
 ///
 /// For `LiveFs`: returns the project path as-is.
@@ -1068,6 +1091,7 @@ fn resolve_pinned_snapshot_context_admitted(
                     None,
                 )
                 .map_err(|error| ProjectSourceError::CheckoutFailed(format!("{error:#}")))?;
+            release_unless_claimed(state, &guard, checkout_id, execution_root)?;
             (Some(project), Some(guard))
         }
     };
