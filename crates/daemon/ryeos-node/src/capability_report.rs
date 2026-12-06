@@ -963,6 +963,22 @@ fn add_scope_capabilities(
             &refusal,
         );
     }
+    add_job_memory(
+        view,
+        &isolation.job_memory_ceiling,
+        &host,
+        provider,
+        absent.clone(),
+    );
+    add_controller_reserve(
+        view,
+        &isolation.job_memory_ceiling,
+        &host,
+        provider,
+        absent.clone(),
+        lillux::process_control::enclosing_memory_protection(),
+    );
+    add_job_controls(view, isolation, &host);
     add_scope_limits(
         view,
         &isolation.process_scope_resource_limits,
@@ -970,6 +986,136 @@ fn add_scope_capabilities(
         provider,
         absent,
     );
+}
+
+/// Each job scope's own memory ceiling: the envelope less the controller
+/// reserve, applied only where the delegation shows the envelope in force.
+pub const JOB_MEMORY_LIMIT: &str = "limits:job_memory";
+
+/// A job cannot raise its own scope's limits or move itself out of its scope:
+/// it sees no cgroup filesystem, cannot mount one, and its /proc names only
+/// its own processes.
+pub const JOB_CONTROLS_ISOLATED: &str = "isolation:job_controls";
+
+fn add_job_memory(
+    view: &mut HostCapabilities,
+    ceiling: &ryeos_engine::isolation::JobMemoryCeiling,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+    provider: &str,
+    absent: Option<String>,
+) {
+    if let Some(reason) = absent {
+        view.refuse(JOB_MEMORY_LIMIT, reason);
+        return;
+    }
+    match ceiling {
+        ryeos_engine::isolation::JobMemoryCeiling::Applied {
+            bytes,
+            maximum_processes,
+            max_scopes,
+            delegation_pids_max,
+            ..
+        } => view.provide(
+            JOB_MEMORY_LIMIT,
+            host.mechanism_source(),
+            provider,
+            format!(
+                "job_memory_ceiling_bytes {bytes}: every job scope gets memory.max {bytes}, \
+                 memory.swap.max 0 and pids.max {maximum_processes}, installed before its \
+                 first process runs; a job that exceeds it fails job_memory_limit_exceeded. \
+                 The delegation holds at most {} job scopes and {} tasks; a launch past \
+                 either is refused job_memory_limit_unavailable",
+                budget_text(*max_scopes),
+                budget_text(*delegation_pids_max)
+            ),
+        ),
+        ryeos_engine::isolation::JobMemoryCeiling::Absent { reason } => {
+            view.refuse(JOB_MEMORY_LIMIT, reason.clone());
+        }
+    }
+}
+
+fn budget_text(value: Option<u64>) -> String {
+    value.map_or_else(|| "unbounded".to_owned(), |count| count.to_string())
+}
+
+/// The daemon's own memory is protected by `memory.min` = the controller
+/// reserve, held only as far as every enclosing cgroup holds it.
+pub const CONTROLLER_RESERVE_PROTECTED: &str = "limits:controller_reserve";
+
+fn add_controller_reserve(
+    view: &mut HostCapabilities,
+    ceiling: &ryeos_engine::isolation::JobMemoryCeiling,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+    provider: &str,
+    absent: Option<String>,
+    protection: Result<(u64, String), String>,
+) {
+    if let Some(reason) = absent {
+        view.refuse(CONTROLLER_RESERVE_PROTECTED, reason);
+        return;
+    }
+    let ryeos_engine::isolation::JobMemoryCeiling::Applied {
+        controller_reserve_bytes,
+        ..
+    } = ceiling
+    else {
+        view.refuse(
+            CONTROLLER_RESERVE_PROTECTED,
+            "no controller reserve applies: the node gives jobs no ceiling of their own",
+        );
+        return;
+    };
+    match protection {
+        Ok((held, _)) if held >= *controller_reserve_bytes => view.provide(
+            CONTROLLER_RESERVE_PROTECTED,
+            host.mechanism_source(),
+            provider,
+            format!(
+                "the daemon's memory is protected: memory.min holds at least \
+                 {controller_reserve_bytes} bytes on its cgroup and every ancestor"
+            ),
+        ),
+        Ok((held, cgroup)) => view.refuse(
+            CONTROLLER_RESERVE_PROTECTED,
+            format!(
+                "memory.min on {cgroup} is {held} bytes, below the controller reserve of \
+                 {controller_reserve_bytes}; the host's cgroups above the delegation do not \
+                 protect it. Job ceilings still apply."
+            ),
+        ),
+        Err(reason) => view.refuse(
+            CONTROLLER_RESERVE_PROTECTED,
+            format!("{reason}; job ceilings still apply"),
+        ),
+    }
+}
+
+/// Observed, never configured: an enforced runtime whose qualified backend
+/// gives every job a private root (no cgroup filesystem in view) and a /proc
+/// of its own PID namespace, on a class that grants no host-direct launch.
+fn add_job_controls(
+    view: &mut HostCapabilities,
+    isolation: &ryeos_engine::isolation::IsolationInspection,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+) {
+    // The isolation backend's facts decide this, not the scope provider's,
+    // so a node without process scopes still names who proved it.
+    let provider = ryeos_engine::isolation::ISOLATION_PROVIDER;
+    match isolation.job_controls_gap() {
+        None => view.provide(
+            JOB_CONTROLS_ISOLATED,
+            host.mechanism_source(),
+            provider,
+            "job_controls_isolated: every job runs in the backend's private root with no \
+             cgroup filesystem and a /proc of its own PID namespace, and cannot mount or \
+             enter another; it cannot raise its own scope's limits or leave its scope",
+        ),
+        Some(reason) => view.refuse(
+            JOB_CONTROLS_ISOLATED,
+            format!("job_controls_isolated is false: {reason}; job ceilings are advisory"),
+        ),
+    }
 }
 
 /// `limits:scope` is a capability of the provider, proven only by the probe

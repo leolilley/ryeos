@@ -276,9 +276,9 @@ pub use host_capability::{
     STORAGE_IMMUTABLE_ROOT, TERMINATION_ENCLOSURE_TRUSTED_INIT, TERMINATION_PID_NAMESPACE,
     TrustedEnclosureInit, admit_enclosure_inits, admit_immutable_root_proof, ascending_refusal,
     current_host_generation, decide_durable_root, decide_durable_state, decide_immutable_root,
-    decide_private_directory, floor_entry_refusal, host_kernel_is_gvisor,
-    immutable_root_requirement, is_scope_capability, is_weaker_grade, kernel_version_is_gvisor,
-    met_by_strongest, satisfies,
+    decide_private_directory, enclosing_memory_protection, floor_entry_refusal,
+    host_kernel_is_gvisor, immutable_root_requirement, is_scope_capability, is_weaker_grade,
+    kernel_version_is_gvisor, met_by_strongest, satisfies,
 };
 pub use oci_lifecycle::{
     OciHookState, OciLifecycleGeneration, OciLifecycleIntent, OciPreparationPhase,
@@ -289,7 +289,8 @@ pub use scope::{
     ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
     ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
+    StrandedLeafFacts, require_administrator,
 };
 
 #[cfg(target_os = "linux")]
