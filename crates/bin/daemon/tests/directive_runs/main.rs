@@ -19,3 +19,4 @@ mod plan_tool_e2e;
 mod published_directive_caller_e2e;
 mod restart_resume_retry_e2e;
 mod run_deadline_e2e;
+mod tool_arguments_schema_e2e;

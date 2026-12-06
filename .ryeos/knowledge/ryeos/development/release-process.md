@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T05:19:23Z:e6cf4c54a78099b75069dc7c89ba7032ea02bdd36004bac51550b34e5a281dd0:JbbiEUnJT49S/wOhurbIBj7PRn6wff9EwHS2gPY5PG7pUUgY5UuTKEcpd25no+vDkoedZrLBe3QCJebAVw9ZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T13:58:44Z:aa83468f56b781184a8f096d248f44f0522702a7edd7b2c1fe9c16ceb3338a0c:SHYnp6hSMveNO4MYtkCrcMm4N8dJAMws76Nf5knyisK0dSk0IWzMepSQC3OigbX0v8335KAQAeTz8279OtiZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -402,7 +402,6 @@ GitHub release assets:
 GHCR image tags:
   ghcr.io/leolilley/ryeos-standard:$new
   ghcr.io/leolilley/ryeos-central-host:$new
-  ghcr.io/leolilley/ryeos-local-inference:$new
   ghcr.io/leolilley/ryeos-hosted-workflow:$new
 ```
 
@@ -414,7 +413,7 @@ without recompiling ryeos. The workload-client archive carries canonical build
 testimony both as a sidecar and embedded in the executable; recovery verifies
 their exact equality against the tagged release coordinate. The workflow checks
 provenance and SBOM attestations, verifies keyless signatures, promotes the
-immutable version tags, and only then advances all four `latest` tags. Runtime
+immutable version tags, and only then advances all three `latest` tags. Runtime
 qualification is separate and non-gating. Verify the immutable tags, release
 assets, and successful publication workflow run; do not use the mutable tags as
 the release identity.
@@ -486,10 +485,13 @@ They are the very `ryeosd` and `ryeos` the standard image installs, taken from
 the same compiled stage. `ryeos-core-tools` is not in the node archive: it is
 a bundle payload and arrives in the bundles archive under
 `core/.ryeos/bin/x86_64-unknown-linux-gnu/`. All compile stages use the
-`rust:1.95-slim-bookworm` toolchain, so the dynamically linked pair needs glibc
-2.36 or newer and runs on `debian:bookworm` and later. The release build proves this before
-publishing: its `node-binaries-verify` stage unpacks the archive into a stock
-`debian:bookworm-slim` (no build libraries) and runs both binaries there.
+`rust:1.95-slim-bookworm` toolchain. Before publishing, the release build reads
+the highest glibc symbol version every shipped binary needs and fails if any is
+newer than the node's glibc floor (`GLIBC_FLOOR` in Lillux's `host_floor.rs`, the
+same floor `ryeos init` and the daemon judge a host against), so the archive runs
+on every host the node accepts. Its `node-binaries-verify` stage then unpacks the
+archive into a stock `debian:trixie-slim` (no build libraries) and runs both
+binaries there.
 
 ```sh
 V=0.6.0   # the release version, no leading v

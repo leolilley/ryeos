@@ -1,7 +1,9 @@
-# ryeos:signed:2026-11-29T04:47:52Z:c78c7048a25f763806c987000b20a1bec43f5edd11fe76a101365f2f743e04fb:R1Y0Q0g9+XADoIAVDjYYqSpzfZ4ed45GvE/dz8KKj4oIHrMnq6MND+FJDOls7YsyRlOnau8aidMOiwCwkwhwAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T09:59:16Z:8fc9c7250ed05e350ebc7f5dd771a66160ddc52982954e051ef346e4ec69b3e2:mA+MN9AiH2Gr9JC9E5F2qUGOq/zevqafyz34WqqNl/tSYcdaEd8Ssmu5zor8bs7N8AjGpJ7AduoJwDBXKvt3CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 2
 id: member-overview
 title: Overview
+# Drawn as a page: no sheets, the theme's hero ground behind (look study home.png).
+presentation: page
 root:
   type: split
   axis: horizontal

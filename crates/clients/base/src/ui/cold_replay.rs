@@ -1,7 +1,7 @@
 //! Bounded-memory cold-seat replay into a private, unpublished core.
 //! A page is never admission authority; only `finish` runs derived-state work.
 
-use super::model::RyeOsCore;
+use super::model::RyeosCore;
 use super::seat::{RetainedSeatEvent, SeatEvent, SeatEventKind, SeatReplayOutcome};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,7 +62,7 @@ impl ColdSeatReplay {
     /// be converted to a positive lifecycle phase or inferred from missing rows.
     pub fn stage_move_freeze_cancellation_proof(
         &mut self,
-        core: &RyeOsCore,
+        core: &RyeosCore,
         frame: super::transfer_cancellation_proof_frame::UiMoveFreezeCancellationProofFrame,
     ) -> Result<(), String> {
         frame.validate(16 * 1024 * 1024)?;
@@ -121,7 +121,7 @@ impl ColdSeatReplay {
     /// the existing server stream owner. Nothing is published by this method.
     pub fn stage_transfer_proof(
         &mut self,
-        core: &RyeOsCore,
+        core: &RyeosCore,
         frame: super::transfer_proof_frame::UiTransferProofFrame,
     ) -> Result<(), String> {
         let lifecycle = frame.validate(16 * 1024 * 1024)?;
@@ -202,7 +202,7 @@ impl ColdSeatReplay {
     /// They count in the transport cut but never become producer SeatEvents.
     pub fn append_authenticated_records(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         records: &[serde_json::Value],
     ) -> Result<(), String> {
         for row in records {
@@ -310,7 +310,7 @@ impl ColdSeatReplay {
 
     fn append_cancellation_record(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         row: &serde_json::Value,
     ) -> Result<(), String> {
         let cancellation =
@@ -383,7 +383,7 @@ impl ColdSeatReplay {
 
     fn append_transfer_record(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         row: &serde_json::Value,
         kind: &str,
     ) -> Result<(), String> {
@@ -464,7 +464,7 @@ impl ColdSeatReplay {
     /// the entire unpublished candidate on any error.
     pub fn append_authenticated_batch(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         events: impl IntoIterator<Item = RetainedSeatEvent>,
     ) -> Result<(), String> {
         let (thread_id, chain_root_id) = core.exact_retained_seat_coordinate()?;
@@ -483,7 +483,7 @@ impl ColdSeatReplay {
     #[cfg(test)]
     pub fn append_batch(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         events: impl IntoIterator<Item = SeatEvent>,
     ) -> Result<(), String> {
         for event in events {
@@ -494,7 +494,7 @@ impl ColdSeatReplay {
 
     fn append_one(
         &mut self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         event: SeatEvent,
         retained: Option<(&str, &str, RetainedSeatEvent)>,
     ) -> Result<(), String> {
@@ -549,7 +549,7 @@ impl ColdSeatReplay {
     }
 
     /// Rebuild derived state once after the completed signed endpoint.
-    pub fn finish(self, core: &mut RyeOsCore) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    pub fn finish(self, core: &mut RyeosCore) -> Result<Vec<super::effect::RyeosEffect>, String> {
         if !self.transfer_proofs.is_empty() || !self.cancellation_proofs.is_empty() {
             return Err("paired replay requires its authenticated completion cut".into());
         }
@@ -562,11 +562,11 @@ impl ColdSeatReplay {
 
     pub fn finish_at_authenticated_tip(
         self,
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         tip_hash: &str,
         thread_seq: u64,
         event_count: u64,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         if self.canonical_count != event_count {
             return Err("replay completion differs from canonical event count".into());
         }
@@ -651,8 +651,8 @@ impl ColdSeatReplay {
 
     fn finish_checked(
         &self,
-        core: &mut RyeOsCore,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+        core: &mut RyeosCore,
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         if !self.initialized {
             return Err("presentation initialization was not replayed".into());
         }
@@ -667,11 +667,11 @@ mod tests {
     use crate::ui::model::BrowserViewport;
     use crate::ui::reducer::test_support;
 
-    fn candidate() -> (RyeOsCore, SeatEvent) {
+    fn candidate() -> (RyeosCore, SeatEvent) {
         let reference = test_support::core(test_support::session());
         let initial = reference.seat.events()[0].clone();
         let session = reference.data.session.clone().unwrap();
-        let core = RyeOsCore::new(
+        let core = RyeosCore::new(
             session,
             test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -724,7 +724,7 @@ mod tests {
     // Synthetic authenticated-transport testimony only. These values do not
     // claim a real CAS signature, engine admission, or two-seat publication.
     fn paired_candidate() -> (
-        RyeOsCore,
+        RyeosCore,
         super::super::transfer_proof_frame::UiTransferProofFrame,
         Vec<serde_json::Value>,
     ) {
@@ -1317,7 +1317,7 @@ mod tests {
         let (mut core, initial) = candidate();
         let mut replay = ColdSeatReplay::new();
         replay.append_batch(&mut core, [initial]).unwrap();
-        core.emit(super::super::effect::RyeOsEffectKind::SetLocationHash {
+        core.emit(super::super::effect::RyeosEffectKind::SetLocationHash {
             hash: "#unpublished".into(),
         });
         assert_eq!(
@@ -1347,7 +1347,7 @@ mod tests {
         let reference = test_support::core(session);
         let initial = reference.seat.events()[0].clone();
         let session = reference.data.session.clone().unwrap();
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             session,
             test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -1365,7 +1365,7 @@ mod tests {
         let premerge_keys = replay_effects
             .iter()
             .filter_map(|effect| match &effect.kind {
-                super::super::effect::RyeOsEffectKind::FetchSource { tile_id, .. } => {
+                super::super::effect::RyeosEffectKind::FetchSource { tile_id, .. } => {
                     Some(tile_id.as_str())
                 }
                 _ => None,
@@ -1384,7 +1384,7 @@ mod tests {
         let keys = merged
             .iter()
             .filter_map(|effect| match &effect.kind {
-                super::super::effect::RyeOsEffectKind::FetchSource { tile_id, .. } => {
+                super::super::effect::RyeosEffectKind::FetchSource { tile_id, .. } => {
                     Some(tile_id.as_str())
                 }
                 _ => None,
@@ -1430,17 +1430,17 @@ mod tests {
             .initial_effects()
             .into_iter()
             .find_map(|effect| match effect.kind {
-                kind @ super::super::effect::RyeOsEffectKind::FetchSource { .. } => Some(kind),
+                kind @ super::super::effect::RyeosEffectKind::FetchSource { .. } => Some(kind),
                 _ => None,
             })
             .expect("fixture supplies a source fetch");
-        if let super::super::effect::RyeOsEffectKind::FetchSource { tile_id, .. } = &mut kind {
+        if let super::super::effect::RyeosEffectKind::FetchSource { tile_id, .. } = &mut kind {
             *tile_id = "synthetic-stale-later-source".into();
         }
 
         let mut core = test_support::core(test_support::session());
         let pending = core.emit(kind);
-        let stale = super::super::effect::RyeOsEffect {
+        let stale = super::super::effect::RyeosEffect {
             id: pending.id + 1000,
             kind: pending.kind.clone(),
         };
@@ -1468,7 +1468,7 @@ mod tests {
     fn many_batches_match_one_shot_replay_at_completion() {
         let (mut candidate, initial) = candidate();
         let session = candidate.data.session.clone().unwrap();
-        let mut one_shot = RyeOsCore::new(
+        let mut one_shot = RyeosCore::new(
             session,
             test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),

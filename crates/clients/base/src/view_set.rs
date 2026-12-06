@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 use crate::ids::ViewGroupId;
-use crate::ids::{RyeOsViewInstanceKey, TileId};
+use crate::ids::{RyeosViewInstanceKey, TileId};
 use crate::layout::{LayoutTree, Rect, SplitAxis, layout_rects};
 use crate::surface::view_sets::ViewSetPresentation;
 use crate::surface::{ArrangeSpec, SideSpec, TilingModeSpec, TilingSpec};
@@ -230,7 +230,7 @@ impl ViewSpec {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TileState {
-    pub instance_key: RyeOsViewInstanceKey,
+    pub instance_key: RyeosViewInstanceKey,
     pub view: ViewSpec,
     pub local: ViewLocalState,
 }
@@ -325,7 +325,7 @@ pub struct ViewSet {
     /// Presentation identity, independent of tab order or authored label.
     pub id: crate::ids::ViewSetId,
     pub title: String,
-    pub focus_target: Option<crate::ui::model::RyeOsFocusTarget>,
+    pub focus_target: Option<crate::ui::model::RyeosFocusTarget>,
     /// The tiling algorithm (from the surface).
     pub tiling: TilingSpec,
     /// Canonical placement authority. Ordering is derived from this tree;
@@ -371,7 +371,7 @@ impl ViewSet {
             tiles.insert(
                 id,
                 TileState {
-                    instance_key: RyeOsViewInstanceKey::surface_tile(presentation, surface, id),
+                    instance_key: RyeosViewInstanceKey::surface_tile(presentation, surface, id),
                     local: view.initial_local_state(),
                     view,
                 },
@@ -436,7 +436,7 @@ impl ViewSet {
                         destination.insert(
                             next_id,
                             TileState {
-                                instance_key: RyeOsViewInstanceKey::surface_tile(
+                                instance_key: RyeosViewInstanceKey::surface_tile(
                                     presentation,
                                     surface,
                                     next_id,
@@ -501,7 +501,7 @@ impl ViewSet {
             duplicate
                 .root
                 .as_ref()
-                .map(|_| crate::ui::model::RyeOsFocusTarget::ViewSetTile {
+                .map(|_| crate::ui::model::RyeosFocusTarget::ViewSetTile {
                     tile_id: duplicate.focused_tile.0.to_string(),
                 });
         duplicate
@@ -649,7 +649,7 @@ impl ViewSet {
             return false;
         }
         self.focused_tile = tile;
-        self.focus_target = Some(crate::ui::model::RyeOsFocusTarget::ViewSetTile {
+        self.focus_target = Some(crate::ui::model::RyeosFocusTarget::ViewSetTile {
             tile_id: tile.0.to_string(),
         });
         true
@@ -752,7 +752,7 @@ impl ViewSet {
         self.tiles.insert(
             id,
             TileState {
-                instance_key: RyeOsViewInstanceKey::surface_tile(presentation, surface, id),
+                instance_key: RyeosViewInstanceKey::surface_tile(presentation, surface, id),
                 local: view.initial_local_state(),
                 view,
             },

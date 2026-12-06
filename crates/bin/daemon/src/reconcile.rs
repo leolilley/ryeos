@@ -13,6 +13,7 @@ use ryeos_app::runtime_db::WorkspaceState;
 use ryeos_app::runtime_db::scoped_child_attempt::ScopedChildPhase;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::ThreadDetail;
+use ryeos_app::state_store::remove_exact_workspace_root_if_present;
 use ryeos_app::thread_lifecycle::ThreadFinalizeParams;
 use ryeos_state::objects::ThreadStatus;
 
@@ -4508,18 +4509,9 @@ fn cleanup_dead_execution_workspace(
         return Ok(());
     }
     if workspace.thread_id.is_none() && workspace.launch_owner.is_none() {
-        state.state_store.transition_execution_workspace(
+        state.state_store.retire_orphaned_unclaimed_workspace(
             &workspace.workspace_id,
-            &[WorkspaceState::Orphaned],
-            WorkspaceState::Closing,
-            None,
-        )?;
-        remove_exact_workspace_root_if_present(std::path::Path::new(&workspace.root_path))?;
-        state.state_store.transition_execution_workspace(
-            &workspace.workspace_id,
-            &[WorkspaceState::Closing],
-            WorkspaceState::Closed,
-            None,
+            std::path::Path::new(&workspace.root_path),
         )?;
         return Ok(());
     }
@@ -4604,29 +4596,6 @@ fn cleanup_dead_execution_workspace(
             &[WorkspaceState::Closing],
             WorkspaceState::Closed,
         )?;
-    Ok(())
-}
-
-fn remove_exact_workspace_root_if_present(root_path: &std::path::Path) -> Result<()> {
-    let name = root_path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("workspace root has no final component"))?;
-    let parent_path = root_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("workspace root has no parent"))?;
-    let Some(parent) = lillux::PinnedDirectory::open(parent_path)? else {
-        return Ok(());
-    };
-    let Some(root) = parent.open_child_directory(name)? else {
-        return Ok(());
-    };
-    root.remove_contents_recursive()?;
-    if !parent
-        .remove_empty_child_if_same(name, &root)
-        .map(|receipt| receipt.is_some())?
-    {
-        anyhow::bail!("workspace root remained non-empty");
-    }
     Ok(())
 }
 
@@ -6297,6 +6266,7 @@ mod tests {
             result_workspace_output_capture_hash: None,
             lifecycle_authority: None,
             recording_depth: None,
+            turn_metrics: None,
             admitted_launch_capsule_hash: None,
             created_at: "t".into(),
             updated_at: "t".into(),
