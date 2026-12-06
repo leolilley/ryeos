@@ -122,6 +122,7 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
 
 #[tokio::test]
 async fn an_operator_acknowledges_only_their_own_items_and_the_queue_follows() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = build_test_state_with_live_bundles();
     let operator = local_operator_context(&state, Vec::new());
     failed_run(&state, "T-mine", &operator.fingerprint);
