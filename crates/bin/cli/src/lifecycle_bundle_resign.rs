@@ -262,6 +262,7 @@ fn bind_registry_publishers(
 
 /// A registry root whose `PUBLISHER_TRUST.toml` passed the publisher binding,
 /// with the document exactly as it was checked.
+#[derive(Debug)]
 struct BoundRegistryRoot {
     root: PathBuf,
     doc: ryeos_engine::trust::PublisherTrustDoc,
