@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use ryeos_api::handler_context::HandlerContext;
 use ryeos_api::handlers::models_options::{
-    OptionsSource, RebindRule, Routing, Sealed, answer, model_choice_offered, option_id,
-    require_operator_rebind,
+    OptionsSource, RebindRule, Routing, Sealed, answer, judge_requested_rebind,
+    model_choice_offered, option_id, require_operator_rebind,
 };
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
@@ -596,4 +596,32 @@ fn a_thread_with_no_sealed_launch_offers_no_model_choice() {
     );
     assert_eq!(code, "model_choice_not_offered");
     assert_eq!(body["reason"], "not_listed");
+}
+
+#[test]
+fn a_requested_rebind_is_judged_by_the_declared_value_of_each_name() {
+    let declared: BTreeMap<String, ContinuationRebind> = BTreeMap::from([
+        ("model".to_owned(), ContinuationRebind::Operator),
+        ("sealed".to_owned(), ContinuationRebind::Never),
+    ]);
+    // `operator`: the operator passes, anyone else is refused as such.
+    assert!(judge_requested_rebind(Some(&declared), ["model"], true).is_ok());
+    let error = judge_requested_rebind(Some(&declared), ["model"], false).unwrap_err();
+    assert_eq!(structured_code(error), "rebind_operator_only");
+    // `never`, and a name the contract does not declare, are refused to
+    // everyone, the operator included.
+    for name in ["sealed", "undeclared"] {
+        for operator in [true, false] {
+            let error = judge_requested_rebind(Some(&declared), [name], operator).unwrap_err();
+            assert_eq!(structured_code(error), "continuation_rebind_never");
+        }
+    }
+    // A thread with no sealed managed runtime declares nothing.
+    let error = judge_requested_rebind(None, ["model"], true).unwrap_err();
+    assert_eq!(structured_code(error), "continuation_rebind_never");
+    // One refused name refuses the whole request.
+    let error = judge_requested_rebind(Some(&declared), ["model", "sealed"], true).unwrap_err();
+    assert_eq!(structured_code(error), "continuation_rebind_never");
+    // An empty request judges nothing.
+    assert!(judge_requested_rebind(Some(&declared), std::iter::empty::<&str>(), false).is_ok());
 }
