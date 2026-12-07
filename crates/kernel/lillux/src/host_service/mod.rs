@@ -31,7 +31,8 @@ pub use adapter_copy::{
 pub use apparmor::{
     UsernsProfileFileState, UsernsProfileOutcome, UsernsProfileRefusal, UsernsProfileState,
     apparmor_present, install_userns_profile, render_userns_profile, retire_userns_profile,
-    userns_profile_file_state, userns_profile_names, verify_userns_profile,
+    userns_profile_file_sha256, userns_profile_file_state, userns_profile_names,
+    verify_userns_profile,
 };
 pub use resources::{
     MAXIMUM_CONTROLLER_OOM_SCORE_ADJ, MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources,

@@ -15,6 +15,7 @@ pub mod daemon_identity;
 pub mod host_runtime;
 pub mod init;
 pub mod init_check;
+pub mod isolation_validation;
 pub mod journal_view;
 pub mod key_rotation;
 pub mod lifecycle_marker;

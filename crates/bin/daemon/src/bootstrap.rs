@@ -457,7 +457,7 @@ fn load_node_config_two_phase_with_socket(
     // Signed registration syntax alone is not enough to boot safely. Require
     // every installed manifest and the complete dependency/provider graph to
     // validate before any registry is constructed from these roots.
-    generation
+    let installed_plan = generation
         .checked(&bootstrap_trust_store, || {
             ryeos_node_runtime::engine_init::validate_installed_bundle_plan(
                 app_root,
@@ -790,6 +790,20 @@ fn load_node_config_two_phase_with_socket(
             "node capability report recorded"
         );
         floor_result?;
+        // The enforced validators run here, before this start is ready and
+        // before any launch is admitted, when the node was left unvalidated
+        // and its backend now resolves. A failure refuses the start. A start
+        // whose backend refuses records itself unvalidated instead. Nothing
+        // else settles this, so nothing changes under a running node.
+        let settled = ryeos_node::isolation_validation::settle_start_with_runtime(
+            app_root,
+            &installed_plan,
+            &isolation,
+            node_identity.signing_key(),
+            node_identity.fingerprint(),
+        )
+        .context("Phase 1: settle the enforced isolation validators")?;
+        tracing::info!(?settled, "enforced isolation validation settled");
     }
 
     tracing::info!(

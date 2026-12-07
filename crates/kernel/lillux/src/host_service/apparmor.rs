@@ -456,6 +456,23 @@ pub fn userns_profile_file_state(
     })
 }
 
+/// The sha256 of the association's profile file, read unprivileged; `None`
+/// when there is no such file. It is the profile's identity for a record that
+/// must change when the profile does.
+pub fn userns_profile_file_sha256(association: &str) -> Result<Option<String>> {
+    validate_association(association)?;
+    let Some(directory) = PinnedDirectory::open_owned_hierarchy(Path::new(PROFILE_DIRECTORY), 0)?
+    else {
+        return Ok(None);
+    };
+    let Some(existing) =
+        directory.open_pinned_regular(OsStr::new(&profile_file_name(association)), false)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(crate::sha256_hex(&read_profile_file(&existing)?)))
+}
+
 /// Retire the userns profile of one host association: unload it with
 /// `apparmor_parser -R` when either profile is loaded, then remove the file.
 /// `Ok(false)` means there was no file.

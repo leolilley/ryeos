@@ -1083,3 +1083,12 @@ The core read service `service:identity/grants/list` answers on the schema `ryeo
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+### version crates/daemon/ryeos-node/src/isolation_validation.rs::ISOLATION_VALIDATION_SCHEMA
+
+A node whose enforced isolation cannot start because the host restricts unprivileged user namespaces through AppArmor now records, signed by the node key, whether its enforced validators have run: `<app>/.ryeos/state/isolation-validation.json`, schema `ryeos.node.isolation-validation/v1`, binding the status and the digests of the isolation adapter and of the AppArmor profile file. An absent record means nothing was deferred; a record that is unsigned, edited or bound to other digests is never believed, and the next start runs the validators before it is ready.
+
+Detector: none: a new record; an absent record means nothing was deferred, and one that is present but not trusted runs the validators
+
+Operator steps:
+- None.

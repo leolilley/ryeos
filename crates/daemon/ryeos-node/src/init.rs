@@ -1512,13 +1512,45 @@ fn run_init_under_lock_on_storage(
     )?;
     let isolation_policy =
         prospective_policy.require::<ryeos_engine::isolation::IsolationPolicy>()?;
-    let prospective_isolation = ryeos_node_runtime::engine_init::admit_node_bundle_roots(
+    // The AppArmor userns restriction is the one typed host refusal that may
+    // yield a runtime refusing every enforced launch instead of a failed
+    // init. Every other failure, and a stale adapter copy, still refuses.
+    let admission = if isolation_policy.mode == ryeos_engine::isolation::IsolationMode::Enforce
+        && host_userns_probe()
+            .err()
+            .is_some_and(|refusal| refusal_is_apparmor_userns_restriction(&refusal))
+    {
+        let host_view = lillux::process_control::HostFacts::observe(
+            crate::capability_report::resident_region_bytes().unwrap_or_default(),
+            &opts.app_root,
+        )
+        .capabilities();
+        ryeos_node_runtime::engine_init::RefusingAdmission::Typed {
+            other_proofs_pass: other_host_proofs_pass(
+                &isolation_policy.requires_capabilities,
+                &host_view,
+            ),
+        }
+    } else {
+        ryeos_node_runtime::engine_init::RefusingAdmission::Never
+    };
+    let prospective_isolation = ryeos_node_runtime::engine_init::admit_node_bundle_roots_admitting(
         &opts.app_root,
         &prospective_roots,
         &seed_trust_store,
         isolation_policy,
         prospective_policy.section_digest::<ryeos_engine::isolation::IsolationPolicy>()?,
+        admission,
     )
+    .and_then(|runtime| match runtime.refusing() {
+        Some(refusing)
+            if refusing.cause
+                != ryeos_engine::isolation::IsolationRefusingCause::AppArmorUserNamespaces =>
+        {
+            Err(anyhow!("{}", refusing.reason))
+        }
+        _ => Ok(runtime),
+    })
     .map_err(|error| {
         // Admission needs the node key and trust registry, which exist only
         // after the identity record, so it cannot run first. A first-time init
@@ -1566,11 +1598,15 @@ fn run_init_under_lock_on_storage(
     // enforced ordinary subprocess isolation; daemon startup separately owns
     // complete host qualification before accepting scoped execution.
     let isolation = Arc::clone(&prospective_isolation);
+    // The enforced validators run enforced subprocesses, which a refusing
+    // runtime refuses. They are skipped, never passed: the node is recorded
+    // unvalidated below and each start runs them before it is ready.
+    let validators_deferred = isolation.refusing().is_some();
 
     // One parse cache for the source pass and every staging pass: a staged
     // file whose bytes match a source file already parsed is not parsed again.
     let parse_results = Arc::new(ryeos_engine::parsers::ParseResultCache::default());
-    if !opts.skip_preflight {
+    if !opts.skip_preflight && !validators_deferred {
         progress(
             InitPhase::VerifyingBundles,
             Some(0),
@@ -1733,7 +1769,7 @@ fn run_init_under_lock_on_storage(
                         &policy_table,
                         &prospective_policy,
                     )?;
-                    if opts.skip_preflight {
+                    if opts.skip_preflight || validators_deferred {
                         return Ok(());
                     }
                     ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
@@ -1778,7 +1814,7 @@ fn run_init_under_lock_on_storage(
                         &policy_table,
                         &prospective_policy,
                     )?;
-                    if opts.skip_preflight {
+                    if opts.skip_preflight || validators_deferred {
                         return Ok(());
                     }
                     ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
@@ -1915,6 +1951,18 @@ fn run_init_under_lock_on_storage(
     ) {
         write_policy_profile_identity(&opts.app_root, &node_key, name, digest)
             .context("record the node profile the policy generation follows")?;
+    }
+    // A deferred validation is recorded as unvalidated, signed by the node
+    // and bound to what is in place now. It is node state, never a pass.
+    if validators_deferred {
+        crate::isolation_validation::IsolationValidationRecord::new(
+            &node_fp,
+            crate::isolation_validation::ValidationStatus::Unvalidated,
+            crate::isolation_validation::current_binding(&opts.app_root),
+        )
+        .sign(&node_key)?
+        .write(&opts.app_root)
+        .context("record that the enforced isolation validators have not run")?;
     }
 
     // ── 9. Post-init trust verification ──
@@ -3078,6 +3126,13 @@ fn require_profile_host_check(
     let Err(refusal) = host_userns_probe() else {
         return Ok(());
     };
+    // The AppArmor restriction is a refusal host setup can cure only on an
+    // initialized node, so init admits the class here and judges the rest at
+    // backend admission, which skips the enforced validators and records the
+    // node as unvalidated. Any other refusal still refuses init.
+    if refusal_is_apparmor_userns_restriction(&refusal) {
+        return Ok(());
+    }
     let cure = if refusal.apparmor_restricted {
         "This host restricts unprivileged user namespaces through AppArmor \
          (kernel.apparmor_restrict_unprivileged_userns=1). Install the AppArmor profile that \
@@ -3095,6 +3150,37 @@ fn require_profile_host_check(
         refusal.stage,
         refusal.errno
     )
+}
+
+/// Whether an unprivileged user-namespace refusal is exactly the AppArmor
+/// restriction: EPERM or EACCES with the restriction in force. This is the
+/// typed trigger for admitting an enforcing class whose enforced validators
+/// cannot run yet.
+fn refusal_is_apparmor_userns_restriction(refusal: &lillux::userns_probe::UsernsRefusal) -> bool {
+    refusal.apparmor_restricted && matches!(refusal.errno, 1 | 13)
+}
+
+/// Whether every host proof the floor names, other than the isolation ones a
+/// typed refusal denies, holds. Only floor entries naming something the host's
+/// own observation decides are judged here; the rest are judged by the
+/// capability floor at every start, which refuses the start when they fail.
+fn other_host_proofs_pass(
+    requires: &[lillux::process_control::CapabilityRequirement],
+    host_view: &lillux::process_control::HostCapabilities,
+) -> bool {
+    requires
+        .iter()
+        .filter(|entry| {
+            entry.names().iter().any(|name| {
+                host_view.provided.contains_key(name) || host_view.missing.contains_key(name)
+            })
+        })
+        .filter(|entry| host_view.meets(entry).is_err())
+        .all(|entry| {
+            entry.names().iter().all(|name| {
+                ryeos_engine::isolation::IsolationRefusing::REFUSED_NAMES.contains(&name.as_str())
+            })
+        })
 }
 
 #[cfg(not(test))]
@@ -4552,10 +4638,48 @@ mod tests {
         HOST_USERNS_PROBE.with(|probe| {
             *probe.borrow_mut() = Some(lillux::userns_probe::UsernsRefusal {
                 stage: "unshare",
-                errno: 13,
+                errno: 12,
                 apparmor_restricted: true,
             });
         });
+    }
+
+    #[test]
+    fn only_eperm_or_eacces_under_the_restriction_admits_a_refusing_backend() {
+        let refusal = |errno, apparmor_restricted| lillux::userns_probe::UsernsRefusal {
+            stage: "unshare",
+            errno,
+            apparmor_restricted,
+        };
+        assert!(refusal_is_apparmor_userns_restriction(&refusal(1, true)));
+        assert!(refusal_is_apparmor_userns_restriction(&refusal(13, true)));
+        // Planted controls: another errno, or the restriction off, refuse init.
+        assert!(!refusal_is_apparmor_userns_restriction(&refusal(12, true)));
+        assert!(!refusal_is_apparmor_userns_restriction(&refusal(13, false)));
+        assert!(!refusal_is_apparmor_userns_restriction(&refusal(1, false)));
+    }
+
+    #[test]
+    fn a_second_missing_host_proof_is_not_the_refusals_own() {
+        use lillux::process_control::{CapabilityRequirement, HostCapabilities, ProofSource};
+        let requires: Vec<CapabilityRequirement> =
+            ["isolation:namespaces", "isolation:enforced", "accounting"]
+                .iter()
+                .map(|name| CapabilityRequirement::from(*name))
+                .collect();
+        let mut view = HostCapabilities::default();
+        view.refuse("isolation:namespaces", "refused");
+        view.provide("accounting", ProofSource::Measured, "host", "held");
+        // Only the isolation entry is unmet: the others hold.
+        assert!(other_host_proofs_pass(&requires, &view));
+        // A second host proof missing is not.
+        let mut second = HostCapabilities::default();
+        second.refuse("isolation:namespaces", "refused");
+        second.refuse("accounting", "no accounting");
+        assert!(!other_host_proofs_pass(&requires, &second));
+        // An entry the host view does not decide is left to the start's floor.
+        let undecided: Vec<CapabilityRequirement> = vec!["termination:scope".into()];
+        assert!(other_host_proofs_pass(&undecided, &view));
     }
 
     fn allow_userns() {

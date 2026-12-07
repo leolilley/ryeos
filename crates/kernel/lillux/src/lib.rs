@@ -121,8 +121,8 @@ pub use host_service::{
     list_host_services, provision_host_service, remove_isolation_adapter_copy,
     render_userns_profile, require_isolation_adapter_digest, retire_host_service,
     retire_userns_profile, run_as_administrator, select_isolation_adapter,
-    stale_isolation_adapter_copy_reason, userns_profile_file_state, userns_profile_names,
-    validate_install_transaction, verify_userns_profile,
+    stale_isolation_adapter_copy_reason, userns_profile_file_sha256, userns_profile_file_state,
+    userns_profile_names, validate_install_transaction, verify_userns_profile,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{

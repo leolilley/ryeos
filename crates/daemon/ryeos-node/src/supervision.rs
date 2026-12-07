@@ -715,6 +715,18 @@ pub fn inspect_userns_grant(app_root: &Path) -> Result<Option<UsernsGrantInspect
     }))
 }
 
+/// The sha256 of the installed signed adapter's bytes, as the core bundle's
+/// signed manifest records it.
+pub fn installed_isolation_adapter_sha256(app_root: &Path) -> Result<String> {
+    installed_isolation_adapter(app_root).map(|adapter| adapter.sha256)
+}
+
+/// The sha256 of this node's AppArmor profile file, or `None` when host setup
+/// installed none (no AppArmor, or never set up).
+pub fn userns_profile_file_sha256(app_root: &Path) -> Result<Option<String>> {
+    lillux::userns_profile_file_sha256(&service_name(app_root)?)
+}
+
 /// Remove the association's AppArmor profile and, unless another remaining
 /// host service of this host runs the same daemon image, the adapter copy
 /// beside it. Absent pieces are not errors.
