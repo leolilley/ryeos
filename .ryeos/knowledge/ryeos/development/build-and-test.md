@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T01:49:02Z:892692c047b5a7c205ae34447c0e5d6ec389aa5081f6cd6ed913a2ee707af0d5:N0PgGebBgCEO6o5qrQ0Q5CASIAT+l+fgRaPmUHjEsuXvtLlBiHLu8Ao0kOTynEYyZcyZiaxn0CM7ws79bk2EAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T15:32:38Z:a7bdf2d545453d78e22a91ca23e324e2affeaa8da942963069ab0001278b0201:HIF1H016k5AJu7TLVNQZkOKCeEP7vzCUZoU8T3eUcgvlVBpnVZmld8yz2ejZ/SQLMb+TmVOIj5maslREfALhDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -184,7 +184,9 @@ once the workflow file is on `main`. Inputs besides `bundle_set` and `label`:
   directory mounted, no sccache), then proves the packed binaries start in the
   pinned `debian:bookworm-slim` with no dev libraries (`ryeos --version`,
   `ryeosd build-info --revision` equal to the 12-character commit, each extra
-  binary's `--help`) and that no binary needs a glibc symbol newer than 2.36.
+  binary's `--help`) and that no shipped binary needs a glibc symbol newer
+  than the node's floor (`GLIBC_FLOOR` in `crates/kernel/lillux/src/host_floor.rs`,
+  checked by `ryeos_assert_glibc_floor` in `scripts/pkg/bundle-sets.sh`).
   Use `bookworm` for anything that runs in a Debian 12 container.
 - `extra_bins` (default empty): space-separated cargo packages built with
   `cargo build --release -p <pkg>` in the same environment, for example
