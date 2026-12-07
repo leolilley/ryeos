@@ -104,7 +104,13 @@ pub const MIN_ROW_PX: f32 = 24.0;
 
 /// `value` scaled by `factor` and rounded once to whole pixels.
 pub fn scaled_px(value: f32, factor: f32) -> f32 {
-    (value * factor).round()
+    // The default settings change nothing: a size a layout table states in
+    // fractions of a pixel is drawn exactly, never rounded.
+    if factor == 1.0 {
+        value
+    } else {
+        (value * factor).round()
+    }
 }
 
 /// A row height under `density`: scaled, rounded once, never under
@@ -137,6 +143,9 @@ mod tests {
         assert_eq!(TextSize::default(), TextSize::Default);
         assert_eq!(row_px(28.0, Density::Roomy), 28.0);
         assert_eq!(scaled_px(13.0, TextSize::Default.type_factor()), 13.0);
+        // A fractional size is left exactly as the table states it.
+        assert_eq!(scaled_px(10.5, TextSize::Default.type_factor()), 10.5);
+        assert_eq!(row_px(26.4, Density::Roomy), 26.4);
     }
 
     #[test]

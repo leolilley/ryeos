@@ -1339,7 +1339,7 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
 fn row_pitch_and_text_height(rt: &Runtime<App>) -> (f32, f32) {
     let mut rows: Vec<[f32; 4]> = drawn_texts(rt)
         .into_iter()
-        .filter(|(text, _)| text.contains("worker:claude-code"))
+        .filter(|(text, _)| text.starts_with("worker:"))
         .map(|(_, rect)| rect)
         .collect();
     rows.sort_by(|a, b| a[1].total_cmp(&b[1]));
@@ -1352,8 +1352,8 @@ fn row_pitch_and_text_height(rt: &Runtime<App>) -> (f32, f32) {
 
 #[test]
 fn compact_density_tightens_rows_and_keeps_the_minimum_target() {
-    let (roomy, _) = row_pitch_and_text_height(&shell("project-review", (1600.0, 1000.0)));
-    let (compact, _) = row_pitch_and_text_height(&shell("appearance-compact", (1600.0, 1000.0)));
+    let (roomy, _) = row_pitch_and_text_height(&shell("project-review", (1440.0, 900.0)));
+    let (compact, _) = row_pitch_and_text_height(&shell("appearance-compact", (1440.0, 900.0)));
     assert!(
         compact < roomy,
         "compact rows are closer: {compact} < {roomy}"
@@ -1366,9 +1366,9 @@ fn compact_density_tightens_rows_and_keeps_the_minimum_target() {
 
 #[test]
 fn text_size_scales_type_and_a_large_narrow_page_overlaps_nothing() {
-    let (_, small) = row_pitch_and_text_height(&shell("appearance-small", (1600.0, 1000.0)));
-    let (_, default) = row_pitch_and_text_height(&shell("project-review", (1600.0, 1000.0)));
-    let (_, large) = row_pitch_and_text_height(&shell("appearance-large", (1600.0, 1000.0)));
+    let (_, small) = row_pitch_and_text_height(&shell("appearance-small", (1440.0, 900.0)));
+    let (_, default) = row_pitch_and_text_height(&shell("project-review", (1440.0, 900.0)));
+    let (_, large) = row_pitch_and_text_height(&shell("appearance-large", (1440.0, 900.0)));
     assert!(
         small < default && default < large,
         "{small} < {default} < {large}"
