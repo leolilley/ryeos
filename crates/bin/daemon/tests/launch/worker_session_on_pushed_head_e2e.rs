@@ -602,3 +602,113 @@ async fn direct_dispatch_of_a_worker_item_on_a_pinned_source_is_refused_typed() 
     // case neither pins it nor claims it away.
     Ok(())
 }
+
+/// The chain root a launch answer names.
+fn launch_root(launch: &Value) -> Option<String> {
+    [
+        "/thread_id",
+        "/chain_root_id",
+        "/result/thread_id",
+        "/result/chain_root_id",
+        "/thread/chain_root_id",
+    ]
+    .iter()
+    .find_map(|pointer| launch.pointer(pointer).and_then(Value::as_str))
+    .map(str::to_owned)
+}
+
+/// Two requests carry one launch at the same instant. Each holds the launch's
+/// pinned workspace while it runs, and the request that loses drops its hold
+/// on the way out. That drop must release nothing the admitted launch still
+/// binds: the admitted launch finishes on its workspace, the workspace still
+/// has its record and its directory, and the candidate is retained.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_requests_for_one_launch_leave_the_admitted_workspace_bound() -> Result<()> {
+    let (mut daemon, _fixture) = start_node().await?;
+    let project = plant_project()?;
+    let head = push_head(&daemon, project.path()).await?;
+
+    let policy = pinned_policy(current_head_source(), ExecutionResponse::Accepted)?;
+    let body = turn_launch_body(project.path(), &policy);
+    let (first, second) = tokio::join!(
+        daemon.post_json("/execute/launch", body.clone()),
+        daemon.post_json("/execute/launch", body.clone()),
+    );
+    let answers = [first?, second?];
+    let admitted: Vec<&(reqwest::StatusCode, Value)> = answers
+        .iter()
+        .filter(|(status, _)| {
+            matches!(
+                *status,
+                reqwest::StatusCode::OK | reqwest::StatusCode::ACCEPTED
+            )
+        })
+        .collect();
+    if admitted.is_empty() {
+        let stderr = daemon.drain_stderr_nonblocking().await;
+        if stderr.contains("qualified node process-scope support") {
+            common::process_scopes::skip_or_fail_unqualified(
+                "concurrent launch: no qualified node process-scope support",
+            );
+            return Ok(());
+        }
+        panic!("neither request was admitted: {answers:#?}\n--- daemon stderr ---\n{stderr}");
+    }
+    let roots: std::collections::BTreeSet<String> = admitted
+        .iter()
+        .map(|(_, launch)| launch_root(launch).context("an admitted answer names no chain root"))
+        .collect::<Result<_>>()?;
+    assert_eq!(
+        roots.len(),
+        1,
+        "one launch has one root, however many requests carried it: {answers:#?}"
+    );
+    let root = roots.into_iter().next().context("no root")?;
+
+    let settled = daemon
+        .wait_for_thread_terminal_event(&root, Duration::from_secs(120))
+        .await;
+    let thread = daemon.get_thread(&root).await?.unwrap_or(Value::Null);
+    if !settled || thread.pointer("/thread/status") != Some(&json!("completed")) {
+        let stderr = daemon.drain_stderr_nonblocking().await;
+        panic!(
+            "the admitted launch did not complete (settled: {settled}): {thread:#}\n--- daemon stderr ---\n{stderr}"
+        );
+    }
+
+    let (status, session) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            ".",
+            json!({ "chain_root_id": root }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "worker-executions/status failed: {status} {session:#}"
+    );
+    let session = session.get("result").cloned().unwrap_or(session);
+    assert_eq!(
+        session["candidate_disposition"],
+        json!("retained_for_review"),
+        "the losing request's drop must not take the admitted candidate: {session:#}"
+    );
+    let workspace_id = session["workspace_id"]
+        .as_str()
+        .with_context(|| format!("the session names no workspace: {session:#}"))?
+        .to_owned();
+    assert!(
+        materialised_workspaces(&daemon)?
+            .iter()
+            .any(|name| name.contains(&workspace_id)),
+        "the admitted launch's workspace directory is still there"
+    );
+
+    daemon.stop_gracefully().await?;
+    let store = open_daemon_state(&daemon.state_path)?;
+    let workspace = store
+        .execution_workspace(&workspace_id)?
+        .with_context(|| format!("workspace {workspace_id} lost its record"))?;
+    assert_eq!(workspace.base_snapshot, head);
+    Ok(())
+}
