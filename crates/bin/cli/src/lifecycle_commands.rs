@@ -2666,6 +2666,20 @@ struct InitArgs {
     /// Recorded beside the node identity and reported by `ryeos node doctor`.
     #[arg(long, value_parser = ["platform", "local-file"])]
     platform_unlock_kind: Option<String>,
+
+    /// Opt in to a person's unlock for the node's daemon keys: a file holding
+    /// a password the identity, authoring and vault keys are also sealed
+    /// under, in a password slot beside their platform slot (the platform
+    /// source still opens them, so unattended starts keep working). Read
+    /// exactly as a platform unlock file is: an absolute path to a regular
+    /// file you own, mode exactly 0600, not a link, outside the app root,
+    /// read once and never copied into the node. At least 12 characters, and
+    /// not the operator key's password. `ryeos node unlock` takes it when the
+    /// node starts without its platform source. A node that loses both its
+    /// platform source and this password cannot be recovered. Only a node
+    /// this init creates gets the slot; an existing key cannot gain it.
+    #[arg(long)]
+    node_key_password_file: Option<PathBuf>,
 }
 
 async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -2740,6 +2754,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         .as_deref()
         .map(|path| ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root))
         .transpose()?;
+    // A node key password is read once, here, under the platform unlock
+    // file's checks, and judged before anything is written; it lives only in
+    // memory and init seals it beside the platform slot of each daemon key.
+    let node_key_password = args
+        .node_key_password_file
+        .as_deref()
+        .map(|path| ryeos_node::platform_unlock::read_node_key_password_file(path, &opts.app_root))
+        .transpose()?;
+    if let Some(password) = &node_key_password {
+        ryeos_node::init::check_node_key_password(password, None)?;
+    }
     let interactive = !args.json && !args.non_interactive && console.capabilities().interactive();
     if interactive && !crate::tty::onboarding_flow::supported_geometry() {
         anyhow::bail!(
@@ -2760,6 +2785,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
                 source_unresolved,
                 platform_unlock,
                 supplied_key,
+                node_key_password,
             },
         )
         .await;
@@ -2785,12 +2811,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             "initializing node state",
         )?
     };
-    let ceremony = supplied_key.map(|key| ryeos_node::InitOperatorCeremony {
-        profile: ryeos_node::InitOperatorProfile::default(),
-        entropy_contribution: None,
-        operator_password: None,
-        supplied_key: Some(key),
-    });
+    let ceremony = if supplied_key.is_some() || node_key_password.is_some() {
+        Some(ryeos_node::InitOperatorCeremony {
+            profile: ryeos_node::InitOperatorProfile::default(),
+            entropy_contribution: None,
+            operator_password: None,
+            node_key_password,
+            supplied_key,
+        })
+    } else {
+        None
+    };
     let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
         Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),
         None => ryeos_node::run_init_with_progress(&opts, observe),
@@ -2890,6 +2921,12 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         if let Some(notice) = &loss_notice {
             status.rows.push(crate::tty::Row::key_value(
                 "platform unlock",
+                notice.clone(),
+            ));
+        }
+        if let Some(notice) = &report.node_key_password {
+            status.rows.push(crate::tty::Row::key_value(
+                "node key password",
                 notice.clone(),
             ));
         }
@@ -3043,6 +3080,21 @@ async fn run_node_unlock_command(argv: &[String], console: &crate::tty::Console)
     }
     let env = local_env(args.app_root)?;
     let uds_path = env.config().uds_path.clone();
+    // A node whose identity key has no password slot opens only with its
+    // platform source: say so before asking for a password nothing opens.
+    // The daemon refuses the same way if this read cannot be made.
+    if matches!(
+        ryeos_node::node_unlock::key_file_has_password_slot(
+            &ryeos_engine::roots::RuntimeRoot::new(env.config().app_root.clone())
+                .node_signing_key_path()
+        ),
+        Ok(false)
+    ) {
+        anyhow::bail!(
+            "{}: the node key has no password slot, so no password opens it; restart the node with its platform unlock source supplied",
+            ryeos_node::node_unlock::CODE_NO_PASSWORD_SLOT
+        );
+    }
     let Some(password) = crate::tty::onboarding_flow::read_unlock_password(
         console,
         "Unlock the node",
@@ -4945,14 +4997,20 @@ async fn key_classes_check(
         None => serde_json::json!("no running daemon answered"),
     };
     let locked = ryeos_node::node_unlock::daemon_is_locked(uds_path).await;
+    // Only an identity key with a password slot can be opened by a person;
+    // without one the cure is the platform source.
+    let person_unlock = report
+        .roles
+        .get("identity")
+        .is_some_and(|role| role.person_unlock == ryeos_node::key_classes::PERSON_UNLOCK_AVAILABLE);
     check(
         "key_classes",
         status,
         serde_json::json!({
-            "locked": if locked {
-                serde_json::json!("the node is locked: run `ryeos node unlock`; the daemon relocks whenever it restarts and `ryeos node unlock` reopens it")
-            } else {
-                serde_json::json!(false)
+            "locked": match (locked, person_unlock) {
+                (true, true) => serde_json::json!("the node is locked: run `ryeos node unlock`; the daemon relocks whenever it restarts and `ryeos node unlock` reopens it"),
+                (true, false) => serde_json::json!("the node is locked and its identity key has no password slot (person_unlock: absent): restart the node with its platform unlock source supplied"),
+                (false, _) => serde_json::json!(false),
             },
             "roles": report.roles,
             "hardware_sealed": report.hardware_sealed,

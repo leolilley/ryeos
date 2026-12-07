@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T18:55:19Z:cd8a71112f431ca1834fa40f6ff0233e0ed5f0b2d75d3b1e62acd2be275e7b77:20Udqvo9ihJRpuIy1BZ1mCigrsrS64eIPcZ8q21fs0cpcwBErkbLb9BLBzZlgCsEwsWKKXS04bzvBb+Fd29eCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T22:49:35Z:ccad9ce55acef864e13cab8674b1f0df633cfb75df33de9b241d48804868edb0:LsrY7rSjZCr8i3NO/bcw60uDSFQyQseAW0P30awjJGNkGAN/8qF8HKWBr3Px1ITSXZVNqPfTy3TEu9hTShe8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -55,13 +55,15 @@
 # Every privileged step is `sudo -n`. It refuses to run outside a GitHub
 # runner and refuses any bind that is not loopback.
 #
-# --node-key-password-file FILE (optional, local or hosted): before init, the
-# node's identity key and its vault key are made here as plain keys and
-# imported with `ryeos key import` carrying two slots, a password slot (the
-# first line of FILE) and the platform-unlock slot, so the node starts without
-# a person while the platform file is supplied and starts locked, opened by
-# `ryeos node unlock`, while it is not. Init and the daemon then adopt those
-# key files rather than making their own.
+# --node-key-password-file FILE (optional, local or hosted): FILE holds a node
+# key password (at least 12 characters). It is copied to a 0600 file in the
+# node's work directory, owned by the user the node runs as (root for a hosted
+# node), absolute and outside the app root, and handed to `ryeos init
+# --node-key-password-file` beside the platform unlock source. Init seals the
+# node's identity, authoring and vault keys with both slots in one sealing, so
+# the node starts without a person while the platform file is supplied and
+# starts locked, opened by `ryeos node unlock`, while it is not. The copy is
+# removed once init has read it.
 #
 # Usage: node-up.sh --name N --bind ADDR --profile P --host-class C
 #          --source DIR --ryeos BIN --ryeosd BIN --work DIR [--trust-file FILE]
@@ -335,33 +337,29 @@ else
 fi
 save_state
 
+# The node key password, when asked for: a 0600 copy in the work directory
+# (absolute, outside the app root and so outside what a credential backup
+# copies), owned by the user init runs as, which init reads once under the
+# platform unlock file's checks. Init refuses keys that exist before it, so
+# nothing is seeded under the app root here.
+node_key_password_copy=""
 if [[ -n "$node_key_password_file" ]]; then
-    [[ -s "$node_key_password_file" ]] || fail "no password file at $node_key_password_file"
-    command -v openssl >/dev/null || fail "openssl is not installed"
-    as_node=()
-    [[ "$mode" != hosted ]] || as_node=(sudo -n)
-    "${as_node[@]}" sh -c 'umask 077 && mkdir -p "$1" "$2"' sh \
-        "$app_root/.ryeos/node/identity" "$app_root/.ryeos/node/vault"
-    seed_dir="$(mktemp -d -- "$work/seed.XXXXXX")"
-    openssl genpkey -algorithm ed25519 -out "$seed_dir/node.pem" 2>/dev/null
-    printf 'x25519-secret:%s\n' "$(head -c 32 /dev/urandom | base64 -w0)" >"$seed_dir/vault.key"
-    for kind in node vault; do
-        if [[ "$kind" == node ]]; then plain="$seed_dir/node.pem"; dest="$app_root/.ryeos/node/identity/private_key.pem"
-        else plain="$seed_dir/vault.key"; dest="$app_root/.ryeos/node/vault/private_key.pem"; fi
-        if [[ "$mode" == hosted ]]; then
-            sudo -n install -o root -g root -m 0600 -- "$plain" "$dest"
-        else
-            install -m 0600 -- "$plain" "$dest"
-        fi
-        timeout 120 "${ryeos_cmd[@]}" key import "$dest" --slot password --slot supplied_secret \
-            --password-file "$node_key_password_file" --secret-file "$platform_unlock_file" \
-            --role "$kind" --app-root "$app_root" >"$work/seed-$kind.log" 2>&1 || {
-            sed 's/^/    /' "$work/seed-$kind.log" >&2
-            fail "importing the $kind key with a password slot and the platform slot failed"
-        }
-        printf 'node-up: %s key sealed under a password slot and the platform slot\n' "$kind" >&2
-    done
-    rm -rf -- "$seed_dir"
+    [[ -f "$node_key_password_file" ]] || fail "no password file at $node_key_password_file"
+    pw_chars="$(head -n 1 -- "$node_key_password_file" | tr -d '\r\n' | wc -m)"
+    ((pw_chars >= 12)) || fail "the node key password in $node_key_password_file has $pw_chars characters; init needs at least 12"
+    node_key_password_copy="$work/node-key-password"
+    case "$node_key_password_copy" in
+        "$app_root"/*) fail "the node key password copy $node_key_password_copy would lie inside the app root" ;;
+    esac
+    pw_tmp="$(mktemp -- "$work/node-key-password.XXXXXX")"
+    cat -- "$node_key_password_file" >"$pw_tmp"
+    if [[ "$mode" == hosted ]]; then
+        sudo -n install -o root -g root -m 0600 -- "$pw_tmp" "$node_key_password_copy"
+        rm -f -- "$pw_tmp"
+    else
+        chmod 0600 -- "$pw_tmp"
+        mv -f -- "$pw_tmp" "$node_key_password_copy"
+    fi
 fi
 
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
@@ -371,10 +369,27 @@ init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")
-timeout 600 "${ryeos_cmd[@]}" "${init_args[@]}" >"$work/init.log" 2>&1 || {
+[[ -z "$node_key_password_copy" ]] || init_args+=(--node-key-password-file "$node_key_password_copy")
+init_rc=0
+timeout 600 "${ryeos_cmd[@]}" "${init_args[@]}" >"$work/init.log" 2>&1 || init_rc=$?
+if [[ -n "$node_key_password_copy" ]]; then
+    if [[ "$mode" == hosted ]]; then
+        sudo -n rm -f -- "$node_key_password_copy"
+    else
+        rm -f -- "$node_key_password_copy"
+    fi
+fi
+((init_rc == 0)) || {
     sed 's/^/    /' "$work/init.log" >&2
     fail "init of the $profile profile failed"
 }
+if [[ -n "$node_key_password_copy" ]]; then
+    # The banner's "node key password" row carries the notice that a node
+    # losing both its platform source and this password cannot be recovered.
+    grep -q 'node key password' "$work/init.log" \
+        || fail "init was given a node key password but its output has no node key password notice"
+    printf 'node-up: init sealed the identity, authoring and vault keys under the node key password beside the platform slot\n' >&2
+fi
 identity_sha256="$(sudo -n sha256sum -- "$app_root/.ryeos/node/identity/public-identity.json" | awk '{print $1}')"
 save_state
 
