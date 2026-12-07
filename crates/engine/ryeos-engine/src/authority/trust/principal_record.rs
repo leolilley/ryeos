@@ -837,6 +837,40 @@ pub fn principal_record_for_tests(
     principal_record_vouching_for_tests(root, events, &[])
 }
 
+/// A verified pin of a record rooted at `root` whose root adds each of
+/// `added` and then applies each of `later` as (kind, subject), every event
+/// signed by the root: for tests that join keys to an owner the way a node
+/// does. Give it to [`super::TrustStore::with_pinned_record_for_tests`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn principal_pin_with_events_for_tests(
+    root: &SigningKey,
+    added: &[&SigningKey],
+    later: &[(PrincipalEventKind, &SigningKey)],
+) -> super::PrincipalPinEntry {
+    let mut events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = added
+        .iter()
+        .map(|key| (PrincipalEventKind::AddKey, root, *key))
+        .collect();
+    events.extend(later.iter().map(|(kind, key)| (*kind, root, *key)));
+    let record = principal_record_for_tests(root, &events)
+        .verify()
+        .expect("a test principal record verifies");
+    super::PrincipalPinEntry {
+        principal: record.principal().clone(),
+        pin_id: record.head_digest().to_owned(),
+        record,
+    }
+}
+
+/// [`principal_pin_with_events_for_tests`] with no events after the adds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn principal_pin_for_tests(
+    root: &SigningKey,
+    added: &[&SigningKey],
+) -> super::PrincipalPinEntry {
+    principal_pin_with_events_for_tests(root, added, &[])
+}
+
 /// [`principal_record_for_tests`] whose `vouch` events (signer, subject)
 /// carry `vouched`, the statement digests the record vouches for (sorted and
 /// unique as the verifier requires). Bare digests are written tagged.
