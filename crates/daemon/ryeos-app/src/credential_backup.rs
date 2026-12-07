@@ -3,10 +3,10 @@
 //! A backup is a tar holding a node-signed `MANIFEST.json` and the files
 //! themselves under `files/<path below the app root's state dir>`. It carries
 //! the credential set and nothing else: the grant directory and its siblings
-//! (revocation tombstones, delegations and their revocations, the grant-use
-//! ledger), the offline-operation ledger, the trust tree (signer records and events, key links, principal
-//! records, pins and unpin tombstones), the sealed vault store, and the four
-//! key homes.
+//! (revocation tombstones, delegations and their revocations), the
+//! offline-operation ledger, the trust tree (signer records and events,
+//! principal records, pins and unpin tombstones), the sealed vault store, and
+//! the four key homes.
 //!
 //! Private key material never appears in plaintext. Every file in a key home
 //! except the two public documents is sealed to an operator-held recovery
@@ -64,21 +64,18 @@ const GRANT_TREES: &[&str] = &[
     "node/auth/revoked",
     "node/auth/delegations",
     "node/auth/delegation_revocations",
-    "node/auth/grant-uses",
 ];
 /// What a revocation export carries, in the order it is read: signer records
 /// before the event chain (a record is written after its event, so every
 /// record read names an event the later chain read holds), then every
-/// directory that only ever grows: grant tombstones, delegation revocations,
-/// spent grant uses, principal unpin tombstones and key-link revocations.
+/// directory that only ever grows: grant tombstones, delegation revocations
+/// and principal unpin tombstones.
 const REVOCATION_TREES: &[&str] = &[
     "node/trust/signers",
     "node/trust/events",
     "node/auth/revoked",
     "node/auth/delegation_revocations",
-    "node/auth/grant-uses",
     "node/trust/principals/revoked",
-    "node/trust/links/revoked",
 ];
 /// The offline-operation ledger: its receipts are node-signed and chained, and
 /// requests are signed against its head, so a restore that started it empty

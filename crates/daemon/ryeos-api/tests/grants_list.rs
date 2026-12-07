@@ -78,26 +78,16 @@ fn remote_node_grant(state: &AppState, subject: &SigningKey, label: &str) {
     .unwrap();
 }
 
-/// Pin a link that makes `added` another key of the owner `owner_key` acts
-/// for.
-fn link_into_owner_of(state: &mut AppState, owner_key: &SigningKey, added: &SigningKey) {
+/// Pin a principal record rooted at `owner_key` that adds `added`, so
+/// `added` resolves to the same owner by the record.
+fn add_to_record_of(state: &mut AppState, owner_key: &SigningKey, added: &SigningKey) {
     let engine = Arc::make_mut(&mut state.engine);
-    let owner = engine
-        .trust_store
-        .owner_for(&typed(owner_key))
-        .unwrap()
-        .principal
-        .to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        owner_key,
-        added,
-        &owner,
-        3_600,
-    )
-    .unwrap();
-    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
+    if engine.trust_store.succession().is_none() {
+        engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
+    }
+    engine.trust_store = engine.trust_store.clone().with_pinned_record_for_tests(
+        ryeos_engine::trust::principal_pin_for_tests(owner_key, &[added]),
+    );
 }
 
 fn operator_context(state: &AppState) -> HandlerContext {
@@ -185,31 +175,31 @@ async fn the_operator_lists_every_grant_including_a_revoked_one() {
 }
 
 #[tokio::test]
-async fn a_member_lists_its_own_grant_and_its_linked_keys_only() {
+async fn a_member_lists_its_own_grant_and_its_records_added_keys_only() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let (member, linked, other) = (key(21), key(22), key(23));
-    for (subject, label) in [(&member, "member"), (&linked, "linked"), (&other, "other")] {
+    let (member, added, other) = (key(21), key(22), key(23));
+    for (subject, label) in [(&member, "member"), (&added, "added"), (&other, "other")] {
         grant(&state, subject, label);
     }
-    link_into_owner_of(&mut state, &member, &linked);
+    add_to_record_of(&mut state, &member, &added);
     let state = Arc::new(state);
 
     let answer = list(&state, member_context(&member), json!({}))
         .await
         .unwrap();
-    let mut expected = vec![typed(&member), typed(&linked)];
+    let mut expected = vec![typed(&member), typed(&added)];
     expected.sort();
     assert_eq!(fingerprints(&answer), expected);
     assert_eq!(answer["page"]["total"], 2);
-    assert_eq!(row(&answer, &linked)["label"], "linked");
+    assert_eq!(row(&answer, &added)["label"], "added");
 
-    // The linked key speaks for the same owner, so it sees the same rows.
-    let from_linked = list(&state, member_context(&linked), json!({}))
+    // The added key speaks for the same owner, so it sees the same rows.
+    let from_added = list(&state, member_context(&added), json!({}))
         .await
         .unwrap();
-    assert_eq!(fingerprints(&from_linked), expected);
+    assert_eq!(fingerprints(&from_added), expected);
 
-    // The unlinked key sees its own grant alone.
+    // The key in no record sees its own grant alone.
     let alone = list(&state, member_context(&other), json!({}))
         .await
         .unwrap();
@@ -337,17 +327,17 @@ async fn a_token_admitted_member_row_names_its_class_and_scope_ceiling() {
 }
 
 #[tokio::test]
-async fn a_key_linked_to_the_operators_owner_and_its_forwarded_remote_get_the_principal_tier() {
+async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_principal_tier() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap()
             .signing_key()
             .clone();
-    let (linked, member) = (key(66), key(67));
-    grant(&state, &linked, "linked");
+    let (added, member) = (key(66), key(67));
+    grant(&state, &added, "added");
     grant(&state, &member, "member");
-    link_into_owner_of(&mut state, &operator, &linked);
+    add_to_record_of(&mut state, &operator, &added);
     let state = Arc::new(state);
 
     let item: Value = serde_yaml::from_str(SERVICE_ITEM).unwrap();
@@ -375,23 +365,23 @@ async fn a_key_linked_to_the_operators_owner_and_its_forwarded_remote_get_the_pr
     let (class, everything) = answer_for(operator_context(&state)).await;
     assert!(class.is_operator());
     assert_eq!(row(&everything, &member)["granted_by"], "operator-test");
-    assert_eq!(row(&everything, &linked)["granted_by"], "operator-test");
+    assert_eq!(row(&everything, &added)["granted_by"], "operator-test");
 
     let forwarded = HandlerContext::new_with_authority(
-        typed(&linked),
+        typed(&added),
         vec![LIST_CAP.to_owned()],
         true,
         Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
         Some(format!("site:{}", "c".repeat(64))),
     );
     for (who, ctx) in [
-        ("the linked key", member_context(&linked)),
-        ("the linked key forwarded as a remote principal", forwarded),
+        ("the added key", member_context(&added)),
+        ("the added key forwarded as a remote principal", forwarded),
     ] {
         let (class, answer) = answer_for(ctx).await;
         assert_eq!(class, DisclosureClass::Principal, "{who}");
         let listed = fingerprints(&answer);
-        assert!(listed.contains(&typed(&linked)), "{who}: {answer}");
+        assert!(listed.contains(&typed(&added)), "{who}: {answer}");
         assert!(
             !listed.contains(&typed(&member)),
             "{who} saw another owner's grant: {answer}"

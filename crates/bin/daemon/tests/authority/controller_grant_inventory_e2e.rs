@@ -295,7 +295,7 @@ fn authorize_remote_principal(
 
 /// The key the controller's operator links to its owner. It is granted like
 /// the origin operator but never registered as an operator signer.
-fn linked_stranger_key() -> SigningKey {
+fn record_added_stranger_key() -> SigningKey {
     SigningKey::from_bytes(&[73_u8; 32])
 }
 
@@ -313,29 +313,21 @@ fn register_origin_operator(state_path: &Path, origin_operator: &SigningKey) {
     );
 }
 
-/// Link `added` to the owner the controller's operator acts for, before the
-/// controller daemon loads its registry. A linked key resolves to that owner
+/// Pin the controller operator's record adding `added`, before the
+/// controller daemon loads its registry. A key the record adds resolves to that owner
 /// but holds no operator standing.
-fn link_to_controller_owner(
+fn add_to_controller_record(
     state_path: &Path,
     fixture: &FastFixture,
     added: &SigningKey,
 ) -> Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
-    let owner = trust
-        .owner_for(&format!("fp:{}", fingerprint(&fixture.user)))
-        .map_err(|error| anyhow::anyhow!("controller operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
@@ -433,37 +425,39 @@ impl Controller {
             .chain(PROJECT_SCAFFOLD.map(str::to_owned))
             .collect();
         let plant_lane = lane.clone();
-        let plant =
-            move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-                let scopes: Vec<&str> = initial.iter().map(String::as_str).collect();
-                match &plant_lane {
-                    Lane::Local => write_authorized_key_with_scopes(
-                        state_path,
-                        &fixture.user,
-                        &fixture.node,
-                        &scopes,
-                    ),
-                    Lane::Forwarded {
-                        operator,
-                        origin_node,
-                    }
-                    | Lane::Delegated {
-                        operator,
-                        origin_node,
-                    } => {
-                        authorize_forwarding_node(state_path, fixture, origin_node)?;
-                        register_origin_operator(state_path, operator);
-                        link_to_controller_owner(state_path, fixture, &linked_stranger_key())?;
-                        authorize_remote_principal(
-                            state_path,
-                            fixture,
-                            operator,
-                            &site_of(origin_node),
-                            &scopes,
-                        )
-                    }
+        let plant = move |state_path: &Path,
+                          _user: &Path,
+                          fixture: &FastFixture|
+              -> anyhow::Result<()> {
+            let scopes: Vec<&str> = initial.iter().map(String::as_str).collect();
+            match &plant_lane {
+                Lane::Local => write_authorized_key_with_scopes(
+                    state_path,
+                    &fixture.user,
+                    &fixture.node,
+                    &scopes,
+                ),
+                Lane::Forwarded {
+                    operator,
+                    origin_node,
                 }
-            };
+                | Lane::Delegated {
+                    operator,
+                    origin_node,
+                } => {
+                    authorize_forwarding_node(state_path, fixture, origin_node)?;
+                    register_origin_operator(state_path, operator);
+                    add_to_controller_record(state_path, fixture, &record_added_stranger_key())?;
+                    authorize_remote_principal(
+                        state_path,
+                        fixture,
+                        operator,
+                        &site_of(origin_node),
+                        &scopes,
+                    )
+                }
+            }
+        };
         let started = match &lane {
             Lane::Local => DaemonHarness::start_fast_with(plant, |_| {}).await,
             // The controller has its own node and operator identities, so the
@@ -987,7 +981,7 @@ async fn a_delegation_lending_less_than_the_grant_refuses_what_it_omits() {
 /// An origin operator forwarded as a remote principal is an operator on the
 /// controller only because its own key is registered there as an Active
 /// Operator-role signer. A different key holding the same grant and origin,
-/// even one linked to the controller operator's owner, is a principal and is
+/// even one the controller operator's record adds, is a principal and is
 /// refused as not the operator (the execute route's generic `service_refused`,
 /// which withholds the service's typed code and carries no answer).
 #[tokio::test(flavor = "multi_thread")]
@@ -1008,7 +1002,7 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
     let Lane::Forwarded { origin_node, .. } = &controller.lane else {
         unreachable!("the controller was started on the forwarded lane");
     };
-    let stranger = linked_stranger_key();
+    let stranger = record_added_stranger_key();
     let scopes: Vec<&str> = grant.iter().map(String::as_str).collect();
     authorize_remote_principal(
         &controller.harness.state_path,
@@ -1017,7 +1011,7 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
         &site_of(origin_node),
         &scopes,
     )
-    .expect("grant the linked key the same scopes");
+    .expect("grant the added key the same scopes");
     let mut body = controller.service_body(&service_ref);
     body["required_origin_site_id"] = Value::String(site_of(origin_node));
     let (status, body) = post_forwarded(
@@ -1030,7 +1024,7 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
         &body,
     )
     .await
-    .expect("post the linked key's request");
+    .expect("post the added key's request");
     assert!(
         !status.is_success()
             && !is_capability_refusal(status, &body)
@@ -1038,7 +1032,7 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
             && body["code"] == "service_refused"
             && !body.to_string().contains("next_cursor")
             && !body.to_string().contains("operator_key_required"),
-        "a key linked to the controller's owner is not an operator and gets \
+        "a key the controller operator's record adds is not an operator and gets \
          the generic refusal without the answer: {status} {body:#}"
     );
 }
