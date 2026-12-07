@@ -442,11 +442,9 @@ pub fn load_snapshot(
     table: &NodePolicyTable,
 ) -> anyhow::Result<NodePolicySnapshot> {
     let generation = generation::load_policy_generation(app_root, trust_store, table)?;
-    let fingerprint = crate::identity::NodeIdentity::load(
-        &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path(),
-    )?
-    .fingerprint()
-    .to_owned();
+    // The fingerprint comes from the key file's clear header: compiling the
+    // policy needs no unlocked key, so a locked node can still read it.
+    let fingerprint = crate::identity::node_identity_fingerprint(app_root)?;
     compile_generation(app_root, table, &generation, &fingerprint)
 }
 
