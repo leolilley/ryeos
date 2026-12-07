@@ -620,6 +620,14 @@ pub struct ProspectiveInitCompletionInput {
 /// silently falling back to an online node-owned key.
 pub struct OfflineInitCompletionSigner {
     signing_key: SigningKey,
+    /// Present when the node key signs under an operator-signed request: the
+    /// operator it names and the request itself, which the completion embeds.
+    under_request: Option<UnderRequest>,
+}
+
+struct UnderRequest {
+    operator_fingerprint: String,
+    request: crate::offline_operation::contract::SignedRequest,
 }
 
 impl OfflineInitCompletionSigner {
@@ -627,11 +635,49 @@ impl OfflineInitCompletionSigner {
         Ok(Self {
             signing_key: SigningKey::from_pkcs8_pem(pem)
                 .context("decode explicit offline init-completion signer")?,
+            under_request: None,
         })
     }
 
+    /// The node key signing under the operator-signed request that asked for
+    /// the change. The completion names the operator and embeds the request,
+    /// as `seal_init_completion_after_policy_update`'s does.
+    pub fn node_under_request(
+        node_key: SigningKey,
+        operator_fingerprint: String,
+        request: crate::offline_operation::contract::SignedRequest,
+    ) -> Self {
+        Self {
+            signing_key: node_key,
+            under_request: Some(UnderRequest {
+                operator_fingerprint,
+                request,
+            }),
+        }
+    }
+
+    /// The operator the completion names: the signer's own fingerprint for an
+    /// operator signer, the named operator for a node signing under a request.
     pub fn fingerprint(&self) -> String {
-        compute_fingerprint(&self.signing_key.verifying_key())
+        match &self.under_request {
+            Some(under) => under.operator_fingerprint.clone(),
+            None => compute_fingerprint(&self.signing_key.verifying_key()),
+        }
+    }
+
+    fn authority(&self) -> Result<crate::apply_authority::Authority> {
+        Ok(match &self.under_request {
+            Some(under) => crate::apply_authority::Authority::NodeUnderRequest {
+                request_digest: under.request.digest()?,
+            },
+            None => crate::apply_authority::Authority::Operator,
+        })
+    }
+
+    fn request(&self) -> Option<crate::offline_operation::contract::SignedRequest> {
+        self.under_request
+            .as_ref()
+            .map(|under| under.request.clone())
     }
 }
 
@@ -2295,14 +2341,14 @@ pub fn prepare_prospective_init_completion(
         substrate_identity_digest: substrate_identity.digest()?,
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
-        authority: crate::apply_authority::Authority::Operator,
+        authority: signer.authority()?,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
     let document = InitCompletionDocument {
         body,
-        request: None,
+        request: signer.request(),
         signature: format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
@@ -8121,5 +8167,54 @@ typo_field: oops
             .find(|p| p.join("bundles").is_dir())
             .expect("workspace root with bundles/ directory")
             .to_path_buf()
+    }
+
+    #[test]
+    fn a_node_signer_under_a_request_names_the_operator_and_embeds_the_request() {
+        use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
+        let operator = SigningKey::from_bytes(&[91; 32]);
+        let node = SigningKey::from_bytes(&[92; 32]);
+        let operator_fingerprint = compute_fingerprint(&operator.verifying_key());
+        let request = SignedRequest::sign(
+            RequestBody {
+                schema: REQUEST_SCHEMA.to_owned(),
+                node_fingerprint: "c".repeat(64),
+                signer_fingerprint: operator_fingerprint.clone(),
+                signer_grant_digest: None,
+                signer_origin_site_id: None,
+                operation: "node.bundle-set.update".to_owned(),
+                arguments: serde_json::json!({}),
+                inputs: Default::default(),
+                expected_result: Default::default(),
+                precondition: Default::default(),
+                issued_at: "2026-12-08T00:00:00Z".to_owned(),
+                not_after: "2026-12-09T00:00:00Z".to_owned(),
+            },
+            &operator,
+        )
+        .unwrap();
+        let digest = request.digest().unwrap();
+        let signer = OfflineInitCompletionSigner::node_under_request(
+            node,
+            operator_fingerprint.clone(),
+            request.clone(),
+        );
+        assert_eq!(signer.fingerprint(), operator_fingerprint);
+        assert_eq!(
+            signer.authority().unwrap(),
+            crate::apply_authority::Authority::NodeUnderRequest {
+                request_digest: digest
+            }
+        );
+        assert_eq!(signer.request(), Some(request));
+        // The operator form is unchanged: no request, operator authority.
+        let pem = operator.to_pkcs8_pem().unwrap();
+        let direct = OfflineInitCompletionSigner::from_pkcs8_pem(pem.as_str()).unwrap();
+        assert_eq!(direct.fingerprint(), operator_fingerprint);
+        assert_eq!(
+            direct.authority().unwrap(),
+            crate::apply_authority::Authority::Operator
+        );
+        assert_eq!(direct.request(), None);
     }
 }
