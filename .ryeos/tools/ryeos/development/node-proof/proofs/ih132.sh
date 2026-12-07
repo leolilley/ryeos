@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T23:03:04Z:51703c34ff0022076c3fd2801a5a203b7436f2d8918af314fee1645760f5b695:7gkIkzAml540GOxtJMDWw+YuEpD2jdOsEBTFXYYWztYcXYn+4+lqJKD8QZAHDHkv9H96fB13eUlNbJ3SzOYQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T00:31:52Z:237ee7f85c9c4ded728a6235f71067ba465648d6094da573be786ff790dd5af8:waotGotWEWvnUGuHzZl/xK/7FAin38YuaHKdXQQPoST/5USXdUGh31mn//uFNbZrr7XSLmO9Z5+WBnSLDGlgBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -244,7 +244,7 @@ if ((PTY_RC != 0)); then
 fi
 note "4. complete: $(tr '\n' ' ' <"$work/step.out")"
 head_digest="$(awk '$1=="head"{print $3}' "$work/step.out" | head -n 1)"
-if ! [[ "$head_digest" =~ ^[0-9a-f]{64}$ ]]; then
+if ! [[ "$head_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     fail_check "4. complete printed no head digest"
     finish
 fi
