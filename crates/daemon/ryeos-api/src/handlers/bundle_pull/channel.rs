@@ -158,7 +158,7 @@ pub(super) fn admit_pointer(
     bytes: &[u8],
     record: &PublicationRecord,
     entry: &IndexEntry,
-    catalog_publisher: &dyn Fn(&str) -> Option<String>,
+    catalog_publisher: &(dyn Fn(&str) -> Option<String> + Sync),
     trust: &TrustStore,
 ) -> Option<SignedCatalogChannelPointer> {
     let unverified = SignedCatalogChannelPointer::parse_unverified(bytes).ok()?;
@@ -734,7 +734,7 @@ pub(super) async fn resolve_channel(
     target: &PullTarget,
     indexed: &IndexedPull,
     app_root: &Path,
-    catalog_publisher: &dyn Fn(&str) -> Option<String>,
+    catalog_publisher: &(dyn Fn(&str) -> Option<String> + Sync),
     trust: &TrustStore,
 ) -> HandlerResult<ResolvedChannel> {
     let refuse = PullRefusal::into_handler_error;

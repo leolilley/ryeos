@@ -1809,7 +1809,7 @@ mod native {
     async fn resolve(
         registry: &Registry,
         root: &Path,
-        publisher: &dyn Fn(&str) -> Option<String>,
+        publisher: &(dyn Fn(&str) -> Option<String> + Sync),
         trust: &TrustStore,
     ) -> HandlerResult<ResolvedChannel> {
         resolve_channel(
