@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:a38cef5c4c2a5572c1aab412a2f4aa830068bee68e51dab06686670950e58ddf:kifzN/5ePxqau+sT2gctxArVTJjO6aU65j83JbW4K54yx5PJQ7fwCvPqs0sn6YFy0BLzS70vfyKDKRKBQUSgDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T15:28:19Z:36a018e68ba56371058099382c0871e18f18a238401fc76379824dddeddda241:Pqk+N8EyLZlkwJo/Ovj/XT7iSTr1CEMXn10f/ZPvjayTdLT5RWs83wr/pekCqU1HW9TYWl7qNJd9JPBLqgyKAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-development-and-qualification"
@@ -281,7 +281,9 @@ executes only `ryeosd host-runtime --binding <path>`: it does not run root-side
 init, provision authority inside the container, or fall back to ordinary
 startup. The external administrator/environment builder owns initialization of
 the exact app-root generation and creation of the binding before container
-start.
+start. The binding must carry `platform_unlock_file`: the absolute path of the
+node's platform unlock file, which the bootstrap passes to the daemon, or null
+for a node that starts locked. The environment never carries it on this route.
 
 The protected binding and signed node policy are independent requirements. The
 binding supplies real controller authority; the policy must explicitly require

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T07:35:39Z:448f305d93438235a7806abf74c074cc0d36e7ead08d389b7beeaade66e17b3e:okJjhR8PqHRvSF4KVvyPwFZtQEm3IU3A+kvVIc4pKzKZk1HRvvruf817Ux3fwjKgeyvO8KZkwXefcJsZdEQ+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T15:28:19Z:884f87d687810ce3a7411dd2ec38cd26d3bbe2bdc2ccc8ff5add5b6a640b9f12:hScedxrYjBJXiy4sLv+GRiKQkOFwu1aaHrgY+/qTzHrVDSJJjnxuNZ3cU4NIs95cBtKykGOSu8qnMfdSB/1mBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -187,10 +187,36 @@ what was found and the remedy. Setup never changes an existing directory's
 owner or mode. `ryeos node doctor` reports a missing or wrong log directory in
 its `host_services` row.
 
-A host set up by an earlier release records an earlier host association. `ryeos start` and `ryeos node host setup` refuse it: an association without the daemon reserve and OOM score is refused as `host_service_binding_stale`, and the refusal prints the three commands to run, with the node's own app root.
+A host set up by an earlier release records an earlier host association. `ryeos start` and `ryeos node host setup` refuse it: an association of an earlier schema (one without the daemon reserve and OOM score, or one that recorded its platform unlock file outside its runtime binding) is refused as `host_service_binding_stale`, and the refusal prints the three commands to run, with the node's own app root.
 1. `ryeos stop --app-root <app>`
 2. `ryeos node host retire --confirm --app-root <app>`
-3. `ryeos node host setup --confirm --app-root <app>` with all four values.
+3. `ryeos node host setup --confirm --app-root <app>` with all four values, and `--platform-unlock-file <path>` on a node whose key files are platform held.
+
+The association's runtime binding records the platform unlock file setup was
+given (`platform_unlock_file`), or null when none was given; the supervised
+daemon is started with `--platform-unlock-file <path>` only when one is
+recorded, and without one a platform-held node starts locked.
+
+#### Nodes started by an external host runtime
+
+A node started by an external supervisor instead of host setup (`ryeosd
+host-runtime --binding <path>`: the image entrypoint's
+`RYEOS_HOST_RUNTIME_BINDING` route, and the contained-workflow image) takes
+its platform secret from that protected binding. The binding's
+`platform_unlock_file` is required: the absolute path of the node's platform
+unlock file, which the root bootstrap passes to the daemon as
+`--platform-unlock-file`, or an explicit null for a node that starts locked.
+The daemon checks the file at start as it checks any named source (absolute,
+mode 0600, owned by the node's account, outside the app root, at least 32
+bytes), and a named file that does not exist leaves the node locked. The
+controller launch clears the environment, so `RYEOS_PLATFORM_UNLOCK_FILE` never
+reaches the daemon on this route. A binding without the field is refused
+`host_runtime_binding_platform_unlock_missing`, and a binding written for an
+earlier schema is refused, never read: write it again with the field. The
+contained-workflow image's binding, written by its OCI hook, names
+`/run/secrets/ryeos-unlock`, where its node setup mounts the node account's
+platform secret read-only; the node's keys are sealed under that secret at
+init, so it starts unattended.
 
 Before it does anything else, `ryeos start` runs the same read-only check as `ryeos node upgrade --app-root <app> --dry-run`. A node whose plan would change it (host association, bundles, policy generation, substrate identity or runtime epoch) or holds a blocker is refused with `node_upgrade_required`, naming the first finding; the cure is that dry run, so the stale-association refusal above is normally reached through it first. A restart inhibition alone is not an upgrade. The two comparisons with the new bundle tree (installed bundles against the shipped ones, and the node profile's shipped content against the digest `ryeos init` records beside the policy generation in `.ryeos/node/policy-profile-identity.json`, signed by the node key) run in the dry run and in `ryeos node doctor`, never in this start check: a node whose bundles or policy are older than the new tree but still valid starts as it is.
 
