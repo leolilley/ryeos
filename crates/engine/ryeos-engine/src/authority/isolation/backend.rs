@@ -16,6 +16,11 @@ pub struct ResolvedIsolationBackend {
     pub signer_fingerprint: String,
     pub adapter_digest: String,
     pub adapter_handle: lillux::InheritedDescriptorAuthority,
+    /// The adapter runs from the root-owned host copy beside the daemon image,
+    /// whose digest equals `adapter_digest`, rather than from the sealed
+    /// capture of the bundle payload. The host copy has its own file
+    /// identity, so a retained capture cannot be compared with it.
+    pub adapter_from_host_copy: bool,
     pub artifact_handles: BTreeMap<IsolationArtifactRole, lillux::InheritedDescriptorAuthority>,
     pub adapter_build: String,
     pub effective_capabilities: BTreeSet<IsolationCapability>,
@@ -155,10 +160,13 @@ impl VerifiedIsolationBackendCapture {
                     adapter.identity.target_triple, self.backend.declaration.adapter
                 )
             || adapter.identity.target_triple != env!("RYEOS_ENGINE_HOST_TRIPLE")
-            || !adapter
-                .handle
-                .same_file_identity(&self.backend.adapter_handle)
-                .map_err(|error| refused(format!("compare retained adapter capture: {error:#}")))?
+            || (!self.backend.adapter_from_host_copy
+                && !adapter
+                    .handle
+                    .same_file_identity(&self.backend.adapter_handle)
+                    .map_err(|error| {
+                        refused(format!("compare retained adapter capture: {error:#}"))
+                    })?)
         {
             return Err(refused(
                 "verified adapter capture differs from retained backend".into(),

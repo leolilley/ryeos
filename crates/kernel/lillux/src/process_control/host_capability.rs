@@ -815,6 +815,48 @@ pub enum ProbeOutcome {
     Unobservable { reason: String },
 }
 
+/// Why a refused user-namespace unshare is the host's AppArmor restriction
+/// and not a plain refusal. It says nothing about how to lift the restriction
+/// host-wide: the only fix it offers is the ryeos profile.
+pub const USERNS_APPARMOR_REASON: &str = "unshare of user, pid and mount namespaces refused: \
+user namespaces are restricted by AppArmor on this host, and the ryeos AppArmor profile for \
+this node is not loaded or does not cover this binary; install it with \
+`ryeos node host setup --confirm`";
+
+const ERRNO_EPERM: i32 = 1;
+const ERRNO_EACCES: i32 = 13;
+
+/// Whether this host restricts unprivileged user namespaces through AppArmor:
+/// AppArmor is present and its restriction setting reads 1.
+pub fn host_userns_restricted_by_apparmor() -> bool {
+    crate::host_service::apparmor_present()
+        && std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+            .is_ok_and(|value| value.trim() == "1")
+}
+
+/// Whether a user-namespace unshare outcome is refused because of the
+/// AppArmor restriction: the refusal is EPERM or EACCES and the host
+/// restricts user namespaces through AppArmor.
+pub fn userns_refused_by_apparmor(outcome: &ProbeOutcome, restricted_by_apparmor: bool) -> bool {
+    restricted_by_apparmor
+        && matches!(
+            outcome,
+            ProbeOutcome::Refused { errno, .. } if *errno == ERRNO_EPERM || *errno == ERRNO_EACCES
+        )
+}
+
+/// The `isolation:namespaces` refusal text for a unshare outcome.
+pub fn userns_refusal_reason(outcome: &ProbeOutcome, restricted_by_apparmor: bool) -> String {
+    if userns_refused_by_apparmor(outcome, restricted_by_apparmor) {
+        USERNS_APPARMOR_REASON.to_owned()
+    } else {
+        format!(
+            "unshare of user, pid and mount namespaces {}",
+            outcome.describe()
+        )
+    }
+}
+
 impl ProbeOutcome {
     pub fn allowed(&self) -> bool {
         matches!(self, Self::Allowed)
@@ -2271,9 +2313,9 @@ impl HostFacts {
         } else {
             view.refuse(
                 ISOLATION_NAMESPACES,
-                format!(
-                    "unshare of user, pid and mount namespaces {}",
-                    self.unshare_user_pid_mount.describe()
+                userns_refusal_reason(
+                    &self.unshare_user_pid_mount,
+                    host_userns_restricted_by_apparmor(),
                 ),
             );
         }
@@ -3662,6 +3704,57 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn refused(errno: i32) -> ProbeOutcome {
+        ProbeOutcome::Refused {
+            errno,
+            reason: "Operation not permitted".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_userns_reason_is_apparmor_only_for_a_refusal_under_the_restriction() {
+        for errno in [1, 13] {
+            assert_eq!(
+                userns_refusal_reason(&refused(errno), true),
+                USERNS_APPARMOR_REASON
+            );
+            assert!(userns_refused_by_apparmor(&refused(errno), true));
+            // Restriction off or AppArmor absent: today's text.
+            let plain = userns_refusal_reason(&refused(errno), false);
+            assert_eq!(
+                plain,
+                "unshare of user, pid and mount namespaces refused: Operation not permitted"
+            );
+            assert!(!userns_refused_by_apparmor(&refused(errno), false));
+        }
+        // Another errno, an unobservable probe and an allowed probe never
+        // read as the AppArmor restriction.
+        assert!(!userns_refused_by_apparmor(&refused(12), true));
+        let unobservable = ProbeOutcome::Unobservable {
+            reason: "fork".to_owned(),
+        };
+        assert!(!userns_refused_by_apparmor(&unobservable, true));
+        assert!(!userns_refused_by_apparmor(&ProbeOutcome::Allowed, true));
+        assert_eq!(
+            userns_refusal_reason(&unobservable, true),
+            "unshare of user, pid and mount namespaces unobservable: fork"
+        );
+    }
+
+    #[test]
+    fn no_userns_text_names_the_sysctl() {
+        for text in [
+            USERNS_APPARMOR_REASON.to_owned(),
+            userns_refusal_reason(&refused(1), true),
+            userns_refusal_reason(&refused(1), false),
+            userns_refusal_reason(&ProbeOutcome::Allowed, true),
+        ] {
+            assert!(!text.contains("apparmor_restrict"), "{text}");
+            assert!(!text.contains("sysctl"), "{text}");
+        }
+        assert!(USERNS_APPARMOR_REASON.contains("ryeos node host setup --confirm"));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

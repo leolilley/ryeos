@@ -3757,6 +3757,30 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
 
     checks.push(host_floor_check(&lillux::host_floor::observe()));
 
+    if initialized {
+        let inspection = ryeos_node::supervision::inspect_userns_grant(&config.app_root);
+        let namespaces = capability_report.as_ref().map(|signed| {
+            let name = lillux::process_control::ISOLATION_NAMESPACES;
+            (
+                signed.report.provided.contains_key(name),
+                signed.report.missing.get(name).cloned(),
+            )
+        });
+        checks.push(user_namespaces_check(
+            namespaces,
+            inspection
+                .as_ref()
+                .map(Option::as_ref)
+                .map_err(|error| format!("{error:#}")),
+        ));
+    } else {
+        checks.push(check(
+            "user_namespaces",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+
     // The complete signed policy generation, compiled as the daemon compiles
     // it. A section this release newly requires is named with its cure.
     if initialized {
@@ -7508,6 +7532,113 @@ fn next_after_host_setup(app_root: Option<&std::path::Path>) -> String {
     next_line(&command, None)
 }
 
+/// The doctor row for user namespaces under the AppArmor restriction. The
+/// node's signed report decides whether the capability is provided; the
+/// grant's own state says which fix applies. The row is a warning, never a
+/// failure: the node runs without the capability and refuses only the
+/// workloads that need it.
+fn user_namespaces_check(
+    namespaces: Option<(bool, Option<String>)>,
+    inspection: std::result::Result<
+        Option<&ryeos_node::supervision::UsernsGrantInspection>,
+        String,
+    >,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+    const FIX: &str = "ryeos node host setup --confirm";
+    let Some((provided, reason)) = namespaces else {
+        return check(
+            "user_namespaces",
+            NA,
+            serde_json::json!({ "note": "no signed capability report to read" }),
+        );
+    };
+    let copy_word = |inspection: &ryeos_node::supervision::UsernsGrantInspection| match inspection
+        .adapter_copy
+    {
+        Some(lillux::IsolationAdapterCopyState::Current) => "current",
+        Some(lillux::IsolationAdapterCopyState::Stale) => "stale",
+        Some(lillux::IsolationAdapterCopyState::Absent) => "absent",
+        None => "unknown",
+    };
+    let inspection = match inspection {
+        Ok(inspection) => inspection,
+        Err(error) => {
+            return check(
+                "user_namespaces",
+                WARN,
+                serde_json::json!({
+                    "code": "apparmor_userns_state_unreadable",
+                    "error": error,
+                    "provided": provided,
+                }),
+            );
+        }
+    };
+    if provided {
+        if let Some(inspection) = inspection
+            && inspection.apparmor_present
+            && inspection.adapter_copy == Some(lillux::IsolationAdapterCopyState::Stale)
+        {
+            return check(
+                "user_namespaces",
+                WARN,
+                serde_json::json!({
+                    "code": "apparmor_userns_adapter_copy_stale",
+                    "adapter copy": copy_word(inspection),
+                    "fix": FIX,
+                }),
+            );
+        }
+        let mut detail = serde_json::json!({ "provided": true });
+        if let Some(inspection) = inspection
+            && inspection.apparmor_present
+        {
+            detail["adapter copy"] = copy_word(inspection).into();
+        }
+        return check("user_namespaces", OK, detail);
+    }
+    let Some(inspection) = inspection.filter(|inspection| inspection.apparmor_present) else {
+        return check(
+            "user_namespaces",
+            NA,
+            serde_json::json!({
+                "note": "AppArmor is not in force on this host or no host service is set up",
+                "reason": reason,
+            }),
+        );
+    };
+    if !inspection.restricted {
+        return check(
+            "user_namespaces",
+            WARN,
+            serde_json::json!({
+                "code": "user_namespaces_refused",
+                "restriction": 0,
+                "reason": reason,
+            }),
+        );
+    }
+    let code = match inspection.profile_file {
+        lillux::UsernsProfileFileState::Absent => "apparmor_userns_profile_missing",
+        lillux::UsernsProfileFileState::Differs | lillux::UsernsProfileFileState::Matches => {
+            "apparmor_userns_profile_stale"
+        }
+    };
+    check(
+        "user_namespaces",
+        WARN,
+        serde_json::json!({
+            "code": code,
+            "profile": inspection.profile_names,
+            "restriction": 1,
+            "adapter copy": copy_word(inspection),
+            "reason": reason,
+            "fix": FIX,
+        }),
+    )
+}
+
 /// The doctor row for the host floor: what was found, and the refusal if the
 /// host is below it.
 fn host_floor_check(
@@ -9363,6 +9494,88 @@ mod tests {
             next_after_start(Some(Path::new("/srv/my node's"))),
             r"next: RYEOS_APP_ROOT='/srv/my node'\''s' ryeos tui  (open the workspace)"
         );
+    }
+
+    fn grant(
+        restricted: bool,
+        file: lillux::UsernsProfileFileState,
+        copy: Option<lillux::IsolationAdapterCopyState>,
+    ) -> ryeos_node::supervision::UsernsGrantInspection {
+        ryeos_node::supervision::UsernsGrantInspection {
+            apparmor_present: true,
+            restricted,
+            profile_names: [
+                "ryeos-x-ryeosd".to_owned(),
+                "ryeos-x-isolation-adapter".to_owned(),
+            ],
+            profile_file: file,
+            adapter_copy: copy,
+        }
+    }
+
+    #[test]
+    fn the_user_namespaces_row_follows_the_report_and_the_grant() {
+        use lillux::IsolationAdapterCopyState as Copy;
+        use lillux::UsernsProfileFileState as File;
+        let refused = Some((false, Some("refused".to_owned())));
+        let provided = Some((true, None));
+        // Provided: OK, with the copy state when there is one.
+        let ok = user_namespaces_check(
+            provided.clone(),
+            Ok(Some(&grant(true, File::Matches, Some(Copy::Current)))),
+        );
+        assert_eq!(ok.status, "ok");
+        assert_eq!(ok.detail["adapter copy"], "current");
+        // Provided with a stale copy: a warning that says so.
+        let stale_copy = user_namespaces_check(
+            provided.clone(),
+            Ok(Some(&grant(true, File::Matches, Some(Copy::Stale)))),
+        );
+        assert_eq!(stale_copy.status, "warning");
+        assert_eq!(
+            stale_copy.detail["code"],
+            "apparmor_userns_adapter_copy_stale"
+        );
+        // Refused under the restriction: missing or stale profile.
+        let missing = user_namespaces_check(
+            refused.clone(),
+            Ok(Some(&grant(true, File::Absent, Some(Copy::Absent)))),
+        );
+        assert_eq!(missing.status, "warning");
+        assert_eq!(missing.detail["code"], "apparmor_userns_profile_missing");
+        assert_eq!(missing.detail["restriction"], 1);
+        assert_eq!(missing.detail["adapter copy"], "absent");
+        assert_eq!(missing.detail["fix"], "ryeos node host setup --confirm");
+        for file in [File::Differs, File::Matches] {
+            let stale = user_namespaces_check(
+                refused.clone(),
+                Ok(Some(&grant(true, file, Some(Copy::Stale)))),
+            );
+            assert_eq!(stale.detail["code"], "apparmor_userns_profile_stale");
+            assert_eq!(stale.detail["adapter copy"], "stale");
+        }
+        // No AppArmor or no host service: not applicable.
+        let mut absent = grant(false, File::Absent, None);
+        absent.apparmor_present = false;
+        assert_eq!(
+            user_namespaces_check(refused.clone(), Ok(Some(&absent))).status,
+            "n/a"
+        );
+        assert_eq!(
+            user_namespaces_check(refused.clone(), Ok(None)).status,
+            "n/a"
+        );
+        assert_eq!(user_namespaces_check(None, Ok(None)).status, "n/a");
+        // Refused with the restriction off is not AppArmor's doing.
+        let plain =
+            user_namespaces_check(refused.clone(), Ok(Some(&grant(false, File::Absent, None))));
+        assert_eq!(plain.detail["code"], "user_namespaces_refused");
+        // No row text names the restriction's setting file.
+        for row in [&ok, &stale_copy, &missing, &plain] {
+            let text = row.detail.to_string();
+            assert!(!text.contains("sysctl"), "{text}");
+            assert!(!text.contains("apparmor_restrict"), "{text}");
+        }
     }
 
     #[test]

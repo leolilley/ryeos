@@ -620,6 +620,33 @@ fn resolve_verified_isolation_backend_with_capture_retention(
         );
     }
     let adapter_digest = adapter.captured().identity.content_hash.clone();
+    // A root-owned adapter copy beside the daemon image, when host setup made
+    // one, is the adapter that runs: an AppArmor grant attaches to its path,
+    // which a sealed capture does not have. A copy that differs from the
+    // installed signed adapter is refused, never replaced by the bundle's.
+    let host_copy = lillux::current_executable_path()
+        .map_err(anyhow::Error::msg)
+        .and_then(|executable| lillux::host_isolation_adapter_copy_beside(&executable))
+        .with_context(|| format!("inspect the {diagnostic_prefix}host isolation adapter copy"))?;
+    let (adapter_handle, adapter_from_host_copy) = match host_copy {
+        None => (adapter.captured().handle.clone(), false),
+        Some(copy) => match lillux::select_isolation_adapter(Some(&copy.sha256), &adapter_digest) {
+            lillux::IsolationAdapterSelection::HostCopy => (copy.handle, true),
+            lillux::IsolationAdapterSelection::StaleCopy {
+                copy_sha256,
+                signed_sha256,
+            } => {
+                return Err(anyhow::Error::new(lillux::StaleIsolationAdapterCopy {
+                    path: copy.path,
+                    copy_sha256,
+                    signed_sha256,
+                }));
+            }
+            lillux::IsolationAdapterSelection::SignedCapture => {
+                (adapter.captured().handle.clone(), false)
+            }
+        },
+    };
     let mut artifact_captures = std::collections::BTreeMap::new();
     let mut artifact_handles = std::collections::BTreeMap::new();
     let mut artifact_digests = std::collections::BTreeMap::new();
@@ -641,7 +668,7 @@ fn resolve_verified_isolation_backend_with_capture_retention(
         artifact_captures.insert(*role, artifact);
     }
     let inspection_response = inspect_isolation_backend(
-        &adapter.captured().handle,
+        &adapter_handle,
         &artifact_handles,
         &artifact_digests,
         &declaration,
@@ -654,7 +681,8 @@ fn resolve_verified_isolation_backend_with_capture_retention(
         bundle_manifest_digest: verified.body_digest,
         signer_fingerprint: verified.signer_fingerprint,
         adapter_digest,
-        adapter_handle: adapter.captured().handle.clone(),
+        adapter_handle,
+        adapter_from_host_copy,
         artifact_handles,
         adapter_build: inspection_response.adapter_build,
         effective_capabilities: inspection_response.effective_capabilities,

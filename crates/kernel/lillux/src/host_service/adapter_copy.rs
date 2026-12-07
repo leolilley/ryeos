@@ -86,6 +86,95 @@ pub enum IsolationAdapterCopyState {
     Absent,
 }
 
+/// Which adapter an enforced launch runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IsolationAdapterSelection {
+    /// No host copy exists: the signed bundle adapter, as ever.
+    SignedCapture,
+    /// A host copy exists and holds exactly the signed adapter's bytes.
+    HostCopy,
+    /// A host copy exists with other bytes than the installed signed adapter.
+    /// Never replaced by the bundle adapter: the host must be set up again.
+    StaleCopy {
+        copy_sha256: String,
+        signed_sha256: String,
+    },
+}
+
+/// Choose the adapter from the host copy's digest (when a copy exists) and the
+/// installed signed adapter's digest.
+pub fn select_isolation_adapter(
+    copy_sha256: Option<&str>,
+    signed_sha256: &str,
+) -> IsolationAdapterSelection {
+    match copy_sha256 {
+        None => IsolationAdapterSelection::SignedCapture,
+        Some(copy) if copy == signed_sha256 => IsolationAdapterSelection::HostCopy,
+        Some(copy) => IsolationAdapterSelection::StaleCopy {
+            copy_sha256: copy.to_owned(),
+            signed_sha256: signed_sha256.to_owned(),
+        },
+    }
+}
+
+/// A launch is refused because the host adapter copy differs from the
+/// installed signed adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleIsolationAdapterCopy {
+    pub path: PathBuf,
+    pub copy_sha256: String,
+    pub signed_sha256: String,
+}
+
+impl std::fmt::Display for StaleIsolationAdapterCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&stale_isolation_adapter_copy_reason(&self.path))
+    }
+}
+
+impl std::error::Error for StaleIsolationAdapterCopy {}
+
+/// The reason text of a launch refused because the host copy is stale.
+pub fn stale_isolation_adapter_copy_reason(copy: &Path) -> String {
+    format!(
+        "the root-owned isolation adapter copy {} differs from the installed signed adapter \
+         (a bundle update since host setup); run `ryeos node host setup --confirm`",
+        copy.display()
+    )
+}
+
+/// A host adapter copy found beside an executable: its path, the sha256 of its
+/// bytes, and a pinned descriptor to run it from.
+pub struct HostIsolationAdapterCopy {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub handle: crate::InheritedDescriptorAuthority,
+}
+
+/// The host adapter copy beside `executable`, when the executable's directory
+/// is a root-owned hierarchy and a root-owned regular executable of the copy's
+/// name is there. A directory the node account can write, or no such file,
+/// means the host provides no copy.
+pub fn host_isolation_adapter_copy_beside(
+    executable: &Path,
+) -> Result<Option<HostIsolationAdapterCopy>> {
+    let path = isolation_adapter_copy_path(executable)?;
+    let Ok(Some((directory, name))) = open_copy_directory(&path) else {
+        return Ok(None);
+    };
+    let Some(file) = directory.open_pinned_regular(name, false)? else {
+        return Ok(None);
+    };
+    file.require_owner(0)?;
+    file.require_executable()?;
+    let bytes = read_copy(&file)?;
+    Ok(Some(HostIsolationAdapterCopy {
+        sha256: crate::sha256_hex(&bytes),
+        handle: file.inherited_descriptor_authority()?,
+        path,
+    }))
+}
+
 /// The copy's path beside the daemon image.
 pub fn isolation_adapter_copy_path(daemon_path: &Path) -> Result<PathBuf> {
     anyhow::ensure!(
@@ -155,12 +244,11 @@ pub fn install_isolation_adapter_copy(
 }
 
 /// Whether the copy at `destination` holds exactly the bytes `expected_sha256`
-/// names.
+/// names. Read-only, so any account may ask.
 pub fn isolation_adapter_copy_state(
     destination: &Path,
     expected_sha256: &str,
 ) -> Result<IsolationAdapterCopyState> {
-    require_administrator()?;
     let Some((parent, name)) = open_copy_directory(destination)? else {
         return Ok(IsolationAdapterCopyState::Absent);
     };
@@ -219,6 +307,28 @@ mod tests {
     }
 
     #[test]
+    fn the_adapter_choice_never_falls_back_past_a_copy() {
+        assert_eq!(
+            select_isolation_adapter(None, "aa"),
+            IsolationAdapterSelection::SignedCapture
+        );
+        assert_eq!(
+            select_isolation_adapter(Some("aa"), "aa"),
+            IsolationAdapterSelection::HostCopy
+        );
+        assert_eq!(
+            select_isolation_adapter(Some("bb"), "aa"),
+            IsolationAdapterSelection::StaleCopy {
+                copy_sha256: "bb".to_owned(),
+                signed_sha256: "aa".to_owned()
+            }
+        );
+        let reason = stale_isolation_adapter_copy_reason(Path::new("/usr/bin/x"));
+        assert!(reason.contains("ryeos node host setup --confirm"));
+        assert!(!reason.contains("sysctl"));
+    }
+
+    #[test]
     fn the_copy_sits_beside_the_daemon_image() {
         assert_eq!(
             isolation_adapter_copy_path(Path::new("/usr/bin/ryeosd")).unwrap(),
@@ -251,7 +361,6 @@ mod tests {
         assert!(
             install_isolation_adapter_copy(Path::new("/nonexistent"), destination, "00").is_err()
         );
-        assert!(isolation_adapter_copy_state(destination, "00").is_err());
         assert!(remove_isolation_adapter_copy(destination).is_err());
     }
 }

@@ -668,6 +668,53 @@ fn install_userns_grant(
     }
 }
 
+/// What `ryeos node doctor` can read, unprivileged, about the node's
+/// user-namespace grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsernsGrantInspection {
+    pub apparmor_present: bool,
+    /// The host restricts unprivileged user namespaces through AppArmor.
+    pub restricted: bool,
+    pub profile_names: [String; 2],
+    pub profile_file: lillux::UsernsProfileFileState,
+    /// The adapter copy against the installed signed adapter, when the signed
+    /// digest could be read.
+    pub adapter_copy: Option<lillux::IsolationAdapterCopyState>,
+}
+
+/// Read the grant's state for the node at `app_root`. `None` when the node has
+/// no host service association: there is nothing host setup installed.
+pub fn inspect_userns_grant(app_root: &Path) -> Result<Option<UsernsGrantInspection>> {
+    let association = service_name(app_root)?;
+    let Some(installation) = lillux::discover_host_service(&association)? else {
+        return Ok(None);
+    };
+    let daemon = installation.launch.executable.clone();
+    let copy_path = lillux::isolation_adapter_copy_path(&daemon)?;
+    let profile_names = lillux::userns_profile_names(&association)?;
+    let apparmor_present = lillux::apparmor_present();
+    if !apparmor_present {
+        return Ok(Some(UsernsGrantInspection {
+            apparmor_present,
+            restricted: false,
+            profile_names,
+            profile_file: lillux::UsernsProfileFileState::Absent,
+            adapter_copy: None,
+        }));
+    }
+    let profile_file = lillux::userns_profile_file_state(&association, &daemon, &copy_path)?;
+    let adapter_copy = installed_isolation_adapter(app_root)
+        .ok()
+        .and_then(|adapter| lillux::isolation_adapter_copy_state(&copy_path, &adapter.sha256).ok());
+    Ok(Some(UsernsGrantInspection {
+        apparmor_present,
+        restricted: lillux::process_control::host_userns_restricted_by_apparmor(),
+        profile_names,
+        profile_file,
+        adapter_copy,
+    }))
+}
+
 /// Remove the association's AppArmor profile and, unless another remaining
 /// host service of this host runs the same daemon image, the adapter copy
 /// beside it. Absent pieces are not errors.

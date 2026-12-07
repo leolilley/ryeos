@@ -21,14 +21,17 @@ mod resources;
 mod runit;
 
 pub use adapter_copy::{
-    IsolationAdapterCopyInstall, IsolationAdapterCopyState, IsolationAdapterDigestMismatch,
-    install_isolation_adapter_copy, isolation_adapter_copy_path, isolation_adapter_copy_state,
-    remove_isolation_adapter_copy, require_isolation_adapter_digest,
+    HostIsolationAdapterCopy, IsolationAdapterCopyInstall, IsolationAdapterCopyState,
+    IsolationAdapterDigestMismatch, IsolationAdapterSelection, StaleIsolationAdapterCopy,
+    host_isolation_adapter_copy_beside, install_isolation_adapter_copy,
+    isolation_adapter_copy_path, isolation_adapter_copy_state, remove_isolation_adapter_copy,
+    require_isolation_adapter_digest, select_isolation_adapter,
+    stale_isolation_adapter_copy_reason,
 };
 pub use apparmor::{
-    UsernsProfileOutcome, UsernsProfileRefusal, UsernsProfileState, apparmor_present,
-    install_userns_profile, render_userns_profile, retire_userns_profile, userns_profile_names,
-    verify_userns_profile,
+    UsernsProfileFileState, UsernsProfileOutcome, UsernsProfileRefusal, UsernsProfileState,
+    apparmor_present, install_userns_profile, render_userns_profile, retire_userns_profile,
+    userns_profile_file_state, userns_profile_names, verify_userns_profile,
 };
 pub use resources::{
     MAXIMUM_CONTROLLER_OOM_SCORE_ADJ, MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources,

@@ -8846,6 +8846,7 @@ mod tests {
             signer_fingerprint: "b".repeat(64),
             adapter_digest: "d".repeat(64),
             adapter_handle: lillux::sealed_memfd(c"test-adapter", b"").unwrap(),
+            adapter_from_host_copy: false,
             artifact_handles: BTreeMap::from([(IsolationArtifactRole::Launcher, launcher)]),
             adapter_build: "0.1.0".to_string(),
             effective_capabilities: BTreeSet::from([IsolationCapability::FilesystemPrivateRoot]),

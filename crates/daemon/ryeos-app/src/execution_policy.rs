@@ -453,6 +453,7 @@ mod policy_tests {
             signer_fingerprint: "b".repeat(64),
             adapter_digest: "c".repeat(64),
             adapter_handle: lillux::sealed_memfd(c"live-project-test-adapter", b"").unwrap(),
+            adapter_from_host_copy: false,
             artifact_handles: BTreeMap::from([(IsolationArtifactRole::Launcher, launcher)]),
             adapter_build: "test".to_owned(),
             effective_capabilities: BTreeSet::from([IsolationCapability::FilesystemPrivateRoot]),

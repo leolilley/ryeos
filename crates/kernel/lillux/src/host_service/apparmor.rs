@@ -30,7 +30,6 @@ use crate::{
 const APPARMOR_SECURITY_DIRECTORY: &str = "/sys/kernel/security/apparmor";
 const LOADED_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
 const PROFILE_DIRECTORY: &str = "/etc/apparmor.d";
-const PROFILE_FILE_PREFIX: &str = "ryeos-";
 const PROFILE_FILE_MODE: u32 = 0o644;
 const PARSER_CANDIDATES: [&str; 2] = ["/usr/sbin/apparmor_parser", "/sbin/apparmor_parser"];
 const PARSER_TIMEOUT_SECONDS: f64 = 60.0;
@@ -46,11 +45,11 @@ const PROFILE_TEMPLATE: &str = "\
 abi <abi/4.0>,
 include <tunables/global>,
 
-profile ryeos-{association}-ryeosd {daemon} flags=(unconfined) {
+profile {association}-ryeosd {daemon} flags=(unconfined) {
   userns,
 }
 
-profile ryeos-{association}-isolation-adapter {adapter} flags=(unconfined) {
+profile {association}-isolation-adapter {adapter} flags=(unconfined) {
   userns,
 }
 ";
@@ -190,13 +189,13 @@ pub fn render_userns_profile(
 pub fn userns_profile_names(association: &str) -> Result<[String; 2]> {
     validate_association(association)?;
     Ok([
-        format!("ryeos-{association}-ryeosd"),
-        format!("ryeos-{association}-isolation-adapter"),
+        format!("{association}-ryeosd"),
+        format!("{association}-isolation-adapter"),
     ])
 }
 
 fn profile_file_name(association: &str) -> String {
-    format!("{PROFILE_FILE_PREFIX}{association}")
+    association.to_owned()
 }
 
 /// Whether a `profiles` listing from the kernel names `profile`. Each line is
@@ -423,6 +422,40 @@ pub fn verify_userns_profile(
     }))
 }
 
+/// How the association's profile file stands against its rendered profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsernsProfileFileState {
+    Absent,
+    /// The file exists with other bytes than the rendered profile.
+    Differs,
+    Matches,
+}
+
+/// Read-only, unprivileged look at the profile file of one host association:
+/// absent, differing from the rendered profile, or matching it. It does not
+/// look at what the kernel has loaded, which only the administrator can read.
+pub fn userns_profile_file_state(
+    association: &str,
+    daemon_path: &Path,
+    adapter_copy_path: &Path,
+) -> Result<UsernsProfileFileState> {
+    let rendered = render_userns_profile(association, daemon_path, adapter_copy_path)?;
+    let Some(directory) = PinnedDirectory::open_owned_hierarchy(Path::new(PROFILE_DIRECTORY), 0)?
+    else {
+        return Ok(UsernsProfileFileState::Absent);
+    };
+    let Some(existing) =
+        directory.open_pinned_regular(OsStr::new(&profile_file_name(association)), false)?
+    else {
+        return Ok(UsernsProfileFileState::Absent);
+    };
+    Ok(if read_profile_file(&existing)? == rendered.as_bytes() {
+        UsernsProfileFileState::Matches
+    } else {
+        UsernsProfileFileState::Differs
+    })
+}
+
 /// Retire the userns profile of one host association: unload it with
 /// `apparmor_parser -R` when either profile is loaded, then remove the file.
 /// `Ok(false)` means there was no file.
@@ -461,11 +494,11 @@ mod tests {
 abi <abi/4.0>,
 include <tunables/global>,
 
-profile ryeos-ryeos-ab12-ryeosd /usr/bin/ryeosd flags=(unconfined) {
+profile ryeos-ab12-ryeosd /usr/bin/ryeosd flags=(unconfined) {
   userns,
 }
 
-profile ryeos-ryeos-ab12-isolation-adapter /usr/bin/ryeos-lillux-isolation-adapter flags=(unconfined) {
+profile ryeos-ab12-isolation-adapter /usr/bin/ryeos-lillux-isolation-adapter flags=(unconfined) {
   userns,
 }
 ";
@@ -487,8 +520,8 @@ profile ryeos-ryeos-ab12-isolation-adapter /usr/bin/ryeos-lillux-isolation-adapt
         assert_eq!(
             userns_profile_names("ryeos-ab12").unwrap(),
             [
-                "ryeos-ryeos-ab12-ryeosd".to_owned(),
-                "ryeos-ryeos-ab12-isolation-adapter".to_owned()
+                "ryeos-ab12-ryeosd".to_owned(),
+                "ryeos-ab12-isolation-adapter".to_owned()
             ]
         );
     }
@@ -572,16 +605,16 @@ profile ryeos-ryeos-ab12-isolation-adapter /usr/bin/ryeos-lillux-isolation-adapt
 
     #[test]
     fn the_loaded_listing_is_read_by_exact_profile_name() {
-        let listing = "ryeos-ryeos-ab12-ryeosd (unconfined)\n\
-                       ryeos-ryeos-ab12-isolation-adapter-extra (unconfined)\n\
+        let listing = "ryeos-ab12-ryeosd (unconfined)\n\
+                       ryeos-ab12-isolation-adapter-extra (unconfined)\n\
                        /usr/bin/man (enforce)\n";
-        assert!(listing_names_profile(listing, "ryeos-ryeos-ab12-ryeosd"));
+        assert!(listing_names_profile(listing, "ryeos-ab12-ryeosd"));
         assert!(!listing_names_profile(
             listing,
-            "ryeos-ryeos-ab12-isolation-adapter"
+            "ryeos-ab12-isolation-adapter"
         ));
         assert!(listing_names_profile(listing, "/usr/bin/man"));
-        assert!(!listing_names_profile(listing, "ryeos-ryeos-ab12"));
+        assert!(!listing_names_profile(listing, "ryeos-ab12"));
     }
 
     #[test]
