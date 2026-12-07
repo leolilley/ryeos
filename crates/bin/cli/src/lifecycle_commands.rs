@@ -10269,6 +10269,7 @@ mod tests {
                 met_by: std::collections::BTreeMap::new(),
                 unmet: std::collections::BTreeMap::new(),
             },
+            isolation_refusing: None,
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),

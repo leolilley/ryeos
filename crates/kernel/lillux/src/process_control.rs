@@ -279,8 +279,8 @@ pub use host_capability::{
     decide_durable_state, decide_immutable_root, decide_private_directory,
     enclosing_memory_protection, floor_entry_refusal, host_kernel_is_gvisor,
     host_userns_restricted_by_apparmor, immutable_root_requirement, is_scope_capability,
-    is_weaker_grade, kernel_version_is_gvisor, met_by_strongest, satisfies, userns_refusal_reason,
-    userns_refused_by_apparmor,
+    is_weaker_grade, kernel_version_is_gvisor, met_by_strongest, probe_user_namespace_unshare,
+    satisfies, userns_refusal_reason, userns_refused_by_apparmor,
 };
 pub use oci_lifecycle::{
     OciHookState, OciLifecycleGeneration, OciLifecycleIntent, OciPreparationPhase,

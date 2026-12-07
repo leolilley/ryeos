@@ -312,6 +312,16 @@ fn spawn_error_into_launch_error(error: anyhow::Error) -> BuildAndLaunchError {
 
 impl From<ryeos_engine::error::EngineError> for BuildAndLaunchError {
     fn from(error: ryeos_engine::error::EngineError) -> Self {
+        // The node's enforced isolation holds no backend for a typed cause:
+        // the launch is refused as an unmet node requirement, naming the
+        // cause's reason and fix.
+        if let ryeos_engine::error::EngineError::IsolationRefusing { cause, reason } = &error {
+            return Self::NodeRequirementRefused(
+                ryeos_app::node_requirement_admission::NodeRequirementRefused::isolation_refusing(
+                    *cause, reason,
+                ),
+            );
+        }
         // A signed kind validator rejecting the composed definition is an
         // authoring error in launched content, not an internal fault.
         if let ryeos_engine::error::EngineError::EffectiveValidationRejected {

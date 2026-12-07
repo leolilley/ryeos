@@ -2343,6 +2343,22 @@ pub fn current_host_generation() -> Result<(String, Option<u64>), String> {
     Err("host generation observation is unavailable on this OS".to_owned())
 }
 
+/// The typed outcome of unsharing user, pid and mount namespaces in a
+/// disposable child of this process. It is the same probe the capability
+/// report records.
+pub fn probe_user_namespace_unshare() -> ProbeOutcome {
+    #[cfg(target_os = "linux")]
+    {
+        linux::probe_user_pid_mount_unshare()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        ProbeOutcome::Unobservable {
+            reason: "namespace probing is unavailable on this OS".to_owned(),
+        }
+    }
+}
+
 /// Inode of the container enclosure visible to this process, or `None`
 /// when it is not alone in a private cgroup and pid namespace. This is the
 /// current side of a generation comparison.
@@ -2839,6 +2855,12 @@ mod linux {
     enum ChildProbe {
         Unshare(libc::c_int),
         Subreaper,
+    }
+
+    pub(super) fn probe_user_pid_mount_unshare() -> ProbeOutcome {
+        probe_in_child(ChildProbe::Unshare(
+            libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::CLONE_NEWNS,
+        ))
     }
 
     /// How long one probe child may hold the fork window. It performs a

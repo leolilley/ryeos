@@ -48,7 +48,10 @@ pub use authority::{
     IsolationTargetChannelAuthority, IsolationTargetSealedPayloadAuthority, IsolationVerifiedCode,
     IsolationWritableRuntimeViewMountAuthority, OriginalProductManifestRole,
 };
-pub use backend::{ResolvedIsolationBackend, VerifiedIsolationBackendCapture};
+pub use backend::{
+    IsolationRefusing, IsolationRefusingCause, ResolvedIsolationBackend,
+    VerifiedIsolationBackendCapture,
+};
 pub use generation_scope::VerifiedGeneration;
 pub use inspection::{
     CALLBACK_CAPTURED_COMPATIBLE, DescendantContainmentGuarantee, DescendantContainmentReadiness,
@@ -399,6 +402,9 @@ pub struct IsolationRuntime {
     /// Disabled snapshots always carry `None`.
     backend_capture: Option<Arc<ResolvedIsolationBackend>>,
     verified_backend_capture: Option<Arc<VerifiedIsolationBackendCapture>>,
+    /// Set only by the guarded refusing constructor: an enforced runtime with
+    /// no backend. Never set on a runtime that holds a backend.
+    refusing: Option<IsolationRefusing>,
     network_runtime_files: Vec<network_inputs::CapturedNetworkFile>,
     process_scope_provider: Option<Arc<lillux::ProcessScopeProvider>>,
     /// Optional higher-level generation guard retained by standalone
@@ -1160,6 +1166,7 @@ impl IsolationRuntime {
     /// Callers persist this before the adapter is invoked so crash recovery is
     /// fenced to the same implementation and build.
     pub fn workspace_backend_identity(&self) -> Result<(&str, &str), EngineError> {
+        self.require_backend()?;
         match self.backend_capture.as_ref() {
             Some(backend) => Ok((&backend.declaration.id, &backend.adapter_build)),
             None if self.state == IsolationRuntimeState::Disabled => Ok((
@@ -1222,6 +1229,7 @@ impl IsolationRuntime {
         invocation: WorkspaceLifecycleInvocation<'_>,
         attach_creator: Option<&dyn Fn(&lillux::ProcessAwaitingAttachment) -> Result<(), String>>,
     ) -> Result<PinnedWorkspaceLifecycleResult, EngineError> {
+        self.require_backend()?;
         let deadline = lillux::time::MonotonicDeadline::after(WORKSPACE_LIFECYCLE_TIMEOUT);
         let WorkspaceLifecycleInvocation {
             operation,
@@ -1844,6 +1852,7 @@ impl IsolationRuntime {
             None,
             None,
             ProcessScopeAdmission::Execution,
+            None,
         )
     }
 
@@ -1870,6 +1879,56 @@ impl IsolationRuntime {
             None,
             None,
             ProcessScopeAdmission::DefinitionValidation,
+            None,
+        )
+    }
+
+    /// [`Self::resolve_compiled_policy`] for an enforced policy whose backend
+    /// resolved to a typed refusal: a runtime that holds no backend and
+    /// refuses every enforced launch.
+    pub fn resolve_compiled_policy_refusing(
+        app_root: &Path,
+        policy: IsolationPolicy,
+        source: PathBuf,
+        digest: String,
+        refusing: IsolationRefusing,
+    ) -> Result<Self, EngineError> {
+        Self::resolve_compiled_policy_inner(
+            app_root,
+            policy,
+            source,
+            digest,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ProcessScopeAdmission::Execution,
+            Some(refusing),
+        )
+    }
+
+    /// [`Self::resolve_compiled_policy_for_definition_validation`] for a
+    /// backend that resolved to a typed refusal.
+    pub fn resolve_compiled_policy_for_definition_validation_refusing(
+        app_root: &Path,
+        policy: IsolationPolicy,
+        source: PathBuf,
+        digest: String,
+        refusing: IsolationRefusing,
+    ) -> Result<Self, EngineError> {
+        Self::resolve_compiled_policy_inner(
+            app_root,
+            policy,
+            source,
+            digest,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ProcessScopeAdmission::DefinitionValidation,
+            Some(refusing),
         )
     }
 
@@ -1886,6 +1945,63 @@ impl IsolationRuntime {
         process_scope_provider: Option<Arc<lillux::ProcessScopeProvider>>,
         process_scope_authority_digest: Option<String>,
         job_memory_budget: Option<JobMemoryBudget>,
+    ) -> Result<Self, EngineError> {
+        Self::resolve_compiled_policy_for_daemon_with(
+            app_root,
+            daemon_socket,
+            withheld_control_socket,
+            policy,
+            source,
+            digest,
+            backend,
+            process_scope_provider,
+            process_scope_authority_digest,
+            job_memory_budget,
+            None,
+        )
+    }
+
+    /// [`Self::resolve_compiled_policy_for_daemon`] for a backend that
+    /// resolved to a typed refusal.
+    pub fn resolve_compiled_policy_for_daemon_refusing(
+        app_root: &Path,
+        daemon_socket: &Path,
+        withheld_control_socket: Option<&Path>,
+        policy: IsolationPolicy,
+        source: PathBuf,
+        digest: String,
+        process_scope_provider: Option<Arc<lillux::ProcessScopeProvider>>,
+        process_scope_authority_digest: Option<String>,
+        job_memory_budget: Option<JobMemoryBudget>,
+        refusing: IsolationRefusing,
+    ) -> Result<Self, EngineError> {
+        Self::resolve_compiled_policy_for_daemon_with(
+            app_root,
+            daemon_socket,
+            withheld_control_socket,
+            policy,
+            source,
+            digest,
+            None,
+            process_scope_provider,
+            process_scope_authority_digest,
+            job_memory_budget,
+            Some(refusing),
+        )
+    }
+
+    fn resolve_compiled_policy_for_daemon_with(
+        app_root: &Path,
+        daemon_socket: &Path,
+        withheld_control_socket: Option<&Path>,
+        policy: IsolationPolicy,
+        source: PathBuf,
+        digest: String,
+        backend: Option<Arc<ResolvedIsolationBackend>>,
+        process_scope_provider: Option<Arc<lillux::ProcessScopeProvider>>,
+        process_scope_authority_digest: Option<String>,
+        job_memory_budget: Option<JobMemoryBudget>,
+        refusing: Option<IsolationRefusing>,
     ) -> Result<Self, EngineError> {
         validate_namespace_destination("daemon socket", daemon_socket)?;
         let socket_parent = daemon_socket.parent().ok_or_else(|| {
@@ -1942,6 +2058,7 @@ impl IsolationRuntime {
             process_scope_authority_digest,
             job_memory_budget,
             ProcessScopeAdmission::Execution,
+            refusing,
         )
     }
 
@@ -1956,6 +2073,7 @@ impl IsolationRuntime {
         process_scope_authority_digest: Option<String>,
         job_memory_budget: Option<JobMemoryBudget>,
         scope_admission: ProcessScopeAdmission,
+        refusing: Option<IsolationRefusing>,
     ) -> Result<Self, EngineError> {
         Self::validate_policy(&policy)?;
         validate_namespace_destination("app root", app_root)?;
@@ -1963,7 +2081,7 @@ impl IsolationRuntime {
         let app_root_authority = lillux::PinnedDirectory::open(&runtime_app_root)
             .map_err(|error| refused(format!("app root cannot be pinned: {error}")))?
             .ok_or_else(|| refused("app root disappeared while loading isolation policy".into()))?;
-        Self::resolve(IsolationRuntimeResolution {
+        let resolution = IsolationRuntimeResolution {
             policy,
             source: Some(source),
             digest: Some(digest),
@@ -1976,7 +2094,11 @@ impl IsolationRuntime {
             process_scope_authority_digest,
             job_memory_budget,
             scope_admission,
-        })
+        };
+        match refusing {
+            None => Self::resolve(resolution),
+            Some(refusing) => Self::resolve_refusing(resolution, refusing),
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2153,6 +2275,7 @@ impl IsolationRuntime {
     /// this as a target promise; the concrete launch later adds its redacted
     /// plan digest under the same retained generation.
     pub fn admission_class_provenance(&self) -> Result<IsolationLaunchProvenance, EngineError> {
+        self.require_backend()?;
         self.ensure_registered_generation_current()?;
         let provenance = self.launch_provenance(None);
         self.ensure_registered_generation_current()?;
@@ -2170,6 +2293,7 @@ impl IsolationRuntime {
                 "verified backend captures cannot be replaced".into(),
             ));
         }
+        self.require_backend()?;
         let backend = self.backend_capture.as_ref().ok_or_else(|| {
             refused("verified backend capture requires this runtime's retained backend".into())
         })?;
@@ -2332,6 +2456,26 @@ impl IsolationRuntime {
         self.state == IsolationRuntimeState::Enforced
     }
 
+    /// The typed refusal this enforced runtime holds instead of a backend.
+    pub fn refusing(&self) -> Option<&IsolationRefusing> {
+        self.refusing.as_ref()
+    }
+
+    /// Refuse, typed, at the head of every enforced launch, workspace
+    /// operation and backend use while this runtime holds no backend. A
+    /// disabled or host-direct view has no refusing state to consult.
+    fn require_backend(&self) -> Result<(), EngineError> {
+        match (&self.refusing, self.state) {
+            (Some(refusing), IsolationRuntimeState::Enforced) => {
+                Err(EngineError::IsolationRefusing {
+                    cause: refusing.cause,
+                    reason: refusing.reason.clone(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The per-launch view under which one operator-granted host-authority
     /// launch runs on the host.
     ///
@@ -2381,8 +2525,14 @@ impl IsolationRuntime {
     /// The guarantees this node reports for variant selection, graded by the
     /// same function the signed capability report uses.
     pub fn reported_guarantees(&self) -> lillux::process_control::HostCapabilities {
-        self.inspection
-            .reported_guarantees(self.is_enforced(), &GuaranteeHost::observe())
+        let mut view = self.inspection.reported_guarantees(
+            self.is_enforced() && self.refusing.is_none(),
+            &GuaranteeHost::observe(),
+        );
+        if let Some(refusing) = &self.refusing {
+            refusing.refuse_in(&mut view);
+        }
+        view
     }
 
     /// The node's signed capability floor. A mechanism proof graded below
@@ -2397,6 +2547,7 @@ impl IsolationRuntime {
     /// policy decision.
     pub fn enforces_isolated_network(&self) -> bool {
         self.is_enforced()
+            && self.refusing.is_none()
             && self
                 .inspection
                 .backend
@@ -2931,6 +3082,7 @@ impl IsolationRuntime {
         devices: &lillux::CharacterDeviceSet,
         original_window: lillux::time::OriginalNamespaceOccupancyHandoff,
     ) -> Result<AppliedIsolationLaunchAwaitingAttachment, EngineError> {
+        self.require_backend()?;
         let original_deadline = original_window.original_deadline();
         if original_deadline.has_elapsed() {
             return Err(refused(
@@ -3044,6 +3196,7 @@ impl IsolationRuntime {
         loopback_ingress: Option<&IsolationLoopbackIngress>,
         original_occupancy: Option<lillux::time::OriginalNamespaceOccupancyHandoff>,
     ) -> Result<CompiledIsolationLaunch, EngineError> {
+        self.require_backend()?;
         // Keep this seam backend-neutral. The engine may compile only the
         // signed generic isolation policy/protocol and retain exact descriptor
         // carriers. Namespace, mount, descriptor, process, and host-path
@@ -5722,6 +5875,34 @@ impl IsolationRuntime {
     }
 
     fn resolve(resolution: IsolationRuntimeResolution) -> Result<Self, EngineError> {
+        Self::resolve_inner(resolution, None)
+    }
+
+    /// The single construction site of a refusing runtime. It holds only for
+    /// an enforced policy that selects a backend and resolved none: a
+    /// resolved backend alongside a refusal, a disabled policy, or an
+    /// unselected backend is refused as the ordinary resolution refuses it.
+    fn resolve_refusing(
+        resolution: IsolationRuntimeResolution,
+        refusing: IsolationRefusing,
+    ) -> Result<Self, EngineError> {
+        if resolution.backend.is_some()
+            || resolution.policy.mode != IsolationMode::Enforce
+            || resolution.policy.backend.is_none()
+        {
+            return Err(refused(
+                "a refusing isolation runtime requires an enforced policy with a selected \
+                 backend and no resolved backend"
+                    .to_owned(),
+            ));
+        }
+        Self::resolve_inner(resolution, Some(refusing))
+    }
+
+    fn resolve_inner(
+        resolution: IsolationRuntimeResolution,
+        refusing: Option<IsolationRefusing>,
+    ) -> Result<Self, EngineError> {
         let IsolationRuntimeResolution {
             policy,
             source,
@@ -5758,19 +5939,24 @@ impl IsolationRuntime {
             let selection = policy.backend.as_ref().ok_or_else(|| {
                 refused("enforced isolation requires an explicit backend selection".to_string())
             })?;
-            let resolved = backend.as_ref().ok_or_else(|| {
-                refused(format!(
-                    "enforced isolation requires signed bundle `{}` implementation `{}`",
-                    selection.bundle, selection.implementation
-                ))
-            })?;
-            resolved.validate()?;
-            if &resolved.selection != selection {
-                return Err(refused(
-                    "resolved isolation backend does not match node policy selection".to_string(),
-                ));
+            if refusing.is_none() {
+                let resolved = backend.as_ref().ok_or_else(|| {
+                    refused(format!(
+                        "enforced isolation requires signed bundle `{}` implementation `{}`",
+                        selection.bundle, selection.implementation
+                    ))
+                })?;
+                resolved.validate()?;
+                if &resolved.selection != selection {
+                    return Err(refused(
+                        "resolved isolation backend does not match node policy selection"
+                            .to_string(),
+                    ));
+                }
             }
         }
+        let refusing_present = refusing.is_some();
+        let refusing_for_inspection = refusing.clone();
         // Production snapshots retain the signed generic adapter selection and
         // exact artifacts only when enforcement is enabled. No adapter may add
         // an engine-side OS implementation or an ambient-path fallback.
@@ -5784,7 +5970,7 @@ impl IsolationRuntime {
             )?)),
             None => None,
         };
-        let captured_backend = (state == IsolationRuntimeState::Enforced)
+        let captured_backend = (state == IsolationRuntimeState::Enforced && !refusing_present)
             .then(|| backend.expect("enforced backend was validated"));
         let runtime_workspaces = if let Some(app_root) = app_root_authority.as_deref() {
             let workspaces = open_or_create_relative_directory(
@@ -5823,6 +6009,7 @@ impl IsolationRuntime {
             .map(|backend| backend.effective_capabilities.clone())
             .unwrap_or_default();
         if policy.nested_sandbox()
+            && !refusing_present
             && !effective_capabilities.contains(&IsolationCapability::ProcessNestedSandbox)
         {
             return Err(refused(
@@ -5920,9 +6107,12 @@ impl IsolationRuntime {
                 process_scope_resource_limits,
                 job_memory_ceiling,
                 process_scope_readiness,
+                refusing: refusing_for_inspection,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
-                    status: if state == IsolationRuntimeState::Enforced {
+                    status: if refusing_present {
+                        IsolationBackendStatus::Unavailable
+                    } else if state == IsolationRuntimeState::Enforced {
                         IsolationBackendStatus::Available
                     } else {
                         IsolationBackendStatus::Disabled
@@ -5949,6 +6139,7 @@ impl IsolationRuntime {
             verified_artifacts,
             backend_capture: captured_backend,
             verified_backend_capture: None,
+            refusing,
             network_runtime_files,
             process_scope_provider,
             _generation_lifeline: None,
@@ -11320,6 +11511,124 @@ mod tests {
             Path::new("/project/.ryeos/tools/task.py"),
             Path::new("/project/.ryeos/tools/task.py"),
         ));
+    }
+
+    fn enforced_policy_selecting_a_backend() -> IsolationPolicy {
+        let mut policy = IsolationPolicy::disabled_for_authoring();
+        policy.mode = IsolationMode::Enforce;
+        policy.backend = Some(IsolationBackendSelection {
+            bundle: "example-isolation-backend".to_string(),
+            implementation: "example".to_string(),
+        });
+        policy.filesystem.readable = vec!["{verified_code}".to_string()];
+        policy.filesystem.writable = vec!["{project}".to_string()];
+        policy
+    }
+
+    fn userns_refusing() -> IsolationRefusing {
+        IsolationRefusing {
+            cause: IsolationRefusingCause::AppArmorUserNamespaces,
+            reason: "the profile is not loaded; run `ryeos node host setup --confirm`".to_owned(),
+        }
+    }
+
+    fn refusing_runtime() -> IsolationRuntime {
+        let app_root = tempfile::tempdir().unwrap();
+        IsolationRuntime::resolve_compiled_policy_for_definition_validation_refusing(
+            app_root.path(),
+            enforced_policy_selecting_a_backend(),
+            app_root.path().join("isolation.yaml"),
+            format!("sha256:{}", "e".repeat(64)),
+            userns_refusing(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_refusing_runtime_holds_no_backend_and_refuses_every_use_typed() {
+        let runtime = refusing_runtime();
+        assert!(runtime.is_enforced());
+        assert_eq!(runtime.refusing(), Some(&userns_refusing()));
+        assert!(runtime.backend_capture.is_none());
+        assert_eq!(
+            runtime.inspection().backend.status,
+            IsolationBackendStatus::Unavailable
+        );
+        for error in [
+            runtime.require_backend().unwrap_err(),
+            runtime.workspace_backend_identity().unwrap_err(),
+            runtime.admission_class_provenance().unwrap_err(),
+        ] {
+            assert!(
+                matches!(
+                    error,
+                    EngineError::IsolationRefusing {
+                        cause: IsolationRefusingCause::AppArmorUserNamespaces,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusing_runtime_claims_no_isolation_guarantee() {
+        let runtime = refusing_runtime();
+        let view = runtime.reported_guarantees();
+        for name in IsolationRefusing::REFUSED_NAMES {
+            assert!(!view.provided.contains_key(name), "{name}");
+            assert_eq!(view.missing[name], userns_refusing().reason, "{name}");
+        }
+        assert!(!runtime.enforces_isolated_network());
+    }
+
+    #[test]
+    fn the_refusing_constructor_is_guarded() {
+        let resolution = |policy: IsolationPolicy, backend| IsolationRuntimeResolution {
+            policy,
+            source: None,
+            digest: None,
+            app_root: None,
+            app_root_authority: None,
+            app_root_destination: None,
+            daemon_socket: None,
+            backend,
+            process_scope_provider: None,
+            process_scope_authority_digest: None,
+            job_memory_budget: None,
+            scope_admission: ProcessScopeAdmission::DefinitionValidation,
+        };
+        // A disabled policy, an unselected backend, and a resolved backend
+        // alongside a refusal are all refused.
+        assert!(
+            IsolationRuntime::resolve_refusing(
+                resolution(IsolationPolicy::disabled_for_authoring(), None),
+                userns_refusing()
+            )
+            .is_err()
+        );
+        let mut unselected = enforced_policy_selecting_a_backend();
+        unselected.backend = None;
+        assert!(
+            IsolationRuntime::resolve_refusing(resolution(unselected, None), userns_refusing())
+                .is_err()
+        );
+        assert!(
+            IsolationRuntime::resolve_refusing(
+                resolution(
+                    enforced_policy_selecting_a_backend(),
+                    Some(Arc::new(resolved_backend()))
+                ),
+                userns_refusing()
+            )
+            .is_err()
+        );
+        // An enforced policy with no backend and no refusal fails as before.
+        assert!(
+            IsolationRuntime::resolve(resolution(enforced_policy_selecting_a_backend(), None))
+                .is_err()
+        );
     }
 
     fn host_direct_grant(containment: IsolationHostDirectContainment) -> IsolationHostDirectGrant {

@@ -516,24 +516,39 @@ fn load_node_config_two_phase_with_socket(
             .context("Phase 2: failed to load full node config")
     })?);
 
-    let (isolation_backend, verified_backend_capture) = generation
+    // A start re-resolves the backend every time. A typed cause (the AppArmor
+    // user-namespace restriction, or a stale adapter copy) yields a refusing
+    // runtime: the node starts and refuses every enforced launch. Every other
+    // failure refuses the start as it always has; the capability floor, judged
+    // below, refuses it when any other proof is missing.
+    let backend_resolution = generation
         .checked(&bootstrap_trust_store, || {
-            if daemon_socket.is_some() {
-                ryeos_node_runtime::engine_init::resolve_isolation_backend_with_verified_captures(
-                    &generation,
-                    &bootstrap_trust_store,
-                    node_policy.require::<ryeos_engine::isolation::IsolationPolicy>()?,
-                )
-            } else {
-                ryeos_node_runtime::engine_init::resolve_isolation_backend(
-                    &generation,
-                    &bootstrap_trust_store,
-                    node_policy.require::<ryeos_engine::isolation::IsolationPolicy>()?,
-                )
-                .map(|backend| (backend, None))
-            }
+            ryeos_node_runtime::engine_init::resolve_isolation_backend_or_refusing(
+                &generation,
+                &bootstrap_trust_store,
+                node_policy.require::<ryeos_engine::isolation::IsolationPolicy>()?,
+                daemon_socket.is_some(),
+                ryeos_node_runtime::engine_init::RefusingAdmission::Typed {
+                    other_proofs_pass: true,
+                },
+            )
         })
         .context("Phase 1: resolve selected isolation backend")?;
+    let (isolation_backend, verified_backend_capture, isolation_refusing) = match backend_resolution
+    {
+        ryeos_node_runtime::engine_init::IsolationBackendResolution::Resolved {
+            backend,
+            capture,
+        } => (backend, capture, None),
+        ryeos_node_runtime::engine_init::IsolationBackendResolution::Refusing(refusing) => {
+            tracing::warn!(
+                cause = ?refusing.cause,
+                reason = %refusing.reason,
+                "isolation backend refuses every enforced launch until the host is set up"
+            );
+            (None, None, Some(refusing))
+        }
+    };
     // A stopped-node snapshot validates the signed contract only. It must not
     // open a native controller or inspect host delegation. The running daemon
     // alone receives the opaque provider after the association has bound both
@@ -576,8 +591,43 @@ fn load_node_config_two_phase_with_socket(
             }
         })
     });
-    let isolation = match daemon_socket {
-        Some(daemon_socket) => {
+    let isolation = match (daemon_socket, isolation_refusing) {
+        (Some(daemon_socket), Some(refusing)) => {
+            ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_daemon_refusing(
+                app_root,
+                daemon_socket,
+                Some(&config.uds_path),
+                node_policy
+                    .require::<ryeos_engine::isolation::IsolationPolicy>()?
+                    .clone(),
+                ryeos_node_runtime::node_policy::generation::policy_directory(app_root)
+                    .join("isolation.yaml"),
+                format!(
+                    "sha256:{}",
+                    node_policy.section_digest::<ryeos_engine::isolation::IsolationPolicy>()?
+                ),
+                process_scope_provider,
+                process_scope_authority_digest,
+                job_memory_budget,
+                refusing,
+            )
+        }
+        (None, Some(refusing)) => {
+            ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation_refusing(
+                app_root,
+                node_policy
+                    .require::<ryeos_engine::isolation::IsolationPolicy>()?
+                    .clone(),
+                ryeos_node_runtime::node_policy::generation::policy_directory(app_root)
+                    .join("isolation.yaml"),
+                format!(
+                    "sha256:{}",
+                    node_policy.section_digest::<ryeos_engine::isolation::IsolationPolicy>()?
+                ),
+                refusing,
+            )
+        }
+        (Some(daemon_socket), None) => {
             ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_daemon(
                 app_root,
                 daemon_socket,
@@ -603,7 +653,7 @@ fn load_node_config_two_phase_with_socket(
         // worker controller. Preserve signed isolation/adapter checks without
         // opening that controller's process scopes. Scope-requiring execution
         // cannot be admitted from this snapshot; daemon startup above owns it.
-        None => ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation(
+        (None, None) => ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation(
             app_root,
             node_policy
                 .require::<ryeos_engine::isolation::IsolationPolicy>()?

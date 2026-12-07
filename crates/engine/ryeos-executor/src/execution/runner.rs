@@ -11144,9 +11144,24 @@ enum RecoveredToolAdmission {
 /// [`NodeRequirementRefused`]: ryeos_app::node_requirement_admission::NodeRequirementRefused
 fn node_requirement_failure_record(error: &anyhow::Error) -> Value {
     let message = format!("{error:#}");
-    let Some(refused) = error.chain().find_map(|cause| {
-        cause.downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
-    }) else {
+    let isolation_refusing = error.chain().find_map(|cause| match cause
+        .downcast_ref::<ryeos_engine::error::EngineError>(
+    ) {
+        Some(ryeos_engine::error::EngineError::IsolationRefusing { cause, reason }) => Some(
+            ryeos_app::node_requirement_admission::NodeRequirementRefused::isolation_refusing(
+                *cause, reason,
+            ),
+        ),
+        _ => None,
+    });
+    let Some(refused) = error
+        .chain()
+        .find_map(|cause| {
+            cause.downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
+        })
+        .cloned()
+        .or(isolation_refusing)
+    else {
         return json!({"code": "node_requirement_refused", "message": message});
     };
     let mut record = json!({"code": refused.code.as_str(), "message": message});

@@ -368,6 +368,128 @@ fn load_registered_generation_under_lock(
     Ok((Arc::new(runtime), trust_store, generation))
 }
 
+/// The isolation adapter ran its inspection and it failed. Typed so a
+/// classifier never reads the adapter's text: this only says that inspection,
+/// and not capture or protocol handling, was where backend resolution failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdapterInspectionFailed {
+    pub detail: String,
+}
+
+impl std::fmt::Display for AdapterInspectionFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "isolation adapter inspection failed: {}", self.detail)
+    }
+}
+
+impl std::error::Error for AdapterInspectionFailed {}
+
+/// What the host says about user namespaces, taken once per classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsernsFacts {
+    /// The daemon-side unshare probe of user, pid and mount namespaces.
+    pub probe: lillux::process_control::ProbeOutcome,
+    /// AppArmor is present and restricts unprivileged user namespaces.
+    pub restricted_by_apparmor: bool,
+}
+
+impl UsernsFacts {
+    /// Observe this host now.
+    pub fn observe() -> Self {
+        Self {
+            probe: lillux::process_control::probe_user_namespace_unshare(),
+            restricted_by_apparmor: lillux::process_control::host_userns_restricted_by_apparmor(),
+        }
+    }
+}
+
+/// How a caller treats a backend that cannot resolve for a typed cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusingAdmission {
+    /// Every resolution failure fails, as it always has.
+    Never,
+    /// A typed cause may yield a refusing runtime instead of a failure. The
+    /// caller has judged `other_proofs_pass`: that every host proof other
+    /// than the user-namespace ones holds, which cause (i) requires.
+    Typed { other_proofs_pass: bool },
+}
+
+/// The one place a refusing backend is decided. A resolution failure is a
+/// refusal only when its typed error chain says so:
+/// - the host adapter copy is stale (a [`lillux::StaleIsolationAdapterCopy`]),
+///   or
+/// - adapter inspection failed (an [`AdapterInspectionFailed`]) while the
+///   daemon-side probe refused with EPERM or EACCES, AppArmor restricts user
+///   namespaces, and the caller judged every other proof to hold.
+///
+/// Any other error, with any other typed or untyped cause, is `None` and the
+/// caller keeps failing as before.
+pub fn classify_backend_failure(
+    error: &anyhow::Error,
+    admission: RefusingAdmission,
+    userns: &dyn Fn() -> UsernsFacts,
+) -> Option<ryeos_engine::isolation::IsolationRefusing> {
+    use ryeos_engine::isolation::{IsolationRefusing, IsolationRefusingCause};
+    let RefusingAdmission::Typed { other_proofs_pass } = admission else {
+        return None;
+    };
+    if let Some(stale) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<lillux::StaleIsolationAdapterCopy>())
+    {
+        return Some(IsolationRefusing {
+            cause: IsolationRefusingCause::StaleAdapterCopy,
+            reason: stale.to_string(),
+        });
+    }
+    if !other_proofs_pass
+        || !error
+            .chain()
+            .any(|cause| cause.is::<AdapterInspectionFailed>())
+    {
+        return None;
+    }
+    let facts = userns();
+    lillux::process_control::userns_refused_by_apparmor(&facts.probe, facts.restricted_by_apparmor)
+        .then(|| IsolationRefusing {
+            cause: IsolationRefusingCause::AppArmorUserNamespaces,
+            reason: lillux::process_control::USERNS_APPARMOR_REASON.to_owned(),
+        })
+}
+
+/// A resolved backend, none at all (isolation disabled), or a typed refusal.
+pub enum IsolationBackendResolution {
+    Resolved {
+        backend: Option<Arc<ryeos_engine::isolation::ResolvedIsolationBackend>>,
+        capture: Option<Arc<ryeos_engine::isolation::VerifiedIsolationBackendCapture>>,
+    },
+    Refusing(ryeos_engine::isolation::IsolationRefusing),
+}
+
+/// Resolve the selected backend, or the typed refusal that stands in for it.
+/// Every failure that is not one of the two typed causes is returned as the
+/// error it always was.
+pub fn resolve_isolation_backend_or_refusing(
+    generation: &VerifiedBundleGeneration,
+    node_trust_store: &TrustStore,
+    policy: &ryeos_engine::isolation::IsolationPolicy,
+    retain_captures: bool,
+    admission: RefusingAdmission,
+) -> Result<IsolationBackendResolution> {
+    match resolve_isolation_backend_with_capture_retention(
+        generation,
+        node_trust_store,
+        policy,
+        retain_captures,
+    ) {
+        Ok((backend, capture)) => Ok(IsolationBackendResolution::Resolved { backend, capture }),
+        Err(error) => match classify_backend_failure(&error, admission, &UsernsFacts::observe) {
+            Some(refusing) => Ok(IsolationBackendResolution::Refusing(refusing)),
+            None => Err(error),
+        },
+    }
+}
+
 pub fn resolve_isolation_backend(
     generation: &VerifiedBundleGeneration,
     node_trust_store: &TrustStore,
@@ -441,21 +563,58 @@ pub fn load_prospective_isolation(
     policy: &ryeos_engine::isolation::IsolationPolicy,
     isolation_policy_digest: &str,
 ) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
-    let backend = resolve_isolation_backend_for_roots(
+    load_prospective_isolation_admitting(
+        app_root,
+        bundle_roots,
+        node_trust_store,
+        policy,
+        isolation_policy_digest,
+        RefusingAdmission::Never,
+    )
+}
+
+/// [`load_prospective_isolation`], where a backend that cannot resolve for a
+/// typed cause may yield a runtime that refuses every enforced launch.
+pub fn load_prospective_isolation_admitting(
+    app_root: &std::path::Path,
+    bundle_roots: &[PathBuf],
+    node_trust_store: &TrustStore,
+    policy: &ryeos_engine::isolation::IsolationPolicy,
+    isolation_policy_digest: &str,
+    admission: RefusingAdmission,
+) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
+    let source = crate::node_policy::generation::policy_directory(app_root).join("isolation.yaml");
+    let digest = format!("sha256:{isolation_policy_digest}");
+    let runtime = match resolve_isolation_backend_for_roots(
         bundle_roots,
         node_trust_store,
         policy,
         "prospective ",
-    )?;
-    ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation(
-        app_root,
-        policy.clone(),
-        crate::node_policy::generation::policy_directory(app_root).join("isolation.yaml"),
-        format!("sha256:{isolation_policy_digest}"),
-        backend,
-    )
-    .map(Arc::new)
-    .map_err(anyhow::Error::from)
+    ) {
+        Ok(backend) => {
+            ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation(
+                app_root,
+                policy.clone(),
+                source,
+                digest,
+                backend,
+            )
+        }
+        Err(error) => {
+            let Some(refusing) = classify_backend_failure(&error, admission, &UsernsFacts::observe)
+            else {
+                return Err(error);
+            };
+            ryeos_engine::isolation::IsolationRuntime::resolve_compiled_policy_for_definition_validation_refusing(
+                app_root,
+                policy.clone(),
+                source,
+                digest,
+                refusing,
+            )
+        }
+    };
+    runtime.map(Arc::new).map_err(anyhow::Error::from)
 }
 
 fn resolve_isolation_backend_for_roots(
@@ -801,10 +960,9 @@ fn inspect_isolation_backend(
             supervised_status: None,
         });
         if !result.success {
-            anyhow::bail!(
-                "isolation adapter inspection failed: {}",
-                result.stderr.trim()
-            );
+            return Err(anyhow::Error::new(AdapterInspectionFailed {
+                detail: result.stderr.trim().to_owned(),
+            }));
         }
         let mut response: AdapterInspectionResponse =
             ryeos_isolation_protocol::from_json_str_strict(&result.stdout)
@@ -1068,12 +1226,33 @@ pub fn admit_node_bundle_roots(
     policy: &ryeos_engine::isolation::IsolationPolicy,
     isolation_policy_digest: &str,
 ) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
-    let prospective = load_prospective_isolation(
+    admit_node_bundle_roots_admitting(
         app_root,
         bundle_roots,
         node_trust_store,
         policy,
         isolation_policy_digest,
+        RefusingAdmission::Never,
+    )
+}
+
+/// [`admit_node_bundle_roots`], where a backend that cannot resolve for a
+/// typed cause yields a refusing runtime. Only initialization asks for this.
+pub fn admit_node_bundle_roots_admitting(
+    app_root: &std::path::Path,
+    bundle_roots: &[PathBuf],
+    node_trust_store: &TrustStore,
+    policy: &ryeos_engine::isolation::IsolationPolicy,
+    isolation_policy_digest: &str,
+    admission: RefusingAdmission,
+) -> Result<Arc<ryeos_engine::isolation::IsolationRuntime>> {
+    let prospective = load_prospective_isolation_admitting(
+        app_root,
+        bundle_roots,
+        node_trust_store,
+        policy,
+        isolation_policy_digest,
+        admission,
     )?;
     build_node_bundle_admission(bundle_roots, node_trust_store, prospective.clone())?;
     Ok(prospective)
@@ -1453,5 +1632,135 @@ mod isolation_generation_tests {
             Err(error) => error.to_string(),
         };
         assert!(error.contains("removes selected isolation bundle"));
+    }
+}
+
+#[cfg(test)]
+mod refusing_backend_tests {
+    use super::*;
+    use lillux::process_control::ProbeOutcome;
+    use ryeos_engine::isolation::IsolationRefusingCause;
+
+    fn refused(errno: i32) -> ProbeOutcome {
+        ProbeOutcome::Refused {
+            errno,
+            reason: "Operation not permitted".to_owned(),
+        }
+    }
+
+    fn facts(probe: ProbeOutcome, restricted_by_apparmor: bool) -> UsernsFacts {
+        UsernsFacts {
+            probe,
+            restricted_by_apparmor,
+        }
+    }
+
+    fn inspection_failure() -> anyhow::Error {
+        anyhow::Error::new(AdapterInspectionFailed {
+            detail: "any text at all".to_owned(),
+        })
+        .context("inspect isolation backend")
+    }
+
+    const OTHERS_PASS: RefusingAdmission = RefusingAdmission::Typed {
+        other_proofs_pass: true,
+    };
+
+    #[test]
+    fn cause_one_needs_every_typed_condition() {
+        let refusing = classify_backend_failure(&inspection_failure(), OTHERS_PASS, &|| {
+            facts(refused(13), true)
+        })
+        .expect("EACCES under the restriction with inspection failing refuses");
+        assert_eq!(
+            refusing.cause,
+            IsolationRefusingCause::AppArmorUserNamespaces
+        );
+        assert_eq!(
+            refusing.reason,
+            lillux::process_control::USERNS_APPARMOR_REASON
+        );
+        assert!(
+            classify_backend_failure(&inspection_failure(), OTHERS_PASS, &|| facts(
+                refused(1),
+                true
+            ))
+            .is_some()
+        );
+        // Planted controls: each missing condition keeps today's failure.
+        let controls: [(&str, anyhow::Error, RefusingAdmission, UsernsFacts); 7] = [
+            (
+                "another errno",
+                inspection_failure(),
+                OTHERS_PASS,
+                facts(refused(12), true),
+            ),
+            (
+                "restriction off",
+                inspection_failure(),
+                OTHERS_PASS,
+                facts(refused(13), false),
+            ),
+            (
+                "probe allowed",
+                inspection_failure(),
+                OTHERS_PASS,
+                facts(ProbeOutcome::Allowed, true),
+            ),
+            (
+                "a second missing proof",
+                inspection_failure(),
+                RefusingAdmission::Typed {
+                    other_proofs_pass: false,
+                },
+                facts(refused(13), true),
+            ),
+            (
+                "refusing not admitted",
+                inspection_failure(),
+                RefusingAdmission::Never,
+                facts(refused(13), true),
+            ),
+            (
+                "another error, however it reads",
+                anyhow::anyhow!("isolation adapter inspection failed: EACCES"),
+                OTHERS_PASS,
+                facts(refused(13), true),
+            ),
+            (
+                "another typed failure",
+                anyhow::anyhow!("capture isolation adapter").context("verify manifest"),
+                OTHERS_PASS,
+                facts(refused(13), true),
+            ),
+        ];
+        for (name, error, admission, userns) in controls {
+            assert!(
+                classify_backend_failure(&error, admission, &|| userns.clone()).is_none(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn cause_two_is_the_typed_stale_copy_and_never_reads_the_probe() {
+        let stale = anyhow::Error::new(lillux::StaleIsolationAdapterCopy {
+            path: PathBuf::from("/usr/bin/ryeos-lillux-isolation-adapter"),
+            copy_sha256: "a".repeat(64),
+            signed_sha256: "b".repeat(64),
+        })
+        .context("resolve backend");
+        let refusing = classify_backend_failure(&stale, OTHERS_PASS, &|| {
+            panic!("a stale copy is refused whatever the probe says")
+        })
+        .expect("a stale copy refuses");
+        assert_eq!(refusing.cause, IsolationRefusingCause::StaleAdapterCopy);
+        assert!(refusing.reason.contains("ryeos node host setup --confirm"));
+        assert!(!refusing.reason.contains("sysctl"));
+        // Not admitted: the stale copy is a failure as it has been.
+        assert!(
+            classify_backend_failure(&stale, RefusingAdmission::Never, &|| unreachable!())
+                .is_none()
+        );
     }
 }

@@ -453,6 +453,14 @@ pub enum EngineError {
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
 
+    /// The node's enforced isolation holds no backend for a typed cause, so
+    /// the launch was refused before anything could run.
+    #[error("isolation backend refused: {reason}")]
+    IsolationRefusing {
+        cause: crate::isolation::IsolationRefusingCause,
+        reason: String,
+    },
+
     /// A mount placeholder was refused, with its closed reason and
     /// project-relative path: an overlay placeholder decoded strictly from the
     /// adapter's refusal document, or a mount target the executor would not

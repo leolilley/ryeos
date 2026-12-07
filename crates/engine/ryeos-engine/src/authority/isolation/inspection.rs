@@ -537,6 +537,10 @@ pub struct IsolationInspection {
     /// The memory ceiling each job scope receives, or why none applies.
     pub job_memory_ceiling: JobMemoryCeiling,
     pub process_scope_readiness: ProcessScopeReadiness,
+    /// Set when this enforced runtime holds no backend and refuses every
+    /// launch; the report then claims no isolation guarantee.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusing: Option<super::backend::IsolationRefusing>,
     pub filesystem: IsolationFilesystemPolicy,
     pub network: IsolationNetworkPolicy,
     pub environment: IsolationEnvironmentPolicy,

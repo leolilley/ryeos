@@ -8,6 +8,51 @@ use ryeos_isolation_protocol::{
 use super::refused;
 use crate::error::EngineError;
 
+/// Why an enforced isolation runtime holds no backend and refuses every
+/// launch instead of failing the node. Each cause is detected positively and
+/// typed by the code that resolves the backend; none is read from error text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IsolationRefusingCause {
+    /// The host restricts unprivileged user namespaces through AppArmor and
+    /// no profile grants them to this node's programs.
+    AppArmorUserNamespaces,
+    /// The root-owned adapter copy differs from the installed signed adapter.
+    StaleAdapterCopy,
+}
+
+/// An enforced runtime that resolved no backend because of one typed cause.
+/// Nothing runs through it: every enforced launch is refused with `reason`,
+/// and the node's report claims no isolation guarantee.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IsolationRefusing {
+    pub cause: IsolationRefusingCause,
+    pub reason: String,
+}
+
+impl IsolationRefusing {
+    /// The report names an enforced runtime that refuses cannot hold.
+    pub const REFUSED_NAMES: [&'static str; 7] = [
+        super::policy::ISOLATION_NAMESPACES,
+        super::inspection::ISOLATION_ENFORCED,
+        super::inspection::FILESYSTEM_CAPTURED_EXECUTION,
+        super::inspection::CALLBACK_CAPTURED_COMPATIBLE,
+        "isolation:job_controls",
+        "termination:pid_namespace",
+        "recovery:pid_namespace",
+    ];
+
+    /// Withdraw every guarantee this refusal denies from a capability view
+    /// and record the reason for each.
+    pub fn refuse_in(&self, view: &mut lillux::process_control::HostCapabilities) {
+        for name in Self::REFUSED_NAMES {
+            view.withdraw(name);
+            view.refuse(name, self.reason.clone());
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedIsolationBackend {
     pub selection: IsolationBackendSelection,

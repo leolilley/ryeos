@@ -410,6 +410,12 @@ pub struct NodeCapabilityReport {
     /// Budgets a placement could reserve against, by open name.
     pub capacity: BTreeMap<String, u64>,
     pub floor: FloorAdmission,
+    /// Present only while the node's enforced isolation holds no backend for
+    /// a typed cause: the node starts, every isolation guarantee is refused
+    /// with this reason, and the floor entries that name only those
+    /// guarantees are the only ones a start tolerates unmet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation_refusing: Option<ryeos_engine::isolation::IsolationRefusing>,
     /// The residency proof the native region actually used, recorded after
     /// the reservation made it resident. `host.residency` is the plan made
     /// before any debit; the two differ only if the kernel refused a lock
@@ -507,7 +513,8 @@ impl NodeCapabilityReport {
         // node policy; a protocol's required guarantees are matched against
         // these names when the node selects the one it launches under.
         inputs.isolation.add_policy_guarantees(
-            inputs.isolation.mode == ryeos_engine::isolation::IsolationMode::Enforce,
+            inputs.isolation.mode == ryeos_engine::isolation::IsolationMode::Enforce
+                && inputs.isolation.refusing.is_none(),
             &ryeos_engine::isolation::GuaranteeHost {
                 gvisor: host.gvisor(),
                 ..Default::default()
@@ -530,6 +537,9 @@ impl NodeCapabilityReport {
             && let Ok(tasks) = limit.value.parse::<u64>()
         {
             capacity.insert("enclosure_pids_max".to_owned(), tasks);
+        }
+        if let Some(refusing) = &inputs.isolation.refusing {
+            refusing.refuse_in(&mut view);
         }
         let floor = match_floor(&inputs.isolation.requires_capabilities, &view);
         // Profile and host class come from the identity the signed init
@@ -571,6 +581,7 @@ impl NodeCapabilityReport {
             missing: view.missing,
             capacity,
             floor,
+            isolation_refusing: inputs.isolation.refusing.clone(),
             established_residency: None,
             publications: inputs.publications,
             secret_floor: SecretFloorReport::current(),
@@ -605,7 +616,7 @@ impl NodeCapabilityReport {
     /// the native reservation on the planned residency, or after it on the
     /// residency it established.
     pub fn require_floor(&self) -> Result<()> {
-        if self.floor.admitted {
+        if self.floor.admitted || self.refusal_tolerates(&self.floor) {
             return Ok(());
         }
         Err(CapabilityFloorRefused(refusal_text(
@@ -633,13 +644,31 @@ impl NodeCapabilityReport {
             missing: self.missing.clone(),
         };
         let floor = match_floor(&requires, &view);
-        if floor.admitted {
+        if floor.admitted || self.refusal_tolerates(&floor) {
             return Ok(());
         }
         Err(
             CapabilityFloorRefused(refusal_text(self.refusal_stage(), &floor, &self.provided))
                 .into(),
         )
+    }
+
+    /// Whether every unmet entry of `floor` names only guarantees this
+    /// report's typed isolation refusal denies. Such a floor does not stop a
+    /// start: the node runs and refuses the launches that need isolation.
+    /// Any other unmet entry still refuses the start.
+    fn refusal_tolerates(&self, floor: &FloorAdmission) -> bool {
+        self.isolation_refusing.is_some()
+            && floor
+                .requires
+                .iter()
+                .filter(|entry| floor.unmet.contains_key(&entry.label()))
+                .all(|entry| {
+                    entry.names().iter().all(|name| {
+                        ryeos_engine::isolation::IsolationRefusing::REFUSED_NAMES
+                            .contains(&name.as_str())
+                    })
+                })
     }
 
     /// Record the residency proof a native reservation or host actually
@@ -1645,6 +1674,7 @@ mod tests {
             provided: provided.provided,
             missing: provided.missing,
             capacity: BTreeMap::new(),
+            isolation_refusing: None,
             established_residency: None,
             publications: PublicationsReport::empty(1 << 30),
             secret_floor: SecretFloorReport::current(),
@@ -1948,6 +1978,53 @@ mod tests {
             basis.len() <= MAX_CAPABILITY_TEXT_BYTES && basis.ends_with(" [cut]"),
             "{basis}"
         );
+    }
+
+    #[test]
+    fn a_typed_isolation_refusal_never_claims_isolation_and_tolerates_only_its_own_floor_entries() {
+        use ryeos_engine::isolation::{IsolationRefusing, IsolationRefusingCause};
+        let refusing = IsolationRefusing {
+            cause: IsolationRefusingCause::StaleAdapterCopy,
+            reason: "the copy is stale; run `ryeos node host setup --confirm`".to_owned(),
+        };
+        // The view a refusing runtime reports: nothing isolation holds.
+        let mut view = HostCapabilities::default();
+        view.provide(
+            "isolation:namespaces",
+            ProofSource::Measured,
+            HOST_PROVIDER,
+            "probed",
+        );
+        view.provide(
+            "isolation:enforced",
+            ProofSource::Measured,
+            HOST_PROVIDER,
+            "enforced",
+        );
+        view.provide("accounting", ProofSource::Measured, HOST_PROVIDER, "held");
+        refusing.refuse_in(&mut view);
+        for name in IsolationRefusing::REFUSED_NAMES {
+            assert!(!view.provided.contains_key(name), "{name}");
+            assert_eq!(view.missing[name], refusing.reason);
+        }
+        assert!(view.provided.contains_key("accounting"));
+        // The floor is not admitted, and the start tolerates exactly that.
+        let only_isolation = floor(&["accounting", "isolation:namespaces", "isolation:enforced"]);
+        let mut tolerated = report(view.clone(), only_isolation.clone());
+        tolerated.isolation_refusing = Some(refusing.clone());
+        assert!(!tolerated.floor.admitted);
+        tolerated.require_floor().unwrap();
+        tolerated.require_floor_without_scopes().unwrap();
+        // A second unmet entry is not the refusal's: the start is refused.
+        let mut second = report(
+            view.clone(),
+            floor(&["accounting", "isolation:namespaces", "time"]),
+        );
+        second.isolation_refusing = Some(refusing.clone());
+        assert!(second.require_floor().is_err());
+        // Without the typed refusal an unmet isolation entry refuses as ever.
+        let untyped = report(view, only_isolation);
+        assert!(untyped.require_floor().is_err());
     }
 
     #[test]

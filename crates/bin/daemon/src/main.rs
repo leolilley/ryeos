@@ -11166,6 +11166,7 @@ mod node_capability_report_reader_tests {
             provided: view.provided,
             missing: view.missing,
             capacity: Default::default(),
+            isolation_refusing: None,
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
             secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),

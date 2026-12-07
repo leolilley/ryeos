@@ -368,6 +368,36 @@ pub struct UnmetRequirement {
 }
 
 impl NodeRequirementRefused {
+    /// The refusal of a launch on a node whose enforced isolation holds no
+    /// backend for a typed cause. Its unmet entries name the isolation
+    /// guarantees the launch needs and the cause's reason, which names the
+    /// fix.
+    pub fn isolation_refusing(
+        cause: ryeos_engine::isolation::IsolationRefusingCause,
+        reason: &str,
+    ) -> Self {
+        let unmet = [
+            ryeos_engine::isolation::ISOLATION_NAMESPACES,
+            ryeos_engine::isolation::ISOLATION_ENFORCED,
+        ]
+        .into_iter()
+        .map(|name| UnmetRequirement {
+            list: "requires.node".to_owned(),
+            label: name.to_owned(),
+            names: vec![name.to_owned()],
+            reason: reason.to_owned(),
+        })
+        .collect();
+        Self {
+            code: NodeRequirementRefusedCode::Unmet,
+            message: format!(
+                "launch refused: this node's isolation backend is unavailable: {reason}"
+            ),
+            unmet,
+            facts: Some(serde_json::json!({ "isolation_refusing": cause })),
+        }
+    }
+
     /// A refusal that carries no unmet entries.
     pub fn new(code: NodeRequirementRefusedCode, message: impl Into<String>) -> Self {
         Self {
