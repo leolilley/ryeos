@@ -289,6 +289,20 @@ Detector: none: a new record that only the reset verb writes and doctor reads; n
 Operator steps:
 - None. Keep the file: it is the node's record of what each reset discarded.
 
+### version crates/daemon/ryeos-node/src/unreapplied_sections.rs::NOT_REAPPLIED_SCHEMA_VERSION
+`ryeos node upgrade --confirm` now writes a node-signed `.ryeos/node/policy-sections-not-reapplied.json` (schema `ryeos/policy-sections-not-reapplied/v1`) beside the policy generation, before the init that replaces it, naming each operator-applied section that `--reset-section` takes from the shipped profile, from `ryeos node upgrade --confirm` or `ryeos node reset policy-generation`: the section, the digest of your value and the digest of the shipped value. A section named in `--keep-section` is not recorded. `ryeos node doctor` lists each recorded section in a new `operator_sections_not_reapplied` row until you apply your own value again with `ryeos node policy-apply` or accept the shipped value.
+Detector: none: a new node-local record that only the upgrade apply writes and doctor reads; no earlier release wrote it, so no node holds one to refuse or migrate.
+
+Operator steps:
+- None unless the doctor row lists a section: then re-apply your value with `ryeos node policy-apply <section> <source.yaml>`, or accept the shipped one with `ryeos node policy-apply --accept-shipped <section>`.
+
+### version crates/daemon/ryeos-node/src/unreapplied_sections.rs::SHIPPED_ACCEPTANCE_SCHEMA_VERSION
+`ryeos node policy-apply --accept-shipped <section>` (repeatable, no source file) writes a node-signed `.ryeos/node/policy-shipped-acceptances.json` (schema `ryeos/policy-shipped-acceptances/v1`) naming each accepted section, the digest of the shipped value accepted and the digest of the operator-signed request that accepted it (the new signed offline operation `node.policy.accept-shipped`, local signer only). The doctor row clears a section only while the shipped value's digest is the one accepted, so a later, different shipped value lists it again. A section the upgrade did not reset is refused with `policy_section_not_pending_acceptance`.
+Detector: none: a new node-local record that only `--accept-shipped` writes and doctor reads; no earlier release wrote it, so no node holds one to refuse or migrate.
+
+Operator steps:
+- None. Keep the file: it is the node's record of which shipped values you accepted.
+
 ### version crates/daemon/ryeos-app/src/accounting_db.rs::ACCOUNTING_SCHEMA_VERSION
 The accounting ledger is schema 9. No table changes: the sealed spend authority a ledger row stores as `authority_json` now names the unit of its spend bound (`unit`, in place of `currency`), so a row written under version 8 no longer decodes. A version-8 ledger is refused at open with the typed `ledger_version_unsupported` (stored, expected, cure), and a newer ledger is refused the same way with no reset cure.
 Detector: D8

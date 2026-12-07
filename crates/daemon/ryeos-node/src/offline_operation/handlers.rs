@@ -1175,6 +1175,27 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     }))
 }
 
+/// Write the acceptance record for the sections and shipped digests the
+/// operator's request pinned, naming the request's digest.
+pub(super) fn policy_accept_shipped(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: crate::unreapplied_sections::AcceptShippedArguments = ctx.arguments()?;
+    arguments.validate()?;
+    // Accepting is the operator's act: the request must be the node's own
+    // operator's, not a delegated signer's.
+    ctx.operator_authorized()?;
+    let accepted = crate::unreapplied_sections::write_acceptances(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &arguments.sections,
+        ctx.request_digest,
+    )?;
+    Ok(json!({
+        "accepted": accepted,
+        "record": crate::unreapplied_sections::acceptances_path(ctx.app_root),
+        "signer_fingerprint": ctx.node.fingerprint(),
+    }))
+}
+
 // ── Composition ──────────────────────────────────────────────────────────
 
 pub(super) fn external_compose(ctx: &HandlerContext<'_>) -> Result<Value> {
