@@ -279,6 +279,10 @@ async fn direct_verifier_settlement_replays_after_its_leaf_is_retired() {
     wait_for_no_thread_leaves(&h).await;
 
     h.kill_daemon().await.expect("stop the node");
+    // The replay runs in this administrator process, as an offline reader
+    // would: take the stopped node's delegation back first.
+    common::process_scopes::reclaim_delegation_for_test(&h.state_path)
+        .expect("reclaim the stopped node's delegation");
     let store = open_daemon_state(&h.state_path);
     let settlement = store
         .latest_thread_process_settlement(&thread_id)
