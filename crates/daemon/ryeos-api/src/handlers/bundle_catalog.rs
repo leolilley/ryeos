@@ -15,11 +15,45 @@ use ryeos_app::{
 };
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::node_policy::sections::{
-    bundle_publication::BundlePublicationPolicy, object_closure::NodeObjectClosurePolicy,
+    bundle_publication::{BundlePublicationPolicy, CatalogUploaderRefusal},
+    object_closure::NodeObjectClosurePolicy,
 };
 use serde_json::Value;
 
 use crate::registry::ServiceDescriptor;
+
+/// The caller's signing-key fingerprint as bare lowercase hex: the form the
+/// catalog policy, the upload session owner and the publication binding all
+/// use. The authenticated principal carries it `fp:`-tagged. A principal that
+/// is not a key (a webhook, a browser session) is refused, not an internal
+/// fault.
+fn caller_key_hex(ctx: &HandlerContext) -> Result<String> {
+    let hex = ctx
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint);
+    lillux::crypto::Fingerprint::parse(hex).map_err(|_| {
+        let (code, status) = CatalogUploaderRefusal::Malformed.code_and_status();
+        anyhow::Error::from(typed_refusal(
+            code,
+            status,
+            CatalogUploaderRefusal::Malformed.to_string(),
+        ))
+    })?;
+    Ok(hex.to_owned())
+}
+
+/// Answer an uploader refusal with its typed code and status; any other error
+/// is a fault of the node and stays untyped.
+fn uploader_refusal(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<CatalogUploaderRefusal>() {
+        Some(refusal) => {
+            let (code, status) = refusal.code_and_status();
+            typed_refusal(code, status, refusal.to_string()).into()
+        }
+        None => error,
+    }
+}
 
 const MAX_UPLOAD_ENTRIES: usize = 4096;
 const MAX_INLINE_BLOB_BYTES: usize = 16 * 1024 * 1024;
@@ -75,9 +109,12 @@ pub async fn upload(
         )
         .into());
     }
+    let uploader = caller_key_hex(&ctx)?;
     let policy = state.node_policy.require::<BundlePublicationPolicy>()?;
     let catalog = policy.require_catalog(&req.catalog_namespace)?;
-    catalog.require_uploader(&ctx.fingerprint)?;
+    catalog
+        .require_uploader(&uploader)
+        .map_err(uploader_refusal)?;
     let policy_digest = policy.section_digest()?;
     let publication_key = ryeos_state::DurableCasPublicationKey::bundle_catalog(
         &catalog.publisher_fingerprint,
@@ -96,7 +133,7 @@ pub async fn upload(
     let recovery = authority.require_recovery()?;
     let mut stage = match req.upload_session_id.as_deref() {
         Some(id) => {
-            let stage = recovery.open_durable_cas_upload_admitted(&guard, id, &ctx.fingerprint)?;
+            let stage = recovery.open_durable_cas_upload_admitted(&guard, id, &uploader)?;
             stage.ensure_publication_contract(
                 &publication_key,
                 req.expected_catalog_head.0.as_deref(),
@@ -105,7 +142,7 @@ pub async fn upload(
         }
         None => recovery.begin_durable_cas_upload_admitted(
             &guard,
-            &ctx.fingerprint,
+            &uploader,
             "bundle-catalog-upload",
             &publication_key,
             req.expected_catalog_head.0.as_deref(),
@@ -220,11 +257,12 @@ pub async fn stage_local(
 ) -> Result<Value> {
     ctx.require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
+    let uploader = caller_key_hex(&ctx)?;
     let expected_catalog_head = req.expected_catalog_head.0;
     let upload_session_id = stage_local_catalog_closure(
         &state,
         LocalCatalogClosureStageRequest {
-            authenticated_principal: ctx.fingerprint,
+            authenticated_principal: uploader,
             catalog_namespace: req.catalog_namespace.clone(),
             candidate_attestation_hash: req.candidate_publication_attestation_hash.clone(),
             expected_current: expected_catalog_head.clone(),
@@ -365,7 +403,7 @@ pub async fn restore_genesis(
     let outcome = publish_catalog(
         &state,
         CatalogPublicationRequest {
-            authenticated_principal: ctx.fingerprint,
+            authenticated_principal: uploader,
             catalog_namespace: req.catalog_namespace,
             candidate_attestation_hash: req.catalog_publication_attestation_hash,
             expected_current: None,
@@ -468,5 +506,62 @@ mod tests {
                 format!("ryeos.execute.service.bundle-catalog/{name}")
             );
         }
+    }
+
+    fn structured(error: &anyhow::Error) -> (String, u16) {
+        match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, status, .. }) => {
+                (code.clone(), *status)
+            }
+            other => panic!("not a typed refusal: {other:?} / {error:#}"),
+        }
+    }
+
+    #[test]
+    fn a_malformed_caller_key_is_a_typed_400_not_an_internal_error() {
+        for malformed in ["webhook:hmac:route", "fp:ABC", "fp:", ""] {
+            let ctx = HandlerContext::new(malformed.to_owned(), vec![], true);
+            let error = caller_key_hex(&ctx).unwrap_err();
+            assert_eq!(
+                structured(&error),
+                ("catalog_uploader_fingerprint_malformed".to_owned(), 400),
+                "{malformed:?}"
+            );
+        }
+        let hex = "ab".repeat(32);
+        for caller in [hex.clone(), format!("fp:{hex}")] {
+            let ctx = HandlerContext::new(caller, vec![], true);
+            assert_eq!(caller_key_hex(&ctx).unwrap(), hex);
+        }
+    }
+
+    #[test]
+    fn uploader_refusals_map_to_typed_statuses() {
+        for (refusal, code, status) in [
+            (
+                CatalogUploaderRefusal::Frozen,
+                "catalog_namespace_frozen",
+                409,
+            ),
+            (
+                CatalogUploaderRefusal::Malformed,
+                "catalog_uploader_fingerprint_malformed",
+                400,
+            ),
+            (
+                CatalogUploaderRefusal::NotAuthorized,
+                "catalog_uploader_not_authorized",
+                403,
+            ),
+        ] {
+            let error = uploader_refusal(refusal.into());
+            assert_eq!(structured(&error), (code.to_owned(), status));
+        }
+        let fault = uploader_refusal(anyhow::anyhow!("disk failure"));
+        assert!(
+            fault
+                .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+                .is_none()
+        );
     }
 }

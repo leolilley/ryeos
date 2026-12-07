@@ -69,19 +69,46 @@ pub struct BundlePublicationPolicy {
     pub catalogs: Vec<BundleCatalogPolicy>,
 }
 
+/// Why a caller may not upload to a catalog namespace. Carried inside the
+/// `anyhow::Error` that [`BundleCatalogPolicy::require_uploader`] returns so a
+/// handler can answer each case with its own typed refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CatalogUploaderRefusal {
+    #[error("catalog namespace is frozen")]
+    Frozen,
+    #[error("catalog uploader fingerprint must be a lowercase 64-hex digest")]
+    Malformed,
+    #[error("authenticated principal is not an authorized catalog uploader")]
+    NotAuthorized,
+}
+
+impl CatalogUploaderRefusal {
+    /// The stable code and HTTP status a handler answers with.
+    pub const fn code_and_status(self) -> (&'static str, u16) {
+        match self {
+            Self::Frozen => ("catalog_namespace_frozen", 409),
+            Self::Malformed => ("catalog_uploader_fingerprint_malformed", 400),
+            Self::NotAuthorized => ("catalog_uploader_not_authorized", 403),
+        }
+    }
+}
+
 impl BundleCatalogPolicy {
     pub fn require_uploader(&self, fingerprint: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.frozen, "catalog namespace is frozen");
+        if self.frozen {
+            return Err(CatalogUploaderRefusal::Frozen.into());
+        }
         require_authorized_uploader(&self.authorized_uploaders, fingerprint)
     }
 }
 
 fn require_authorized_uploader(uploaders: &[String], fingerprint: &str) -> anyhow::Result<()> {
-    validate_hash(fingerprint, "catalog uploader fingerprint")?;
-    anyhow::ensure!(
-        uploaders.iter().any(|allowed| allowed == fingerprint),
-        "authenticated principal is not an authorized catalog uploader"
-    );
+    if lillux::crypto::Fingerprint::parse(fingerprint).is_err() {
+        return Err(CatalogUploaderRefusal::Malformed.into());
+    }
+    if !uploaders.iter().any(|allowed| allowed == fingerprint) {
+        return Err(CatalogUploaderRefusal::NotAuthorized.into());
+    }
     Ok(())
 }
 
@@ -456,7 +483,27 @@ mod tests {
         assert!(require_authorized_uploader(&allowed, &uploader).is_ok());
         assert!(require_authorized_uploader(&allowed, &publisher).is_err());
         assert!(require_authorized_uploader(&[], &uploader).is_err());
-        assert!(require_authorized_uploader(&allowed, "not-a-fingerprint").is_err());
+        let refusal = |result: anyhow::Result<()>| {
+            *result
+                .unwrap_err()
+                .downcast_ref::<CatalogUploaderRefusal>()
+                .unwrap()
+        };
+        assert_eq!(
+            refusal(require_authorized_uploader(&allowed, "not-a-fingerprint")),
+            CatalogUploaderRefusal::Malformed
+        );
+        assert_eq!(
+            refusal(require_authorized_uploader(
+                &allowed,
+                &format!("fp:{uploader}")
+            )),
+            CatalogUploaderRefusal::Malformed
+        );
+        assert_eq!(
+            refusal(require_authorized_uploader(&allowed, &publisher)),
+            CatalogUploaderRefusal::NotAuthorized
+        );
     }
 
     #[test]
