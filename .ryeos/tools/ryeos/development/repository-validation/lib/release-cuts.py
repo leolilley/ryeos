@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T23:47:44Z:e2b48459a7c0b48040065d4ffa774c486a807c4365b5614cacc94df5071d99df:V2iROLCFJePr4fticuXwDs/ut1HOvpoWv+vVsr1XFBXZMa3q+8BS/HLhRi+xDOQAgIIqaMEvhsBa6IC0bqB3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T23:50:58Z:84c4591c96508fbd5c3ecdeba5c0c42ff0812f62192c30fe5f7481c4a0c11fa7:6BKSV2ocsePeMgFTYAinmsSxTm8ZJgeyK9RpeMp4K4EL13E3x4X00lGad++tDVYNdk+gjcbx7FflhDlKe6AoBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -41,7 +41,7 @@ Each cut id needs an entry in the notes at REF: `release-notes/pending.md`,
 for a stable version also every `release-notes/v<version>-rc.<n>.md`. Entries
 live under the `## Cuts` heading of those files (other sections, such as known
 issues, are free text and never read as entries). An entry is a heading `### <id>` with a
-`Detector:` line and an `Operator steps:` line followed by at least one step
+`Detector:` line and, after it, an `Operator steps:` line followed by at least one step
 (`- ...` or `1. ...`, or text on the same line). "None: <reason>" is a valid
 step. The `Detector:` line names how `ryeos node upgrade` detects the cut on an
 existing node: one or more of D2, D3, D3b, D4, D4b, D5, D6, D7, D8 separated by ", ",
@@ -523,17 +523,21 @@ def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | Non
     problems: dict[str, str | None] = {}
     for text in files.values():
         current, steps, awaiting, in_cuts, detector = None, False, False, False, None
+        labelled_steps, detector_late = False, False
         for line in text.splitlines() + ["### "]:
             heading = re.match(r"^(#{1,3})\s+(.*?)\s*$", line)
             if heading:
                 if current is not None:
                     found[current] = found.get(current, False) or steps
                     problem = detector_problem(detector)
+                    if problem is None and detector_late:
+                        problem = ("the `Detector:` line comes after `Operator steps:`; every entry "
+                                   "puts the `Detector:` line first")
                     problems[current] = None if problems.get(current, "x") is None else problem
                 if heading.group(1) != "###":
                     in_cuts = heading.group(1) == "##" and heading.group(2) == CUTS_SECTION
                 current = heading.group(2) if heading.group(1) == "###" and heading.group(2) and in_cuts else None
-                steps = awaiting = False
+                steps = awaiting = labelled_steps = detector_late = False
                 detector = None
                 continue
             if current is None:
@@ -541,10 +545,11 @@ def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | Non
             labelled = re.match(r"^Detector:\s*(.*)$", line)
             if labelled and detector is None:
                 detector = labelled.group(1)
+                detector_late = labelled_steps
                 continue
             label = re.match(r"^Operator steps:\s*(.*)$", line)
             if label:
-                awaiting = True
+                awaiting = labelled_steps = True
                 steps = steps or bool(label.group(1).strip())
             elif awaiting and re.match(r"^\s*(?:-|\d+\.)\s+\S", line):
                 steps = True

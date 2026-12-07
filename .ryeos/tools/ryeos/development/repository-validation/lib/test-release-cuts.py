@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T23:47:45Z:7fc87089ce42a5bbd73116d9df45eed620d07649561de1d2da784d34a75b64a9:BRz2QL/FAbppMmQeyXwqSv05Al+sRv18EyOH18Whe+GAOS2ixi3pnjcBLQxtBTEhJ7SwjOozO/H9rkR0rFdeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T23:50:58Z:d4ccb443cbd03c0b095fa753d3583c41474e690dd1d9eb9897bd8a20ba1d99f8:gvJO0vQOQCakpbDrvo7M6fi6In1YqrKv4GKp9ldzm1BXTCickaFd8H5F9bp7FsWGflh+ysO4vg+wqJ0HvoAgDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -454,10 +454,28 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.commit("notes")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "unknown detector `D9`")
 
-    def test_stale_entry_with_the_detector_after_its_steps_passes(self):
+    # The house order is `Detector:` then `Operator steps:`; a Detector line placed
+    # after the steps once sat unseen among entries that all put it first.
+    LATE = "Operator steps:\n- None: a reader of an existing record.\n\nDetector: none: a reader of an existing record\n"
+
+    def test_stale_entry_with_the_detector_after_its_steps_is_refused(self):
+        stale = "version crates/x.rs::GONE_SCHEMA 1->2"
+        self.repo.write("release-notes/pending.md", entry(stale, self.LATE))
+        self.repo.commit("notes")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"),
+                            f"the stale entry for `{stale}`: the `Detector:` line comes after `Operator steps:`")
+
+    def test_current_cut_with_the_detector_after_its_steps_is_refused(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, self.LATE))
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"),
+                            f"the entry for `{EPOCH_ID}`: the `Detector:` line comes after `Operator steps:`")
+
+    def test_the_detector_before_the_steps_passes_in_both_forms(self):
         self.repo.write("release-notes/pending.md", entry(
             "version crates/x.rs::GONE_SCHEMA 1->2",
-            "Operator steps:\n- None: a reader of an existing record.\n\nDetector: none: a reader of an existing record\n"))
+            "Detector: none: a reader of an existing record\nOperator steps:\n- None: a reader of an existing record.\n"))
         self.repo.commit("notes")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
 
