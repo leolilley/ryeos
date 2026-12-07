@@ -1293,13 +1293,9 @@ fn verify_native_executor_chain(
         tried_roots.push(system_root.clone());
 
         let verified_ref =
-            match ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
+            match ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref_trusted(
                 signed_ref,
-                |fingerprint| {
-                    trust_store
-                        .get(fingerprint)
-                        .map(|signer| signer.verifying_key)
-                },
+                trust_store,
                 probe.root_trust_class,
             ) {
                 Ok(verified) => verified,

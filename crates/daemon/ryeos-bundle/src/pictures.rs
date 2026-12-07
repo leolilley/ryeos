@@ -20,7 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::executor_resolution::{
     MAX_EXECUTOR_MANIFEST_REF_BYTES, PICTURE_MANIFEST_REF_DOMAIN, verify_executor_manifest_object,
-    verify_picture_item_source, verify_signed_manifest_ref_in_domain,
+    verify_picture_item_source, verify_signed_manifest_ref_in_domain_trusted,
 };
 use ryeos_engine::item_resolution::parse_signature_header;
 use ryeos_engine::trust::{SignerContext, TrustStore};
@@ -824,14 +824,10 @@ pub fn verify_bundle_pictures(
         lillux::read_regular_file_bounded_no_follow(&ref_path, MAX_EXECUTOR_MANIFEST_REF_BYTES)?;
     let signed_ref =
         String::from_utf8(signed_ref).map_err(|_| anyhow!("picture manifest ref is not UTF-8"))?;
-    let verified = verify_signed_manifest_ref_in_domain(
+    let verified = verify_signed_manifest_ref_in_domain_trusted(
         &signed_ref,
         PICTURE_MANIFEST_REF_DOMAIN,
-        |fingerprint| {
-            trust_store
-                .get(fingerprint)
-                .map(|signer| signer.verifying_key)
-        },
+        trust_store,
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .map_err(|error| anyhow!("picture manifest ref: {error}"))?;

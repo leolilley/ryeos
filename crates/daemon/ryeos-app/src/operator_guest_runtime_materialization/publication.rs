@@ -39,6 +39,7 @@ pub struct VerifiedGuestOwnerMaterialization {
     pub identity:
         ryeos_external_execution::guest_runtime_product::GuestOwnerRuntimeManifestIdentity,
     signer_keys: Vec<ryeos_state::objects::RetainedBundleSignerKey>,
+    signed_digests: Vec<(String, String)>,
 }
 
 /// Authenticate historical CAS testimony without treating its old Bundle or
@@ -85,6 +86,7 @@ pub fn load_retained_guest_owner_materialization(
         source: verified.source,
         identity: verified.output,
         signer_keys: verified.signer_keys,
+        signed_digests: verified.signed_digests,
     })
 }
 
@@ -164,6 +166,16 @@ pub fn load_current_guest_owner_materialization(
             "materialization source publisher key differs from current trust"
         );
     }
+    // A new operation acts on the retained source: a signer revoked now
+    // (including by a principal record, which the lookup above does not see)
+    // refuses it. Historical recovery loads without this check.
+    crate::retained_bundle_evidence::refuse_revoked_retained_signers(
+        &state.engine.node_trust_store,
+        verified
+            .signed_digests
+            .iter()
+            .map(|(fingerprint, digest)| (fingerprint.as_str(), digest.as_str())),
+    )?;
     Ok(verified)
 }
 

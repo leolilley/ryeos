@@ -15,6 +15,7 @@ use lillux::crypto::VerifyingKey;
 use serde_json::{Map, Value};
 
 use crate::resolution::TrustClass;
+use crate::trust::{TrustError, TrustStore};
 
 /// Domain separator for the only accepted executor-manifest ref format.
 pub const EXECUTOR_MANIFEST_REF_DOMAIN: &str = "ryeos:bundle-executor-manifest";
@@ -74,6 +75,11 @@ pub enum ExecutorResolutionError {
     ManifestRefInvalid { detail: String },
     /// The manifest-ref signer is not trusted by the node.
     ManifestSignerUntrusted { fingerprint: String },
+    /// The manifest-ref signer is in the trust store, and its signature
+    /// verifies, but its standing refuses the ref: the key is revoked, or it
+    /// is retired and the node did not hold this content when it retired it.
+    /// `refusal` is the trust store's own typed verdict.
+    ManifestSignerRefused { refusal: TrustError },
     /// A CAS object's canonical bytes do not match the hash in its parent.
     CasObjectHashMismatch {
         object_kind: &'static str,
@@ -86,6 +92,75 @@ pub enum ExecutorResolutionError {
     ItemSourceMissingFromCas { item_ref: String },
     /// The ItemSource object is malformed or does not match the selected ref.
     InvalidItemSource { item_ref: String, detail: String },
+}
+
+impl ExecutorResolutionError {
+    /// Stable machine code for the refusals that carry one: the trust
+    /// store's own code for a signer refused on standing.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::ManifestSignerRefused { refusal } => Some(refusal.code()),
+            _ => None,
+        }
+    }
+}
+
+/// Where the verifying key for a signed statement comes from, and whether
+/// the signer's standing is judged on top of the signature.
+///
+/// A third-party signer from the node trust store is judged for standing: a
+/// revoked key verifies nothing, and a retired key verifies only content the
+/// node held when it retired it. A caller that holds the key itself (its own
+/// signing key, or a historical verifier it already attested) supplies the
+/// key directly and no standing is judged.
+#[derive(Clone, Copy)]
+pub enum SignerSource<'a> {
+    /// A key supplied by the caller; no standing judgement.
+    Key(&'a dyn Fn(&str) -> Option<VerifyingKey>),
+    /// The node trust store: key lookup plus standing judgement.
+    TrustStore(&'a TrustStore),
+}
+
+impl SignerSource<'_> {
+    /// The verifying key this source holds for `fingerprint`.
+    pub fn verifying_key(&self, fingerprint: &str) -> Option<VerifyingKey> {
+        match self {
+            Self::Key(lookup) => lookup(fingerprint),
+            Self::TrustStore(store) => store.get(fingerprint).map(|signer| signer.verifying_key),
+        }
+    }
+
+    /// Judge the signer's standing for the statement whose header content
+    /// hash is `content_digest`: a revoked key, or a key its principal
+    /// revoked without vouching this digest, has none. This runs before the
+    /// key lookup, because a revoked key is absent from the store. A
+    /// key-supplied source always passes.
+    pub fn judge_standing(
+        &self,
+        fingerprint: &str,
+        content_digest: &str,
+    ) -> Result<(), TrustError> {
+        let Self::TrustStore(store) = self else {
+            return Ok(());
+        };
+        store
+            .signer_standing(fingerprint, content_digest)
+            .map_err(TrustError::from)
+    }
+
+    /// Refuse a retired signer's content the node did not hold when it
+    /// retired the key. Call once the content hash and signature verify.
+    /// A key-supplied source always passes.
+    pub fn judge_retained_holding(
+        &self,
+        fingerprint: &str,
+        content_digest: &str,
+    ) -> Result<(), TrustError> {
+        let Self::TrustStore(store) = self else {
+            return Ok(());
+        };
+        store.refuse_retired_unheld(fingerprint, content_digest, "")
+    }
 }
 
 impl std::fmt::Display for ExecutorResolutionError {
@@ -121,6 +196,9 @@ impl std::fmt::Display for ExecutorResolutionError {
                 f,
                 "bundle executor manifest signer {fingerprint} is not trusted"
             ),
+            Self::ManifestSignerRefused { refusal } => {
+                write!(f, "bundle executor manifest signer refused: {refusal}")
+            }
             Self::CasObjectHashMismatch {
                 object_kind,
                 expected,
@@ -164,13 +242,62 @@ pub fn verify_signed_executor_manifest_ref(
     )
 }
 
+/// [`verify_signed_executor_manifest_ref`] for a third-party signer from the
+/// node trust store: the key is looked up there and its standing is judged
+/// (revoked, principal-revoked, retired without holding the content).
+pub fn verify_signed_executor_manifest_ref_trusted(
+    signed_ref: &str,
+    trust_store: &TrustStore,
+    root_trust_class: TrustClass,
+) -> Result<VerifiedExecutorManifestRef, ExecutorResolutionError> {
+    verify_signed_manifest_ref_in_domain_trusted(
+        signed_ref,
+        EXECUTOR_MANIFEST_REF_DOMAIN,
+        trust_store,
+        root_trust_class,
+    )
+}
+
+/// [`verify_signed_executor_manifest_ref_trusted`] for any one signing
+/// domain.
+pub fn verify_signed_manifest_ref_in_domain_trusted(
+    signed_ref: &str,
+    domain: &str,
+    trust_store: &TrustStore,
+    root_trust_class: TrustClass,
+) -> Result<VerifiedExecutorManifestRef, ExecutorResolutionError> {
+    verify_signed_manifest_ref_from(
+        signed_ref,
+        domain,
+        SignerSource::TrustStore(trust_store),
+        root_trust_class,
+    )
+}
+
 /// [`verify_signed_executor_manifest_ref`] for any one signing domain. The
 /// body must be exactly `<domain>\n<manifest hash>\n`, so a ref signed in one
-/// domain is refused in every other.
+/// domain is refused in every other. The key comes from the caller's closure
+/// and no standing is judged: for a caller's own key or a historical verifier
+/// it already attested.
 pub fn verify_signed_manifest_ref_in_domain(
     signed_ref: &str,
     domain: &str,
     trusted_verifying_key: impl Fn(&str) -> Option<VerifyingKey>,
+    root_trust_class: TrustClass,
+) -> Result<VerifiedExecutorManifestRef, ExecutorResolutionError> {
+    verify_signed_manifest_ref_from(
+        signed_ref,
+        domain,
+        SignerSource::Key(&trusted_verifying_key),
+        root_trust_class,
+    )
+}
+
+/// The one manifest-ref verifier behind both forms.
+pub fn verify_signed_manifest_ref_from(
+    signed_ref: &str,
+    domain: &str,
+    signers: SignerSource<'_>,
     root_trust_class: TrustClass,
 ) -> Result<VerifiedExecutorManifestRef, ExecutorResolutionError> {
     let (signature_line, body) =
@@ -235,11 +362,14 @@ pub fn verify_signed_manifest_ref_in_domain(
         });
     }
 
-    let verifying_key = trusted_verifying_key(&header.signer_fingerprint).ok_or_else(|| {
-        ExecutorResolutionError::ManifestSignerUntrusted {
+    signers
+        .judge_standing(&header.signer_fingerprint, &header.content_hash)
+        .map_err(|refusal| ExecutorResolutionError::ManifestSignerRefused { refusal })?;
+    let verifying_key = signers
+        .verifying_key(&header.signer_fingerprint)
+        .ok_or_else(|| ExecutorResolutionError::ManifestSignerUntrusted {
             fingerprint: header.signer_fingerprint.clone(),
-        }
-    })?;
+        })?;
     let actual_fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     if actual_fingerprint != header.signer_fingerprint {
         return Err(ExecutorResolutionError::ManifestRefInvalid {
@@ -258,6 +388,10 @@ pub fn verify_signed_manifest_ref_in_domain(
             detail: "content hash or Ed25519 signature verification failed".to_string(),
         });
     }
+
+    signers
+        .judge_retained_holding(&header.signer_fingerprint, &header.content_hash)
+        .map_err(|refusal| ExecutorResolutionError::ManifestSignerRefused { refusal })?;
 
     Ok(VerifiedExecutorManifestRef {
         manifest_hash: manifest_hash.to_string(),
@@ -592,6 +726,112 @@ mod tests {
     fn trusted_key<'a>(key: &'a SigningKey) -> impl Fn(&str) -> Option<VerifyingKey> + 'a {
         let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
         move |candidate| (candidate == fingerprint.as_str()).then(|| key.verifying_key())
+    }
+
+    fn registry_store(
+        key: &SigningKey,
+        status: crate::trust::SignerStatus,
+        held: &[String],
+    ) -> TrustStore {
+        use crate::trust::{RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerSpace};
+        let node = SigningKey::from_bytes(&[201; 32]);
+        let record = SignerRecord::new(
+            &key.verifying_key(),
+            "fixture publisher",
+            SignerRole::Publisher,
+            SignerScope {
+                spaces: vec![SignerSpace::Bundle],
+                kinds: vec!["*".to_owned()],
+                projects: Vec::new(),
+            },
+            status,
+        );
+        let fingerprint = record.fingerprint.clone();
+        let store = TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap();
+        if held.is_empty() {
+            store
+        } else {
+            store.with_retired_holdings(RetiredHoldings::new(
+                &fingerprint,
+                held.iter().cloned().collect(),
+            ))
+        }
+    }
+
+    fn header_content_hash(signed: &str) -> String {
+        lillux::signature::parse_signature_line(signed.lines().next().unwrap(), "#", None)
+            .unwrap()
+            .content_hash
+    }
+
+    #[test]
+    fn trusted_form_verifies_an_active_signer() {
+        let key = SigningKey::from_bytes(&[31; 32]);
+        let hash = "ab".repeat(32);
+        let store = registry_store(&key, crate::trust::SignerStatus::Active, &[]);
+        let verified = verify_signed_executor_manifest_ref_trusted(
+            &sign_manifest_ref(&hash, &key),
+            &store,
+            TrustClass::TrustedBundle,
+        )
+        .unwrap();
+        assert_eq!(verified.manifest_hash, hash);
+    }
+
+    #[test]
+    fn trusted_form_refuses_a_registry_revoked_signer() {
+        let key = SigningKey::from_bytes(&[32; 32]);
+        let store = registry_store(&key, crate::trust::SignerStatus::Revoked, &[]);
+        let error = verify_signed_executor_manifest_ref_trusted(
+            &sign_manifest_ref(&"ab".repeat(32), &key),
+            &store,
+            TrustClass::TrustedBundle,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ExecutorResolutionError::ManifestSignerRefused { .. }
+        ));
+        assert_eq!(error.code(), Some("trust_signer_revoked"));
+    }
+
+    #[test]
+    fn trusted_form_refuses_retired_signer_content_the_node_did_not_hold() {
+        let key = SigningKey::from_bytes(&[33; 32]);
+        let signed = sign_manifest_ref(&"ab".repeat(32), &key);
+        let store = registry_store(&key, crate::trust::SignerStatus::Retired, &["f".repeat(64)]);
+        let error =
+            verify_signed_executor_manifest_ref_trusted(&signed, &store, TrustClass::TrustedBundle)
+                .unwrap_err();
+        assert_eq!(error.code(), Some("trust_signer_retired_unheld"));
+    }
+
+    #[test]
+    fn trusted_form_verifies_retired_signer_content_the_node_held() {
+        let key = SigningKey::from_bytes(&[34; 32]);
+        let hash = "ab".repeat(32);
+        let signed = sign_manifest_ref(&hash, &key);
+        let store = registry_store(
+            &key,
+            crate::trust::SignerStatus::Retired,
+            &[header_content_hash(&signed)],
+        );
+        let verified =
+            verify_signed_executor_manifest_ref_trusted(&signed, &store, TrustClass::TrustedBundle)
+                .unwrap();
+        assert_eq!(verified.manifest_hash, hash);
+    }
+
+    #[test]
+    fn closure_form_judges_no_standing() {
+        let key = SigningKey::from_bytes(&[35; 32]);
+        let hash = "ab".repeat(32);
+        verify_signed_executor_manifest_ref(
+            &sign_manifest_ref(&hash, &key),
+            trusted_key(&key),
+            TrustClass::TrustedBundle,
+        )
+        .expect("a caller-supplied key is not judged for standing");
     }
 
     #[test]

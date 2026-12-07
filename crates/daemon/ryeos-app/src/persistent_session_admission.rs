@@ -2120,6 +2120,12 @@ fn verify_original_isolation_expectation(
             signed_mode,
             &signer.verifying_key,
         )?;
+        // Admitting the session runs this retained executor: a signer revoked
+        // now (by a principal record, which `get` does not see) refuses it.
+        ryeos_engine::binary_resolver::refuse_retained_payload_signer_revoked(
+            &executable.source_proof,
+            node_trust,
+        )?;
         require_original_isolation_unexpired(original)?;
     }
     capture.require_same_backend(backend)?;

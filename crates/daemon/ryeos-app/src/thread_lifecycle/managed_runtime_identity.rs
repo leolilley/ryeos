@@ -235,15 +235,10 @@ pub fn resolve_current_managed_executor_identity(
         // those signed manifest identities, so current inspection reuses that
         // proof rather than adding another all-bundle scan here. Actual spawn
         // still owns descriptor-bound materialization and cache attestation.
-        let binary = ryeos_engine::binary_resolver::resolve_bundle_binary_ref(
+        let binary = ryeos_engine::binary_resolver::resolve_bundle_binary_ref_trusted(
             &current.runtime.yaml.binary_ref,
             &current.runtime.bundle_root,
-            |fingerprint| {
-                engine
-                    .node_trust_store
-                    .get(fingerprint)
-                    .map(|signer| signer.verifying_key)
-            },
+            &engine.node_trust_store,
             TrustClass::TrustedBundle,
         )
         .with_context(|| {

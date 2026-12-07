@@ -5165,6 +5165,12 @@ fn validate_retained_bundle_member_source_trust(
         content_hash,
         &verifier.verifying_key,
     )?;
+    // The retained member drives a new session start: a signer revoked now
+    // refuses it (a principal-record revocation is invisible to the lookup).
+    ryeos_engine::binary_resolver::refuse_retained_member_signer_revoked(
+        member_source_proof,
+        &engine.node_trust_store,
+    )?;
     Ok(())
 }
 

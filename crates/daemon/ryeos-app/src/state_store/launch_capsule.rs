@@ -234,6 +234,12 @@ pub(super) fn verify_rooted_bundle_member_source_proof(
         content_hash,
         verifier,
     )?;
+    // The retained member drives a new launch: a signer revoked now refuses
+    // it (a principal-record revocation is invisible to the key lookup).
+    ryeos_engine::binary_resolver::refuse_retained_member_signer_revoked(
+        member_source_proof,
+        trust_store,
+    )?;
     Ok(())
 }
 

@@ -969,6 +969,20 @@ impl TrustStore {
         }
     }
 
+    /// Whether retained signed evidence may drive a new act: `Err` when the
+    /// signer is revoked now, by the registry or by a pinned principal record
+    /// that does not vouch `content_digest`. A key that is only retired
+    /// passes: retained content keeps its standing. For acting consumers
+    /// only; evidence read to report needs no such check.
+    pub fn refuse_retained_signer_revoked(
+        &self,
+        key: &str,
+        content_digest: &str,
+    ) -> Result<(), RetainedSignerRevoked> {
+        self.signer_standing(key, content_digest)
+            .map_err(|refusal| RetainedSignerRevoked { refusal })
+    }
+
     /// Whether `key` speaks for `principal` on this node. Decides project
     /// ownership only; never a grant, scope, session or thread read.
     pub fn speaks_for(&self, key: &str, principal: &PrincipalId) -> bool {

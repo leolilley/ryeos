@@ -34,6 +34,7 @@ use sha2::{Digest, Sha256};
 
 use crate::contracts::{ItemSourceRoot, ItemSpace};
 use crate::error::EngineError;
+use crate::executor_resolution::SignerSource;
 use crate::item_resolution::ResolutionRoots;
 use crate::resolution::TrustClass;
 use crate::trust::TrustStore;
@@ -193,13 +194,68 @@ pub fn verify_retained_bundle_payload_proof(
         &proof.selected_item_ref,
         &proof.item_source_object,
         &proof.signed_sidecar,
-        &|fingerprint| (fingerprint == identity.signer_fingerprint).then_some(*verifier),
+        SignerSource::Key(&|fingerprint| {
+            (fingerprint == identity.signer_fingerprint).then_some(*verifier)
+        }),
     )?;
     anyhow::ensure!(
         sidecar_signer == identity.signer_fingerprint,
         "retained executor sidecar signer differs from Bundle"
     );
     Ok(())
+}
+
+/// Refuse a retained signed text whose signer is revoked now, for an act
+/// that retained evidence is about to drive. Reading the evidence to report
+/// needs no such check, and a signer that is only retired still stands. Each
+/// entry is one signed text (a manifest ref, a sidecar) whose first line is
+/// its `#` signature header; a text with no parseable header is left to the
+/// verification that owns malformed evidence.
+pub fn refuse_retained_signers_revoked(
+    signed_texts: &[&[u8]],
+    trust_store: &TrustStore,
+) -> Result<(), crate::trust::RetainedSignerRevoked> {
+    for bytes in signed_texts {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        let Some((line, _)) = text.split_once('\n') else {
+            continue;
+        };
+        let Some(header) = lillux::signature::parse_signature_line(line, "#", None) else {
+            continue;
+        };
+        trust_store
+            .refuse_retained_signer_revoked(&header.signer_fingerprint, &header.content_hash)?;
+    }
+    Ok(())
+}
+
+/// [`refuse_retained_signers_revoked`] over one retained executor proof's
+/// signed manifest ref and ItemSource sidecar.
+pub fn refuse_retained_payload_signer_revoked(
+    proof: &BundlePayloadSourceProof,
+    trust_store: &TrustStore,
+) -> Result<(), crate::trust::RetainedSignerRevoked> {
+    refuse_retained_signers_revoked(
+        &[&proof.signed_manifest_ref, &proof.signed_sidecar],
+        trust_store,
+    )
+}
+
+/// [`refuse_retained_payload_signer_revoked`] for a retained Bundle member
+/// source proof.
+pub fn refuse_retained_member_signer_revoked(
+    proof: &ryeos_state::objects::BundleExecutorMemberSourceProofV1,
+    trust_store: &TrustStore,
+) -> Result<(), crate::trust::RetainedSignerRevoked> {
+    refuse_retained_signers_revoked(
+        &[
+            &proof.signed_executor_manifest_ref,
+            &proof.signed_item_source_sidecar,
+        ],
+        trust_store,
+    )
 }
 
 /// Revalidate the retained Bundle member-source signatures at a rooted direct
@@ -302,11 +358,7 @@ pub fn capture_bundle_binary_ref(
         binary_ref,
         env!("RYEOS_ENGINE_HOST_TRIPLE"),
         bundle_root,
-        |fingerprint| {
-            node_trust_store
-                .get(fingerprint)
-                .map(|signer| signer.verifying_key)
-        },
+        SignerSource::TrustStore(node_trust_store),
         TrustClass::TrustedBundle,
         None,
     )?;
@@ -383,11 +435,7 @@ pub fn capture_bundle_payload_for_target(
         binary_ref,
         target_triple,
         bundle_root,
-        |fingerprint| {
-            node_trust_store
-                .get(fingerprint)
-                .map(|signer| signer.verifying_key)
-        },
+        SignerSource::TrustStore(node_trust_store),
         TrustClass::TrustedBundle,
         Some(maximum_bytes),
     )?;
@@ -677,7 +725,7 @@ fn resolve_runtime_binary_command_ref_verified(
                 binary_ref,
                 env!("RYEOS_ENGINE_HOST_TRIPLE"),
                 bundle_root,
-                |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+                SignerSource::TrustStore(trust_store),
                 root_trust_class,
                 None,
             )?;
@@ -736,7 +784,7 @@ fn resolve_runtime_binary_command_ref_verified(
                 &format!("bin:{bin_name}"),
                 env!("RYEOS_ENGINE_HOST_TRIPLE"),
                 &target_root,
-                |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+                SignerSource::TrustStore(trust_store),
                 root_trust_class,
                 None,
             )?;
@@ -774,6 +822,10 @@ fn resolve_runtime_binary_command_ref_verified(
 /// Errors are EngineError variants — InvalidBinPrefix, BinNotFound,
 /// BinHashMismatch, BinUntrusted (existing variants from foundation
 /// wave).
+///
+/// The key comes from the caller's closure and no signer standing is judged:
+/// for a caller's own key. A node trust store's signers resolve through
+/// [`resolve_bundle_binary_ref_trusted`].
 pub fn resolve_bundle_binary_ref(
     binary_ref: &str,
     bundle_root: &Path,
@@ -784,7 +836,28 @@ pub fn resolve_bundle_binary_ref(
         binary_ref,
         env!("RYEOS_ENGINE_HOST_TRIPLE"),
         bundle_root,
-        trusted_verifying_key,
+        SignerSource::Key(&trusted_verifying_key),
+        root_trust_class,
+        None,
+    )
+    .map(|verified| verified.identity)
+}
+
+/// [`resolve_bundle_binary_ref`] for signers from the node trust store: the
+/// manifest ref and the ItemSource sidecar signers are looked up there, and
+/// each must stand (not revoked; a retired signer only for content the node
+/// held when it retired the key).
+pub fn resolve_bundle_binary_ref_trusted(
+    binary_ref: &str,
+    bundle_root: &Path,
+    trust_store: &TrustStore,
+    root_trust_class: TrustClass,
+) -> Result<ResolvedBinary, EngineError> {
+    resolve_bundle_binary_ref_for_target(
+        binary_ref,
+        env!("RYEOS_ENGINE_HOST_TRIPLE"),
+        bundle_root,
+        SignerSource::TrustStore(trust_store),
         root_trust_class,
         None,
     )
@@ -795,7 +868,7 @@ fn resolve_bundle_binary_ref_for_target(
     binary_ref: &str,
     triple: &str,
     bundle_root: &Path,
-    trusted_verifying_key: impl Fn(&str) -> Option<VerifyingKey>,
+    signers: SignerSource<'_>,
     root_trust_class: TrustClass,
     maximum_bytes: Option<u64>,
 ) -> Result<VerifiedBundleBinary, EngineError> {
@@ -941,12 +1014,16 @@ fn resolve_bundle_binary_ref_for_target(
     require_executor_manifest_ref(&manifest_ref_path, bundle_root, &bin_name)?;
 
     let signed_manifest_ref = read_executor_manifest_ref(&manifest_ref_path, bundle_root)?;
-    let verified_manifest_ref = crate::executor_resolution::verify_signed_executor_manifest_ref(
+    let verified_manifest_ref = crate::executor_resolution::verify_signed_manifest_ref_from(
         &signed_manifest_ref,
-        &trusted_verifying_key,
+        crate::executor_resolution::EXECUTOR_MANIFEST_REF_DOMAIN,
+        signers,
         root_trust_class,
     )
     .map_err(|error| match error {
+        crate::executor_resolution::ExecutorResolutionError::ManifestSignerRefused { refusal } => {
+            EngineError::Trust(refusal)
+        }
         crate::executor_resolution::ExecutorResolutionError::ManifestSignerUntrusted {
             fingerprint,
         } => EngineError::BinUntrusted {
@@ -1013,13 +1090,8 @@ fn resolve_bundle_binary_ref_for_target(
         ))
     })?;
 
-    let (signed_sidecar_fingerprint, signed_sidecar) = verify_item_source_sidecar(
-        &bin_name,
-        &bin_path,
-        &item_ref,
-        &item_source,
-        &trusted_verifying_key,
-    )?;
+    let (signed_sidecar_fingerprint, signed_sidecar) =
+        verify_item_source_sidecar(&bin_name, &bin_path, &item_ref, &item_source, signers)?;
 
     let (content_blob_hash, signed_mode) = crate::executor_resolution::verify_executor_item_source(
         &item_source,
@@ -1188,16 +1260,17 @@ pub fn verify_bundle_executor_manifest_ref_identity(
         });
     }
     let signed_manifest_ref = read_executor_manifest_ref(&manifest_ref_path, bundle_root)?;
-    let verified = crate::executor_resolution::verify_signed_executor_manifest_ref(
+    let verified = crate::executor_resolution::verify_signed_executor_manifest_ref_trusted(
         &signed_manifest_ref,
-        |fingerprint| {
-            node_trust_store
-                .get(fingerprint)
-                .map(|signer| signer.verifying_key)
-        },
+        node_trust_store,
         TrustClass::TrustedBundle,
     )
-    .map_err(|error| bundle_executor_error(bundle_root, error.to_string()))?;
+    .map_err(|error| match error {
+        crate::executor_resolution::ExecutorResolutionError::ManifestSignerRefused { refusal } => {
+            EngineError::Trust(refusal)
+        }
+        other => bundle_executor_error(bundle_root, other.to_string()),
+    })?;
     if !is_dispatchable_trust_class(verified.trust_class) {
         return Err(EngineError::BinUntrusted {
             bin: bundle_root.display().to_string(),
@@ -1337,24 +1410,24 @@ fn verify_bundle_executor_manifest_items(
     }
 
     let signed_manifest_ref = read_executor_manifest_ref(&manifest_ref_path, bundle_root)?;
-    let verified_manifest_ref = crate::executor_resolution::verify_signed_executor_manifest_ref(
-        &signed_manifest_ref,
-        |fingerprint| {
-            node_trust_store
-                .get(fingerprint)
-                .map(|signer| signer.verifying_key)
-        },
-        TrustClass::TrustedBundle,
-    )
-    .map_err(|error| match error {
-        crate::executor_resolution::ExecutorResolutionError::ManifestSignerUntrusted {
-            fingerprint,
-        } => EngineError::BinUntrusted {
-            bin: bundle_root.display().to_string(),
-            fingerprint,
-        },
-        other => bundle_executor_error(bundle_root, other.to_string()),
-    })?;
+    let verified_manifest_ref =
+        crate::executor_resolution::verify_signed_executor_manifest_ref_trusted(
+            &signed_manifest_ref,
+            node_trust_store,
+            TrustClass::TrustedBundle,
+        )
+        .map_err(|error| match error {
+            crate::executor_resolution::ExecutorResolutionError::ManifestSignerUntrusted {
+                fingerprint,
+            } => EngineError::BinUntrusted {
+                bin: bundle_root.display().to_string(),
+                fingerprint,
+            },
+            crate::executor_resolution::ExecutorResolutionError::ManifestSignerRefused {
+                refusal,
+            } => EngineError::Trust(refusal),
+            other => bundle_executor_error(bundle_root, other.to_string()),
+        })?;
     if !is_dispatchable_trust_class(verified_manifest_ref.trust_class) {
         return Err(EngineError::BinUntrusted {
             bin: bundle_root.display().to_string(),
@@ -1429,11 +1502,7 @@ fn verify_bundle_executor_manifest_items(
             &bin_path,
             item_ref,
             &item_source,
-            &|fingerprint| {
-                node_trust_store
-                    .get(fingerprint)
-                    .map(|signer| signer.verifying_key)
-            },
+            SignerSource::TrustStore(node_trust_store),
         )?;
         if sidecar_signer != verified_manifest_ref.signer_fingerprint {
             return Err(EngineError::BinSidecarInvalid {
@@ -1895,7 +1964,7 @@ fn verify_item_source_sidecar(
     bin_path: &Path,
     expected_item_ref: &str,
     item_source: &serde_json::Value,
-    trusted_verifying_key: &impl Fn(&str) -> Option<VerifyingKey>,
+    signers: SignerSource<'_>,
 ) -> Result<(String, Vec<u8>), EngineError> {
     let sidecar_path = bin_path.with_file_name(format!("{bin_name}.item_source.json"));
     let sidecar_metadata =
@@ -1920,21 +1989,24 @@ fn verify_item_source_sidecar(
         expected_item_ref,
         item_source,
         &signed_bytes,
-        trusted_verifying_key,
+        signers,
     )?;
     Ok((fingerprint, signed_bytes))
 }
 
 /// The single strict sidecar parser for live installed bytes and retained CAS
-/// bytes. A historical caller supplies an already-attested verifier closure;
-/// this function never elevates that key to a current trusted publisher.
+/// bytes. A historical caller supplies an already-attested key
+/// ([`SignerSource::Key`]) and no standing is judged; this function never
+/// elevates that key to a current trusted publisher. A live caller supplies
+/// the node trust store, and the signer must stand for the sidecar's content
+/// hash.
 fn verify_item_source_sidecar_bytes(
     bin_name: &str,
     sidecar_path: &Path,
     expected_item_ref: &str,
     item_source: &serde_json::Value,
     signed_bytes: &[u8],
-    trusted_verifying_key: &impl Fn(&str) -> Option<VerifyingKey>,
+    signers: SignerSource<'_>,
 ) -> Result<String, EngineError> {
     let signed =
         std::str::from_utf8(signed_bytes).map_err(|error| EngineError::BinSidecarInvalid {
@@ -1994,7 +2066,10 @@ fn verify_item_source_sidecar_bytes(
         });
     }
 
-    let Some(verifying_key) = trusted_verifying_key(&header.signer_fingerprint) else {
+    signers
+        .judge_standing(&header.signer_fingerprint, &header.content_hash)
+        .map_err(EngineError::Trust)?;
+    let Some(verifying_key) = signers.verifying_key(&header.signer_fingerprint) else {
         return Err(EngineError::BinUntrusted {
             bin: bin_name.to_string(),
             fingerprint: header.signer_fingerprint,
@@ -2021,6 +2096,9 @@ fn verify_item_source_sidecar_bytes(
             reason: "signature verification failed".to_string(),
         });
     }
+    signers
+        .judge_retained_holding(&header.signer_fingerprint, &header.content_hash)
+        .map_err(EngineError::Trust)?;
 
     let canonical_item_source = lillux::cas::canonical_json(item_source).map_err(|error| {
         EngineError::BinSidecarInvalid {
@@ -2264,6 +2342,155 @@ mod tests {
             verifying_key: key.verifying_key(),
             label: None,
         }])
+    }
+
+    fn registry_store(
+        key: &SigningKey,
+        status: crate::trust::SignerStatus,
+        held: &[String],
+    ) -> TrustStore {
+        use crate::trust::{RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerSpace};
+        let node = SigningKey::from_bytes(&[202; 32]);
+        let record = SignerRecord::new(
+            &key.verifying_key(),
+            "fixture publisher",
+            SignerRole::Publisher,
+            SignerScope {
+                spaces: vec![SignerSpace::Bundle],
+                kinds: vec!["*".to_owned()],
+                projects: Vec::new(),
+            },
+            status,
+        );
+        let fingerprint = record.fingerprint.clone();
+        let store = TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap();
+        if held.is_empty() {
+            store
+        } else {
+            store.with_retired_holdings(RetiredHoldings::new(
+                &fingerprint,
+                held.iter().cloned().collect(),
+            ))
+        }
+    }
+
+    fn signed_sidecar_fixture(key: &SigningKey) -> (serde_json::Value, String, String) {
+        let item_source = serde_json::json!({"item_ref": "bin/t/demo", "mode": 493});
+        let body = lillux::cas::canonical_json(&item_source).unwrap();
+        let signed = lillux::signature::sign_content(&body, key, "#", None);
+        let content_hash =
+            lillux::signature::parse_signature_line(signed.lines().next().unwrap(), "#", None)
+                .unwrap()
+                .content_hash;
+        (item_source, signed, content_hash)
+    }
+
+    fn sidecar_verdict(
+        item_source: &serde_json::Value,
+        signed: &str,
+        signers: SignerSource<'_>,
+    ) -> Result<String, EngineError> {
+        verify_item_source_sidecar_bytes(
+            "demo",
+            Path::new("demo.item_source.json"),
+            "bin/t/demo",
+            item_source,
+            signed.as_bytes(),
+            signers,
+        )
+    }
+
+    fn trust_code(error: EngineError) -> &'static str {
+        match error {
+            EngineError::Trust(trust) => trust.code(),
+            other => panic!("expected a typed trust refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn live_sidecar_verifies_an_active_signer() {
+        let key = SigningKey::from_bytes(&[41; 32]);
+        let (item_source, signed, _) = signed_sidecar_fixture(&key);
+        let store = registry_store(&key, crate::trust::SignerStatus::Active, &[]);
+        let signer =
+            sidecar_verdict(&item_source, &signed, SignerSource::TrustStore(&store)).unwrap();
+        assert_eq!(
+            signer,
+            lillux::signature::compute_fingerprint(&key.verifying_key())
+        );
+    }
+
+    #[test]
+    fn live_sidecar_refuses_a_registry_revoked_signer() {
+        let key = SigningKey::from_bytes(&[42; 32]);
+        let (item_source, signed, _) = signed_sidecar_fixture(&key);
+        let store = registry_store(&key, crate::trust::SignerStatus::Revoked, &[]);
+        let error =
+            sidecar_verdict(&item_source, &signed, SignerSource::TrustStore(&store)).unwrap_err();
+        assert_eq!(trust_code(error), "trust_signer_revoked");
+    }
+
+    #[test]
+    fn live_sidecar_refuses_retired_signer_content_the_node_did_not_hold() {
+        let key = SigningKey::from_bytes(&[43; 32]);
+        let (item_source, signed, _) = signed_sidecar_fixture(&key);
+        let store = registry_store(&key, crate::trust::SignerStatus::Retired, &["f".repeat(64)]);
+        let error =
+            sidecar_verdict(&item_source, &signed, SignerSource::TrustStore(&store)).unwrap_err();
+        assert_eq!(trust_code(error), "trust_signer_retired_unheld");
+    }
+
+    #[test]
+    fn live_sidecar_verifies_retired_signer_content_the_node_held() {
+        let key = SigningKey::from_bytes(&[44; 32]);
+        let (item_source, signed, content_hash) = signed_sidecar_fixture(&key);
+        let store = registry_store(&key, crate::trust::SignerStatus::Retired, &[content_hash]);
+        sidecar_verdict(&item_source, &signed, SignerSource::TrustStore(&store)).unwrap();
+    }
+
+    #[test]
+    fn retained_sidecar_form_judges_no_standing() {
+        let key = SigningKey::from_bytes(&[45; 32]);
+        let (item_source, signed, _) = signed_sidecar_fixture(&key);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let lookup = trusted_key_for(&fingerprint, &key);
+        sidecar_verdict(&item_source, &signed, SignerSource::Key(&lookup))
+            .expect("a historical verifier is not judged for standing");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn retained_payload_acts_refuse_a_revoked_signer_but_reports_still_verify() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = tmp.path().join("bundle");
+        let (fingerprint, key) = write_resolver_fixture(&bundle, "demo");
+        let captured =
+            capture_bundle_binary_ref("bin:demo", &bundle, &trust_store_for(&fingerprint, &key))
+                .expect("signed executor should be captured");
+        let proof = &captured.source_proof;
+
+        let revoked = registry_store(&key, crate::trust::SignerStatus::Revoked, &[]);
+        let refusal = refuse_retained_payload_signer_revoked(proof, &revoked).unwrap_err();
+        assert_eq!(refusal.code(), "retained_signer_revoked");
+        assert_eq!(refusal.standing_code(), "signer_revoked");
+
+        // Only retired, with no holdings at all: retained content still stands.
+        let retired = registry_store(&key, crate::trust::SignerStatus::Retired, &[]);
+        refuse_retained_payload_signer_revoked(proof, &retired).unwrap();
+        let active = registry_store(&key, crate::trust::SignerStatus::Active, &[]);
+        refuse_retained_payload_signer_revoked(proof, &active).unwrap();
+
+        // The historical verification that only reports needs no trust store
+        // and verifies whatever later happened to the key.
+        let identity = BundlePayloadIdentity {
+            content_hash: captured.identity.content_hash.clone(),
+            manifest_hash: captured.identity.manifest_hash.clone(),
+            item_source_hash: captured.identity.item_source_hash.clone(),
+            signer_fingerprint: fingerprint.clone(),
+            target_triple: captured.identity.target_triple.clone(),
+        };
+        verify_retained_bundle_payload_proof(proof, &identity, 0o755, &key.verifying_key())
+            .expect("retained evidence reports regardless of the signer's later standing");
     }
 
     #[cfg(target_os = "linux")]

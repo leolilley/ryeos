@@ -3663,6 +3663,37 @@ fn restore_admitted_consumer_verifier(
         &coordinate.scenario_id,
     )?;
     authority.ensure_guard(guard)?;
+    // Restoring prepares this retained verifier to run for a qualification
+    // that grants: every signer behind its bytes must not be revoked now.
+    // A merely retired signer still stands for retained content.
+    let executor = &source.executor;
+    crate::retained_bundle_evidence::refuse_revoked_retained_signers(
+        &state.engine.node_trust_store,
+        source
+            .signed_items
+            .iter()
+            .map(|item| {
+                (
+                    item.signer_fingerprint.as_str(),
+                    item.raw_content_digest.as_str(),
+                )
+            })
+            .chain(
+                source
+                    .signed_bundle_manifests
+                    .iter()
+                    .map(|item| (item.signer_fingerprint.as_str(), item.body_digest.as_str())),
+            )
+            .chain(
+                crate::retained_bundle_evidence::retained_executor_signed_digests(
+                    &executor.signer_fingerprint,
+                    &executor.manifest_object_blob_hash,
+                    &executor.item_source_object_hash,
+                )
+                .iter()
+                .map(|(fingerprint, digest)| (fingerprint.as_str(), digest.as_str())),
+            ),
+    )?;
     // Foreign-target executable bytes remain sealed data on the controller.
     // No local execution capability or mutable path is introduced.
     let payload =

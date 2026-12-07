@@ -1650,13 +1650,9 @@ mod tests {
                 let trust_store =
                     ryeos_engine::trust::TrustStore::load_node_registry(&self.system).unwrap();
                 let verified_ref =
-                    ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
+                    ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref_trusted(
                         &signed_ref,
-                        |candidate| {
-                            trust_store
-                                .get(candidate)
-                                .map(|signer| signer.verifying_key)
-                        },
+                        &trust_store,
                         ryeos_engine::resolution::TrustClass::TrustedBundle,
                     )
                     .unwrap();

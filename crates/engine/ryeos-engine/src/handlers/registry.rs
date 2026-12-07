@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::AI_DIR;
-use crate::binary_resolver::resolve_bundle_binary_ref;
+use crate::binary_resolver::resolve_bundle_binary_ref_trusted;
 use crate::error::EngineError;
 use crate::handlers::SUPPORTED_HANDLER_ABI_VERSION;
 use crate::handlers::descriptor::{HandlerDescriptor, HandlerServes};
@@ -431,10 +431,10 @@ fn load_and_verify_handler(
     // is genuinely absent on this node; integrity, hash, sidecar, trust, and
     // containment failures always fail engine build instead of degrading to an
     // uninvokable handler.
-    let resolved = resolve_bundle_binary_ref(
+    let resolved = resolve_bundle_binary_ref_trusted(
         &descriptor.binary_ref,
         bundle_root,
-        |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+        trust_store,
         trust_class,
     );
 

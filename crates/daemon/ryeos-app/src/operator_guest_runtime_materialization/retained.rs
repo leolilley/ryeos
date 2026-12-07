@@ -92,6 +92,40 @@ pub(super) struct VerifiedMaterializationTestimony {
     pub source: GuestOwnerMaterializationSource,
     pub output: GuestOwnerRuntimeManifestIdentity,
     pub signer_keys: Vec<RetainedBundleSignerKey>,
+    /// Every retained signature as (signer fingerprint, signed-content
+    /// digest), for a consumer that acts on the evidence.
+    pub signed_digests: Vec<(String, String)>,
+}
+
+/// Every signature the retained source evidence carries, as (signer
+/// fingerprint, digest of the content it signed).
+pub(super) fn signed_digests(
+    evidence: &GuestRuntimeMaterializationSourceEvidence,
+) -> Vec<(String, String)> {
+    let mut digests: Vec<(String, String)> = evidence
+        .signed_recipe_items
+        .iter()
+        .map(|item| {
+            (
+                item.signer_fingerprint.clone(),
+                item.raw_content_digest.clone(),
+            )
+        })
+        .chain(
+            evidence
+                .signed_bundle_manifests
+                .iter()
+                .map(|item| (item.signer_fingerprint.clone(), item.body_digest.clone())),
+        )
+        .collect();
+    digests.extend(
+        crate::retained_bundle_evidence::retained_executor_signed_digests(
+            &evidence.executor.signer_fingerprint,
+            &evidence.executor.manifest_object_blob_hash,
+            &evidence.executor.item_source_object_hash,
+        ),
+    );
+    digests
 }
 
 /// Authenticate the node's historical checked-generation claim *before*
@@ -146,6 +180,7 @@ pub(super) fn verify_testimony(
         subject,
         source,
         output,
+        signed_digests: signed_digests(&verified_source.evidence),
         signer_keys: verified_source.evidence.signer_keys,
     })
 }

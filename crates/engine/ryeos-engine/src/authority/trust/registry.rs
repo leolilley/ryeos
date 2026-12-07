@@ -256,6 +256,44 @@ impl SignerStandingRefusal {
     }
 }
 
+/// Why retained signed evidence may not drive a new act: its signer is
+/// revoked now. Retained evidence used only to report (display, audit,
+/// comparison) stands whatever later happened to the key; evidence that
+/// drives a new act (materializing or running a retained runtime, a launch
+/// from a retained manifest, a qualification that grants something) refuses
+/// a signer that is revoked now. A key that is only retired still stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedSignerRevoked {
+    /// The standing verdict that revoked the signer for this content.
+    pub refusal: SignerStandingRefusal,
+}
+
+impl RetainedSignerRevoked {
+    /// Stable machine code.
+    pub fn code(&self) -> &'static str {
+        "retained_signer_revoked"
+    }
+
+    /// The underlying standing code (`signer_revoked`,
+    /// `principal_key_revoked` or `owner_record_conflict`).
+    pub fn standing_code(&self) -> &'static str {
+        self.refusal.code()
+    }
+}
+
+impl std::fmt::Display for RetainedSignerRevoked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "retained signer refused for a new act ({}): {}",
+            self.refusal.code(),
+            self.refusal
+        )
+    }
+}
+
+impl std::error::Error for RetainedSignerRevoked {}
+
 impl std::fmt::Display for SignerStandingRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", TrustError::from(self.clone()))
