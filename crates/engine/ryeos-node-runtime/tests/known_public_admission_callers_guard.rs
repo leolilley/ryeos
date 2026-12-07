@@ -172,7 +172,7 @@ fn writes_in(relative: &str, text: &str) -> Vec<(String, String, bool)> {
 }
 
 #[test]
-fn every_grant_or_pin_write_is_judged_or_exempt() {
+fn every_grant_or_pin_write_is_judged_by_the_known_public_rule_or_exempt() {
     let root = workspace_root();
     let mut files = Vec::new();
     for directory in SWEPT {
@@ -230,7 +230,7 @@ fn every_grant_or_pin_write_is_judged_or_exempt() {
 }
 
 #[test]
-fn the_guard_turns_red_on_an_unjudged_write() {
+fn the_known_public_callers_guard_turns_red_on_an_unjudged_write() {
     let planted = concat!(
         "pub fn admit(dir: &Path) -> Result<()> {\n",
         "    ryeos_node_runtime::identity::create_authorized_",
