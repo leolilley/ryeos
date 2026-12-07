@@ -337,16 +337,6 @@ thread_local! {
         const { std::cell::Cell::new((Density::Roomy, TextSize::Default)) };
 }
 
-/// A table type step as a text style.
-pub const fn style(step: TypeStep) -> TextStyle {
-    let base = TextStyle::new(step.size, step.weight);
-    if step.tracking == 0.0 {
-        base
-    } else {
-        base.tracking(step.tracking)
-    }
-}
-
 /// The same style at the table's medium weight.
 pub const fn medium(style: TextStyle) -> TextStyle {
     TextStyle {

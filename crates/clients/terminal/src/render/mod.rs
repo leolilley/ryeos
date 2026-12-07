@@ -337,7 +337,8 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeosViewVm, now_
         RyeosViewVm::Rows { source_status, .. }
         | RyeosViewVm::Timeline { source_status, .. }
         | RyeosViewVm::Table { source_status, .. }
-        | RyeosViewVm::Document { source_status, .. } => source_status.as_ref(),
+        | RyeosViewVm::Document { source_status, .. }
+        | RyeosViewVm::Hero { source_status, .. } => source_status.as_ref(),
         _ => None,
     };
     if let Some(status) = status {
@@ -450,9 +451,14 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeosViewVm, now_
         draw_lines(surface, rect, &lines);
         return;
     }
+    if let RyeosViewVm::Hero { hero, .. } = view {
+        draw_lines(surface, rect, &widgets::hero::hero_lines(hero));
+        return;
+    }
     let mut lines = Vec::new();
     match view {
         RyeosViewVm::Field { .. } => unreachable!("field views return above"),
+        RyeosViewVm::Hero { .. } => unreachable!("hero views return above"),
         RyeosViewVm::Text { .. } => unreachable!("text views return above"),
         RyeosViewVm::Document { .. } => unreachable!("document views return above"),
         RyeosViewVm::Rows { .. } => unreachable!("rows views return above"),
@@ -1077,7 +1083,6 @@ max_seat_append_bytes:64*1024,
             maximized: false,
             title: title.into(),
             attachment_label: None,
-            heading: None,
             supplement: None,
             intents: Vec::new(),
             view: Box::new(RyeosViewVm::Text {
@@ -1114,6 +1119,7 @@ max_seat_append_bytes:64*1024,
             presentation,
             scroll: false,
             sequence: None,
+            step: None,
         });
         vm
     }
@@ -1196,6 +1202,131 @@ max_seat_append_bytes:64*1024,
             let before = surface_text(&build_surface(&tiled, width, height));
             tiled.presentation.theme.density = Density::Compact;
             assert_eq!(before, surface_text(&build_surface(&tiled, width, height)));
+        }
+    }
+
+    fn hero_page_vm() -> RyeosViewModel {
+        use ryeos_client_base::ui::hero::{
+            RyeosHeroActionVm, RyeosHeroNumeralState, RyeosHeroNumeralVm, RyeosHeroVm,
+        };
+        use ryeos_client_base::ui::view_model::RyeosViewSetVm;
+        let id =
+            ryeos_client_base::ids::PresentationId::try_new("11111111-1111-4111-8111-111111111111")
+                .unwrap();
+        let hero = RyeosHeroVm {
+            eyebrow: "Project · 01 / 05".into(),
+            title: "ryeos".into(),
+            line: "next · local and 1 remote".into(),
+            numerals: vec![
+                RyeosHeroNumeralVm {
+                    label: "Running".into(),
+                    value: "3".into(),
+                    state: RyeosHeroNumeralState::Present,
+                },
+                RyeosHeroNumeralVm {
+                    label: "Spend today".into(),
+                    value: "—".into(),
+                    state: RyeosHeroNumeralState::Unavailable {
+                        producer: "W-65".into(),
+                        reason: "not on the project record yet".into(),
+                    },
+                },
+            ],
+            actions: vec![RyeosHeroActionVm {
+                affordance_id: "open-project".into(),
+                label: "Enter".into(),
+                primary: true,
+                key: Some("enter".into()),
+                enabled: true,
+                disabled_reason: None,
+            }],
+            quiet: String::new(),
+            provenance: None,
+            view_ref: "view:ryeos/home/hero".into(),
+            record: serde_json::Value::Null,
+        };
+        let mut vm = build_view_model(&empty_center_core());
+        vm.presentation.chrome.border = "sharp".into();
+        vm.view_set = Some(RyeosViewSetVm {
+            view_set_id: ryeos_client_base::ids::ViewSetId::new(7),
+            layout_guard: "guard".into(),
+            split_min_ratio: 0.1,
+            split_max_ratio: 0.9,
+            root: Some(RyeosLayoutNodeVm::Tile {
+                group_id: "hero".into(),
+                group_label: None,
+                tabs: Vec::new(),
+                instance_key: ryeos_client_base::ids::RyeosViewInstanceKey::shared_dialog(
+                    &id, "hero",
+                )
+                .unwrap(),
+                tile_id: "hero".into(),
+                current: true,
+                focused: true,
+                maximized: false,
+                title: "Project".into(),
+                attachment_label: None,
+                supplement: None,
+                intents: Vec::new(),
+                view: Box::new(RyeosViewVm::Hero {
+                    title: "Project".into(),
+                    source_status: None,
+                    hero: Box::new(hero),
+                }),
+                chrome_hidden: false,
+                background_transparent: false,
+                input: None,
+                authorship: None,
+            }),
+            focused_tile: "hero".into(),
+            center_is_empty: false,
+            tile_count: 1,
+            lens_trail: Vec::new(),
+            lens_label: None,
+            presentation: ViewSetPresentation::Page,
+            scroll: false,
+            sequence: None,
+            step: None,
+        });
+        vm
+    }
+
+    #[test]
+    fn a_hero_draws_as_a_stacked_block_at_both_terminal_sizes() {
+        let boxed = |c: char| ('\u{2500}'..='\u{257F}').contains(&c);
+        for (width, height) in [(100, 30), (80, 24)] {
+            let page = surface_text(&build_surface(&hero_page_vm(), width, height));
+            let lines: Vec<&str> = page.lines().collect();
+            let at = |needle: &str| {
+                lines
+                    .iter()
+                    .position(|line| line.contains(needle))
+                    .unwrap_or_else(|| panic!("{width}x{height}: no {needle:?} in\n{page}"))
+            };
+            let order = [
+                at("Project · 01 / 05"),
+                lines
+                    .iter()
+                    .position(|line| line.trim() == "ryeos")
+                    .unwrap_or_else(|| panic!("{width}x{height}: no title line in\n{page}")),
+                at("next · local and 1 remote"),
+                at("3 Running  ·  — Spend today (W-65)"),
+                at("▸ [Enter] Enter"),
+            ];
+            assert!(
+                order.windows(2).all(|pair| pair[0] < pair[1]),
+                "{width}x{height}: the hero's parts stack in order\n{page}"
+            );
+            for line in &lines {
+                assert!(
+                    !line.chars().any(boxed),
+                    "{width}x{height}: no border: {line:?}"
+                );
+                assert!(
+                    display_width(line) <= width,
+                    "{width}x{height}: a line fits: {line:?}"
+                );
+            }
         }
     }
 

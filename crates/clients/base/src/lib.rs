@@ -4,6 +4,7 @@
 //! This crate must not depend on crossterm, tokio, hyper, ryeos-cli,
 //! wasm-bindgen, or any platform-specific I/O.
 
+pub mod appearance;
 pub mod art;
 pub mod diagnostic;
 pub mod effective_surface;
@@ -14,7 +15,6 @@ pub mod presentation;
 pub mod surface;
 pub mod text_surface;
 pub mod theme;
-pub mod appearance;
 pub mod theme_preference;
 pub mod ui;
 pub mod view_set;
@@ -24,4 +24,4 @@ pub mod view_set;
 /// Daemon, signed content, web, and terminal cut over together. There is no
 /// compatibility parser: a session advertising any other revision is refused
 /// before embedded view bindings are decoded or source effects are emitted.
-pub const UI_BINDING_CONTRACT_REVISION: &str = "ryeos.ui.binding.v18";
+pub const UI_BINDING_CONTRACT_REVISION: &str = "ryeos.ui.binding.v19";

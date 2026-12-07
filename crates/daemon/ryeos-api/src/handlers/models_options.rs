@@ -24,8 +24,9 @@ use ryeos_app::state::AppState;
 use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::model_target::{
-    ModelTargetRefusal, ReasoningConfig, SamplingConfig, parse_reasoning, validate_context_window,
-    validate_model_name, validate_nonempty,
+    EffortCeilingRefusal, EffortSchemaFacts, ModelTargetRefusal, ProviderEffortInputs,
+    ReasoningConfig, SamplingConfig, judge_binding_effort, parse_reasoning,
+    validate_context_window, validate_model_name, validate_nonempty, validate_provider_id,
 };
 use ryeos_state::objects::ThreadStatus;
 
@@ -36,6 +37,9 @@ const BINDING_KIND: &str = "directive";
 const BINDING_PREFIX: &str = "ryeos/models/";
 /// The routing config a launch reads its tier table from.
 const ROUTING_PATH: &str = "ryeos-runtime/model_routing.yaml";
+/// Where a provider's signed config lives, under the config root; the id is
+/// appended with `.yaml`.
+const PROVIDER_CONFIG_DIR: &str = "ryeos-runtime/model-providers";
 /// The runtime fact whose signed `rebind_minimum` floors a rebind.
 const MINIMUM_FACT: &str = "context_window";
 
@@ -90,6 +94,9 @@ pub struct Target {
     pub model: String,
     pub context_window: u64,
     pub reasoning: Value,
+    /// The block's parsed reasoning policy, with its `max_effort` ceiling. The
+    /// `reasoning` form above never carries the ceiling.
+    pub policy: Option<ReasoningConfig>,
 }
 
 /// Why a choice is not enabled. Each is a fixed code.
@@ -105,6 +112,12 @@ pub enum Reason {
     /// The block carries a value the launch refuses; the code is the launch's
     /// own (`model_target_invalid` or `model_context_window_invalid`).
     Invalid(&'static str),
+    /// The binding sets a `max_effort` ceiling against a provider that declares
+    /// no effort `order`. The refusal's facts ride beside the reason.
+    EffortOrderAbsent,
+    /// The binding's effective effort (its own, else the provider's default) is
+    /// above its `max_effort` ceiling.
+    EffortAboveCeiling,
 }
 
 impl Reason {
@@ -118,6 +131,8 @@ impl Reason {
             Reason::ContinuationRebindNever => "continuation_rebind_never",
             Reason::BindingUntrusted => "binding_untrusted",
             Reason::Invalid(code) => code,
+            Reason::EffortOrderAbsent => "effort_order_absent",
+            Reason::EffortAboveCeiling => "effort_above_ceiling",
         }
     }
 }
@@ -179,6 +194,15 @@ pub trait OptionsSource {
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError>;
     /// The sealed launch of a thread; `None` when it has no managed launch.
     fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError>;
+    /// The effort schema a request for `model` on `provider_id` runs under,
+    /// resolved from the provider's signed config the way the launch resolves
+    /// it (`ProviderEffortInputs::effective_effort_schema`). `Ok(None)` when
+    /// the provider declares none or has no config.
+    fn effort_schema(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> Result<Option<EffortSchemaFacts>, HandlerError>;
 }
 
 fn internal(error: impl std::fmt::Display) -> HandlerError {
@@ -231,10 +255,14 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
     ];
     // The launch parses the whole model spec first, so a malformed reasoning
     // value is refused before any shape check.
-    let reasoning = match block.reasoning.as_ref() {
-        Some(value) => reasoning_normal_form(&parse_reasoning(value)?),
-        None => Value::Null,
+    let policy = match block.reasoning.as_ref() {
+        Some(value) => Some(parse_reasoning(value)?),
+        None => None,
     };
+    let reasoning = policy
+        .as_ref()
+        .map(reasoning_normal_form)
+        .unwrap_or(Value::Null);
     match block.tier {
         Some(tier) => {
             if explicit.iter().any(|present| *present) {
@@ -244,12 +272,14 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
             validate_nonempty("tier provider", &routed.provider)?;
             validate_model_name("tier model", &routed.model)?;
             validate_context_window(routed.context_window)?;
+            validate_provider_id(&routed.provider)?;
             Ok(Target {
                 tier: Some(tier),
                 provider: routed.provider.clone(),
                 model: routed.model.clone(),
                 context_window: routed.context_window,
                 reasoning,
+                policy,
             })
         }
         None => match (block.provider, block.name, block.context_window) {
@@ -257,12 +287,14 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
                 validate_nonempty("model.provider", &provider)?;
                 validate_model_name("model.name", &model)?;
                 validate_context_window(context_window)?;
+                validate_provider_id(&provider)?;
                 Ok(Target {
                     tier: None,
                     provider,
                     model,
                     context_window,
                     reasoning,
+                    policy,
                 })
             }
             _ => Err(Reason::BindingUnresolvable),
@@ -320,6 +352,46 @@ struct Row {
     reference: String,
     target: Result<Target, Reason>,
     reason: Option<Reason>,
+    /// The facts of an effort refusal, when `reason` is one.
+    effort: Option<EffortCeilingRefusal>,
+}
+
+/// Judge a resolved target's effort ceiling over the provider's effort schema,
+/// with the function the launch calls. `Ok(None)` when it is admissible or sets
+/// no ceiling (nothing is read then).
+pub fn judge_target_effort(
+    source: &dyn OptionsSource,
+    target: &Target,
+) -> Result<Option<EffortCeilingRefusal>, HandlerError> {
+    let Some(policy) = target.policy.as_ref() else {
+        return Ok(None);
+    };
+    if policy.max_effort.is_none() {
+        return Ok(None);
+    }
+    let facts = source.effort_schema(&target.provider, &target.model)?;
+    Ok(judge_binding_effort(&target.provider, Some(policy), facts.as_ref()).err())
+}
+
+/// The reason a refused effort ceiling is listed under: the two typed codes,
+/// and the launch's own code for any other refusal the shared judgement gives.
+pub fn effort_reason(refusal: &EffortCeilingRefusal) -> Reason {
+    match refusal.code {
+        "effort_order_absent" => Reason::EffortOrderAbsent,
+        "effort_above_ceiling" => Reason::EffortAboveCeiling,
+        other => Reason::Invalid(other),
+    }
+}
+
+/// The structured facts of an effort refusal: the same fields the launch
+/// carries as its refusal details.
+pub fn effort_refusal_json(refusal: &EffortCeilingRefusal) -> Value {
+    json!({
+        "provider_id": refusal.provider_id,
+        "requested": refusal.requested,
+        "ceiling": refusal.ceiling,
+        "order": refusal.order,
+    })
 }
 
 fn row_json(row: &Row) -> Value {
@@ -339,6 +411,9 @@ fn row_json(row: &Row) -> Value {
     }
     if let Some(reason) = row.reason {
         entry["reason"] = json!(reason.code());
+        if let Some(refusal) = &row.effort {
+            entry["reason_detail"] = effort_refusal_json(refusal);
+        }
     }
     entry
 }
@@ -395,11 +470,23 @@ fn choice_rows(
             Err(error) => return Err(error),
         };
         let executable = can_execute(&reference, ctx, state);
-        let reason = reason_for(operator, executable, &target, rule);
+        let mut reason = reason_for(operator, executable, &target, rule);
+        // An effort the launch would refuse is listed disabled with the
+        // launch's code and facts. Only a choice that is otherwise enabled is
+        // judged, so a caller shown another reason learns nothing of a provider.
+        let mut effort = None;
+        if reason.is_none()
+            && let Ok(resolved) = &target
+            && let Some(refusal) = judge_target_effort(source, resolved)?
+        {
+            reason = Some(effort_reason(&refusal));
+            effort = Some(refusal);
+        }
         rows.push(Row {
             reference,
             target,
             reason,
+            effort,
         });
     }
     Ok(rows)
@@ -745,6 +832,37 @@ impl OptionsSource for EngineSource<'_> {
             .lookup_for(kind)
             .map(|runtime| rule_of(&runtime.yaml))
             .unwrap_or_default())
+    }
+
+    fn effort_schema(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> Result<Option<EffortSchemaFacts>, HandlerError> {
+        // The launch's own rule, shared: an id it refuses names no file. (The
+        // options read refuses such an id in `resolve_block` before this point.)
+        if validate_provider_id(provider_id).is_err() {
+            return Ok(None);
+        }
+        // The same trusted loader the routing read uses: every layer verified.
+        let Some(value) = self
+            .state
+            .engine
+            .load_trusted_node_over_bundle_config(&format!(
+                "{PROVIDER_CONFIG_DIR}/{provider_id}.yaml"
+            ))
+            .map_err(internal)?
+        else {
+            return Ok(None);
+        };
+        let inputs: ProviderEffortInputs = serde_json::from_value(value).map_err(|_| {
+            typed_refusal(
+                "provider_config_invalid",
+                409,
+                "a provider configuration is invalid",
+            )
+        })?;
+        Ok(inputs.effective_effort_schema(model))
     }
 
     fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {

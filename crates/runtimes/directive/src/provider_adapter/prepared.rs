@@ -471,6 +471,7 @@ mod tests {
         let disabled = prepare(Some(&ReasoningConfig {
             mode: ReasoningMode::Disabled,
             effort: None,
+            max_effort: None,
         }));
 
         let provider_default_body: Value =

@@ -12886,6 +12886,7 @@ mod frame_refusal_tests {
                 reasoning: Some(&ReasoningConfig {
                     mode: ReasoningMode::Enabled,
                     effort: Some(effort.to_string()),
+                    max_effort: None,
                 }),
                 sampling: None,
                 max_output_tokens: 0,
