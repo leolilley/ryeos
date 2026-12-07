@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:df46be9ee820b7c133103c0a51fa7952ed6c54571e4aa350c03ea090226c851a:N+LG9KyvKEo38DR4eweNfJ07l+6r61XejwRekzr+0HDqSQYm1j90Q3MVf9XvQpQvAFv0SUS11xucr0ULnmciBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T22:04:09Z:970797cda6e9fbc1b2d0b142dd9edf9b828577d2ef47f587f4df95c3d56e2b07:0DhC3B0Q8QP0O44Es/YN1PukV1bwV5xC5fzXmSHjvBGkCBpH3d4/uM8kRTUNVqDKjQsz1D6ZFBRSuMY4HDJ+Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -399,13 +399,12 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 2
+    schema: 3
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:
