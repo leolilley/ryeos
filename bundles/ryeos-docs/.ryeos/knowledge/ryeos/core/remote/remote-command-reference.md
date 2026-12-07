@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T13:18:40Z:8d46772eab32920749afeeef18b1536a54676a602c9ce7a6bba9bce606d6b35e:acMXjSprX9WssZ8LagDwYAPIZULGFbaKWI41tpfU1CTf7EIgZr7jiTNE9azUvJOU6tEH2c8CP88vZAq3mF7pAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T08:52:41Z:70ec0d6cc910919543494efb3d94c08a7f99cee8e950453a1ab78ea1ddf2f46e:JuROQh2qm2FPwguu1RymEwNnVam8mpThuOyMCtu49aSBiklynoPRJevLX/EhnOShFOoCzlHkjzFZXuE+7B/iBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -288,8 +288,8 @@ keeps the scopes the token grants (including
 `ryeos.attest.request.forwarded-operator` for a forwarding node); only the
 local operator may mint one. The operator (the configured operator key or an
 Active Operator-role signer) and a key the operator authorizes directly
-(`authorize-key`) are never members. A key linked to the operator's owner is
-not the operator: it acts only on its own grant. To give a key on
+(`authorize-key`) are never members. Another key of the operator's principal
+is not the operator: it acts only on its own grant. To give a key on
 another node operator authority here, register it with
 `ryeos trust pin --role operator <key>`.
 
