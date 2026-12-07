@@ -213,6 +213,15 @@ pub enum PullRefusal {
     )]
     ManifestSignerUnpinned { fingerprint: String },
     #[error(
+        "publication_publisher_unpinned: the channel pointer is signed by fp:{fingerprint}, the \
+         catalog publisher this node's policy names, which this node does not hold as an active \
+         publisher admitted for bundle manifests (it is not pinned, or is pinned in another \
+         role). The pull never adds trust. Obtain the catalog publisher's key from the \
+         publisher, out of band, pin it with `ryeos trust pin --role publisher --key <key> \
+         --publisher <fingerprint> --namespace <segment>`, and pull again. Nothing was staged"
+    )]
+    CatalogPublisherUnpinned { fingerprint: String },
+    #[error(
         "trust_signer_retired: the bundle is signed by publisher fp:{fingerprint}, which this \
          node has retired. A retired signer still verifies what this node already holds but \
          admits nothing new. Ask the publisher for a publication signed by its active key, or \
@@ -253,9 +262,9 @@ impl PullRefusal {
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
-            Self::PublisherUnpinned { .. } | Self::ManifestSignerUnpinned { .. } => {
-                "publication_publisher_unpinned"
-            }
+            Self::PublisherUnpinned { .. }
+            | Self::ManifestSignerUnpinned { .. }
+            | Self::CatalogPublisherUnpinned { .. } => "publication_publisher_unpinned",
             Self::PublisherKeyMismatch(_) => "publication_publisher_key_mismatch",
             Self::NamespaceNotClaimed(_) => "bundle_namespace_not_claimed",
             Self::ChannelUnknown { .. } => "catalog_channel_unknown",

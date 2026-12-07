@@ -1568,15 +1568,25 @@ mod native {
     }
 
     fn trust_with(keys: &[&SigningKey]) -> TrustStore {
+        trust_with_records(
+            keys.iter()
+                .map(|key| (*key, SignerRole::Publisher, SignerStatus::Active))
+                .collect(),
+        )
+    }
+
+    /// A trust store holding each key as a record in the given role and
+    /// status, every one with a scope that admits bundle manifests.
+    fn trust_with_records(keys: Vec<(&SigningKey, SignerRole, SignerStatus)>) -> TrustStore {
         let records = keys
-            .iter()
-            .map(|key| {
+            .into_iter()
+            .map(|(key, role, status)| {
                 let mut record = SignerRecord::new(
                     &key.verifying_key(),
                     "test",
-                    SignerRole::Publisher,
-                    SignerScope::authoring_default(),
-                    SignerStatus::Active,
+                    role,
+                    SignerScope::publisher_default(),
+                    status,
                 );
                 record.event = "e".repeat(64);
                 record
@@ -1851,7 +1861,7 @@ mod native {
                 &|_| None,
                 &trust
             )
-            .is_none()
+            .is_err()
         );
         let refused = structured(
             PullRefusal::ChannelUnknown {
@@ -1929,7 +1939,12 @@ mod native {
         let record = pointer_record(&pointer, &other, SET, NOW + 3600);
         let entry = pointer_entry(&record, &pointer);
         let bytes = pointer.canonical_bytes().unwrap();
-        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_none());
+        assert_eq!(
+            admit_pointer(&bytes, &record, &entry, &policy, &trust)
+                .unwrap_err()
+                .code(),
+            "catalog_channel_unknown"
+        );
 
         // The named publisher's pointer is admitted; the same pointer is not
         // when the key is missing from the trust store, when the policy names
@@ -1938,15 +1953,44 @@ mod native {
         let record = pointer_record(&pointer, &catalog, SET, NOW + 3600);
         let entry = pointer_entry(&record, &pointer);
         let bytes = pointer.canonical_bytes().unwrap();
-        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_some());
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_ok());
         let unpinned = trust_with(&[&other]);
-        assert!(admit_pointer(&bytes, &record, &entry, &policy, &unpinned).is_none());
-        assert!(admit_pointer(&bytes, &record, &entry, &|_| None, &trust).is_none());
+        assert_eq!(
+            admit_pointer(&bytes, &record, &entry, &policy, &unpinned)
+                .unwrap_err()
+                .code(),
+            "publication_publisher_unpinned"
+        );
+        let unknown = |result: Result<SignedCatalogChannelPointer, PullRefusal>| {
+            result.map(|_| ()).unwrap_err().code()
+        };
+        assert_eq!(
+            unknown(admit_pointer(&bytes, &record, &entry, &|_| None, &trust)),
+            "catalog_channel_unknown"
+        );
         let wrong_key_record = pointer_record(&pointer, &other, SET, NOW + 3600);
-        assert!(admit_pointer(&bytes, &wrong_key_record, &entry, &policy, &trust).is_none());
+        assert_eq!(
+            unknown(admit_pointer(
+                &bytes,
+                &wrong_key_record,
+                &entry,
+                &policy,
+                &trust
+            )),
+            "catalog_channel_unknown"
+        );
         let mut disagreeing = entry.clone();
         disagreeing.publisher = fp_of(&other);
-        assert!(admit_pointer(&bytes, &record, &disagreeing, &policy, &trust).is_none());
+        assert_eq!(
+            unknown(admit_pointer(
+                &bytes,
+                &record,
+                &disagreeing,
+                &policy,
+                &trust
+            )),
+            "catalog_channel_unknown"
+        );
 
         // Through the whole resolve, the answer is the one channel refusal.
         let now = lillux::time::unix_secs_now();
@@ -1960,6 +2004,52 @@ mod native {
                 .unwrap_err(),
         );
         assert_eq!((code.as_str(), status), ("catalog_channel_unknown", 422));
+    }
+
+    #[test]
+    fn a_pointer_from_a_catalog_publisher_without_standing_is_refused_by_its_code() {
+        let catalog = catalog_key();
+        let policy = catalog_publisher(&catalog);
+        let pointer = signed_pointer(&catalog, SET, 3, NOW + 3600);
+        let record = pointer_record(&pointer, &catalog, SET, NOW + 3600);
+        let entry = pointer_entry(&record, &pointer);
+        let bytes = pointer.canonical_bytes().unwrap();
+        for (role, status, code) in [
+            (
+                SignerRole::Publisher,
+                SignerStatus::Retired,
+                "trust_signer_retired",
+            ),
+            (
+                SignerRole::Publisher,
+                SignerStatus::Revoked,
+                "publication_publisher_revoked",
+            ),
+            (
+                SignerRole::Operator,
+                SignerStatus::Active,
+                "publication_publisher_unpinned",
+            ),
+            (
+                SignerRole::ProjectAuthor,
+                SignerStatus::Active,
+                "publication_publisher_unpinned",
+            ),
+        ] {
+            let trust = trust_with_records(vec![(&catalog, role, status)]);
+            let refusal = admit_pointer(&bytes, &record, &entry, &policy, &trust).unwrap_err();
+            assert_eq!(refusal.code(), code, "{role:?} {status:?}");
+            let (structured_code, status_code, _) = structured(refusal.into_handler_error());
+            assert_eq!(structured_code, code, "{role:?} {status:?}");
+            assert_eq!(status_code, 422);
+        }
+        // The same key active in the publisher role admits the pointer.
+        let trust = trust_with_records(vec![(
+            &catalog,
+            SignerRole::Publisher,
+            SignerStatus::Active,
+        )]);
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_ok());
     }
 
     #[tokio::test]

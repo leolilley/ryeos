@@ -12,10 +12,14 @@
 //!    pinned node, node countersignature, `not_after`), its root is a pointer,
 //!    and the pointer blob hashes to the record's `pointer_hash`;
 //! 2. the pointer's signer is the publisher the policy names for the pointer's
-//!    namespace, that key is in this node's trust store, and the pointer
-//!    verifies under it. Any failure here, and a name the index does not list,
-//!    answers the one refusal `catalog_channel_unknown`, so the answer does not
-//!    say which of them it was;
+//!    namespace, that key stands in this node's registry as an active
+//!    publisher admitted for bundle manifests, and the pointer verifies under
+//!    it. The named publisher's own standing is refused by its code
+//!    (`publication_publisher_revoked`, `trust_signer_retired`,
+//!    `publication_publisher_unpinned`): that is this node's registry, not
+//!    the registry's answer. Any other failure here, and a name the index does
+//!    not list, answers the one refusal `catalog_channel_unknown`, so the
+//!    answer does not say which of them it was;
 //! 3. the pointer has not expired, and its sequence is not below the highest
 //!    this node has already accepted for the same registry node, namespace,
 //!    set and channel;
@@ -150,35 +154,76 @@ pub(super) fn check_entry_against_pointer_record(
 // ── Step 2 ──────────────────────────────────────────────────────────
 
 /// Step 2: the pointer's signer is the catalog publisher the policy names for
-/// the pointer's namespace, and the pointer verifies under that publisher's
-/// key from the trust store. `catalog_publisher` answers the fingerprint the
-/// applied policy names for a namespace, or `None` when it names none. Every
-/// failure is `None`; the caller does not tell them apart.
+/// the pointer's namespace, that publisher stands as
+/// [`check_catalog_publisher_standing`] requires, and the pointer verifies
+/// under its key from the trust store. `catalog_publisher` answers the
+/// fingerprint the applied policy names for a namespace, or `None` when it
+/// names none. A standing refusal keeps its own code; every other failure is
+/// `catalog_channel_unknown`, so the caller does not tell them apart.
 pub(super) fn admit_pointer(
     bytes: &[u8],
     record: &PublicationRecord,
     entry: &IndexEntry,
     catalog_publisher: &(dyn Fn(&str) -> Option<String> + Sync),
     trust: &TrustStore,
-) -> Option<SignedCatalogChannelPointer> {
-    let unverified = SignedCatalogChannelPointer::parse_unverified(bytes).ok()?;
-    let named = catalog_publisher(&unverified.body.catalog_namespace)?;
+) -> Result<SignedCatalogChannelPointer, PullRefusal> {
+    let unknown = || PullRefusal::ChannelUnknown {
+        name: entry.name.clone(),
+        version: entry.version.clone(),
+    };
+    let unverified = SignedCatalogChannelPointer::parse_unverified(bytes).map_err(|_| unknown())?;
+    let named = catalog_publisher(&unverified.body.catalog_namespace).ok_or_else(unknown)?;
     if unverified.publisher != named {
-        return None;
+        return Err(unknown());
     }
-    let signer = trust.get(&named)?;
-    let pointer =
-        SignedCatalogChannelPointer::parse_and_verify(bytes, &signer.verifying_key).ok()?;
+    check_catalog_publisher_standing(trust, &named)?;
+    let signer = trust.get(&named).ok_or_else(unknown)?;
+    let pointer = SignedCatalogChannelPointer::parse_and_verify(bytes, &signer.verifying_key)
+        .map_err(|_| unknown())?;
     if pointer.body.set_name != entry.name
         || pointer.body.channel != entry.version
         || pointer.body.set_name != record.bundle_name
         || pointer.body.channel != record.version
         || pointer.publisher != entry.publisher
     {
-        return None;
+        return Err(unknown());
     }
-    record.check_publisher_key(&pointer.publisher).ok()?;
-    Some(pointer)
+    record
+        .check_publisher_key(&pointer.publisher)
+        .map_err(|_| unknown())?;
+    Ok(pointer)
+}
+
+/// The catalog publisher a pointer is signed by stands as any publisher whose
+/// signature this node admits afresh: not revoked, not retired (a retired key
+/// verifies only what the node already holds), pinned in the publisher role,
+/// and admitted for bundle manifests as [`super::publisher_admitted`] judges.
+/// A key the registry does not hold, or holds in another role, is refused as
+/// unpinned.
+fn check_catalog_publisher_standing(
+    trust: &TrustStore,
+    fingerprint: &str,
+) -> Result<(), PullRefusal> {
+    let record = trust.signer(fingerprint);
+    if record.is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked) {
+        return Err(PullRefusal::PublisherRevoked {
+            fingerprint: fingerprint.to_owned(),
+        });
+    }
+    if trust.is_retired(fingerprint) {
+        return Err(PullRefusal::PublisherRetired {
+            fingerprint: fingerprint.to_owned(),
+        });
+    }
+    let publisher_role =
+        record.is_some_and(|record| record.role == ryeos_engine::trust::SignerRole::Publisher);
+    if publisher_role && super::publisher_admitted(trust, fingerprint) {
+        Ok(())
+    } else {
+        Err(PullRefusal::CatalogPublisherUnpinned {
+            fingerprint: fingerprint.to_owned(),
+        })
+    }
 }
 
 /// The catalog publisher fingerprint this node's applied `bundle_publication`
@@ -738,12 +783,6 @@ pub(super) async fn resolve_channel(
     trust: &TrustStore,
 ) -> HandlerResult<ResolvedChannel> {
     let refuse = PullRefusal::into_handler_error;
-    let unknown = || {
-        refuse(PullRefusal::ChannelUnknown {
-            name: indexed.entry.name.clone(),
-            version: indexed.entry.version.clone(),
-        })
-    };
     let node_key = check_public_key(key_doc, &pins.node).map_err(refuse)?;
     let described = http
         .get_json(
@@ -788,7 +827,7 @@ pub(super) async fn resolve_channel(
         catalog_publisher,
         trust,
     )
-    .ok_or_else(unknown)?;
+    .map_err(refuse)?;
 
     let key = ChannelKey::for_pointer(&pins.node, &pointer).map_err(refuse)?;
     let seen = read_channel_high_water(app_root, &key).map_err(refuse)?;
