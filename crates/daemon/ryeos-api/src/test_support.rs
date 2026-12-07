@@ -442,36 +442,24 @@ pub fn admit_key_into_class(
     }
 }
 
-/// Pin a key link adding `added` to the owner the node's operator key acts
-/// for, valid for `lifetime_secs`, and install it on the node's trust store.
-/// Returns the added key's principal id (`fp:` form). The key resolves to the
-/// operator's owner but holds no operator standing of its own.
-pub fn link_key_into_operator_owner(
+/// Pin a principal record whose root, the node's operator key, adds `key`,
+/// and install it on the node's trust store beside any records already
+/// pinned. Returns the added key's principal id (`fp:` form). The key resolves
+/// to the operator's owner but holds no operator standing of its own.
+pub fn add_key_to_operator_record(
     state: &mut AppState,
     key: &lillux::crypto::SigningKey,
-    lifetime_secs: u64,
 ) -> String {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .expect("load operator");
     let engine = Arc::make_mut(&mut state.engine);
-    engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
-    let owner = engine
-        .trust_store
-        .owner_for(&operator.principal_id())
-        .expect("operator owner")
-        .principal
-        .to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        operator.signing_key(),
-        key,
-        &owner,
-        lifetime_secs,
-    )
-    .expect("pin link");
-    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
+    if engine.trust_store.succession().is_none() {
+        engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
+    }
+    engine.trust_store = engine.trust_store.clone().with_pinned_record_for_tests(
+        ryeos_engine::trust::principal_pin_for_tests(operator.signing_key(), &[key]),
+    );
     format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
@@ -479,9 +467,7 @@ pub fn link_key_into_operator_owner(
 }
 
 /// Add `key` to the node's signer registry as an `Operator`-role signer with
-/// `status`. Returns the key's principal id (`fp:` form). Install signers
-/// before [`link_key_into_operator_owner`]: a link is pinned onto the store as
-/// it then stands.
+/// `status`. Returns the key's principal id (`fp:` form).
 pub fn add_operator_role_signer(
     state: &mut AppState,
     key: &lillux::crypto::SigningKey,

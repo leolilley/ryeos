@@ -22,7 +22,6 @@ pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-daemon-identity-proof-v1",
     "ryeos-endorsement-v2",
     "ryeos-forwarded-request-v1",
-    "ryeos-key-link-v1",
     "ryeos-offline-operation-authority-request-v1",
     "ryeos-offline-operation-request-v1",
     PRINCIPAL_EVENT_DOMAIN,

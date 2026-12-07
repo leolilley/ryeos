@@ -604,11 +604,11 @@ fn sign_items(
 /// The operator cannot endorse a project it does not own, so the second row is
 /// recorded by key B itself. An endorser is an Operator-role signer and so the
 /// operator: B is pinned as one so it can record. The non-operator reader is
-/// key C, linked to B's owner but not a signer: it speaks for the project
+/// key C, which B's principal record adds, but not a signer: it speaks for the project
 /// owner B's endorsement names, so it reads only the rows of projects that
 /// owner holds.
 #[tokio::test(flavor = "multi_thread")]
-async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_owners_projects() {
+async fn endorsement_list_shows_a_key_the_endorsers_record_adds_only_that_owners_projects() {
     let key_b = SigningKey::from_bytes(&[181_u8; 32]);
     let key_c = SigningKey::from_bytes(&[182_u8; 32]);
     let (h, fixture) = DaemonHarness::start_fast_with(
@@ -635,27 +635,20 @@ async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_ow
                 &key_c,
                 &["ryeos.execute.service.endorsements/list"],
             )?;
-            // C joins B's owner by a link B signs; C is not a signer.
-            let b_owner = ryeos_engine::trust::SuccessionGraph::default()
-                .ownership_of(&compute_fingerprint(&key_b.verifying_key()))
-                .expect("B owns a principal")
-                .principal
-                .to_string();
-            ryeos_engine::trust::pin_link_for_tests(
+            // B's principal record adds C; C is not a signer.
+            ryeos_engine::trust::pin_principal_record_for_tests(
                 state_path,
                 &fixture.node,
                 &key_b,
-                &key_c,
-                &b_owner,
-                3600,
+                &[&key_c],
             )
-            .map_err(|error| anyhow::anyhow!("pin C's link to B's owner: {error}"))?;
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
             Ok(())
         },
         |_| {},
     )
     .await
-    .expect("start daemon with an endorser and a linked reader");
+    .expect("start daemon with an endorser and a reader its record adds");
     let operator_project = project_identity(&fixture.user);
     let b_project = project_named(&key_b, "b-project");
     assert_ne!(operator_project.owner(), b_project.owner());
@@ -703,7 +696,7 @@ async fn endorsement_list_shows_a_key_linked_to_the_endorsers_owner_only_that_ow
     assert_eq!(projects, expected, "{all:#}");
     assert!(all["result"]["ledger_head"].is_string(), "{all:#}");
 
-    // C, linked to B's owner, sees only B's row, and no ledger head.
+    // C, which B's record adds, sees only B's row, and no ledger head.
     let list_as_c = |params: Value| {
         let (h, fixture, key_c) = (&h, &fixture, &key_c);
         async move {

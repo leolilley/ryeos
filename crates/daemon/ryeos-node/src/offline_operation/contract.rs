@@ -460,21 +460,6 @@ pub enum RefusalReason {
     LocalSignerOnly,
     /// Authority-bearing, and the node's signed profile does not delegate it.
     NotDelegable,
-    /// The operation requires a constrained grant and the grant carries no
-    /// constraint for its scope.
-    GrantConstraintMissing,
-    /// A constraint on the grant does not hold for the request.
-    GrantConstraintViolated,
-    /// The argument that must name the request's own signer names another key.
-    SignerBoundArgumentMismatch,
-    /// The grant has no uses left.
-    GrantUsesExhausted,
-    /// A single-use grant is presented while the node carries no ceiling on
-    /// how long such a grant may last.
-    GrantCeilingUnavailable,
-    /// The grant was not issued by an active key of the principal that owns
-    /// the node's operator key.
-    KeyLinkGrantNotOperatorIssued,
     Expired,
     FromTheFuture,
     InvalidLifetime,
@@ -511,12 +496,6 @@ impl RefusalReason {
             Self::ScopeNotGranted => "scope_not_granted",
             Self::LocalSignerOnly => "local_signer_only",
             Self::NotDelegable => "not_delegable",
-            Self::GrantConstraintMissing => "grant_constraint_missing",
-            Self::GrantConstraintViolated => "grant_constraint_violated",
-            Self::SignerBoundArgumentMismatch => "signer_bound_argument_mismatch",
-            Self::GrantUsesExhausted => "grant_uses_exhausted",
-            Self::GrantCeilingUnavailable => "grant_ceiling_unavailable",
-            Self::KeyLinkGrantNotOperatorIssued => "key_link_grant_not_operator_issued",
             Self::Expired => "expired",
             Self::FromTheFuture => "from_the_future",
             Self::InvalidLifetime => "invalid_lifetime",

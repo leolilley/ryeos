@@ -64,8 +64,8 @@ markers = ["node/init/profiles"]
 [authority]
 paths = [
     "crates/bin/daemon/tests/e2e-coverage.toml",
+    "crates/bin/cli/src/doctor_record_keys.rs",
     "crates/bin/cli/src/lifecycle_credential_backup.rs",
-    "crates/bin/cli/src/lifecycle_key_link.rs",
     "crates/bin/cli/src/lifecycle_offline_operation.rs",
     "crates/bin/cli/src/lifecycle_principal_authoring.rs",
     "crates/bin/cli/src/lifecycle_trust.rs",
@@ -81,7 +81,6 @@ paths = [
     "crates/daemon/ryeos-app/src/principal.rs",
     "crates/daemon/ryeos-app/src/project_owner.rs",
     "crates/daemon/ryeos-app/src/project_registry.rs",
-    "crates/daemon/ryeos-node/src/key_link.rs",
     "crates/daemon/ryeos-node/src/offline_operation/**",
     "crates/engine/ryeos-engine/src/authority/trust/**",
     "crates/engine/ryeos-engine/src/principal_contract.rs",
@@ -258,7 +257,7 @@ paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos
 
 [tests.directive_runtime_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
-paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
+paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-api/src/handlers/models_options.rs", "crates/daemon/ryeos-api/src/handlers/threads_input.rs", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
 
 [tests.node_status_exit_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
@@ -335,7 +334,7 @@ paths = ["bundles/core/.ryeos/services/identity/**", "crates/daemon/ryeos-api/sr
 authority = true
 
 [tests.graph_action_completes_with_permitted_cap_e2e]
-covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
+covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/callback_token.rs"]
 
 [tests.graph_crash_recovery_e2e]
@@ -395,7 +394,7 @@ paths = ["crates/daemon/ryeos-app/src/host_access.rs"]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
 [tests.inline_in_process_child_lineage_e2e]
-covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
+covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]
 
 [tests.install_boundary_guard]
@@ -613,6 +612,11 @@ authority = true
 [tests.remote_offline_operation_delivery_e2e]
 covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
+authority = true
+
+[tests.remote_worker_run_refusals_e2e]
+covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**"]
 authority = true
 
 [tests.required_caps_e2e]

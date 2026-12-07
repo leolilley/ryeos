@@ -279,7 +279,7 @@ mod tests {
     use lillux::crypto::key_file::SlotSpec;
     use lillux::wallet_host::Zeroizing;
 
-    use super::super::domains::{KEY_LINK_DOMAIN, frame};
+    use super::super::domains::{REMOTE_DELEGATION_DOMAIN, frame};
     use super::super::{WALLET_NO_TERMINAL, WALLET_PASSWORD_WRONG};
     use super::*;
 
@@ -334,10 +334,12 @@ mod tests {
         let signer =
             PersonSigner::resolve_with_socket(&path, Box::new(Typed(b"pw")), None).unwrap();
         assert!(!signer.uses_agent());
-        let signature = signer.sign_in_domain(KEY_LINK_DOMAIN, b"body").unwrap();
+        let signature = signer
+            .sign_in_domain(REMOTE_DELEGATION_DOMAIN, b"body")
+            .unwrap();
         lillux::crypto::verify_ed25519(
             &key.verifying_key(),
-            &frame(KEY_LINK_DOMAIN, b"body").unwrap(),
+            &frame(REMOTE_DELEGATION_DOMAIN, b"body").unwrap(),
             &signature,
         )
         .unwrap();

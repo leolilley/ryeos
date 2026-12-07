@@ -2201,7 +2201,6 @@ mod tests {
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
-                offline_constraints: Vec::new(),
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &"a".repeat(64),
                     None,
@@ -2833,7 +2832,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_linked_into_the_operator_owner_is_judged_by_membership() {
+    fn a_key_the_operators_record_adds_is_judged_by_membership() {
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
         crate::test_support::set_membership_classes(
             &mut state,
@@ -2851,35 +2850,33 @@ mod tests {
             &retired,
             ryeos_engine::trust::SignerStatus::Retired,
         );
-        // Two keys linked into the operator's owner in turn: one granted with
-        // no class, then one granted into a class (one grant per key). The
-        // helper pins one link at a time, so each key is linked just before
-        // it is judged.
-        let linked = SigningKey::from_bytes(&[107u8; 32]);
-        crate::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
+        // Two keys the operator's principal record adds, in turn: one granted
+        // with no class, then one granted into a class (one grant per key).
+        let added = SigningKey::from_bytes(&[107u8; 32]);
+        crate::test_support::add_key_to_operator_record(&mut state, &added);
 
         // A token whose record has no class, with the policy naming a class
         // only for other tokens.
-        let classless = retain_claimed_token(&state, "token-linked", 2, None, "");
+        let classless = retain_claimed_token(&state, "token-added", 2, None, "");
         let guest = retain_claimed_token(
             &state,
-            "token-linked-guest",
+            "token-added-guest",
             token_format_version(),
             None,
             "membership_class = \"guest\"\n",
         );
 
-        // The linked key keeps only its own grant: with no class it is
+        // The added key keeps only its own grant: with no class it is
         // refused, and with a class its scopes are cut by the class ceiling.
-        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &classless);
-        let error = verify_as(&state, &linked, &fp, "nonce-member-linked")
-            .expect_err("a linked key is judged by membership");
+        let fp = grant_issued_by(&state, &added, &MEMBER_SCOPES, &classless);
+        let error = verify_as(&state, &added, &fp, "nonce-member-added")
+            .expect_err("a key the record adds is judged by membership");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-        let linked_member = SigningKey::from_bytes(&[109u8; 32]);
-        crate::test_support::link_key_into_operator_owner(&mut state, &linked_member, 3600);
-        let fp = grant_issued_by(&state, &linked_member, &MEMBER_SCOPES, &guest);
-        let principal = verify_as(&state, &linked_member, &fp, "nonce-member-linked-guest")
-            .expect("a linked key with a class is admitted at its class");
+        let added_member = SigningKey::from_bytes(&[109u8; 32]);
+        crate::test_support::add_key_to_operator_record(&mut state, &added_member);
+        let fp = grant_issued_by(&state, &added_member, &MEMBER_SCOPES, &guest);
+        let principal = verify_as(&state, &added_member, &fp, "nonce-member-added-guest")
+            .expect("a key the record adds, with a class, is admitted at its class");
         assert_eq!(principal.member_class.as_deref(), Some("guest"));
         assert_eq!(principal.scopes, ["ryeos.fetch.item.read"]);
 

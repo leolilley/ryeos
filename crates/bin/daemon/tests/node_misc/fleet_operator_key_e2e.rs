@@ -374,7 +374,7 @@ fn a_different_supplied_key_over_a_completed_node_is_refused() {
 }
 
 /// A node whose operator key is held off its volume starts, and answers an
-/// operator-only service to that key with no key link. The fast fixture node
+/// operator-only service to that key with no principal record. The fast fixture node
 /// is a real daemon whose operator genesis is public; moving the operator's
 /// private key off the volume is the state a node initialised with a supplied
 /// key is in.

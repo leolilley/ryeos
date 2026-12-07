@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T16:46:32Z:aab0768a85783ababbebba47325b705c18f49c7def43632307ca1f0577a1af2f:limwnV/x4TbnkSERJx3Eyo5lCVgkYGt8rY/4dMaviLmIjs3rVVC9uG0cWa/E8viEYZEsaihs+fP7fXqGNLsQDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T10:58:49Z:1f307d643c3f4055da52e0b3641e140ef6b77dcc7f19a058ee24a2fe12129992:NnrzDTnY4cghWmTd58xWXRNdtR+hnMTifBYw3KKbYmwg2vraPYwBr5j++p07sy81AjZpILGSJdXrq68mwi7MCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -453,13 +453,12 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 2
+    schema: 3
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:
