@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T21:30:31Z:1f0c67beb2b3f044383506f8202ac50606ca33c66af415b7447f647a0308e02e:6b9I/kscmaT5EgEmy0LX42mH1hX9Ile1zqxK1KgDimPGqyrHik+6pX17jRMYzb2KtLzRKWILnPJBWxODhSocDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T23:26:25Z:104a688f425d16ba0cb0020c5ca4173488f8983ee4ddf3d280246c6aca32246b:ClFW/bT+HdGJWIGYjhLzUp9MgXcpL2utzRRy2rMDDEemNExDYgyPj+UoFYcQM5pGdxGqfOXcUpHYO45r+fmFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -37,6 +37,22 @@ The `upgrade` row runs the check `ryeos node upgrade --dry-run` makes: `ok` when
 no step would change the node and nothing blocks it, `warn` with the first
 finding and the fix `ryeos node upgrade --app-root <app> --dry-run` otherwise,
 and `n/a` when the node is not initialized. Unlike the start check, it also reports installed bundles that differ from the new bundle tree and a policy generation built from a node profile whose shipped content has changed; a node that recorded no profile digest is listed as not checked, and one whose record does not verify is refused with `node_upgrade_check_failed`.
+
+The `operator_sections_not_reapplied` row lists each operator-applied policy
+section that an upgrade reset to the shipped value (`ryeos node upgrade
+--reset-section`) and that you have neither applied again nor accepted. It is
+`n/a` when the node is not initialized or no upgrade has reset such a section,
+`ok` when every recorded section is settled, and `warn` while any is listed,
+with each section's name, the digest of your value that was replaced, the
+digest of the shipped value it was replaced with and the digest of the shipped
+value now. A section leaves the list when you apply your own value again with
+`ryeos node policy-apply <section> <source.yaml>` (the generation holds it as
+operator-applied with a body other than the shipped one), or when you accept
+the shipped value with `ryeos node policy-apply --accept-shipped <section>`.
+An acceptance names the digest of the value accepted, so a later, different
+shipped value lists the section again. The records behind the row are
+`policy-sections-not-reapplied.json` and `policy-shipped-acceptances.json`,
+both signed by the node key, beside the policy generation.
 
 The `accounting_ledger` row reads the ledger file's header (it does not open
 the database): `current`, `absent`, an open write-ahead log (a warning, never a failure: a

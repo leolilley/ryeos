@@ -17,6 +17,7 @@ use ryeos_app::state::AppState;
 use ryeos_app::state_store::NewThreadRecord;
 use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
+use ryeos_runtime::model_target::EffortSchemaFacts;
 use ryeos_state::objects::{
     EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
     PinnedTerminalPublication,
@@ -84,6 +85,14 @@ impl OptionsSource for Fake {
 
     fn runtime_rule(&self, _kind: &str) -> Result<RebindRule, HandlerError> {
         Ok(self.rule)
+    }
+
+    fn effort_schema(
+        &self,
+        _provider_id: &str,
+        _model: &str,
+    ) -> Result<Option<EffortSchemaFacts>, HandlerError> {
+        Ok(None)
     }
 
     fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {

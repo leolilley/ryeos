@@ -343,9 +343,15 @@ impl HostAccessGrant {
                 self.item
             );
         }
-        if !canonical_digest(&self.signer) {
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.signer) {
+            let lower = self.signer.to_ascii_lowercase();
+            let fix = if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+                format!("; did you mean {lower}?")
+            } else {
+                String::new()
+            };
             bail!(
-                "host_access grant `{}` signer is not a 64-hex fingerprint",
+                "host_access grant `{}` signer is not a 64-hex fingerprint: fingerprints are 64 lowercase hex ({error}){fix}",
                 self.id
             );
         }
@@ -418,8 +424,8 @@ impl HostAccessGrant {
     }
 }
 
-/// 64 lowercase hex: the form every RyeOS content digest and signer
-/// fingerprint takes.
+/// 64 lowercase hex: the form every RyeOS content digest takes. Signer
+/// fingerprints are judged by `lillux::crypto::Fingerprint::parse`.
 pub fn canonical_digest(value: &str) -> bool {
     value.len() == 64
         && value
@@ -536,6 +542,33 @@ mod tests {
         assert_eq!(refusal.code, HostAccessRefusal::NOT_GRANTED);
         assert!(refusal.message.contains(&granted.item));
         assert!(refusal.message.contains("ryeos node host-access grant"));
+    }
+
+    #[test]
+    fn uppercase_signer_is_refused_with_the_lowercased_fix_and_digests_are_unchanged() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        // Fingerprint half.
+        let mut bad = grant();
+        bad.signer = upper.clone();
+        let error = policy(vec![bad]).validate().unwrap_err().to_string();
+        assert!(
+            error.contains("signer is not a 64-hex fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(error.contains(&format!("did you mean {lower}?")), "{error}");
+        // Digest half: the same uppercase input was refused by
+        // `canonical_digest` before and still is.
+        assert!(!canonical_digest(&upper));
+        assert!(canonical_digest(&lower));
+        let mut bad = grant();
+        bad.source_closure = Some(upper);
+        let error = policy(vec![bad]).validate().unwrap_err().to_string();
+        assert!(
+            error.contains("source_closure is not a 64-hex digest"),
+            "{error}"
+        );
     }
 
     #[test]

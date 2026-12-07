@@ -331,6 +331,22 @@ impl DaemonRpcClient {
         self.request_dedicated(method, params, None).await
     }
 
+    /// One RPC whose work takes as long as its input is large and still
+    /// completes after the caller stops waiting, on a dedicated connection
+    /// with no transport timer: a project snapshot of a large export. A
+    /// transport timeout there reports failure for a snapshot the daemon goes
+    /// on to write, and a retry then meets "project head changed". A genuine
+    /// failure still returns as one: the daemon's own error, or the
+    /// connection closing. What bounds the wait is the admitted execution
+    /// policy of the caller, as for an inline dispatch.
+    pub async fn request_long_running(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, RpcError> {
+        self.request_dedicated(method, params, None).await
+    }
+
     fn parse_response(response_bytes: &[u8], request_id: u64) -> Result<Value, RpcError> {
         let response: RpcResponseFrame = rmp_serde::from_slice(response_bytes)?;
 
@@ -530,6 +546,77 @@ mod tests {
         assert_eq!(result["phase"], "waiting");
         assert_eq!(result["child_thread_id"], "T-child");
         task.await.unwrap();
+    }
+
+    /// A daemon that answers after the default-style bound has passed: the
+    /// bounded call reports a timeout, the long-running call returns the
+    /// result.
+    async fn spawn_slow_server(
+        delay: Duration,
+        answer: fn(&Value) -> Value,
+    ) -> (tempfile::TempDir, PathBuf, tokio::task::JoinHandle<()>) {
+        let dir = tempfile::tempdir().unwrap();
+        let socket_path = dir.path().join("ryeosd.sock");
+        let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
+        let task = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let req_bytes = framing::recv_frame(&mut stream).await.unwrap();
+                    let request: Value = rmp_serde::from_slice(&req_bytes).unwrap();
+                    tokio::time::sleep(delay).await;
+                    let mut response = answer(&request);
+                    response["request_id"] = request["request_id"].clone();
+                    let bytes = rmp_serde::to_vec_named(&response).unwrap();
+                    let _ = framing::send_frame(&mut stream, &bytes).await;
+                });
+            }
+        });
+        (dir, socket_path, task)
+    }
+
+    #[tokio::test]
+    async fn a_long_running_call_returns_the_result_a_bounded_call_gave_up_on() {
+        let (_dir, socket_path, task) = spawn_slow_server(
+            Duration::from_millis(300),
+            |_| serde_json::json!({"result": {"created": true}}),
+        )
+        .await;
+        let client = DaemonRpcClient::new(socket_path);
+        let bounded = client
+            .request_with_timeout(
+                "runtime.project_snapshot",
+                serde_json::json!({}),
+                Some(Duration::from_millis(50)),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(bounded, RpcError::Timeout { .. }), "{bounded:?}");
+        let result = client
+            .request_long_running("runtime.project_snapshot", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert_eq!(result["created"], true);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_long_running_call_that_fails_is_still_a_failure() {
+        let (_dir, socket_path, task) = spawn_slow_server(
+            Duration::from_millis(100),
+            |_| serde_json::json!({"error": {"code": "snapshot_failed", "message": "no"}}),
+        )
+        .await;
+        let client = DaemonRpcClient::new(socket_path);
+        let err = client
+            .request_long_running("runtime.project_snapshot", serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RpcError::RequestFailed { ref code, .. } if code == "snapshot_failed"),
+            "{err:?}"
+        );
+        task.abort();
     }
 
     #[test]
