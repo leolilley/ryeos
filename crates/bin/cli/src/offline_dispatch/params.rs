@@ -24,8 +24,12 @@ pub(super) fn bind_params_minimal(
     // dispatch; they still undergo project-policy binding below.
     let mut params = match crate::arg_bind::bind_declared_shortcuts(tail, command)? {
         Some(input) => input,
-        None => ryeos_runtime::arg_binder::bind_argv_with_command(tail, Some(command))
-            .map_err(|detail| CliError::Local { detail })?,
+        None => ryeos_runtime::arg_binder::bind_argv_with_command(tail, Some(command)).map_err(
+            |detail| CliError::Local {
+                detail,
+                fix: crate::error::fix::USAGE.into(),
+            },
+        )?,
     };
 
     // Keep descriptor defaults and structured input as JSON. Rebinding all
@@ -49,7 +53,10 @@ pub(super) fn bind_params_with_schema(
 ) -> Result<Value, CliError> {
     let contract =
         InvocationInputContract::from_lightweight_schema_value(&serde_json::json!(service_schema))
-            .map_err(|detail| CliError::Local { detail })?;
+            .map_err(|detail| CliError::Local {
+                detail,
+                fix: crate::error::fix::BUNDLE.into(),
+            })?;
     let mut params = bind_params_minimal(tail, command, project_path)?;
 
     // An explicit project policy already bound (or deliberately omitted) its
@@ -86,6 +93,7 @@ pub(super) fn bind_params_with_schema(
                             )
                         }
                     ),
+                    fix: crate::error::fix::USAGE.into(),
                 });
             }
         }
@@ -93,8 +101,12 @@ pub(super) fn bind_params_with_schema(
 
     // Live dispatch uses this same descriptor-driven normalizer. Standalone
     // service transport must carry typed JSON too, not raw CLI scalar strings.
-    ryeos_runtime::arg_binder::normalize_params_with_contract(params, contract.as_ref())
-        .map_err(|detail| CliError::Local { detail })
+    ryeos_runtime::arg_binder::normalize_params_with_contract(params, contract.as_ref()).map_err(
+        |detail| CliError::Local {
+            detail,
+            fix: crate::error::fix::USAGE.into(),
+        },
+    )
 }
 
 fn normalize_project_param(
@@ -146,6 +158,7 @@ pub(super) fn expand_template(
     )
     .map_err(|error| CliError::Local {
         detail: format!("invalid rye-expr/1 offline subprocess template: {error}"),
+        fix: crate::error::fix::BUNDLE.into(),
     })?;
     ryeos_runtime::reject_removed_single_brace_interpolation(
         &compiled,
@@ -153,6 +166,7 @@ pub(super) fn expand_template(
     )
     .map_err(|error| CliError::Local {
         detail: format!("invalid rye-expr/1 offline subprocess template: {error}"),
+        fix: crate::error::fix::BUNDLE.into(),
     })?;
     let context = serde_json::json!({
         "params_json": params_json,
@@ -162,12 +176,14 @@ pub(super) fn expand_template(
     let rendered = ryeos_runtime::render_template(&compiled, &context, &evaluation_limits)
         .map_err(|error| CliError::Local {
             detail: format!("render rye-expr/1 offline subprocess template: {error}"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
     rendered
         .as_str()
         .map(ToOwned::to_owned)
         .ok_or_else(|| CliError::Local {
             detail: "rye-expr/1 offline subprocess template must produce string".into(),
+            fix: crate::error::fix::BUNDLE.into(),
         })
 }
 
