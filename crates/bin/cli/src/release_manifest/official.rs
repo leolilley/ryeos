@@ -34,4 +34,33 @@ mod tests {
             ryeos_engine::authority::trust::OFFICIAL_PUBLISHER_FINGERPRINTS[0]
         );
     }
+
+    /// The shell verifiers hold the key inline as SPKI PEM and the official
+    /// fingerprint as text; both must be the compiled ones.
+    #[test]
+    fn the_shell_verifier_holds_the_compiled_key_and_fingerprint() {
+        use base64::Engine as _;
+        let script = include_str!("../../../../../scripts/lib/release-manifest-verify.sh");
+        let raw = pinned_raw();
+        // The fixed ASN.1 prefix of an Ed25519 SubjectPublicKeyInfo.
+        let mut der = vec![
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ];
+        der.extend_from_slice(&raw);
+        let pem_body = base64::engine::general_purpose::STANDARD.encode(der);
+        assert!(
+            script.contains(&format!(
+                "-----BEGIN PUBLIC KEY-----\n{pem_body}\n-----END PUBLIC KEY-----"
+            )),
+            "scripts/lib/release-manifest-verify.sh does not hold the compiled official key"
+        );
+        assert!(script.contains(&format!(
+            "_RYEOS_OFFICIAL_PUBLISHER_FP={}",
+            ryeos_engine::authority::trust::OFFICIAL_PUBLISHER_FINGERPRINTS[0]
+        )));
+    }
+
+    fn pinned_raw() -> Vec<u8> {
+        official_pinned_keys()[0].key.raw_bytes().to_vec()
+    }
 }

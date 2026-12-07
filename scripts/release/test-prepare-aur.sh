@@ -54,14 +54,46 @@ tar -C "$tmp" -czf "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     ryeos-bundles-1.2.3-x86_64
 expected_bundle="$(sha256sum "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz" | awk '{print $1}')"
 
+# A rehearsal manifest signed by a key made here (never a stored key). MF is
+# set to the prepare-aur flags naming it; DIGEST_OVERRIDE swaps the bundle's
+# recorded digest to make a tampered release.
+openssl genpkey -algorithm ed25519 -out "$tmp/rehearsal-key.pem" 2>/dev/null
+openssl pkey -in "$tmp/rehearsal-key.pem" -pubout -out "$tmp/rehearsal-pub.pem"
+openssl genpkey -algorithm ed25519 -out "$tmp/other-key.pem" 2>/dev/null
+rehearsal_fp="$(openssl pkey -in "$tmp/rehearsal-key.pem" -pubout -outform DER | tail -c 32 | sha256sum | awk '{print $1}')"
+manifest_seq=0
+make_manifest() { # ARCHIVE BUNDLE [SIGNING_KEY] [MANIFEST_NAME]
+    local archive="$1" bundle="$2" key="${3:-$tmp/rehearsal-key.pem}" name="${4:-ryeos-release-rehearsal-1.2.3.manifest.json}" dir
+    manifest_seq=$((manifest_seq + 1))
+    dir="$tmp/manifest-$manifest_seq"
+    mkdir -p "$dir"
+    python3 -I - "$dir/$name" "$rehearsal_fp" "$archive" "$bundle" "${DIGEST_OVERRIDE:-}" <<'PY'
+import hashlib, json, os, sys
+out, fp, archive, bundle, override = sys.argv[1:6]
+def entry(path, digest=None):
+    data = open(path, "rb").read()
+    return {"name": os.path.basename(path), "bytes": len(data),
+            "sha256": "sha256:" + (digest or hashlib.sha256(data).hexdigest())}
+json.dump({"schema": "ryeos-release-manifest/1", "version": "1.2.3", "tag": "v1.2.3",
+           "source_sha": "a" * 40, "source_date_epoch": 1764000000, "build_run": "test",
+           "publisher_fp": fp,
+           "archives": [entry(archive), entry(bundle, override or None)]},
+          open(out, "w"), indent=1)
+PY
+    { printf 'ryeos-release-manifest/1\n'; cat "$dir/$name"; } > "$dir/message"
+    openssl pkeyutl -sign -inkey "$key" -rawin -in "$dir/message" -out "$dir/sig.bin"
+    printf 'ed25519:%s\n' "$(base64 -w0 "$dir/sig.bin")" > "$dir/$name.sig"
+    MF=(--manifest "$dir/$name" --manifest-sig "$dir/$name.sig" --trust-pubkey "$tmp/rehearsal-pub.pem")
+}
+
+make_manifest "$tmp/v1.2.3.tar.gz" "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz"
 PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
     --archive "$tmp/v1.2.3.tar.gz" \
     --bundle-archive "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     --output "$tmp/out" \
     --signer-fingerprint "$fingerprint" \
-    --expected-sha256 "$expected" \
-    --expected-bundle-sha256 "$expected_bundle"
+    "${MF[@]}"
 
 for package in ryeos ryeos-mcp; do
     grep -qx 'pkgver=1.2.3' "$tmp/out/$package/PKGBUILD"
@@ -79,14 +111,14 @@ mv "$bundle_root/.ryeos/node/init/profiles/hosted-workflow.yaml" \
 tar -C "$tmp" -czf "$tmp/missing-init-profile.tar.gz" \
     ryeos-bundles-1.2.3-x86_64
 missing_profile_sha="$(sha256sum "$tmp/missing-init-profile.tar.gz" | awk '{print $1}')"
+make_manifest "$tmp/v1.2.3.tar.gz" "$tmp/missing-init-profile.tar.gz"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
     --archive "$tmp/v1.2.3.tar.gz" \
     --bundle-archive "$tmp/missing-init-profile.tar.gz" \
     --output "$tmp/missing-profile-output" \
     --signer-fingerprint "$fingerprint" \
-    --expected-sha256 "$expected" \
-    --expected-bundle-sha256 "$missing_profile_sha" >/dev/null 2>&1; then
+    "${MF[@]}" >/dev/null 2>&1; then
     echo "expected AUR preparation to reject a missing node init profile" >&2
     exit 1
 fi
@@ -103,14 +135,14 @@ profile_contract_archive="$profile_contract_fixture/ryeos-bundles-1.2.3-x86_64.t
 tar -C "$tmp" -czf "$profile_contract_archive" \
     ryeos-bundles-1.2.3-x86_64
 profile_contract_sha="$(sha256sum "$profile_contract_archive" | awk '{print $1}')"
+make_manifest "$tmp/v1.2.3.tar.gz" "$profile_contract_archive"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
     --archive "$tmp/v1.2.3.tar.gz" \
     --bundle-archive "$profile_contract_archive" \
     --output "$tmp/mismatched-profile-output" \
     --signer-fingerprint "$fingerprint" \
-    --expected-sha256 "$expected" \
-    --expected-bundle-sha256 "$profile_contract_sha" >/dev/null 2>&1; then
+    "${MF[@]}" >/dev/null 2>&1; then
     echo "expected AUR preparation to reject a mismatched node init profile" >&2
     exit 1
 fi
@@ -121,43 +153,89 @@ mkdir "$bundle_root/.ryeos/node/init/legacy-seed"
 legacy_init_archive="$tmp/legacy-init-input.tar.gz"
 tar -C "$tmp" -czf "$legacy_init_archive" ryeos-bundles-1.2.3-x86_64
 legacy_init_sha="$(sha256sum "$legacy_init_archive" | awk '{print $1}')"
+make_manifest "$tmp/v1.2.3.tar.gz" "$legacy_init_archive"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
     --archive "$tmp/v1.2.3.tar.gz" \
     --bundle-archive "$legacy_init_archive" \
     --output "$tmp/legacy-init-output" \
     --signer-fingerprint "$fingerprint" \
-    --expected-sha256 "$expected" \
-    --expected-bundle-sha256 "$legacy_init_sha" >/dev/null 2>&1; then
+    "${MF[@]}" >/dev/null 2>&1; then
     echo "expected AUR preparation to reject a parallel legacy init input" >&2
     exit 1
 fi
 rmdir "$bundle_root/.ryeos/node/init/legacy-seed"
 
+make_manifest "$tmp/v1.2.3.tar.gz" "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
     --archive "$tmp/v1.2.3.tar.gz" \
     --bundle-archive "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     --output "$tmp/bad" \
     --signer-fingerprint FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF \
-    --expected-sha256 "$expected" \
-    --expected-bundle-sha256 "$expected_bundle" >/dev/null 2>&1; then
+    "${MF[@]}" >/dev/null 2>&1; then
     echo "expected signer mismatch to fail" >&2
     exit 1
 fi
 
+DIGEST_OVERRIDE=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff make_manifest "$tmp/v1.2.3.tar.gz" "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
     --archive "$tmp/v1.2.3.tar.gz" \
     --bundle-archive "$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     --output "$tmp/bad-bundle" \
     --signer-fingerprint "$fingerprint" \
-    --expected-sha256 "$expected" \
-    --expected-bundle-sha256 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff \
-    >/dev/null 2>&1; then
+    "${MF[@]}" >/dev/null 2>&1; then
     echo "expected bundle checksum mismatch to fail" >&2
     exit 1
 fi
+
+# The manifest is the only source of the archives' sums.
+refuses() { # DESCRIPTION, then the prepare-aur arguments after the common ones
+    local description="$1"; shift
+    if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
+        --tag v1.2.3 --bundle-archive "$bundle_input" --signer-fingerprint "$fingerprint" \
+        --output "$tmp/refused-$manifest_seq" "$@" >/dev/null 2>&1; then
+        echo "expected AUR preparation to refuse: $description" >&2
+        exit 1
+    fi
+}
+bundle_input="$tmp/ryeos-bundles-1.2.3-x86_64.tar.gz"
+# A tampered source archive with the manifest of the genuine one.
+make_manifest "$tmp/v1.2.3.tar.gz" "$bundle_input"
+mkdir -p "$tmp/tampered"
+{ cat "$tmp/v1.2.3.tar.gz"; printf 'x'; } > "$tmp/tampered/v1.2.3.tar.gz"
+refuses "a tampered source archive" --archive "$tmp/tampered/v1.2.3.tar.gz" "${MF[@]}"
+# A manifest re-signed under another key.
+make_manifest "$tmp/v1.2.3.tar.gz" "$bundle_input" "$tmp/other-key.pem"
+refuses "a manifest signed by another key" --archive "$tmp/v1.2.3.tar.gz" "${MF[@]}"
+# A rehearsal manifest without its trust key is checked against the official
+# key and refused.
+make_manifest "$tmp/v1.2.3.tar.gz" "$bundle_input"
+refuses "a rehearsal manifest verified under the official key" --archive "$tmp/v1.2.3.tar.gz" \
+    --manifest "${MF[1]}" --manifest-sig "${MF[3]}"
+# A real-named manifest may not name its own key.
+make_manifest "$tmp/v1.2.3.tar.gz" "$bundle_input" "$tmp/rehearsal-key.pem" ryeos-release-1.2.3.manifest.json
+refuses "a real manifest naming its own key" --archive "$tmp/v1.2.3.tar.gz" "${MF[@]}"
+# A signature without the context prefix.
+make_manifest "$tmp/v1.2.3.tar.gz" "$bundle_input"
+openssl pkeyutl -sign -inkey "$tmp/rehearsal-key.pem" -rawin -in "${MF[1]}" -out "$tmp/noprefix.bin"
+printf 'ed25519:%s\n' "$(base64 -w0 "$tmp/noprefix.bin")" > "$tmp/noprefix.sig"
+refuses "a signature made without the context prefix" --archive "$tmp/v1.2.3.tar.gz" \
+    --manifest "${MF[1]}" --manifest-sig "$tmp/noprefix.sig" --trust-pubkey "$tmp/rehearsal-pub.pem"
+
+# The inline official key and fingerprint are the compiled ones, and the
+# installer carries a byte-identical copy of the verifier block.
+[[ "$(sed -n 's/^_RYEOS_OFFICIAL_PUBLISHER_FP=//p' "$root/scripts/lib/release-manifest-verify.sh")" == "$official_fp" ]] || {
+    echo "the inline official publisher fingerprint differs from the compiled one" >&2
+    exit 1
+}
+block() { sed -n '/^# >>> release-manifest-verify$/,/^# <<< release-manifest-verify$/p' "$1"; }
+[[ -n "$(block "$root/scripts/lib/release-manifest-verify.sh")" ]]
+cmp <(block "$root/scripts/lib/release-manifest-verify.sh") <(block "$root/deploy/install/ryeos-install.sh") || {
+    echo "ryeos-install.sh's verifier block differs from scripts/lib/release-manifest-verify.sh" >&2
+    exit 1
+}
 
 # The package builds and checks the node pair as the release's standard image
 # does: the standard set's features from the repository's one list, one Cargo

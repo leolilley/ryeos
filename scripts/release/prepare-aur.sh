@@ -11,9 +11,11 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=scripts/lib/ryeos-terminal.sh
 source "$root/scripts/lib/ryeos-terminal.sh"
 ryeos_term_init
+# shellcheck source=scripts/lib/release-manifest-verify.sh
+source "$root/scripts/lib/release-manifest-verify.sh"
 
 usage() {
-    ryeos_term_fail "usage: $0 --tag vX.Y.Z --archive PATH --bundle-archive PATH --output DIR --signer-fingerprint HEX --expected-sha256 HEX --expected-bundle-sha256 HEX"
+    ryeos_term_fail "usage: $0 --tag vX.Y.Z --archive PATH --bundle-archive PATH --output DIR --signer-fingerprint HEX --manifest FILE --manifest-sig FILE [--trust-pubkey PEM (rehearsal manifests only)]"
     exit 2
 }
 
@@ -22,8 +24,9 @@ archive=""
 bundle_archive=""
 output=""
 signer_fingerprint=""
-expected_sha256=""
-expected_bundle_sha256=""
+manifest=""
+manifest_sig=""
+trust_pubkey=""
 while (($#)); do
     case "$1" in
         --tag) tag="${2:-}"; shift 2 ;;
@@ -31,13 +34,14 @@ while (($#)); do
         --bundle-archive) bundle_archive="${2:-}"; shift 2 ;;
         --output) output="${2:-}"; shift 2 ;;
         --signer-fingerprint) signer_fingerprint="${2:-}"; shift 2 ;;
-        --expected-sha256) expected_sha256="${2:-}"; shift 2 ;;
-        --expected-bundle-sha256) expected_bundle_sha256="${2:-}"; shift 2 ;;
+        --manifest) manifest="${2:-}"; shift 2 ;;
+        --manifest-sig) manifest_sig="${2:-}"; shift 2 ;;
+        --trust-pubkey) trust_pubkey="${2:-}"; shift 2 ;;
         *) usage ;;
     esac
 done
 
-[[ -n "$tag" && -n "$archive" && -n "$bundle_archive" && -n "$output" && -n "$signer_fingerprint" && -n "$expected_sha256" && -n "$expected_bundle_sha256" ]] || usage
+[[ -n "$tag" && -n "$archive" && -n "$bundle_archive" && -n "$output" && -n "$signer_fingerprint" && -n "$manifest" && -n "$manifest_sig" ]] || usage
 [[ -f "$archive" ]] || { ryeos_term_fail "archive not found: $archive"; exit 2; }
 [[ -f "$bundle_archive" ]] || { ryeos_term_fail "bundle archive not found: $bundle_archive"; exit 2; }
 [[ "$signer_fingerprint" =~ ^[0-9A-Fa-f]{40,64}$ ]] || {
@@ -93,33 +97,18 @@ actual_signer="$(awk '/^\[GNUPG:\] VALIDSIG / { print toupper($3); exit }' "$ver
     exit 2
 }
 
-archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
-[[ "$archive_sha256" =~ ^[0-9a-f]{64}$ ]] || {
-    ryeos_term_fail "failed to compute archive SHA-256"
+# The archives' sums come from the signed release manifest, verified against
+# the official publisher key; the .sha256 files and the caller are never read.
+ryeos_release_manifest_verify "$manifest" "$manifest_sig" ${trust_pubkey:+"$trust_pubkey"} || {
+    ryeos_term_fail "release manifest verification failed"
     exit 2
 }
-expected_sha256="${expected_sha256,,}"
-[[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]] || {
-    ryeos_term_fail "expected SHA-256 is not 64 hexadecimal characters"
+archive_sha256="$(ryeos_release_manifest_archive_digest "$manifest" "$(basename "$archive")" "$archive")" || {
+    ryeos_term_fail "source archive does not match the signed release manifest"
     exit 2
 }
-[[ "$archive_sha256" == "$expected_sha256" ]] || {
-    ryeos_term_fail "source archive SHA-256 mismatch"
-    exit 2
-}
-
-bundle_archive_sha256="$(sha256sum "$bundle_archive" | awk '{print $1}')"
-[[ "$bundle_archive_sha256" =~ ^[0-9a-f]{64}$ ]] || {
-    ryeos_term_fail "failed to compute bundle archive SHA-256"
-    exit 2
-}
-expected_bundle_sha256="${expected_bundle_sha256,,}"
-[[ "$expected_bundle_sha256" =~ ^[0-9a-f]{64}$ ]] || {
-    ryeos_term_fail "expected bundle SHA-256 is not 64 hexadecimal characters"
-    exit 2
-}
-[[ "$bundle_archive_sha256" == "$expected_bundle_sha256" ]] || {
-    ryeos_term_fail "bundle archive SHA-256 mismatch"
+bundle_archive_sha256="$(ryeos_release_manifest_archive_digest "$manifest" "$(basename "$bundle_archive")" "$bundle_archive")" || {
+    ryeos_term_fail "bundle archive does not match the signed release manifest"
     exit 2
 }
 
