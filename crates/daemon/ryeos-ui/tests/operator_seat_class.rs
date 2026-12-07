@@ -507,12 +507,21 @@ fn refused_before_the_handler(answer: &str) -> bool {
 /// the operator-seat check and reaches the handler: given a root that does not
 /// exist, the handler refuses it, so nothing is written (a registering leg
 /// would write the local operator's registry under the process app root, so
-/// the success leg is the daemon e2e). The same key's hosted-lane seat,
-/// another local key's seat and a member key's seat are each refused before
-/// the handler runs, so nothing is written for them either.
+/// the success leg is the daemon e2e). The same key's hosted-lane seat, a
+/// second admitted operator's seat and a member key's seat are each refused
+/// before the handler runs, so nothing is written for them either.
 #[tokio::test]
 async fn registering_a_folder_is_the_operators_own_seat_alone() {
     let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
+    // A second admitted operator: an active operator-role signer beside the
+    // configured operator. Only the configured operator is given the local
+    // lane (ui_launch_mint.rs: "configured local operator required"), so its
+    // own seat is a hosted-lane one, which never carries the operator seat.
+    let second_key = ryeos_api::test_support::add_operator_role_signer(
+        &mut state,
+        &lillux::crypto::SigningKey::from_bytes(&[0x6e; 32]),
+        ryeos_engine::trust::SignerStatus::Active,
+    );
     ryeos_api::test_support::set_membership_classes_with_surfaces(
         &mut state,
         &[(
@@ -544,22 +553,30 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
     )
     .await
     .expect("a hosted-lane seat of the operator's key");
-    let other = HandlerContext::new_with_authority(
-        format!("fp:{}", "5b".repeat(32)),
+    let second = HandlerContext::new_with_authority(
+        second_key.clone(),
         real_seat_scopes(),
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
     );
-    let other_fingerprint = other.fingerprint.clone();
-    let other_seat = test_state::live_surface_presentation_as(
-        &state,
-        other,
-        NODE,
-        Some(other_fingerprint),
-        None,
-    )
-    .await;
+    let second_local =
+        test_state::live_surface_presentation_as(&state, second.clone(), NODE, None, None).await;
+    let refusal = match second_local {
+        Ok(seat) => panic!(
+            "a second admitted operator was given a local-lane seat: session {}",
+            seat.0
+        ),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        refusal.contains("configured local operator required"),
+        "the second operator's local-lane mint is refused: {refusal}"
+    );
+    let second_seat =
+        test_state::live_surface_presentation_as(&state, second, NODE, Some(second_key), None)
+            .await
+            .expect("the second admitted operator mints its own hosted-lane seat");
     let member = test_state::live_surface_presentation_as(
         &state,
         HandlerContext::new(member_key.clone(), real_seat_scopes(), true),
@@ -588,22 +605,11 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
         refused_before_the_handler(&hosted_answer),
         "the operator key's hosted-lane seat is refused: {hosted_answer}"
     );
-    match other_seat {
-        Ok(seat) => {
-            let answer = register_root(&state, &seat, folder.path()).await;
-            assert!(
-                refused_before_the_handler(&answer),
-                "another local key's seat is refused: {answer}"
-            );
-        }
-        Err(error) => {
-            let refusal = format!("{error:#}");
-            assert!(
-                !refusal.is_empty(),
-                "another local key is refused at the mint: {refusal}"
-            );
-        }
-    }
+    let second_answer = register_root(&state, &second_seat, folder.path()).await;
+    assert!(
+        refused_before_the_handler(&second_answer),
+        "a second admitted operator's seat is refused: {second_answer}"
+    );
     let member_answer = register_root(&state, &member, folder.path()).await;
     assert!(
         refused_before_the_handler(&member_answer),
