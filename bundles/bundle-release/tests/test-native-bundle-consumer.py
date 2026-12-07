@@ -67,19 +67,29 @@ class ConsumerUpdateContract(unittest.TestCase):
         cli = (ROOT / "crates/bin/cli/src/bundle_set_update.rs").read_text()
         lifecycle = (ROOT / "crates/bin/cli/src/lifecycle_commands.rs").read_text()
         remote = (ROOT / "crates/daemon/ryeos-api/src/remote/bundle_set_update.rs").read_text()
+        # The network fetch stays in the remote composition; everything that
+        # reads only the CAS (verification, planning, the signed deployment
+        # decision, the prepared actions) is `prepare_from_cas` in ryeos-node,
+        # shared with the staged offline operation.
+        prepared = (ROOT / "crates/daemon/ryeos-node/src/bundle_set_update.rs").read_text()
         self.assertIn('tokens: &["node", "bundle-set", "update"]', lifecycle)
         self.assertIn("update_stopped_bundle_set", cli)
         for marker in (
             "service:bundle-catalog/resolve",
             "objects_closure_get",
             "verify_exact_coordinate",
+        ):
+            self.assertIn(marker, remote)
+        self.assertIn("prepare_from_cas", remote)
+        for marker in (
             "verify_curated_set",
             "materialize_bundle_tree",
             "prepare_signed_bundle_registration",
             "prepare_bundle_set_init_completion",
             "core is substrate-owned",
         ):
-            self.assertIn(marker, remote)
+            self.assertIn(marker, prepared)
+            self.assertNotIn(marker, remote)
 
     def test_catalog_high_water_refuses_rollback_unless_explicitly_allowed(self):
         consumer = (ROOT / "crates/daemon/ryeos-app/src/bundle_publication/consumer.rs").read_text()
