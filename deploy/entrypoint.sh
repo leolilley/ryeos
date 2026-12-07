@@ -457,7 +457,13 @@ container_bind() {
 # means the administrator/environment builder has already initialized the
 # bound app-root generation and delegated its process-scope controller. The
 # ordinary container entry must neither rewrite that generation as root nor
-# silently fall back to direct daemon execution.
+# silently fall back to direct daemon execution. The binding file must carry
+# `platform_unlock_file`: the absolute path of the node's platform unlock file,
+# which the bootstrap passes to the daemon as --platform-unlock-file, or null
+# for a node that starts locked. A binding without the field is refused
+# (host_runtime_binding_platform_unlock_missing). On this route the daemon
+# reads its platform secret only from the binding; RYEOS_PLATFORM_UNLOCK_FILE
+# is not passed on.
 build_ryeos_daemon_args() {
   local app_root="$1"
 

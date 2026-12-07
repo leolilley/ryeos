@@ -22,6 +22,13 @@ static BUILD_TESTIMONY: [u8; BUILD_LEN] =
 const APP_ROOT: &str = "/data/app";
 const BINDING_DIRECTORY: &str = "/run/ryeos";
 const BINDING_NAME: &str = "host-runtime.json";
+/// The platform unlock file of the contained product, in the container's own
+/// spelling: the node setup mounts the node account's 0600 platform secret
+/// here read-only, and init seals the node's key files under it. The binding
+/// names it so the daemon opens its platform-held keys at an unattended
+/// start. A container without the mount starts locked: the daemon treats a
+/// named file that is not there as no source.
+const PLATFORM_UNLOCK_FILE: &str = "/run/secrets/ryeos-unlock";
 const HOST_STATE_ROOT: &str = "/var/lib/ryeos/contained-oci";
 const SETUP_TRANSACTION_NAME: &str = "setup-transaction.json";
 const MAX_RECORD_BYTES: u64 = 131_072;
@@ -453,6 +460,9 @@ fn prestart(state: lillux::OciHookState) -> Result<()> {
         lifecycle.node_resources(),
         process_scopes,
         lifecycle,
+        ryeos_node::host_runtime::HostRuntimePlatformUnlock::File(PathBuf::from(
+            PLATFORM_UNLOCK_FILE,
+        )),
     )?;
     let digest = binding.identity_digest()?;
     let bytes = lillux::canonical_json(&serde_json::to_value(binding)?)?.into_bytes();

@@ -155,6 +155,22 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertIn("binding.account", host_runtime)
         self.assertNotIn("provision_host_delegation", host_runtime)
 
+    def test_binding_hands_the_daemon_the_mounted_platform_secret(self):
+        """The contained node starts unattended: setup seals its keys under the
+        platform secret it mounts at /run/secrets/ryeos-unlock, the OCI hook's
+        binding names that file, and the root bootstrap passes it to the daemon
+        (the controller launch clears the environment, so no variable can)."""
+        hook = (ROOT / "crates/host-adapters/lillux-oci-hook/src/main.rs").read_text()
+        setup = (ROOT / "scripts/pkg/setup-contained-docker-node.py").read_text()
+        host_runtime = (ROOT / "crates/daemon/ryeos-node/src/host_runtime.rs").read_text()
+        self.assertIn('UNLOCK_DESTINATION = "/run/secrets/ryeos-unlock"', setup)
+        self.assertIn('const PLATFORM_UNLOCK_FILE: &str = "/run/secrets/ryeos-unlock";', hook)
+        self.assertIn("HostRuntimePlatformUnlock::File", hook)
+        self.assertIn('"init", "--non-interactive", "--platform-unlock-file", UNLOCK_DESTINATION', setup)
+        self.assertIn("pub platform_unlock_file: HostRuntimePlatformUnlock", host_runtime)
+        self.assertIn("let arguments = binding.daemon_arguments()?;", host_runtime)
+        self.assertIn("platform_unlock::FILE_FLAG", host_runtime)
+
     def test_signed_profile_requires_scopes_and_enforcement(self):
         profile = (ROOT / "bundles/.ryeos/node/init/profiles/contained-workflow.yaml").read_text()
         self.assertTrue(profile.startswith("# ryeos:signed:"))

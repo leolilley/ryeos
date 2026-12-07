@@ -26,7 +26,7 @@ const UPGRADE: &str = "upgrade.json";
 const LAUNCH_FAILURE: &str = "launch-failure.json";
 const MAX_HOST_DOCUMENT_BYTES: u64 = 64 * 1024;
 const MAX_HOST_LAUNCH_ERROR_BYTES: usize = 8 * 1024;
-const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 6;
+const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 7;
 const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
 /// Suffix of the association that supervises a node's constrained bundle
 /// publisher, appended to the node's own association name.
@@ -53,12 +53,6 @@ pub struct HostServiceBinding {
     /// one controller, so the publisher never shares the node's delegation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_publisher_process_scopes: Option<lillux::ProcessScopeConfiguration>,
-    /// The path of the platform unlock source the supervised daemon opens the
-    /// node's key files with, passed to it as `--platform-unlock-file`. Only
-    /// the path is recorded, never the secret; a descriptor source cannot be
-    /// supervised. The daemon checks the file itself at every start.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub platform_unlock_file: Option<PathBuf>,
 }
 
 /// The constrained bundle publisher a node's operator declares to host setup.
@@ -424,7 +418,8 @@ impl std::fmt::Display for HostServiceBindingStale {
              (1) `ryeos stop --app-root {app}`; \
              (2) `ryeos node host retire --confirm --app-root {app}`; \
              (3) `ryeos node host setup --confirm --app-root {app} --node-memory-bytes <n> \
-             --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`",
+             --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`, \
+             adding `--platform-unlock-file <path>` on a node whose key files are platform held",
             Self::CODE,
             self.found
                 .map_or_else(|| "none".to_owned(), |v| v.to_string())
@@ -532,19 +527,23 @@ pub fn provision_host_service(
     };
     let binding = HostServiceBinding {
         schema_version: HOST_SERVICE_BINDING_SCHEMA_VERSION,
+        // The runtime binding records the path of the platform unlock source
+        // the supervised daemon opens the node's key files with, or null for a
+        // node that starts locked. Only the path is recorded, never the
+        // secret; a descriptor source cannot be supervised.
         runtime: crate::host_runtime::HostRuntimeBinding::capture(
             &app_root,
             node_fingerprint,
             account,
             &node_resources,
             process_scopes,
+            crate::host_runtime::HostRuntimePlatformUnlock::from_file(platform_unlock_file),
         )?,
         daemon_executable: daemon.path().to_path_buf(),
         controller_reserve_bytes: node_resources.controller_reserve_bytes,
         controller_oom_score_adj: node_resources.controller_oom_score_adj,
         bundle_publisher,
         bundle_publisher_process_scopes,
-        platform_unlock_file,
     };
     let node_existed = lillux::discover_host_service(&association_name)?.is_some();
     let launch = expected_native_launch(&binding);
@@ -730,7 +729,7 @@ fn node_daemon_arguments(binding: &HostServiceBinding) -> Result<Vec<String>> {
             utf8_argument(&publisher.bearer_file, "publisher bearer file")?,
         ]);
     }
-    if let Some(path) = &binding.platform_unlock_file {
+    if let Some(path) = binding.runtime.platform_unlock_file.file() {
         arguments.extend([
             crate::platform_unlock::FILE_FLAG.to_owned(),
             utf8_argument(path, "platform unlock file")?,
@@ -2062,7 +2061,8 @@ mod tests {
                 "process_scopes": {
                     "version": 3,
                     "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
-                }
+                },
+                "platform_unlock_file": null
             },
             "daemon_executable": "/usr/bin/ryeosd",
             "controller_reserve_bytes": 67108864,
@@ -2089,6 +2089,29 @@ mod tests {
                 "{runtime_reserve}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_schema_six_binding_is_refused_typed_with_its_cure() {
+        // Schema 6 recorded the platform unlock file beside its runtime
+        // binding, whose schema 3 carried no unlock source.
+        let mut stale = serde_json::to_value(current_host_binding()).unwrap();
+        stale["schema_version"] = 6.into();
+        stale["runtime"]["schema_version"] = 3.into();
+        stale["runtime"]
+            .as_object_mut()
+            .unwrap()
+            .remove("platform_unlock_file");
+        stale["platform_unlock_file"] = "/run/secrets/ryeos-unlock".into();
+        let raw = serde_json::to_vec(&stale).unwrap();
+        let app = Path::new("/home/op/.local/share/ryeos");
+        let error = require_current_binding_schema(&raw, app)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("host_service_binding_stale"), "{error}");
+        assert!(error.contains("schema 6"), "{error}");
+        assert!(error.contains("--platform-unlock-file <path>"), "{error}");
+        assert!(serde_json::from_slice::<HostServiceBinding>(&raw).is_err());
     }
 
     #[test]
@@ -2397,10 +2420,13 @@ mod tests {
     }
 
     #[test]
-    fn schema_six_binding_names_a_publisher_and_a_platform_unlock_file_only_when_declared() {
-        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 6);
+    fn schema_seven_binding_names_a_publisher_when_declared_and_always_an_unlock_source() {
+        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 7);
         let mut unlocked = current_host_binding();
-        unlocked.platform_unlock_file = Some(PathBuf::from("/run/secrets/ryeos-unlock"));
+        unlocked.runtime.platform_unlock_file =
+            crate::host_runtime::HostRuntimePlatformUnlock::File(PathBuf::from(
+                "/run/secrets/ryeos-unlock",
+            ));
         assert_eq!(
             node_daemon_arguments(&unlocked).unwrap(),
             [
@@ -2412,10 +2438,18 @@ mod tests {
         );
         let recorded = lillux::canonical_json(&serde_json::to_value(&unlocked).unwrap()).unwrap();
         assert!(recorded.contains("/run/secrets/ryeos-unlock"), "{recorded}");
+        // A node with no source records an explicit null in its runtime
+        // binding, and its daemon gets no flag and starts locked.
+        let locked =
+            serde_json::to_value(current_host_binding()).unwrap()["runtime"]["platform_unlock_file"]
+                .clone();
+        assert!(locked.is_null(), "{locked}");
         assert!(
-            !lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap())
+            serde_json::to_value(current_host_binding())
                 .unwrap()
-                .contains("platform_unlock_file")
+                .get("platform_unlock_file")
+                .is_none(),
+            "the source lives in the runtime binding only"
         );
         let plain =
             lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap()).unwrap();

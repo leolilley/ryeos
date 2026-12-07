@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use lillux::{InheritedReadonlyDocument, PinnedDirectory, PinnedDirectoryIdentity};
 use serde::{Deserialize, Serialize};
 
-pub const HOST_RUNTIME_BINDING_SCHEMA_VERSION: u32 = 3;
+pub const HOST_RUNTIME_BINDING_SCHEMA_VERSION: u32 = 4;
 /// Provider id of a binding the native host service installed and placed.
 pub const HOST_SERVICE_PROVIDER: &str = "host_service";
 /// Provider id of a binding an external supervisor prepared and handed in,
@@ -35,6 +35,85 @@ const MAX_HOST_RUNTIME_DOCUMENT_BYTES: u64 = 64 * 1024;
 /// reserve: an edited null cannot drop a provisioned node's job ceiling.
 pub const HOST_RUNTIME_RESERVE_ABSENT: &str = "host_runtime_reserve_absent";
 
+/// The platform unlock source a host runtime hands its daemon. The binding
+/// records only the path of the file, never the secret; the daemon checks
+/// the file itself at every start, as it does for any named source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HostRuntimePlatformUnlock {
+    /// The document carries no `platform_unlock_file`. Never written; a
+    /// binding read this way is refused at validation.
+    #[default]
+    Absent,
+    /// An explicit null: the daemon is given no source and starts locked.
+    Locked,
+    /// The file the daemon opens its platform-held key files with, passed to
+    /// it as `--platform-unlock-file`.
+    File(PathBuf),
+}
+
+impl HostRuntimePlatformUnlock {
+    /// The source for an optional file: the file when one is named, else a
+    /// locked start.
+    pub fn from_file(path: Option<PathBuf>) -> Self {
+        match path {
+            Some(path) => Self::File(path),
+            None => Self::Locked,
+        }
+    }
+
+    /// The named file, when the binding names one.
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Absent | Self::Locked => None,
+        }
+    }
+
+    fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+}
+
+impl Serialize for HostRuntimePlatformUnlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.file().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for HostRuntimePlatformUnlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<PathBuf>::deserialize(deserializer).map(Self::from_file)
+    }
+}
+
+/// A host runtime binding that does not carry `platform_unlock_file`. The
+/// field is required: a node that starts locked says so with an explicit
+/// null, so a binding never reads as "no secret" by omission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostRuntimePlatformUnlockMissing;
+
+impl HostRuntimePlatformUnlockMissing {
+    pub const CODE: &'static str = "host_runtime_binding_platform_unlock_missing";
+
+    /// The stable refusal code.
+    pub fn code(&self) -> &'static str {
+        Self::CODE
+    }
+}
+
+impl std::fmt::Display for HostRuntimePlatformUnlockMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: the host runtime binding has no `platform_unlock_file`; write the absolute \
+             path of the node's platform unlock file, or null for a node that starts locked",
+            Self::CODE
+        )
+    }
+}
+
+impl std::error::Error for HostRuntimePlatformUnlockMissing {}
+
 /// Administrator-selected host runtime for one exact node incarnation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +133,10 @@ pub struct HostRuntimeBinding {
     pub process_scopes: lillux::ProcessScopeConfiguration,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oci_lifecycle: Option<lillux::OciLifecycleGeneration>,
+    /// The platform unlock file the daemon is started with: a path, or an
+    /// explicit null for a daemon that starts locked. Required.
+    #[serde(default, skip_serializing_if = "HostRuntimePlatformUnlock::is_absent")]
+    pub platform_unlock_file: HostRuntimePlatformUnlock,
 }
 
 impl HostRuntimeBinding {
@@ -67,7 +150,11 @@ impl HostRuntimeBinding {
         node_resources: lillux::ProcessScopeResourceLimits,
         process_scopes: lillux::ProcessScopeConfiguration,
         oci_lifecycle: lillux::OciLifecycleGeneration,
+        platform_unlock_file: HostRuntimePlatformUnlock,
     ) -> Result<Self> {
+        if platform_unlock_file.is_absent() {
+            return Err(HostRuntimePlatformUnlockMissing.into());
+        }
         account.validate().map_err(anyhow::Error::msg)?;
         node_resources.validate().map_err(anyhow::Error::msg)?;
         account.require_directory_owner(observed_app_root)?;
@@ -102,6 +189,7 @@ impl HostRuntimeBinding {
             controller_reserve_bytes: None,
             process_scopes,
             oci_lifecycle: Some(oci_lifecycle),
+            platform_unlock_file,
         })
     }
 
@@ -114,6 +202,7 @@ impl HostRuntimeBinding {
         account: lillux::ControllerAccount,
         node_resources: &lillux::NodeHostResources,
         process_scopes: lillux::ProcessScopeConfiguration,
+        platform_unlock_file: HostRuntimePlatformUnlock,
     ) -> Result<Self> {
         node_resources
             .validate()
@@ -125,6 +214,7 @@ impl HostRuntimeBinding {
             node_resources.envelope(),
             Some(node_resources.controller_reserve_bytes),
             process_scopes,
+            platform_unlock_file,
         )?;
         binding.validate(app_root.path())?;
         Ok(binding)
@@ -137,6 +227,7 @@ impl HostRuntimeBinding {
         node_resources: lillux::ProcessScopeResourceLimits,
         controller_reserve_bytes: Option<u64>,
         process_scopes: lillux::ProcessScopeConfiguration,
+        platform_unlock_file: HostRuntimePlatformUnlock,
     ) -> Result<Self> {
         Ok(Self {
             schema_version: HOST_RUNTIME_BINDING_SCHEMA_VERSION,
@@ -148,6 +239,7 @@ impl HostRuntimeBinding {
             controller_reserve_bytes,
             process_scopes,
             oci_lifecycle: None,
+            platform_unlock_file,
         })
     }
 
@@ -195,6 +287,9 @@ impl HostRuntimeBinding {
             || self.app_root.parent().is_none()
         {
             bail!("host runtime has a wrong epoch or app root");
+        }
+        if self.platform_unlock_file.is_absent() {
+            return Err(HostRuntimePlatformUnlockMissing.into());
         }
         self.account.validate().map_err(anyhow::Error::msg)?;
         self.node_resources.validate().map_err(anyhow::Error::msg)?;
@@ -253,6 +348,7 @@ impl HostRuntimeBinding {
         node_resources: lillux::ProcessScopeResourceLimits,
         process_scopes: lillux::ProcessScopeConfiguration,
         oci_lifecycle: lillux::OciLifecycleGeneration,
+        platform_unlock_file: HostRuntimePlatformUnlock,
     ) -> Result<Self> {
         let mut binding = Self::unchecked(
             app_root,
@@ -261,6 +357,7 @@ impl HostRuntimeBinding {
             node_resources,
             None,
             process_scopes,
+            platform_unlock_file,
         )?;
         binding.oci_lifecycle = Some(oci_lifecycle);
         binding.validate_as_administrator(app_root.path())?;
@@ -277,6 +374,28 @@ impl HostRuntimeBinding {
             bail!("loaded node signing identity differs from host-runtime authority");
         }
         Ok(())
+    }
+
+    /// The arguments the daemon is started with on this runtime: its exact app
+    /// root and, when the binding names one, its platform unlock file. A null
+    /// source adds nothing, and the daemon starts locked. The file itself is
+    /// checked by the daemon at start, as any named source is.
+    pub fn daemon_arguments(&self) -> Result<Vec<String>> {
+        let root = self
+            .app_root
+            .to_str()
+            .context("host-runtime app root is not UTF-8")?;
+        let mut arguments = vec!["--app-root".to_owned(), root.to_owned()];
+        if let Some(path) = self.platform_unlock_file.file() {
+            let path = path
+                .to_str()
+                .context("host-runtime platform unlock file is not UTF-8")?;
+            arguments.extend([
+                crate::platform_unlock::FILE_FLAG.to_owned(),
+                path.to_owned(),
+            ]);
+        }
+        Ok(arguments)
     }
 
     /// The external route this binding came by, as the capability report
@@ -427,14 +546,6 @@ fn external_launch_inputs(
     })
 }
 
-fn external_app_root_argument(binding: &HostRuntimeBinding) -> Result<[String; 2]> {
-    let root = binding
-        .app_root
-        .to_str()
-        .context("external host-runtime app root is not UTF-8")?;
-    Ok(["--app-root".to_owned(), root.to_owned()])
-}
-
 /// Privileged external-supervisor entry. The administrator-selected pathname
 /// is opened only through a root-owned hierarchy, converted to descriptor
 /// authority, and never passed to the unprivileged daemon.
@@ -449,7 +560,7 @@ pub fn exec_external_controller(
         executable,
         document,
     } = inputs;
-    let arguments = external_app_root_argument(&binding)?;
+    let arguments = binding.daemon_arguments()?;
     match &binding.oci_lifecycle {
         Some(lifecycle) => binding
             .process_scopes
@@ -496,7 +607,7 @@ pub fn spawn_external_controller_command(
         inputs.binding.oci_lifecycle.is_none(),
         "the test controller spawn does not carry an OCI lifecycle"
     );
-    let arguments = external_app_root_argument(&inputs.binding)?;
+    let arguments = inputs.binding.daemon_arguments()?;
     inputs
         .binding
         .process_scopes
@@ -528,7 +639,8 @@ mod tests {
             "process_scopes": {
                 "version": 3,
                 "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
-            }
+            },
+            "platform_unlock_file": null
         })
     }
 
@@ -644,15 +756,89 @@ mod tests {
     }
 
     #[test]
-    fn version_two_binding_is_refused() {
+    fn version_three_binding_is_refused() {
         let mut predecessor = binding_value();
-        predecessor["schema_version"] = 2.into();
+        predecessor["schema_version"] = 3.into();
+        predecessor
+            .as_object_mut()
+            .unwrap()
+            .remove("platform_unlock_file");
         let predecessor: HostRuntimeBinding = serde_json::from_value(predecessor).unwrap();
         let refused = format!(
             "{:#}",
             predecessor.validate(Path::new("/node")).unwrap_err()
         );
         assert!(refused.contains("wrong epoch"), "{refused}");
+    }
+
+    #[test]
+    fn a_binding_without_the_platform_unlock_field_is_refused_typed() {
+        let mut absent = binding_value();
+        absent
+            .as_object_mut()
+            .unwrap()
+            .remove("platform_unlock_file");
+        let absent: HostRuntimeBinding = serde_json::from_value(absent).unwrap();
+        assert_eq!(
+            absent.platform_unlock_file,
+            HostRuntimePlatformUnlock::Absent
+        );
+        let error = absent.validate(Path::new("/node")).unwrap_err();
+        let refusal = error
+            .downcast_ref::<HostRuntimePlatformUnlockMissing>()
+            .unwrap_or_else(|| panic!("not the typed refusal: {error:#}"));
+        assert_eq!(
+            refusal.code(),
+            "host_runtime_binding_platform_unlock_missing"
+        );
+        // An absent field is never written back as a null.
+        assert!(
+            serde_json::to_value(&absent)
+                .unwrap()
+                .get("platform_unlock_file")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_platform_unlock_file_reaches_the_daemon_arguments_and_null_starts_locked() {
+        let locked: HostRuntimeBinding = serde_json::from_value(binding_value()).unwrap();
+        assert_eq!(
+            locked.platform_unlock_file,
+            HostRuntimePlatformUnlock::Locked
+        );
+        assert!(
+            serde_json::to_value(&locked).unwrap()["platform_unlock_file"].is_null(),
+            "null is written explicitly"
+        );
+        // No source: the daemon gets only its app root and starts locked.
+        assert_eq!(locked.daemon_arguments().unwrap(), ["--app-root", "/node"]);
+
+        let mut named = binding_value();
+        named["platform_unlock_file"] = "/run/secrets/ryeos-unlock".into();
+        let named: HostRuntimeBinding = serde_json::from_value(named).unwrap();
+        assert_eq!(
+            named.platform_unlock_file.file(),
+            Some(Path::new("/run/secrets/ryeos-unlock"))
+        );
+        assert_eq!(
+            named.daemon_arguments().unwrap(),
+            [
+                "--app-root",
+                "/node",
+                "--platform-unlock-file",
+                "/run/secrets/ryeos-unlock"
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(&named).unwrap()["platform_unlock_file"],
+            "/run/secrets/ryeos-unlock"
+        );
+        // The source is part of the authority identity.
+        assert_ne!(
+            locked.identity_digest().unwrap(),
+            named.identity_digest().unwrap()
+        );
     }
 
     #[cfg(unix)]
@@ -669,7 +855,8 @@ mod tests {
             "process_scopes": {
                 "version": 3,
                 "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
-            }
+            },
+            "platform_unlock_file": null
         }))
         .unwrap()
     }

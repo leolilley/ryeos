@@ -246,16 +246,26 @@ pub fn prepare(state_path: &Path, owned: &[&Path], placement: Placement) -> Resu
         &std::fs::read(&identity_path)
             .with_context(|| format!("read {}", identity_path.display()))?,
     )?;
+    let bindings = Path::new(ADMIN_ROOT).join("bindings");
+    std::fs::create_dir_all(&bindings).with_context(|| format!("create {}", bindings.display()))?;
+    // The fixture's key files are sealed under this process's unlock. It
+    // reaches the node the way a host runtime hands any node its platform
+    // secret: as a 0600 file the node account owns, outside the app root,
+    // that the binding names and the daemon is started with.
+    let unlock_path = bindings.join(format!("{label}.platform-unlock"));
+    lillux::crypto::test_unlock::write_platform_source_file(&unlock_path)
+        .map_err(anyhow::Error::msg)
+        .context("write the test unlock as a platform unlock file")?;
+    chown_tree(&[unlock_path.clone()], uid, gid)?;
     let binding = ryeos_node::host_runtime::HostRuntimeBinding::capture(
         &app_root,
         identity.verified_fingerprint()?,
         account,
         &node_resources,
         process_scopes,
+        ryeos_node::host_runtime::HostRuntimePlatformUnlock::File(unlock_path),
     )
     .context("capture the host-runtime binding")?;
-    let bindings = Path::new(ADMIN_ROOT).join("bindings");
-    std::fs::create_dir_all(&bindings).with_context(|| format!("create {}", bindings.display()))?;
     let binding_path = bindings.join(format!("{label}.json"));
     std::fs::write(&binding_path, serde_json::to_vec(&binding)?)
         .with_context(|| format!("write {}", binding_path.display()))?;
@@ -292,8 +302,9 @@ pub fn launch_command(state_path: &Path) -> Result<Option<tokio::process::Comman
     }
     let (uid, gid) = account()?;
     chown_tree(&registration.owned, uid, gid)?;
-    // The same placement, credential drop and inherited binding as the
-    // protected `host-runtime` entry, returned as a command this process
+    // The same placement, credential drop, inherited binding and daemon
+    // arguments (the platform unlock file the binding names among them) as
+    // the protected `host-runtime` entry, returned as a command this process
     // spawns as its own child, so the node's arguments, environment and
     // inherited descriptors (a crash gate) can be added.
     let command = ryeos_node::host_runtime::spawn_external_controller_command(
@@ -304,14 +315,6 @@ pub fn launch_command(state_path: &Path) -> Result<Option<tokio::process::Comman
         let occupants = controller_leaf_occupants(&registration.binding);
         error.context(format!("controller leaf occupants: {occupants}"))
     })?;
-    let mut command = command;
-    // The fixture's key files are sealed under this process's unlock. The
-    // controller launch keeps inherited descriptors (it clears only the
-    // environment), so the node adopts the sealed hand-off at its reserved
-    // number after the credential drop, as a direct child does.
-    lillux::crypto::test_unlock::attach_to_command(&mut command)
-        .map_err(anyhow::Error::msg)
-        .context("hand the test unlock to the controller node")?;
     let mut command = tokio::process::Command::from(command);
     // The controller launch clears the environment; a diagnostic log filter
     // the test run asks for reaches the node explicitly.

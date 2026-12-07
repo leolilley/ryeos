@@ -86,6 +86,22 @@ pub fn attach_to_command(command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
+/// Write this process's unlock as a platform unlock file at `path`: a new
+/// file, mode 0600, never replacing one, holding the content whose
+/// derivation is this process's supplied secret. A child started with
+/// `--platform-unlock-file <path>` then opens the key files this process
+/// wrote. Only the random unlock a test process gives itself has such
+/// content; a process holding any other unlock is refused. The caller makes
+/// the file belong to the account the child runs as.
+pub fn write_platform_source_file(path: &std::path::Path) -> Result<(), String> {
+    // Make sure the process has an unlock to hand over.
+    let _ = key_file::process_unlock();
+    let content = key_file::test_platform_source_content().ok_or_else(|| {
+        "this process's unlock was not derived from platform-source content".to_owned()
+    })?;
+    key_file::write_new_bytes(path, &content).map_err(|error| format!("{error:#}"))
+}
+
 /// Hand an unlock this process adopted on to a child it spawns itself (a CLI
 /// that starts the daemon). It does nothing in a process that adopted none.
 pub fn forward_adopted_to_command(command: &mut Command) {

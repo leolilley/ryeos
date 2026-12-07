@@ -275,12 +275,50 @@ pub(super) fn installed_supplied_secret() -> Option<Zeroizing<[u8; 32]>> {
     PROCESS_UNLOCK.get()?.supplied_secret.clone()
 }
 
+/// The random platform-source content the test unlock was derived from, kept
+/// so a harness can hand the same unlock to a child as a platform unlock file.
+#[cfg(any(test, feature = "test-support"))]
+static TEST_PLATFORM_CONTENT: OnceLock<Zeroizing<Vec<u8>>> = OnceLock::new();
+
+/// The platform-source content whose derivation is this process's installed
+/// supplied secret, when the test unlock below installed it. None for any
+/// other unlock material.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn test_platform_source_content() -> Option<Zeroizing<Vec<u8>>> {
+    let content = TEST_PLATFORM_CONTENT.get()?.clone();
+    let installed = installed_supplied_secret()?;
+    let derived = super::platform_unlock::PlatformSecret::from_content(content.clone())
+        .ok()?
+        .supplied_secret();
+    (derived.as_slice() == installed.as_slice()).then_some(content)
+}
+
 /// Install a fresh random supplied secret as the process's unlock material
 /// unless material is already installed. A process that does this can open
-/// only key files it wrote itself; fixtures use it.
+/// only key files it wrote itself; fixtures use it. The secret is derived
+/// from random platform-source content exactly as a platform unlock file's
+/// content is, so the same unlock can also be handed to a child as a file.
 #[cfg(any(test, feature = "test-support"))]
 pub fn ensure_process_random_supplied_secret() {
-    let _ = PROCESS_UNLOCK.set(Unlock::random_supplied_secret());
+    if PROCESS_UNLOCK.get().is_some() {
+        return;
+    }
+    let random = super::generate_random_bytes::<32>();
+    let content: Zeroizing<Vec<u8>> = Zeroizing::new(
+        random
+            .iter()
+            .flat_map(|byte| format!("{byte:02x}").into_bytes())
+            .collect(),
+    );
+    let Ok(secret) = super::platform_unlock::PlatformSecret::from_content(content.clone()) else {
+        return;
+    };
+    if PROCESS_UNLOCK
+        .set(Unlock::none().with_supplied_secret(*secret.supplied_secret()))
+        .is_ok()
+    {
+        let _ = TEST_PLATFORM_CONTENT.set(content);
+    }
 }
 
 /// The unlock material installed for this process with
