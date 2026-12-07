@@ -27,6 +27,7 @@ use crate::handlers::ui_seat::{
     authorize_history_stream_batch, replay_frame_bounds, try_send_authorized_history_frame,
     try_send_authorized_transfer_history_frame, try_send_reconciled_transfer_complete,
 };
+use crate::seat_stream_policy::{FrameMode, StreamStanding, hold_to_standing};
 use crate::state::get_ui_state;
 use crate::transfer_store::discovery::discover_seat_transfer_identities;
 
@@ -180,6 +181,13 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
             .ok_or(RouteDispatchError::Unauthorized)?
             .to_owned();
         let state = Arc::new(ctx.state);
+        let ui = get_ui_state(&state)
+            .ok_or_else(|| RouteDispatchError::Internal("UiState not set".into()))?;
+        let standing = StreamStanding::of_session(
+            ui.browser_sessions.clone(),
+            &session_id,
+            ui.stream_standing_interval(),
+        );
         let detail = Arc::new(
             authorize_history_stream_batch(
                 &state,
@@ -231,7 +239,11 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
                 code: "shutting_down".to_owned(),
                 message: "the daemon is shutting down".to_owned(),
             })?;
-        let events = Box::pin(floored_frames(receiver, floor));
+        let events = hold_to_standing(
+            Box::pin(floored_frames(receiver, floor)),
+            standing,
+            FrameMode::KeepEventName,
+        );
         Ok(RouteInvocationResult::Stream(RouteEventStream {
             events,
             keep_alive_secs: 15,

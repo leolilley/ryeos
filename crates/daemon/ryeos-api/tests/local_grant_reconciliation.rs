@@ -276,3 +276,47 @@ async fn authorize_client_refuses_to_rewrite_the_operator_grant() {
         "{error:#}"
     );
 }
+
+/// A grant is never narrowed to one request's arguments: the
+/// `identity/authorize-client` service refuses a request that still asks for
+/// `offline_bind`, even from the configured local operator, and writes no
+/// grant.
+#[tokio::test]
+async fn the_authorize_client_service_refuses_offline_bind_and_writes_no_grant() {
+    let (_node, _state_owner, state) = test_state::build_test_state();
+    let state = Arc::new(state);
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
+    let client_dir = tempfile::tempdir().unwrap();
+    let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
+    let context = HandlerContext::new_with_authority(
+        operator.principal_id(),
+        vec!["*".into()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    );
+    let params = json!({
+        "public_key": base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes()),
+        "scopes": "ryeos.offline.node.allow-restart",
+        "origin_site_id": "site:source",
+        "offline_bind": "[]",
+    });
+    let error = ryeos_api::registry::build_service_registry()
+        .get("identity.authorize-client")
+        .expect("identity.authorize-client is registered")(
+        params, context, state.clone()
+    )
+    .await
+    .expect_err("offline_bind is not a field of the request");
+    assert!(format!("{error:#}").contains("offline_bind"), "{error:#}");
+    assert!(
+        !state
+            .config
+            .authorized_keys_dir
+            .join(format!("{}.toml", client.fingerprint()))
+            .exists(),
+        "no grant is written"
+    );
+}

@@ -592,6 +592,7 @@ impl RyeosCore {
             super::content::Producer::Input,
             &payload,
         ) {
+            Some(super::content::AffordanceInvoke::Step { forward }) => self.step_view_set(forward),
             Some(super::content::AffordanceInvoke::OpenSavedViewSet { .. })
             | Some(super::content::AffordanceInvoke::SaveActiveViewSet { .. })
             | Some(super::content::AffordanceInvoke::SaveParticularViewSet { .. })

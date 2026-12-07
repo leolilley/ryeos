@@ -484,6 +484,19 @@ pub struct RegistryPinArguments {
     pub node_fingerprint: String,
 }
 
+/// Why `text` is not a key fingerprint (exactly 64 lowercase hex), or `None`
+/// when it is one. When only the case is wrong the reason names the
+/// lowercased form, since these arguments are typed by an operator.
+fn fingerprint_refusal(text: &str) -> Option<String> {
+    let error = lillux::crypto::Fingerprint::parse(text).err()?;
+    let lower = text.to_ascii_lowercase();
+    if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+        Some(format!("{error}; did you mean {lower}?"))
+    } else {
+        Some(error.to_string())
+    }
+}
+
 impl RegistryPinArguments {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -495,10 +508,9 @@ impl RegistryPinArguments {
             .node_fingerprint
             .strip_prefix("fp:")
             .unwrap_or(&self.node_fingerprint);
-        ensure!(
-            lillux::valid_hash(fingerprint),
-            "node_fingerprint must be 64 lowercase hex digits"
-        );
+        if let Some(reason) = fingerprint_refusal(fingerprint) {
+            bail!("node_fingerprint must be 64 lowercase hex digits: {reason}");
+        }
         ensure!(!self.url.is_empty(), "the registry url is empty");
         Ok(())
     }
@@ -1175,6 +1187,27 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     }))
 }
 
+/// Write the acceptance record for the sections and shipped digests the
+/// operator's request pinned, naming the request's digest.
+pub(super) fn policy_accept_shipped(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: crate::unreapplied_sections::AcceptShippedArguments = ctx.arguments()?;
+    arguments.validate()?;
+    // Accepting is the operator's act: the request must be the node's own
+    // operator's, not a delegated signer's.
+    ctx.operator_authorized()?;
+    let accepted = crate::unreapplied_sections::write_acceptances(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &arguments.sections,
+        ctx.request_digest,
+    )?;
+    Ok(json!({
+        "accepted": accepted,
+        "record": crate::unreapplied_sections::acceptances_path(ctx.app_root),
+        "signer_fingerprint": ctx.node.fingerprint(),
+    }))
+}
+
 // ── Composition ──────────────────────────────────────────────────────────
 
 pub(super) fn external_compose(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -1699,8 +1732,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             ctx.app_root,
             ctx.node,
         )?;
-    // Read once: it dates the grant's signed `created_at`, its expiry and the
-    // single-use ceiling, so issue and use measure from one value.
+    // Read once: it dates the grant's signed `created_at` and its expiry.
     let issued_at = lillux::time::unix_secs_now();
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
@@ -1710,13 +1742,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
-        offline_constraints: Vec::new(),
     };
-    // The table decides which arguments a grant may bind.
-    super::table::validate_grant_constraints(
-        &terms.offline_constraints,
-        policy.single_use_grant_not_after_ceiling(issued_at),
-    )?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1911,70 +1937,7 @@ pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(outcome)?)
 }
 
-// ── Key links ────────────────────────────────────────────────────────────
-
-/// The pair-signed link `node.key.link` pins. Both keys signed it where their
-/// private halves are; the node holds neither.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KeyLinkArguments {
-    pub link: ryeos_engine::trust::SignedKeyLink,
-}
-
-impl KeyLinkArguments {
-    pub fn validate(&self) -> Result<()> {
-        self.link.verify()?;
-        Ok(())
-    }
-}
-
-/// Which links `node.key.unlink` withdraws: one by id, or every link one key
-/// signed (the cleanup after that key is compromised).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KeyUnlinkArguments {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link_id: Option<String>,
-    /// `fp:<hex>` of the linking key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signed_by: Option<String>,
-    pub reason: String,
-}
-
-impl KeyUnlinkArguments {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.link_id.is_some() != self.signed_by.is_some(),
-            "name exactly one of link_id and signed_by"
-        );
-        if let Some(id) = &self.link_id {
-            ensure!(
-                id.len() == 64
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "link_id is not a lowercase SHA-256 digest"
-            );
-        }
-        if let Some(signer) = &self.signed_by {
-            let hex = signer.strip_prefix("fp:").unwrap_or_default();
-            ensure!(
-                hex.len() == 64
-                    && hex
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "signed_by is not a canonical `fp:` key"
-            );
-        }
-        ensure!(
-            !self.reason.trim().is_empty()
-                && self.reason.len() <= 1024
-                && !self.reason.contains('\0'),
-            "a reason of 1 to 1024 bytes is required"
-        );
-        Ok(())
-    }
-}
+// ── Pinned principal records ─────────────────────────────────────────────
 
 /// End the enrolled grant of every self-enrolled key the change just made no
 /// longer belongs to the owner its grant records. Runs in the same operation
@@ -1990,53 +1953,8 @@ fn end_moved_enrolments(
         ctx.node,
         &operator_fp,
         ctx.request_digest,
-        lillux::time::unix_secs_now(),
     )
 }
-
-pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let arguments: KeyLinkArguments = ctx.arguments()?;
-    arguments.validate()?;
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
-        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
-    // A delegated request names the grant it was signed under, and the
-    // receipt records it.
-    let grant_digest = ctx.request.signer_grant_digest.clone();
-    let linked_at = lillux::time::unix_secs_now();
-    let outcome =
-        crate::key_link::link_key(ctx.app_root, ctx.node, &trust, arguments.link, linked_at)?;
-    let linked_key = outcome.key.clone();
-    let mut receipt = serde_json::to_value(outcome)?;
-    let fields = receipt
-        .as_object_mut()
-        .context("the link outcome is not a JSON object")?;
-    fields.insert("grant_digest".to_owned(), json!(grant_digest));
-    fields.insert("linked_key".to_owned(), json!(linked_key));
-    fields.insert("linked_at".to_owned(), json!(linked_at));
-    Ok(receipt)
-}
-
-pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let arguments: KeyUnlinkArguments = ctx.arguments()?;
-    arguments.validate()?;
-    let selector = match (arguments.link_id, arguments.signed_by) {
-        (Some(id), None) => crate::key_link::UnlinkSelector::Id(id),
-        (None, Some(signer)) => crate::key_link::UnlinkSelector::SignedBy(signer),
-        _ => bail!("name exactly one of link_id and signed_by"),
-    };
-    let revoked_by = operator_public(ctx)?.principal_id();
-    let outcome = crate::key_link::unlink_keys(
-        ctx.app_root,
-        ctx.node,
-        &selector,
-        &revoked_by,
-        &arguments.reason,
-        lillux::time::unix_secs_now(),
-    )?;
-    Ok(serde_json::to_value(outcome)?)
-}
-
-// ── Pinned principal records ─────────────────────────────────────────────
 
 /// The head a principal record must have for `node.principal.pin` to pin it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -2811,10 +2729,9 @@ pub struct AuthorizationRevokeArguments {
 
 impl AuthorizationRevokeArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            lillux::valid_hash(&self.fingerprint),
-            "the fingerprint must be a lowercase SHA-256 digest"
-        );
+        if let Some(reason) = fingerprint_refusal(&self.fingerprint) {
+            bail!("the fingerprint must be a lowercase SHA-256 digest: {reason}");
+        }
         let reason = self.reason.trim();
         ensure!(
             !reason.is_empty()
@@ -2920,6 +2837,29 @@ mod tests {
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::NodeIdentity;
     use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+
+    #[test]
+    fn operator_typed_uppercase_fingerprints_are_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let pin = RegistryPinArguments {
+            name: "main".into(),
+            url: "https://registry.example".into(),
+            node_fingerprint: format!("fp:{upper}"),
+        };
+        let revoke = AuthorizationRevokeArguments {
+            fingerprint: upper.clone(),
+            reason: "retired".into(),
+            keep_delegates: false,
+        };
+        for error in [
+            pin.validate().unwrap_err().to_string(),
+            revoke.validate().unwrap_err().to_string(),
+        ] {
+            assert!(error.contains("64 lowercase hex"), "{error}");
+            assert!(error.contains(&format!("did you mean {lower}?")), "{error}");
+        }
+    }
 
     #[test]
     fn a_policy_apply_admits_an_import_root_declared_after_init() {
