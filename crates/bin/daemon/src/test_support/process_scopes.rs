@@ -406,6 +406,16 @@ pub fn reclaim_for_test(state_path: &Path) -> Result<()> {
     chown_tree(&owned, 0, 0)
 }
 
+/// Hand the node's delegated cgroup directory back to the test process, so a
+/// test running as the administrator can recover the node's retained scopes
+/// after the node stopped: Lillux opens a delegation only when it is owned by
+/// the calling account. The directory keeps its identity, so recorded parent
+/// identities still match. Call it only after the node is stopped.
+pub fn reclaim_delegation_for_test(state_path: &Path) -> Result<()> {
+    let parent = delegation_parent(state_path)?;
+    chown_tree(&[parent], 0, 0)
+}
+
 /// Fail with the cause when the node's own capability report does not show
 /// every per-scope floor entry provided. The report is the node's record of
 /// what its host proved at start, so this judges the real qualification, not

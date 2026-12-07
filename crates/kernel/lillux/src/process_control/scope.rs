@@ -932,6 +932,12 @@ pub struct ProcessScopeProvider {
     backend: ProviderBackend,
 }
 
+/// A recovered scope, or the typed fact that its leaf was retired.
+enum RecoveredScope {
+    Present(ProcessScope),
+    RetiredAbsent,
+}
+
 #[derive(Debug)]
 enum ProviderBackend {
     #[cfg(target_os = "linux")]
@@ -1815,6 +1821,22 @@ impl ProcessScopeProvider {
         recovery: &ProcessScopeRecovery,
         timeout: Duration,
     ) -> Result<ProcessScope, String> {
+        match self.recover_or_retired(recovery, timeout)? {
+            RecoveredScope::Present(scope) => Ok(scope),
+            RecoveredScope::RetiredAbsent => {
+                Err("retained execution cgroup is absent; cleanup is unproved".to_owned())
+            }
+        }
+    }
+
+    /// `recover`, with the one typed absence reported instead of refused: the
+    /// recorded parent is intact and the leaf is gone (see
+    /// `DelegatedCgroup::reopen_or_retired`).
+    fn recover_or_retired(
+        &self,
+        recovery: &ProcessScopeRecovery,
+        timeout: Duration,
+    ) -> Result<RecoveredScope, String> {
         self.validate_recovery(recovery)?;
         let timeout = timeout.min(recovery.control_timeout);
         match (&self.backend, &recovery.backend) {
@@ -1836,19 +1858,24 @@ impl ProcessScopeProvider {
                 {
                     return Err("process scope recovery belongs to another boot".to_owned());
                 }
-                let scope = parent.reopen(
+                let scope = match parent.reopen_or_retired(
                     &super::cgroup::CgroupIdentity {
                         parent: *owner,
                         directory: *directory,
                         name: name.clone(),
                     },
                     timeout,
-                )?;
-                Ok(ProcessScope {
+                )? {
+                    super::cgroup::ReopenOutcome::Present(scope) => scope,
+                    super::cgroup::ReopenOutcome::RetiredAbsent => {
+                        return Ok(RecoveredScope::RetiredAbsent);
+                    }
+                };
+                Ok(RecoveredScope::Present(ProcessScope {
                     recovery: recovery.clone(),
                     backend: ScopeBackend::LinuxCgroupV2(scope),
                     launch_available: false,
-                })
+                }))
             }
             #[cfg(target_os = "linux")]
             _ => Err("retained scope names another provider backend".to_owned()),
@@ -2254,6 +2281,17 @@ impl ProcessScopeRecovery {
     /// This opens the original pinned generation, not current policy or a
     /// same-named replacement, and cannot be used to launch another process.
     pub fn recover(&self, timeout: Duration) -> Result<ProcessScope, String> {
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => Ok(scope),
+            RecoveredScope::RetiredAbsent => {
+                Err("retained execution cgroup is absent; cleanup is unproved".to_owned())
+            }
+        }
+    }
+
+    /// `recover`, reporting a retired leaf as a typed outcome. Only the two
+    /// settle-by-replay methods below accept it; `recover` itself refuses.
+    fn recover_or_retired(&self, timeout: Duration) -> Result<RecoveredScope, String> {
         self.validate()?;
         #[cfg(target_os = "linux")]
         if let BackendRecovery::PidNamespaceInit {
@@ -2278,26 +2316,32 @@ impl ProcessScopeRecovery {
                 init,
                 recovery: self.clone(),
             });
-            return Ok(ProcessScope {
+            return Ok(RecoveredScope::Present(ProcessScope {
                 recovery: self.clone(),
                 backend: ScopeBackend::PidNamespaceInit(std::sync::Arc::new(slot)),
                 launch_available: false,
-            });
+            }));
         }
-        ProcessScopeProvider::open(&self.configuration)?.recover(self, timeout)
+        ProcessScopeProvider::open(&self.configuration)?.recover_or_retired(self, timeout)
     }
 
     /// Prove that the retained execution scope is empty. An ended host boot is
     /// a kernel lifetime proof, not a missing-path fallback. On the same boot,
-    /// absent/replaced resources and unavailable control remain hard errors.
+    /// a replaced resource and unavailable control remain hard errors. A leaf
+    /// that is absent under its identical recorded parent was removed empty
+    /// (the kernel refuses to remove a populated cgroup), so it is empty.
     pub fn wait_empty(&self, timeout: Duration) -> Result<(), String> {
         let timeout = timeout.min(self.control_timeout);
         if self.host_lifetime_ended()? {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        self.recover(timeout)?
-            .wait_empty(timeout.saturating_sub(started.elapsed()))
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => {
+                scope.wait_empty(timeout.saturating_sub(started.elapsed()))
+            }
+            RecoveredScope::RetiredAbsent => Ok(()),
+        }
     }
 
     /// Settle this retained scope without consulting newly selected node
@@ -2308,8 +2352,13 @@ impl ProcessScopeRecovery {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        self.recover(timeout)?
-            .terminate_and_wait(timeout.saturating_sub(started.elapsed()))
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => {
+                scope.terminate_and_wait(timeout.saturating_sub(started.elapsed()))
+            }
+            // Already removed empty: nothing is left to signal.
+            RecoveredScope::RetiredAbsent => Ok(()),
+        }
     }
 
     fn host_lifetime_ended(&self) -> Result<bool, String> {
@@ -3329,6 +3378,91 @@ mod tests {
         }
         drop(provider);
         std::fs::remove_dir(&parent).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let root = std::path::Path::new(&root);
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": root}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let name = format!("retired-{:032x}", rand::random::<u128>());
+        let sibling_name = format!("{name}-sibling");
+        let scope = provider.reserve(&name, Duration::from_secs(5)).unwrap();
+        let sibling = provider
+            .reserve(&sibling_name, Duration::from_secs(5))
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let sibling_recovery = sibling.recovery().clone();
+        drop(scope);
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        assert!(!root.join(&name).exists());
+
+        // Absence under the identical parent is the proof of emptiness for
+        // exactly the two settle-by-replay calls.
+        recovery.wait_empty(Duration::from_secs(5)).unwrap();
+        recovery.terminate_and_wait(Duration::from_secs(5)).unwrap();
+        // Every other reader keeps refusing it.
+        let absent = "retained execution cgroup is absent; cleanup is unproved";
+        assert_eq!(
+            recovery.recover(Duration::from_secs(5)).unwrap_err(),
+            absent
+        );
+        assert_eq!(
+            provider
+                .recover(&recovery, Duration::from_secs(5))
+                .unwrap_err(),
+            absent
+        );
+        assert_eq!(
+            provider
+                .retire(&recovery, Duration::from_secs(5))
+                .unwrap_err(),
+            absent
+        );
+
+        // A recovery naming another parent identity still refuses.
+        let mut other_parent = recovery.clone();
+        let BackendRecovery::LinuxCgroupV2 {
+            parent, directory, ..
+        } = &mut other_parent.backend
+        else {
+            panic!("a cgroup scope records a cgroup backend");
+        };
+        *parent = *directory;
+        assert!(other_parent.wait_empty(Duration::from_secs(5)).is_err());
+        assert!(
+            other_parent
+                .terminate_and_wait(Duration::from_secs(5))
+                .is_err()
+        );
+
+        // A same-name leaf created after the retire is another incarnation.
+        std::fs::create_dir(root.join(&name)).unwrap();
+        let replaced = recovery.wait_empty(Duration::from_secs(5)).unwrap_err();
+        assert!(replaced.contains("was replaced"), "{replaced}");
+        let replaced = recovery
+            .terminate_and_wait(Duration::from_secs(5))
+            .unwrap_err();
+        assert!(replaced.contains("was replaced"), "{replaced}");
+        std::fs::remove_dir(root.join(&name)).unwrap();
+
+        drop(sibling);
+        provider
+            .retire(&sibling_recovery, Duration::from_secs(5))
+            .unwrap();
     }
 
     #[cfg(target_os = "linux")]
