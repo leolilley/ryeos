@@ -5,9 +5,11 @@ pub mod child_group;
 pub mod crypto;
 pub mod custody;
 pub mod descriptor_budget;
+pub mod digest;
 pub mod environment;
 pub mod exec;
 pub mod guest_account;
+pub mod host_floor;
 pub mod host_service;
 pub mod identity;
 pub mod inherited_pipes;
@@ -53,6 +55,7 @@ pub use custody::{
     Abandoned, AbandonedCustodyReport, Held, Settled, abandon, abandoned_custody, foreign_process,
     relinquish_in_foreign_process,
 };
+pub use digest::{DigestParseError, Sha256Digest};
 pub use environment::take_environment_values;
 pub use exec::InheritedReadonlyDocument;
 #[cfg(target_os = "linux")]
@@ -66,13 +69,14 @@ pub use exec::{
     ProcessAwaitingAttachment, ProcessCreationBusy, ProcessObservationError, ProcessStdoutReader,
     RunningProcess, SpawnResult, SubprocessLimits, SubprocessRequest, SubprocessResult,
     SupervisedLauncherAttachmentStatusPipe, SupervisedLauncherStatusPipe, SupervisedProcessStatus,
-    configure_command_argv0, configure_inherited_descriptor_authorities, configure_inherited_fds,
-    configure_owner_private_creation_mask, configure_subprocess_limits, disable_process_core_dumps,
-    inherited_descriptor_coordinate, inherited_descriptor_path_for, inherited_duplex_channel_pair,
-    protect_descriptor_from_exec, replace_current_process, sealed_executable_memfd,
-    sealed_executable_memfd_from_reader, sealed_memfd, sealed_normalized_data_memfd,
-    stdout_exclusive_file, supervised_launcher_attachment_status_pipe,
-    supervised_launcher_status_pipe, validate_subprocess_limits,
+    TargetNotExecuted, configure_command_argv0, configure_inherited_descriptor_authorities,
+    configure_inherited_fds, configure_owner_private_creation_mask, configure_subprocess_limits,
+    disable_process_core_dumps, inherited_descriptor_coordinate, inherited_descriptor_path_for,
+    inherited_duplex_channel_pair, protect_descriptor_from_exec, replace_current_process,
+    sealed_executable_memfd, sealed_executable_memfd_from_reader, sealed_memfd,
+    sealed_normalized_data_memfd, stdout_exclusive_file,
+    supervised_launcher_attachment_status_pipe, supervised_launcher_status_pipe,
+    validate_subprocess_limits,
 };
 pub use exec::{
     ForkSensitiveDescriptorLeaseRefused, current_thread_retains_fork_sensitive_descriptors,
@@ -104,14 +108,17 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, discover_host_service,
-    exec_install_transaction, host_log_root_admission, list_host_services, provision_host_service,
-    retire_host_service, run_as_administrator, validate_install_transaction,
+    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
+    MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
+    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
+    provision_host_service, retire_host_service, run_as_administrator,
+    validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
-    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener,
-    authenticated_unix_peer_from_stream,
+    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener, PeerCredentials,
+    PeerPinMechanism, authenticated_unix_peer_from_stream, current_executable_sha256,
+    current_process_credentials, peer_credentials_from_stream,
 };
 pub use locks::{
     ExactExclusiveFileLock, ExactExclusiveFileLockObservation, ExactLockHeld, ExclusiveFileLock,
@@ -123,7 +130,8 @@ pub use process_control::{
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
     ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
+    StrandedLeafFacts, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,
@@ -203,8 +211,9 @@ pub use sandbox::{
     LinuxOverlayWorkspaceError, LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceOperation,
     LinuxSandboxAggregateLimits, LinuxSandboxAppliedLaunchCommitments,
     LinuxSandboxAppliedLaunchReceipt, LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice,
-    LinuxSandboxExit, LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle,
-    LinuxSandboxMount, LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
+    LinuxSandboxExecOutcome, LinuxSandboxExit, LinuxSandboxFixedParentView, LinuxSandboxInspection,
+    LinuxSandboxLaunchFailure, LinuxSandboxLaunchStage, LinuxSandboxLifecycle, LinuxSandboxMount,
+    LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
     LinuxSandboxMountPreparationReceipt, LinuxSandboxNativeTerminalObservation,
     LinuxSandboxNetwork, LinuxSandboxOverlay, LinuxSandboxOverlayDescendantMount,
     LinuxSandboxProcFilesystem, LinuxSandboxProcess, LinuxSandboxRequest, LinuxSandboxTermination,

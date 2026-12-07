@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-14T06:02:00Z:2ba1403a2941539e02ee4e86d39788ea6c19a0e3e4a9bba2002ba7407979f655:0cKl5yLzgM0ft1EpBFwZCmLLvSHvW9B6DN0StgO8/5yS+wtAXn/JIm+J77jzRAke0V0vns1deCNICArPoMSPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:abda3a7af5277db4a4dec9a04807b0cdc450b2ec0370cfcfac4c298093526490:KZyrraxa2ZFhzvXwxRH6h57Az37Htp7vXuAKVo5ixLbQQwBxiDPIDgkiX96ls/PU5IqBfrEE37uyVY5QZ6BNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: tool_streaming
 category: ryeos/core
@@ -23,3 +23,4 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: none
+recording_depth: opaque

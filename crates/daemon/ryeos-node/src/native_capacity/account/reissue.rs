@@ -1446,17 +1446,17 @@ mod controls {
             lillux::canonical_json(&serde_json::to_value(&document.body).unwrap()).unwrap();
         let signature =
             crate::offline_operation::contract::decode_signature(&document.signature).unwrap();
-        use lillux::crypto::Verifier as _;
         assert!(
-            node.verifying_key()
-                .verify(canonical.as_bytes(), &signature)
+            lillux::crypto::verify_ed25519(&node.verifying_key(), canonical.as_bytes(), &signature)
                 .is_ok()
         );
         assert!(
-            f.operator
-                .verifying_key()
-                .verify(canonical.as_bytes(), &signature)
-                .is_err()
+            lillux::crypto::verify_ed25519(
+                &f.operator.verifying_key(),
+                canonical.as_bytes(),
+                &signature
+            )
+            .is_err()
         );
     }
 

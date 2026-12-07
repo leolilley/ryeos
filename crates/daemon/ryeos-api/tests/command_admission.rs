@@ -73,6 +73,7 @@ fn echo(
 
 #[tokio::test]
 async fn command_capability_does_not_grant_target_capability() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, state, mut context) = setup(&["status"]);
     context.scopes = vec!["ryeos.execute.service.commands/dispatch".into()];
     let error = commands_dispatch::handle(
@@ -82,18 +83,21 @@ async fn command_capability_does_not_grant_target_capability() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(error, HandlerError::Forbidden(_)), "{error:?}");
-    assert!(
-        error
-            .to_string()
-            .contains("ryeos.execute.service.node/status"),
-        "{error}"
+    let HandlerError::Structured { code, status, body } = &error else {
+        panic!("the refusal must be typed: {error:?}");
+    };
+    assert_eq!(code, "missing_required_capability", "{body}");
+    assert_eq!(*status, 403, "{body}");
+    assert_eq!(
+        body["required_capability"], "ryeos.execute.service.node/status",
+        "{body}"
     );
     assert!(state.state_store.list_threads(10).unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn absent_project_does_not_discover_daemon_app_root() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, mut state, mut context) = setup(&["execute"]);
     // Test app_root contains .ryeos. With no live-write grant this must still work.
     assert!(state.config.app_root.join(".ryeos").is_dir());
@@ -113,6 +117,7 @@ async fn absent_project_does_not_discover_daemon_app_root() {
 
 #[tokio::test]
 async fn structured_target_consumes_only_its_own_coordinate() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, mut state, mut context) = setup(&["execute"]);
     context.scopes = vec!["ryeos.execute.service.health/status".into()];
     let mut services = ServiceRegistry::new();
@@ -128,6 +133,7 @@ async fn structured_target_consumes_only_its_own_coordinate() {
 
 #[tokio::test]
 async fn nested_recorded_service_gets_its_own_root() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, mut state, context) = setup(&["execute"]);
     let context = context
         .with_recorded_service_root_id("T-parent-command".into())
@@ -157,6 +163,7 @@ async fn nested_recorded_service_gets_its_own_root() {
 
 #[tokio::test]
 async fn descriptor_pinning_reaches_real_capture_admission() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, state, context) = setup(&["remote-worker-run"]);
     let project = tempfile::tempdir().unwrap();
     // Deliberately invalid snapshot policy: pinned admission must reject it
@@ -192,6 +199,7 @@ async fn descriptor_pinning_reaches_real_capture_admission() {
 
 #[tokio::test]
 async fn shipped_worker_command_retains_a_real_pinned_generation() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, mut state, context) = setup(&["remote-worker-run"]);
     let project = tempfile::tempdir().unwrap();
     let policy = project
@@ -231,6 +239,7 @@ async fn shipped_worker_command_retains_a_real_pinned_generation() {
 
 #[tokio::test]
 async fn accepted_command_requires_caller_retained_launch_before_effects() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, state, context) = setup(&["execute"]);
     let error = commands_dispatch::handle(
         request(&[
@@ -253,6 +262,7 @@ async fn accepted_command_requires_caller_retained_launch_before_effects() {
 
 #[tokio::test]
 async fn forwarded_operator_keeps_verified_authority_without_second_wire_assertion() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, mut state, mut context) = setup(&["execute"]);
     let origin = format!("site:{}", "a".repeat(64));
     context.authorized_key_class = Some(AuthorizedKeyPrincipalClass::RemotePrincipal);
@@ -293,6 +303,7 @@ async fn forwarded_operator_keeps_verified_authority_without_second_wire_asserti
 
 #[tokio::test]
 async fn command_parameters_use_the_selected_callee_types() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_root, _store_owner, mut state, context) = setup(&["execute"]);
     let mut services = ServiceRegistry::new();
     services.register_raw("threads.list", echo);
@@ -331,6 +342,7 @@ async fn command_parameters_use_the_selected_callee_types() {
 
 #[tokio::test]
 async fn rejected_accepted_launch_retains_coordinate_and_refuses_duplicate_delivery() {
+    ryeos_engine::skip_without_live_bundles!();
     use std::sync::atomic::{AtomicUsize, Ordering};
     static CONTACTS: AtomicUsize = AtomicUsize::new(0);
     fn count(

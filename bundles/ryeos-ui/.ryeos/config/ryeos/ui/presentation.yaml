@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:46Z:6cc4cd02f3b24043aa6001dc7c639e33a206f093cbf7c55dab1357c8ad574200:82R5aMW2tfX4UeU4AZzwZ2zF7y6aXzMYifhu9sUpLb8QOQLh096UpnJ/mtvwuXT1JAidlRM5IJP82/UYW/biAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:738674727caef71c1885facc9352dfc188a8e1dcef91fbb8ea060d92f70a9173:JbGain/tHRKLqOKBq/C7+IoZoxECexphx8rfkv++qKn9ndhT0A041dOk3No5RBOc9oQNteH/GXh3anZAYlDrDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: Shared RyeOS browser presentation; Surface contents retain their own independent admission.
@@ -19,15 +19,16 @@ shared_presentation:
     - { id: home, title: Home, surface: "surface:ryeos/ui/base-observe" }
   capabilities:
     sources:
+      - ryeos.execute.service.items/list
       - ryeos.execute.service.node/status
       - ryeos.execute.service.projects/list
       - ryeos.execute.service.ui/ryeos-ui/config/get
       - ryeos.execute.service.ui/ryeos-ui/coverage/wording
-      - ryeos.execute.service.ui/ryeos-ui/items/list
       - ryeos.execute.service.ui/ryeos-ui/work/attention
     affordances:
       - ryeos.execute.service.projects/open
       - ryeos.execute.service.projects/add
+      - ryeos.write.project.live
       - ryeos.execute.service.ui/ryeos-ui/config/update
       - ryeos.execute.service.ui/ryeos-ui/view-sets/resume
       - ryeos.execute.service.ui/session/surfaces/open

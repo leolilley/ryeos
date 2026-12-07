@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T08:29:18Z:42a5bd1a7d959759c03ef80928e0e2c0627ad18eee1c8089cbc52b79e7b268a7:9d07QmxWV3HRlxYzgl67H/67AT9dVI3BAZYCqHfodaV10BfcZbAQuUibWryFQSwQfSkFBPzal8Lq+h4hh2quAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:34:11Z:e69d8d1862d73d5d96c11332d6b15b53a338f2724dd5f4fe48d12d01135b7e8f:IfX+ObefJbcIVSsWSLRZRnD6Q6K9Xtqote6XYUfRbC+pwYwbtQn0pZS9cI0I+ZQ0S1XnFf6D5iGPaTqIZ8/cBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -240,6 +240,22 @@ The policy has two modes:
 - `mode: enforce` applies the complete policy and refuses the launch if any
   requested control cannot be enforced.
 
+## Trusted enclosure inits
+
+`enclosure_inits` lists the inits whose exit ends a node's container, each by
+executable file name and the SHA-256 of its bytes, sorted and unique. A node
+earns `termination:enclosure_trusted_init` and `recovery:enclosure_trusted_init`
+only when its pid namespace is private, its parent is pid 1, and the executable
+pid 1 is running matches one entry in both name and digest. The name alone
+earns nothing: another build of the same init, or bytes this process cannot
+read, leaves both capabilities unmet with the reason and the digest observed.
+
+The shipped profiles name the `tini` that `Dockerfile.release` installs. That
+file pins the package version and checks the digest of `/usr/bin/tini` while
+building. A node running another build of an init needs a profile that signs
+that build's digest. Read it from the image being deployed, with
+`sha256sum /usr/bin/tini`, before deploying it.
+
 ## Explicit disabled policy member
 
 The `standard` profile's member, narrowed by `ryeos init --host-class local`
@@ -248,7 +264,7 @@ to the one class the node runs under:
 ```yaml
 schema: 1
 policy:
-  version: 11
+  version: 12
   host_classes:
     local:
       requires_capabilities: [accounting, storage:durable_root, time]
@@ -259,7 +275,7 @@ policy:
       backend: null
       proc_filesystem: empty
       host_direct: unavailable
-  enclosure_inits: [catatonit, dumb-init, tini]
+  enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
   filesystem:
     live_project:
       mode: fixed_parents
@@ -687,6 +703,7 @@ has been initialized:
 
 ```sh
 ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500 \
   [--app-root <existing-node-root>] [--bind <addr>] [--uds-path <path>]
 ```
 

@@ -19,6 +19,38 @@ must_fail() {
 
 [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo "skipped off Linux x86-64"; exit 0; }
 
+# The script's floor numbers are the node's own constants.
+floor="$root/crates/kernel/lillux/src/host_floor.rs"
+grep -Fq "pub const KERNEL_FLOOR: &str = \"$(sed -n 's/^kernel_floor=//p' "$installer")\";" "$floor" \
+    || { echo "the installer's kernel floor is not Lillux's" >&2; exit 1; }
+glibc="$(sed -n 's/^glibc_floor=//p' "$installer")"
+[[ "$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$floor" | tr -d ' \n')" == *"major:${glibc%.*},minor:${glibc#*.},"* ]] \
+    || { echo "the installer's glibc floor is not Lillux's" >&2; exit 1; }
+
+# The platform document and the README name the same floor.
+for doc in "$root/bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md" "$root/README.md"; do
+    grep -Fq "Linux 6.9 or newer" "$doc" && grep -Fq "glibc $glibc" "$doc" \
+        || { echo "$doc does not name the node's floor" >&2; exit 1; }
+done
+
+# Planted host facts, so the cases do not depend on this machine's kernel.
+mkdir -p "$tmp/host"
+cat > "$tmp/host/uname" <<'SHIM'
+#!/bin/sh
+case "$1" in
+    -r) printf '%s\n' "${PLANTED_KERNEL:-6.11.0-1-generic}" ;;
+    -s) echo Linux ;;
+    -m) echo x86_64 ;;
+esac
+SHIM
+cat > "$tmp/host/getconf" <<'SHIM'
+#!/bin/sh
+[ -n "${PLANTED_NO_GLIBC:-}" ] && exit 1
+printf '%s\n' "${PLANTED_GLIBC:-glibc 2.34}"
+SHIM
+chmod 755 "$tmp/host/uname" "$tmp/host/getconf"
+export PATH="$tmp/host:$PATH"
+
 version=1.2.3
 node="ryeos-node-${version}-x86_64-unknown-linux-gnu"
 bundles="ryeos-bundles-${version}-x86_64"
@@ -69,5 +101,21 @@ must_fail "$installer" --version 'v1.2' --prefix "$tmp/prefix-missing" --base-ur
 # A tampered archive's refusal names the fix too.
 "$installer" --version "$version" --prefix "$tmp/prefix-bad" --base-url "file://$tmp/bad" 2> "$tmp/refusal.log" || true
 grep -Eq '^ERROR CHECKSUM FAILED: .+ - nothing was installed; ' "$tmp/refusal.log"
+
+# A host below the floor is told why before anything is fetched or installed.
+refused_with() {
+    local wanted="$1" out
+    shift
+    if out="$(env "$@" "$installer" --version "$version" --prefix "$tmp/prefix-floor" --base-url "file://$tmp/release" 2>&1)"; then
+        echo "expected a refusal: $wanted" >&2
+        exit 1
+    fi
+    [[ "$out" == *"$wanted"* && "$out" == *"supported: "* && "$out" != *"fetching"* ]] \
+        || { printf 'wrong refusal for %s:\n%s\n' "$wanted" "$out" >&2; exit 1; }
+    [[ ! -e "$tmp/prefix-floor" ]]
+}
+refused_with "kernel_feature_missing: this node requires Linux 6.9 or newer" PLANTED_KERNEL=6.8.0-45-generic
+refused_with "glibc_below_floor: this node requires glibc 2.34 or newer" "PLANTED_GLIBC=glibc 2.33"
+refused_with "glibc_missing" PLANTED_NO_GLIBC=1
 
 echo "ryeos-install cases passed"

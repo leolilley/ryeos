@@ -157,6 +157,12 @@ pub enum FastFixtureProfile {
     /// default Development fixture runs `local`, whose enforced isolation
     /// refuses `sessions:trusted_process_group`.
     DevelopmentHosted,
+    /// The shipped `release-authority` composition: Core, the bundle-release
+    /// bundle and the bundles its release graphs run.
+    ReleaseAuthority,
+    /// The shipped `bundle-source` composition: Core and the bundle-source
+    /// bundle.
+    BundleSource,
 }
 
 impl FastFixtureProfile {
@@ -168,6 +174,8 @@ impl FastFixtureProfile {
             Self::Standard => "standard",
             Self::StandardCentralAuth => "standard-central-auth",
             Self::Development | Self::DevelopmentHosted => "development",
+            Self::ReleaseAuthority => "release-authority",
+            Self::BundleSource => "bundle-source",
         }
     }
 
@@ -180,7 +188,9 @@ impl FastFixtureProfile {
             Self::Standard
             | Self::StandardCentralAuth
             | Self::Development
-            | Self::DevelopmentHosted => authored_exact_bundles(self.name()),
+            | Self::DevelopmentHosted
+            | Self::ReleaseAuthority
+            | Self::BundleSource => authored_exact_bundles(self.name()),
         }
     }
 
@@ -523,7 +533,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // Init completion binds the immutable substrate coordinate and selected
     // composition profile, matching the authored policy generation below.
     let substrate = ryeos_node::SubstrateIdentity::new(
-        format!("sha256:{}", "1".repeat(64)),
+        fixture_substrate_digest()?,
         1,
         Some(profile.name().to_owned()),
         Some(fixture_host_class_of_profile(profile)?.to_owned()),
@@ -936,6 +946,27 @@ pub fn register_development_composition(state_path: &Path, fixture: &FastFixture
     register_composition(state_path, fixture, &authored_exact_bundles("development")?)
 }
 
+/// Register every bundle selected by the authored release-authority profile.
+pub fn register_release_authority_composition(
+    state_path: &Path,
+    fixture: &FastFixture,
+) -> Result<()> {
+    register_composition(
+        state_path,
+        fixture,
+        &authored_exact_bundles("release-authority")?,
+    )
+}
+
+/// Register every bundle selected by the authored bundle-source profile.
+pub fn register_bundle_source_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    register_composition(
+        state_path,
+        fixture,
+        &authored_exact_bundles("bundle-source")?,
+    )
+}
+
 fn register_composition(
     state_path: &Path,
     fixture: &FastFixture,
@@ -1337,6 +1368,18 @@ pub fn node_isolation_mode(state_path: &Path) -> Result<String> {
 /// Derive the fixture isolation member for a node started directly by this
 /// harness.
 ///
+/// Name this host's enclosure init, by the digest of its bytes, as the one
+/// init the fixture policy trusts.
+fn trust_host_enclosure_init(isolation: &mut serde_json::Value) -> Result<()> {
+    let init = super::process_scopes::ENCLOSURE_INIT;
+    let bytes = fs::read(init).with_context(|| format!("read the enclosure init {init}"))?;
+    let trusted = isolation
+        .pointer_mut("/policy/enclosure_inits")
+        .context("isolation policy has no enclosure_inits list")?;
+    *trusted = serde_json::json!([{ "name": "tini", "sha256": lillux::sha256_hex(&bytes) }]);
+    Ok(())
+}
+
 /// A direct `ryeosd` child has no protected host-runtime association: no host
 /// service or external controller delegates a writable cgroup subtree to it,
 /// so no per-scope capability (`limits:scope`, `recovery:scope`,
@@ -1360,9 +1403,11 @@ pub fn node_isolation_mode(state_path: &Path) -> Result<String> {
 fn direct_host_isolation(isolation: &mut serde_json::Value) -> Result<()> {
     // The real process-scope mode starts the node under a protected
     // host-runtime binding that can qualify the per-scope contract, so the
-    // authored member is kept as it is.
+    // authored floor is kept as it is. Only the trusted init changes: the
+    // authored digest is the shipped image's tini, and the enclosure here
+    // runs this host's.
     if super::process_scopes::required() {
-        return Ok(());
+        return trust_host_enclosure_init(isolation);
     }
     let class = fixture_host_class_of_policy(isolation)?;
     let policy = isolation
@@ -1524,4 +1569,22 @@ fn hosted_host_enclosure_floor(
         !name.is_some_and(enclosure_only)
     });
     Ok(())
+}
+
+/// The substrate identity a fixture node records: the native digest of the
+/// `ryeosd` and `ryeos` built beside the test executables, so `ryeos start`
+/// finds the node's binaries unchanged. Only a build without the CLI beside
+/// the daemon (which never runs `ryeos start`) records a fixed placeholder;
+/// any other failure to compute the digest fails the fixture.
+fn fixture_substrate_digest() -> Result<String> {
+    let daemon = super::ryeosd_binary();
+    let bin_dir = daemon.parent().context("ryeosd binary has a parent dir")?;
+    if !bin_dir
+        .join(format!("ryeos{}", std::env::consts::EXE_SUFFIX))
+        .exists()
+    {
+        return Ok(format!("sha256:{}", "1".repeat(64)));
+    }
+    ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
+        .context("compute the fixture's native substrate digest")
 }

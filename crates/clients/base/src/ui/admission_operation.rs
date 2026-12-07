@@ -193,7 +193,7 @@ pub struct UiPreparedAdmissionOperation {
     pub surface_open_target: Option<crate::surface::opening::SurfaceOpenTarget>,
     #[serde(deserialize_with = "required_particular_selection")]
     pub particular_selection: Option<UiParticularAdmissionSelection>,
-    pub invocation_origin: crate::ids::RyeOsViewInstanceKey,
+    pub invocation_origin: crate::ids::RyeosViewInstanceKey,
     pub request: UiBindingRequest,
     pub success_notice: Option<String>,
 }

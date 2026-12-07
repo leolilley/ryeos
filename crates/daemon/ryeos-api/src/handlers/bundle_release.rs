@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::Context as _;
 use base64::Engine as _;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::{
     bundle_publication::producer::{
         BundleReleaseAuthorities, BundleReleaseOperation, CatalogRequestPublicationRequest,
@@ -756,6 +757,9 @@ fn calibration_invocation_recipe_body(
         recipe["recipe_purpose"] == "authority_calibration_v1",
         "calibration template has another purpose"
     );
+    // The derived recipe is materialized under the release-execution
+    // namespace, and Config metadata must name the directory it lives in.
+    recipe["category"] = json!(ryeos_bundle::RELEASE_EXECUTION_NAMESPACE);
     let relationships = recipe["product_relationships"]["relationships"]
         .as_array_mut()
         .context("calibration template has no relationships")?;
@@ -782,11 +786,10 @@ fn calibration_invocation_recipe_body(
     AdmittedProductRecipeBinding {
         schema: PRODUCT_RECIPE_BINDING_SCHEMA.to_owned(),
         binding_name: "product_recipe".to_owned(),
-        recipe_ref: format!(
-            "config:bundle-release/{}",
+        recipe_ref: ryeos_bundle::release_execution_recipe_ref(
             overlay_filename
                 .strip_suffix(".yaml")
-                .context("calibration overlay recipe is not YAML")?
+                .context("calibration overlay recipe is not YAML")?,
         ),
         recipe_raw_content_digest: sha256_bytes(body.as_bytes()),
         purpose: ProductRecipePurpose::AuthorityCalibrationV1,
@@ -894,11 +897,22 @@ impl CalibrationLaneEnvironment {
     }
 }
 
+/// The evidence schema the development-platform verifier emits
+/// (`development-platform.py`); calibration accepts exactly this version.
+pub const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
+pub const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
+const PLATFORM_EVIDENCE_INVALID: &str = "calibration_platform_evidence_invalid";
+
 fn qualified_platform_target(
     environment: &ryeos_node_runtime::calibration_policy::CalibrationEnvironmentProduct,
 ) -> anyhow::Result<ryeos_bundle_publication_contract::BundleTarget> {
-    let evidence = environment
-        .qualification_probe_evidence
+    platform_target_from_evidence(&environment.qualification_probe_evidence)
+}
+
+fn platform_target_from_evidence(
+    evidence: &Value,
+) -> anyhow::Result<ryeos_bundle_publication_contract::BundleTarget> {
+    let evidence = evidence
         .as_object()
         .context("platform qualification evidence must be an object")?;
     let expected_top = [
@@ -919,21 +933,51 @@ fn qualified_platform_target(
     ]
     .into_iter()
     .collect::<std::collections::BTreeSet<_>>();
-    anyhow::ensure!(
-        evidence
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>()
-            == expected_top,
-        "platform qualification evidence fields are not the closed current schema"
-    );
-    anyhow::ensure!(
-        evidence.get("schema").and_then(Value::as_str)
-            == Some("ryeos.development_platform_evidence.v1")
-            && evidence.get("schema_version").and_then(Value::as_u64) == Some(1)
-            && evidence.get("network_contacted").and_then(Value::as_bool) == Some(false),
-        "platform qualification evidence schema or network testimony is invalid"
-    );
+    let found_top = evidence
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if found_top != expected_top {
+        let differing = found_top
+            .symmetric_difference(&expected_top)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            format!(
+                "platform qualification evidence fields are not the closed current schema \
+                 ({PLATFORM_EVIDENCE_SCHEMA}); differing fields: {differing}"
+            ),
+        )
+        .into());
+    }
+    let schema = evidence.get("schema").and_then(Value::as_str);
+    let schema_version = evidence.get("schema_version").and_then(Value::as_u64);
+    if schema != Some(PLATFORM_EVIDENCE_SCHEMA)
+        || schema_version != Some(PLATFORM_EVIDENCE_SCHEMA_VERSION)
+    {
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            format!(
+                "platform qualification evidence is schema {} version {}; calibration accepts \
+                 {PLATFORM_EVIDENCE_SCHEMA} version {PLATFORM_EVIDENCE_SCHEMA_VERSION}",
+                schema.unwrap_or("absent"),
+                schema_version.map_or_else(|| "absent".to_owned(), |v| v.to_string()),
+            ),
+        )
+        .into());
+    }
+    if evidence.get("network_contacted").and_then(Value::as_bool) != Some(false) {
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            "platform qualification evidence does not testify that no network was contacted",
+        )
+        .into());
+    }
     let target = evidence
         .get("target")
         .and_then(Value::as_object)
@@ -2070,7 +2114,7 @@ async fn calibrate_substrate(
         false,
         "signed-capture-products.yaml",
         None,
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         build_digest.clone(),
         build_parameters.clone(),
         environment_selections.clone(),
@@ -2092,7 +2136,7 @@ async fn calibrate_substrate(
         &product.witness_hash,
         &accepted.owner_principal,
         state.identity.verifying_key(),
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         &build_digest,
         &build_parameters,
     )?;
@@ -2104,7 +2148,7 @@ async fn calibrate_substrate(
         false,
         "signed-capture-products.yaml",
         None,
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         build_digest.clone(),
         {
             let mut selections = environment_selections;
@@ -2845,7 +2889,7 @@ fn substrate_build_handler(
             receipt
         };
         let (signed_source_template, _) = source_generation.signed_recipe(
-            "bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml",
+            "bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml",
         )?;
         verified_source_recipe_body(&signed_source_template, &state)?;
         let selections = ryeos_state::external_content::products::composition::canonicalize_product_selection_inputs(
@@ -2889,7 +2933,7 @@ fn substrate_build_handler(
             false,
             "signed-capture-products.yaml",
             None,
-            "config:bundle-release/substrate-build-products",
+            ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
             recipe_digest.clone(),
             recipe_request.parameters(),
             selections,
@@ -2969,7 +3013,7 @@ fn substrate_qualify_handler(
         let policy = state.node_policy.require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>()?;
         let catalog = policy.require_catalog(&request.catalog_namespace)?;
         let (signed_source_template, _) = source_generation.signed_recipe(
-            "bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml",
+            "bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml",
         )?;
         verified_source_recipe_body(&signed_source_template, &state)?;
         let (signature_line, recipe_body) = request
@@ -3023,7 +3067,7 @@ fn substrate_qualify_handler(
             false,
             "signed-capture-products.yaml",
             None,
-            "config:bundle-release/substrate-build-products",
+            ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
             request.substrate_build_recipe_raw_digest,
             selections,
             request.substrate_product_witness.clone(),
@@ -4373,17 +4417,17 @@ pub const AUTHORITY_CALIBRATE: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.authority-calibrate",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-build-products",
-        "ryeos.execute.config.bundle-release/core-seed-capture-products",
+        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
+        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/native-build-products",
+        ryeos_bundle::release_execution_capability!("native-build-products"),
         "ryeos.execute.config.bundle-release/native-qualification",
-        "ryeos.execute.config.bundle-release/portable-build-products",
+        ryeos_bundle::release_execution_capability!("portable-build-products"),
         "ryeos.execute.config.bundle-release/portable-qualification",
-        "ryeos.execute.config.bundle-release/portable-signed-capture-products",
-        "ryeos.execute.config.bundle-release/signed-capture-products",
-        "ryeos.execute.config.bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("substrate-build-products"),
         "ryeos.execute.service.bundle-release/authority-calibrate",
         "ryeos.execute.service.external-content/launch-product-qualification",
         "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
@@ -4407,8 +4451,8 @@ pub const GENERATION_BUILD: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/native-build-products",
-        "ryeos.execute.config.bundle-release/portable-build-products",
+        ryeos_bundle::release_execution_capability!("native-build-products"),
+        ryeos_bundle::release_execution_capability!("portable-build-products"),
         "ryeos.execute.service.bundle-release/generation-build",
         "ryeos.execute.tool.ryeos/bundle-release/native-build",
         "ryeos.execute.tool.ryeos/bundle-release/portable-build",
@@ -4420,7 +4464,7 @@ pub const CORE_SEED_BUILD: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.core-seed-build",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-build-products",
+        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
         "ryeos.execute.service.bundle-release/core-seed-build",
@@ -4440,7 +4484,7 @@ pub const CORE_SEED_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.core-seed-capture",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-capture-products",
+        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
         "ryeos.execute.service.bundle-release/core-seed-capture",
@@ -4475,8 +4519,8 @@ pub const GENERATION_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/portable-signed-capture-products",
-        "ryeos.execute.config.bundle-release/signed-capture-products",
+        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("signed-capture-products"),
         "ryeos.execute.service.bundle-release/generation-capture",
         "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
         "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
@@ -4512,7 +4556,7 @@ pub const SUBSTRATE_BUILD: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_capability!("substrate-build-products"),
         "ryeos.execute.service.bundle-release/substrate-build",
         "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
     ],
@@ -4641,6 +4685,7 @@ mod tests {
 
     #[tokio::test]
     async fn release_source_is_refused_without_the_principals_current_pushed_head() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -4670,6 +4715,7 @@ mod tests {
 
     #[tokio::test]
     async fn operator_only_release_services_refuse_a_non_operator_key_before_acting() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let state = Arc::new(state);
         // An admitted, verified local-client key that is not the configured
@@ -4705,7 +4751,7 @@ mod tests {
                 .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
-                text.contains("local action requires the configured local operator"),
+                text.contains("operator_key_required"),
                 "{}: refused for the wrong reason: {text}",
                 descriptor.endpoint
             );
@@ -4753,6 +4799,7 @@ mod tests {
     /// graph starts.
     #[tokio::test]
     async fn the_operators_second_bootstrap_of_a_catalog_is_refused_through_the_handler() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -4814,6 +4861,7 @@ mod tests {
     #[tokio::test]
     async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator_and_writes_nothing()
      {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let records =
             ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
@@ -4853,7 +4901,7 @@ mod tests {
             .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
-            text.contains("local action requires the configured local operator"),
+            text.contains("operator_key_required"),
             "refused for the wrong reason: {text}"
         );
         assert!(
@@ -4892,6 +4940,7 @@ mod tests {
 
     #[tokio::test]
     async fn release_graph_callback_acts_for_the_launching_principal() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -4939,13 +4988,14 @@ mod tests {
             .await
             .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
-            format!("{refused:#}").contains("local action requires the configured local operator"),
+            format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
         );
     }
 
     #[tokio::test]
     async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -5074,6 +5124,7 @@ mod tests {
                     .unwrap();
             let template: Value = serde_yaml::from_str(template_body).unwrap();
             let mut expected = template.clone();
+            expected["category"] = json!(ryeos_bundle::RELEASE_EXECUTION_NAMESPACE);
             for relationship in expected["product_relationships"]["relationships"]
                 .as_array_mut()
                 .unwrap()
@@ -5083,6 +5134,11 @@ mod tests {
                 }
             }
             let actual: Value = serde_json::from_str(&derived).unwrap();
+            assert_eq!(
+                actual["category"],
+                ryeos_bundle::RELEASE_EXECUTION_NAMESPACE,
+                "calibration overlay must carry its materialized namespace: {source}"
+            );
             assert_eq!(
                 actual, expected,
                 "calibration template changed outside parameters: {source}"
@@ -5392,5 +5448,89 @@ mod tests {
             compiled.sort_unstable();
             assert_eq!(compiled, signed, "capability drift for {service_name}");
         }
+    }
+
+    /// The probe evidence exactly as `development-platform.py` builds it
+    /// (same keys, same fixed values; digests and counts stand in).
+    fn verifier_platform_evidence() -> Value {
+        json!({
+            "schema": "ryeos.development_platform_evidence.v2",
+            "target": {"triple": "x86_64-unknown-linux-gnu", "architecture": "x86_64", "operating_system": "linux", "abi": "gnu"},
+            "compiler": {"rustc": "1.95.0"},
+            "executable": {"sha256": "a".repeat(64)},
+            "abi_members": {"loader_sha256": "b".repeat(64), "libc_sha256": "c".repeat(64)},
+            "schema_version": 2,
+            "runtime_inventory_digest": "d".repeat(64),
+            "runtime_entry_count": 19551,
+            "runtime_total_bytes": 1026378565_u64,
+            "required_executables": ["rust/bin/cargo", "rust/bin/rustc", "rust/bin/rustdoc", "native/bin/ar", "native/bin/collect2", "native/bin/gcc", "native/bin/ld.lld", "zig/zig"],
+            "required_abi_members": ["lib/ld-linux-x86-64.so.2", "lib/libc.so.6", "lib/libc_nonshared.a", "lib/crtbeginS.o", "lib/crtendS.o", "lib/Scrt1.o", "lib/crti.o", "lib/crtn.o"],
+            "elf_closure_digest": "e".repeat(64),
+            "elf_count": 412,
+            "network_contacted": false,
+        })
+    }
+
+    fn refusal_code(error: &anyhow::Error) -> Option<String> {
+        match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, .. }) => {
+                Some(code.clone())
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn calibration_accepts_the_platform_evidence_the_verifier_emits() {
+        assert_eq!(
+            platform_target_from_evidence(&verifier_platform_evidence()).unwrap(),
+            ryeos_bundle_publication_contract::BundleTarget::Triple {
+                triple: "x86_64-unknown-linux-gnu".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_an_older_platform_evidence_schema_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["schema"] = json!("ryeos.development_platform_evidence.v1");
+        evidence["schema_version"] = json!(1);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("development_platform_evidence.v1"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_platform_evidence_that_contacted_the_network_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["network_contacted"] = json!(true);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_platform_evidence_with_another_field_set_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["extra"] = json!(1);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+        assert!(error.to_string().contains("extra"), "{error:#}");
     }
 }

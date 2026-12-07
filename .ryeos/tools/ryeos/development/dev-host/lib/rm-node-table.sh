@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T05:42:35Z:d277c28616d48e576b7db22066fd84c52f6f2b091dcaf2784e33546889eaeae6:oVv3W1ZmZ+4fTkCh0YAu2Y3CjxUTEhKfwvrz0IH20jm1zl1m833efSCZvMnQJyWyaKZD3AbHW4qxdNnyZtFlCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:23:32Z:64e9f83d6fbd829d98078c1b1f607c42e07286fc0b9fb8c0486bfdd2d734a221:7I4TsWgRH29jDrhww3Nl2DtIbR/FoxJn9Pr6naHyq8zmounUmfikE2xcEYcYJwlYXmNXapmJ5RQcgrjYxDRzDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -23,7 +23,7 @@
 #     table, the column is not documented, or no row's Track name cell is
 #     exactly `<track>` (backticked). A word elsewhere in a row never counts.
 
-NODE_TABLE_COLUMNS='Node|Track name|Owning thread|Init profile|Host class|Bind|Needs root-provisioned scopes|Removal (rulings 1.37, 1.39)|Throwaway|Build profile'
+NODE_TABLE_COLUMNS='Node|Track name|Owning thread|Init profile|Host class|Bind|Needs root-provisioned scopes|Removal (rulings 1.37, 1.39)|Throwaway|Build profile|Mock model'
 
 private_file() {
     local name=$1 path=$2 mode
@@ -68,4 +68,25 @@ if found is None:
     sys.exit(3)
 print(found)
 ' "$1" "$2" "$3" "$NODE_TABLE_COLUMNS"
+}
+
+# refuse_operator_root <path> [holds]: refuse a path that resolves under an
+# operator's own node state, or that equals, lies inside, or (with `holds` =
+# yes) contains the RYEOS_APP_ROOT the calling shell exported. Callers record
+# that value in started_app_root before they export their own. Returns 3 after
+# printing the reason.
+refuse_operator_root() {
+    local r holds=${2:-no} a
+    r="$(realpath -m -- "$1")"
+    case $r in
+        "$HOME"/.local/share/ryeos*|/var/lib/ryeos*)
+            echo "refused: $1 resolves under an operator's own node state ($r)" >&2; return 3 ;;
+    esac
+    if [[ -n ${started_app_root:-} ]]; then
+        a="$(realpath -m -- "$started_app_root")"
+        if [[ $r == "$a" || $r == "$a"/* ]] || [[ $holds == yes && $a == "$r"/* ]]; then
+            echo "refused: $1 ($r) overlaps the RYEOS_APP_ROOT this shell exported ($a)" >&2; return 3
+        fi
+    fi
+    return 0
 }

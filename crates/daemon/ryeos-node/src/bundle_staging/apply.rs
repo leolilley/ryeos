@@ -60,16 +60,26 @@ pub enum ApplyRefusalCode {
     /// bundle: the detail starts with the audit's stable code.
     LaneRefused,
     /// The publication evidence the stage carries does not verify again, or
-    /// disagrees with the signed record or the tree, or its publisher is no
-    /// longer a signer this node trusts, or the record names a source this
-    /// build does not know.
+    /// disagrees with the signed record or the tree, or the record names a
+    /// source this build does not know.
     LaneEvidenceInvalid,
+    /// The stage's publisher has no standing on this node now: it is retired,
+    /// revoked, no longer pinned, or has no standing for the manifest's digest.
+    /// The evidence may be sound; when a standing check refused
+    /// it, the detail contains that check's stable code
+    /// (`trust_signer_retired`, `publication_publisher_revoked` and the
+    /// like), and an update whose manifest signer is no longer admitted says
+    /// so in prose. A reader branches on this code, not on the text.
+    PublisherStandingRefused,
     /// The node's `publication_lane` policy could not be loaded as it stands
     /// now. A missing section means the lane is off, never a default.
     LanePolicyUnavailable,
     /// The name may not be taken by a publication stage: it is `core`, it is
     /// held by a native install, or it is held by a laned bundle.
     LaneNameRefused,
+    /// The bundle id is reserved for the node's own records and is never
+    /// installed, staged or pulled.
+    BundleIdReserved,
     /// The publication's signed offer window has closed: the record's
     /// `not_after` has passed at apply. The bundle is pulled again.
     PublicationOfferExpired,
@@ -96,11 +106,15 @@ pub enum ApplyRefusalCode {
     /// The stage is exactly what is installed: the same version from the
     /// same publication record. There is nothing to apply.
     UpdateAlreadyCurrent,
+    /// The request's `mode` is not the one this delivery path applies: a
+    /// `live` request offered to the start-time applier, or a `next_start`
+    /// request offered to a running node.
+    ApplyModeMismatch,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -114,8 +128,10 @@ impl ApplyRefusalCode {
         Self::AdmissionRefused,
         Self::LaneRefused,
         Self::LaneEvidenceInvalid,
+        Self::PublisherStandingRefused,
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
+        Self::BundleIdReserved,
         Self::PublicationOfferExpired,
         Self::BundleNotInstalled,
         Self::UpdateRequiresPublicationStage,
@@ -127,6 +143,7 @@ impl ApplyRefusalCode {
         Self::UpdateVersionNotComparable,
         Self::UpdateStrandsDependent,
         Self::UpdateAlreadyCurrent,
+        Self::ApplyModeMismatch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -144,8 +161,10 @@ impl ApplyRefusalCode {
             Self::AdmissionRefused => "admission_refused",
             Self::LaneRefused => "lane_refused",
             Self::LaneEvidenceInvalid => "lane_evidence_invalid",
+            Self::PublisherStandingRefused => "publisher_standing_refused",
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
+            Self::BundleIdReserved => "bundle_id_reserved",
             Self::PublicationOfferExpired => "publication_offer_expired",
             Self::BundleNotInstalled => "bundle_not_installed",
             Self::UpdateRequiresPublicationStage => "update_requires_publication_stage",
@@ -157,6 +176,7 @@ impl ApplyRefusalCode {
             Self::UpdateVersionNotComparable => "update_version_not_comparable",
             Self::UpdateStrandsDependent => "update_strands_dependent",
             Self::UpdateAlreadyCurrent => "update_already_current",
+            Self::ApplyModeMismatch => "apply_mode_mismatch",
         }
     }
 

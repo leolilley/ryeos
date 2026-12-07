@@ -201,6 +201,7 @@ fn ordinary_direct_preflight_two_node_plan_reaches_endpoint_admission() {
         resource_policy: super::super::PersistentSessionResourcePolicy::Ordinary,
         persistent_session_capsule_hash: None,
         captured_callback_class: false,
+        recording_depths: Vec::new(),
         timeout_secs: 30,
         plan: fixture.plan,
         root_subject_source_identity: ryeos_state::objects::DirectRootSourceIdentity::Project,
@@ -305,7 +306,7 @@ impl Fixture {
         spec.env.clear();
         spec.env
             .insert("FARM_DATA".into(), format!("{PROJECT}/data.json"));
-        let descriptor = serde_yaml::from_str("kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n").unwrap();
+        let descriptor = serde_yaml::from_str("kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n").unwrap();
         let protocol = VerifiedProtocol {
             canonical_ref: "protocol:test/direct".into(),
             raw_content_digest: String::new(),
@@ -375,6 +376,7 @@ impl Fixture {
         let closure = AdmittedExecutionClosure::DirectItemExecutor {
             execution_plan,
             admitted_project_root: Some(PathBuf::from(PROJECT)),
+            recording_depths: Vec::new(),
             protocol_descriptor_document: lillux::signature::sign_content_at(
                 &body,
                 &key,
@@ -783,6 +785,7 @@ fn external_closure_capture_is_portable_and_rechecks_final_authority() {
             resource_policy: super::super::PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: Vec::new(),
             timeout_secs: 30,
             plan: fixture.plan,
             root_subject_source_identity: DirectRootSourceIdentity::Project,

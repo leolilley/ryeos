@@ -100,6 +100,8 @@ version: "1.0.0"
 description: signed generic session source fixture
 executor_id: "@subprocess"
 execution_protocol: protocol:ryeos/core/trusted_structured_session
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }}
 external_product_slots:
   - id: guest-runtime
     relationship_ref: config:fixture/not-installed
@@ -277,6 +279,7 @@ fn tree(root: &Path) -> anyhow::Result<Vec<(String, String)>> {
 #[test]
 fn signed_observer_matches_admission_and_preserves_missing_helpers_without_writes()
 -> anyhow::Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     let before = fixture.snapshot()?;
     let observed = observe_bundle_structured_source(&fixture.state, WORKER)?;
@@ -347,6 +350,7 @@ fn signed_observer_matches_admission_and_preserves_missing_helpers_without_write
 #[test]
 fn signed_observer_binds_worker_and_kind_and_refuses_untrusted_or_changed_source()
 -> anyhow::Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let mut fixture = Fixture::new()?;
     let before = fixture.snapshot()?;
     let original = observe_bundle_structured_source(&fixture.state, WORKER)?;

@@ -26,7 +26,7 @@ const UPGRADE: &str = "upgrade.json";
 const LAUNCH_FAILURE: &str = "launch-failure.json";
 const MAX_HOST_DOCUMENT_BYTES: u64 = 64 * 1024;
 const MAX_HOST_LAUNCH_ERROR_BYTES: usize = 8 * 1024;
-const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 4;
+const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 6;
 const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
 /// Suffix of the association that supervises a node's constrained bundle
 /// publisher, appended to the node's own association name.
@@ -38,6 +38,12 @@ pub struct HostServiceBinding {
     pub schema_version: u32,
     pub runtime: crate::host_runtime::HostRuntimeBinding,
     pub daemon_executable: PathBuf,
+    /// Memory kept for the daemon inside the node envelope: no job is given
+    /// more than the envelope less this.
+    pub controller_reserve_bytes: u64,
+    /// The daemon's oom_score_adj, applied while its start is still
+    /// privileged; the floor every job inherits.
+    pub controller_oom_score_adj: i16,
     /// The node's constrained bundle publisher, declared by the local
     /// operator to host setup. Present exactly when a publisher association
     /// is supervised beside the node's own.
@@ -358,14 +364,80 @@ pub(crate) fn configure_host_endpoints_while_locked(
 /// hierarchy); its key, bearer and policy are checked unprivileged by the
 /// caller and by the daemon at each start. The node's association and the
 /// publisher's are provisioned both or neither.
+/// Refuse a host association written by an older daemon before its record is
+/// parsed, so the operator is told the cure rather than a field error. A
+/// binding of another schema is never read or converted.
+/// The daemon's job ceiling and the host service's reserve come from one
+/// administrator record; a binding where they differ was not written by setup.
+fn require_one_reserve(binding: &HostServiceBinding) -> Result<()> {
+    if binding.runtime.controller_reserve_bytes != Some(binding.controller_reserve_bytes) {
+        bail!(
+            "host_service_reserve_mismatch: the host service keeps {} bytes for the daemon \
+             but its runtime binding carries {:?}",
+            binding.controller_reserve_bytes,
+            binding.runtime.controller_reserve_bytes
+        );
+    }
+    Ok(())
+}
+
+fn require_current_binding_schema(raw: &[u8], app_root: &Path) -> Result<()> {
+    let version = serde_json::from_slice::<serde_json::Value>(raw)?
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64);
+    if version != Some(u64::from(HOST_SERVICE_BINDING_SCHEMA_VERSION)) {
+        return Err(HostServiceBindingStale {
+            found: version,
+            app_root: app_root.to_path_buf(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// A host association written under another binding schema. It is never read
+/// or converted; the cure is to retire it and set it up again.
+#[derive(Debug)]
+pub struct HostServiceBindingStale {
+    /// The schema the association declares, if it declares one.
+    pub found: Option<u64>,
+    pub app_root: PathBuf,
+}
+
+impl HostServiceBindingStale {
+    pub const CODE: &'static str = "host_service_binding_stale";
+}
+
+impl std::fmt::Display for HostServiceBindingStale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let app = self.app_root.display();
+        write!(
+            f,
+            "{}: this node's host association has schema {} and this \
+             daemon reads {HOST_SERVICE_BINDING_SCHEMA_VERSION}. Set it up again, in order: \
+             (1) `ryeos stop --app-root {app}`; \
+             (2) `ryeos node host retire --confirm --app-root {app}`; \
+             (3) `ryeos node host setup --confirm --app-root {app} --node-memory-bytes <n> \
+             --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`",
+            Self::CODE,
+            self.found
+                .map_or_else(|| "none".to_owned(), |v| v.to_string())
+        )
+    }
+}
+
+impl std::error::Error for HostServiceBindingStale {}
+
 pub fn provision_host_service(
     app_root: &Path,
     account: lillux::ControllerAccount,
-    node_resources: lillux::ProcessScopeResourceLimits,
+    node_resources: lillux::NodeHostResources,
     bundle_publisher: Option<BundlePublisherDeclaration>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
-    node_resources.validate().map_err(anyhow::Error::msg)?;
+    node_resources
+        .validate()
+        .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     if let Some(declaration) = &bundle_publisher {
         declaration.validate()?;
         // The only program root will supervise for a publisher is the one
@@ -443,10 +515,12 @@ pub fn provision_host_service(
             &app_root,
             node_fingerprint,
             account,
-            node_resources,
+            &node_resources,
             process_scopes,
         )?,
         daemon_executable: daemon.path().to_path_buf(),
+        controller_reserve_bytes: node_resources.controller_reserve_bytes,
+        controller_oom_score_adj: node_resources.controller_oom_score_adj,
         bundle_publisher,
         bundle_publisher_process_scopes,
     };
@@ -705,9 +779,10 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
             .binding
             .runtime
             .process_scopes
-            .exec_controller(
+            .exec_controller_with_reserve(
                 &service.binding.runtime.account,
                 service.binding.runtime.node_resources,
+                service.binding.controller_reserve_bytes,
                 &executable,
                 &arguments,
                 &service.app_root,
@@ -1253,10 +1328,9 @@ impl InstalledService {
         description.require_owner(0)?;
         let observation = description.observation()?;
         let raw = description.read_stable_bounded(&observation, MAX_HOST_DOCUMENT_BYTES)?;
+        require_current_binding_schema(&raw, expected_root)?;
         let binding: HostServiceBinding = serde_json::from_slice(&raw)?;
-        if binding.schema_version != HOST_SERVICE_BINDING_SCHEMA_VERSION {
-            bail!("host service has a wrong epoch or app root");
-        }
+        require_one_reserve(&binding)?;
         let app_root = binding.runtime.validate(expected_root)?;
         if launch != expected_native_launch(&binding) {
             bail!("native host service launch differs from its application association");
@@ -1341,6 +1415,13 @@ impl InstalledService {
         )?;
         intent.require_target(&self.binding_digest, &intent.expected_daemon_sha256)?;
         Ok(Some(intent))
+    }
+
+    /// The phase of an open host upgrade journal, or `None` when no upgrade
+    /// is open. The journal is root-owned and world-readable, so this is a
+    /// read-only observation any account may make.
+    pub fn open_upgrade_phase(&self) -> Result<Option<UpgradePhase>> {
+        Ok(self.upgrade_intent()?.map(|intent| intent.phase))
     }
 
     fn write_upgrade_intent(&self, intent: &UpgradeIntent) -> Result<()> {
@@ -1603,11 +1684,16 @@ impl InstalledService {
                 let crate::LifecycleStatus::Running { metadata, .. } = status else {
                     bail!("restored daemon has not reached lifecycle readiness");
                 };
-                if metadata.pid != Some(target.pid())
-                    || target.executable_digest_exact(observation.size())? != expected_daemon_sha256
-                {
+                if metadata.pid != Some(target.pid()) {
                     bail!("running daemon is not the exact restored installation generation");
                 }
+                // The daemon is not dumpable, so its image cannot be read from
+                // here. It proves the digest of its own image under the node
+                // key; a daemon that cannot sign proves nothing and is refused.
+                crate::daemon_identity::require_proven_digest(
+                    target.identity(),
+                    expected_daemon_sha256,
+                )?;
             }
             DesiredState::Down => {
                 if !matches!(
@@ -1944,14 +2030,74 @@ mod tests {
                 "node_fingerprint": "a".repeat(64),
                 "account": {"implementation": "unix", "uid": 1000, "gid": 1000},
                 "node_resources": {"maximum_memory_bytes": 268435456, "maximum_processes": 64},
+                "controller_reserve_bytes": 67108864,
                 "process_scopes": {
                     "version": 3,
                     "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
                 }
             },
-            "daemon_executable": "/usr/bin/ryeosd"
+            "daemon_executable": "/usr/bin/ryeosd",
+            "controller_reserve_bytes": 67108864,
+            "controller_oom_score_adj": -500
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn the_runtime_reserve_equals_the_host_services() {
+        let binding = current_host_binding();
+        require_one_reserve(&binding).unwrap();
+        assert_eq!(
+            binding.runtime.job_memory_ceiling(),
+            Some(268435456 - binding.controller_reserve_bytes)
+        );
+        for runtime_reserve in [serde_json::json!(33554432), serde_json::Value::Null] {
+            let mut edited = serde_json::to_value(current_host_binding()).unwrap();
+            edited["runtime"]["controller_reserve_bytes"] = runtime_reserve.clone();
+            let edited: HostServiceBinding = serde_json::from_value(edited).unwrap();
+            let error = require_one_reserve(&edited).unwrap_err().to_string();
+            assert!(
+                error.starts_with("host_service_reserve_mismatch"),
+                "{runtime_reserve}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_schema_five_binding_is_refused_typed_with_its_cure() {
+        // Schema 5 embedded a runtime binding without the controller reserve.
+        let mut stale = serde_json::to_value(current_host_binding()).unwrap();
+        stale["schema_version"] = 5.into();
+        stale["runtime"]["schema_version"] = 2.into();
+        stale["runtime"]
+            .as_object_mut()
+            .unwrap()
+            .remove("controller_reserve_bytes");
+        let raw = serde_json::to_vec(&stale).unwrap();
+        let app = Path::new("/home/op/.local/share/ryeos");
+        let error = require_current_binding_schema(&raw, app)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("host_service_binding_stale"), "{error}");
+        assert!(error.contains("schema 5"), "{error}");
+        for step in [
+            "`ryeos stop --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host retire --confirm --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host setup --confirm --app-root /home/op/.local/share/ryeos \
+             --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> \
+             --controller-oom-score-adj <n>`",
+        ] {
+            assert!(error.contains(step), "missing {step} in {error}");
+        }
+        let current = serde_json::to_vec(&current_host_binding()).unwrap();
+        assert!(require_current_binding_schema(&current, app).is_ok());
+        let unversioned = br#"{"runtime":{}}"#;
+        assert!(
+            require_current_binding_schema(unversioned, app)
+                .unwrap_err()
+                .to_string()
+                .contains("schema none")
+        );
     }
 
     #[test]
@@ -2223,8 +2369,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_four_binding_names_a_publisher_only_when_declared() {
-        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 4);
+    fn schema_six_binding_names_a_publisher_only_when_declared() {
+        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 6);
         let plain =
             lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap()).unwrap();
         assert!(!plain.contains("bundle_publisher"), "{plain}");

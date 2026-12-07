@@ -7,7 +7,7 @@ use crate::types::ComposeRole;
 /// Header note for an item an operator admitted through launch-trust
 /// policy rather than one a pinned key signed.
 pub const UNTRUSTED_PROJECT_NOTE: &str =
-    "untrusted_project: signed by an unpinned key, admitted by node policy";
+    "untrusted_project: no pinned key vouches for it, admitted by node policy";
 
 /// Header note for an unsigned item. The launch gate refuses unsigned
 /// items, so this only renders if that gate is bypassed; it is labelled
@@ -113,7 +113,7 @@ mod tests {
                 TrustClass::UntrustedProject,
                 "Body"
             ),
-            "## Reference: notes/x (untrusted_project: signed by an unpinned key, \
+            "## Reference: notes/x (untrusted_project: no pinned key vouches for it, \
              admitted by node policy)\n\nBody\n\n---\n\n"
         );
     }

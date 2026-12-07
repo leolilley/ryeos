@@ -584,7 +584,7 @@ impl InputRoute {
 /// identity survives placement changes. Every source, control and composer in
 /// that view resolves the same subject; changing the view binding cannot create
 /// a parallel route authority.
-pub fn input_route_facet_key(view_instance: &crate::ids::RyeOsViewInstanceKey) -> String {
+pub fn input_route_facet_key(view_instance: &crate::ids::RyeosViewInstanceKey) -> String {
     format!("{KEY_INPUT_ROUTE}\u{1f}{view_instance}")
 }
 
@@ -912,7 +912,7 @@ mod tests {
 
     #[test]
     fn guard_old_route_enum_form_is_rejected() {
-        // The pre-seat RyeOsInputRoute serde forms must NOT parse as a
+        // The pre-seat RyeosInputRoute serde forms must NOT parse as a
         // route. No dual forms: the old tagged-enum shapes are dead.
         let old_ryeos_context = json!({ "route": { "type": "ryeos_context" } });
         let parsed = InputRoute::from_surface_input(Some(&old_ryeos_context));

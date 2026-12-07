@@ -11,8 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-use lillux::crypto::{Signature, Verifier as _, VerifyingKey};
+use lillux::crypto::{KeyAlgorithm, PublicKey, TaggedSignature, VerifyingKey};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{SignerRole, load_node_verifying_key, load_signer_records, signers_dir};
 
@@ -91,15 +90,13 @@ impl OperatorPublicIdentity {
             .as_object_mut()
             .and_then(|object| object.remove("signature"))
             .and_then(|value| value.as_str().map(str::to_owned))
-            .and_then(|value| value.strip_prefix("ed25519:").map(str::to_owned))
             .ok_or_else(|| invalid("the ed25519 signature is missing".to_owned()))?;
-        let signature = base64::engine::general_purpose::STANDARD
-            .decode(signature)
-            .map_err(|error| invalid(format!("signature is not base64: {error}")))
-            .and_then(|bytes| {
-                Signature::from_slice(&bytes)
-                    .map_err(|error| invalid(format!("signature is malformed: {error}")))
-            })?;
+        let signature = TaggedSignature::parse(&signature).map_err(|error| {
+            invalid(format!("signature is malformed: {}: {error}", error.code()))
+        })?;
+        if signature.algorithm != KeyAlgorithm::Ed25519 {
+            return Err(invalid("the ed25519 signature is missing".to_owned()));
+        }
 
         let not_pinned = |reason: String| OperatorIdentityError::NotPinned {
             fingerprint: fingerprint.clone(),
@@ -117,8 +114,9 @@ impl OperatorPublicIdentity {
 
         let canonical = lillux::canonical_json(&document)
             .map_err(|error| invalid(format!("cannot canonicalize: {error}")))?;
-        verifying_key
-            .verify(canonical.as_bytes(), &signature)
+        PublicKey::from_ed25519(verifying_key)
+            .map_err(|error| not_pinned(format!("{}: {error}", error.code())))?
+            .verify_tagged(canonical.as_bytes(), &signature)
             .map_err(|_| OperatorIdentityError::GenesisSignatureInvalid {
                 path: genesis_path.clone(),
                 fingerprint: fingerprint.clone(),
@@ -158,6 +156,7 @@ impl OperatorPublicIdentity {
 pub mod test_support {
     use super::*;
     use crate::identity::NodeIdentity;
+    use base64::Engine as _;
     use ryeos_engine::trust::SignerScope;
 
     /// Create the operator key under the layout path, its genesis, and its

@@ -380,8 +380,14 @@ pub(crate) async fn endorse_items(
     } else {
         let app_root = app_root.to_path_buf();
         let project = project.clone();
+        let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
         tokio::task::spawn_blocking(move || {
-            ryeos_core_tools::actions::endorse::describe_project_items(&app_root, &items, &project)
+            ryeos_core_tools::actions::endorse::describe_project_items(
+                &app_root,
+                &items,
+                &project,
+                &signing_key,
+            )
         })
         .await
         .map_err(|error| node_bug(format!("endorse worker stopped: {error}")))?
@@ -715,8 +721,9 @@ struct SignParameters {
 }
 
 /// Sign project items with the operator key, in this process. The node never
-/// holds the key; this reads it from the operator's own key directory and
-/// verifies items against the node's registered generation.
+/// holds the key; this takes it from the client key selector and verifies items
+/// against the node's registered generation. The key is passed down to the
+/// signing code, which reads no key file of its own.
 pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
     let params: SignParameters = serde_json::from_value(parameters.clone())
         .map_err(|error| usage(format!("sign parameters are invalid: {error}")))?;
@@ -726,12 +733,14 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
     let app_root_for_announce = app_root.to_path_buf();
     let project_path_for_announce = params.project_path.clone();
     let app_root = app_root.to_path_buf();
+    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
     let report = tokio::task::spawn_blocking(move || {
         ryeos_core_tools::actions::sign::run_sign_batch(
             &app_root,
             &params.item_refs,
             Some(Path::new(&params.project_path)),
             ryeos_core_tools::actions::sign::SignSource::Project,
+            &signing_key,
         )
     })
     .await
@@ -774,6 +783,47 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BundleSignParameters {
+    source: PathBuf,
+    #[serde(
+        default,
+        deserialize_with = "ryeos_runtime::scalar_or_vec::deserialize"
+    )]
+    registry_root: Vec<PathBuf>,
+    #[serde(
+        default,
+        deserialize_with = "ryeos_runtime::scalar_or_vec::deserialize"
+    )]
+    registry_roots: Vec<PathBuf>,
+}
+
+/// Sign every signable item of a bundle source tree, and rebuild its binary
+/// manifest, with the operator key in this process. The key comes from the
+/// client key selector and is passed to the bundle signer, which reads no key
+/// file of its own.
+pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
+    let params: BundleSignParameters = serde_json::from_value(parameters.clone())
+        .map_err(|error| local(format!("bundle sign parameters are invalid: {error}")))?;
+    let mut registry_roots = params.registry_roots;
+    registry_roots.extend(params.registry_root);
+    let app_root = app_root.to_path_buf();
+    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
+    let report = tokio::task::spawn_blocking(move || {
+        ryeos_core_tools::actions::sign_bundle::run_bundle_sign(
+            &app_root,
+            &params.source,
+            registry_roots,
+            &signing_key,
+        )
+    })
+    .await
+    .map_err(|error| local(format!("bundle sign worker stopped: {error}")))?
+    .map_err(|error| local(format!("{error:#}")))?;
+    serde_json::to_value(report).map_err(local_error)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ItemRemoveParameters {
     item_ref: String,
     project_path: String,
@@ -788,11 +838,13 @@ pub(crate) async fn item_remove(app_root: &Path, parameters: &Value) -> Result<V
     let app_root_for_announce = app_root.to_path_buf();
     let project_path = params.project_path.clone();
     let app_root = app_root.to_path_buf();
+    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
     let report = tokio::task::spawn_blocking(move || {
         ryeos_core_tools::actions::revision::run_item_remove(
             &app_root,
             &params.item_ref,
             Path::new(&params.project_path),
+            &signing_key,
         )
     })
     .await
@@ -831,6 +883,7 @@ pub(crate) async fn content_pin(app_root: &Path, parameters: &Value) -> Result<V
     let params: ContentPinParameters = serde_json::from_value(parameters.clone())
         .map_err(|error| usage(format!("content pin parameters are invalid: {error}")))?;
     let app_root = app_root.to_path_buf();
+    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
     let report = tokio::task::spawn_blocking(move || {
         ryeos_core_tools::actions::content_pin::run_content_pin(
             &app_root,
@@ -841,6 +894,7 @@ pub(crate) async fn content_pin(app_root: &Path, parameters: &Value) -> Result<V
                 all: params.all,
                 update: params.update,
             },
+            &signing_key,
         )
     })
     .await

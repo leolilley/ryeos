@@ -255,7 +255,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
             &candidate,
             engine.kinds.get(kind).unwrap().external_content_contract(),
             config_proofs,
-            &engine.launch_config_roots(&roots),
+            &engine.launch_config_roots(&roots)?,
             None,
             None,
             None,
@@ -530,6 +530,7 @@ fn retained_extract(
 #[test]
 fn authenticated_graph_and_non_graph_capsules_select_the_same_contract_on_retained_read()
 -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     for (kind, profile) in [("graph", "graph_run"), ("tool", "tool_run")] {
         let (capsule, mut terminal) = fixture.capsule(kind)?;
@@ -586,6 +587,7 @@ fn authenticated_graph_and_non_graph_capsules_select_the_same_contract_on_retain
 
 #[test]
 fn authenticated_graph_capsule_refuses_runtime_capsule_and_terminal_substitution() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     let (capsule, mut terminal) = fixture.capsule("graph")?;
     terminal.result = Some(result(&capsule, true)?);
@@ -644,6 +646,7 @@ fn authenticated_graph_capsule_refuses_runtime_capsule_and_terminal_substitution
 
 #[test]
 fn authenticated_graph_retains_whole_result_identity_and_exact_authored_evidence() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     let (capsule, mut terminal) = fixture.capsule("graph")?;
     let original = result(&capsule, true)?;

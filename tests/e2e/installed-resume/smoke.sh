@@ -42,12 +42,15 @@ export RYEOS_APP_ROOT="$APP_ROOT"
 HOST_SERVICE="${RYEOS_SMOKE_HOST_SERVICE:-0}"
 HOST_NODE_MEMORY_BYTES="${RYEOS_SMOKE_NODE_MEMORY_BYTES:-8589934592}"
 HOST_NODE_PROCESSES="${RYEOS_SMOKE_NODE_PROCESSES:-8192}"
+HOST_CONTROLLER_RESERVE_BYTES="${RYEOS_SMOKE_CONTROLLER_RESERVE_BYTES:-1073741824}"
+HOST_CONTROLLER_OOM_SCORE_ADJ="${RYEOS_SMOKE_CONTROLLER_OOM_SCORE_ADJ:--500}"
 
 host_service_setup() {
   [[ "$HOST_SERVICE" == "1" ]] || return 0
   ryeos_term_info "provisioning the host service association"
   timeout 120 ryeos node host setup --confirm \
-    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES"
+    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" \
+    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ"
 }
 
 host_service_retire() {
@@ -352,9 +355,10 @@ ryeos_term_info "initializing isolated node"
 # names: the standard profile on a host the operator runs.
 init_args=(init --non-interactive --source "$BUNDLE_SOURCE" --node-profile standard --host-class local)
 # A fresh node binds to an explicit substrate identity. This isolated node runs
-# the installed binaries directly, so name the installed ryeos executable.
-substrate_digest="$(sha256sum -- "$(command -v ryeos)")"
-init_args+=(--substrate-image-digest "sha256:${substrate_digest%% *}" --substrate-protocol 1)
+# the installed binaries directly, so offer their native substrate identity;
+# `ryeos start` refuses a node whose binaries no longer match it.
+substrate_digest="$(ryeos node substrate-digest --bin-dir "$(dirname -- "$(command -v ryeos)")")"
+init_args+=(--substrate-image-digest "$substrate_digest" --substrate-protocol 1)
 if [[ -n "$TRUST_FILE" ]]; then
   [[ -f "$TRUST_FILE" ]] || {
     ryeos_term_fail "RYEOS_SMOKE_TRUST_FILE does not exist: $TRUST_FILE"

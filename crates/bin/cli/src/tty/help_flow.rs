@@ -878,8 +878,8 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "--json            emit structured status\n--app-root <DIR>  application root",
         ),
         "node host setup" => (
-            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
-            "--confirm         confirm administrator-owned host-service provisioning\n--node-memory-bytes <SIZE>  required: memory ceiling, in bytes or with a unit (8GiB)\n--node-processes <N>        required: task ceiling\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
+            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> --controller-reserve-bytes <SIZE> --controller-oom-score-adj <SCORE> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
+            "--confirm         confirm administrator-owned host-service provisioning\n--node-memory-bytes <SIZE>  required: memory ceiling, in bytes or with a unit (8GiB)\n--node-processes <N>        required: task ceiling\n--controller-reserve-bytes <SIZE>  required: memory kept for the daemon inside the ceiling\n--controller-oom-score-adj <SCORE> required: the daemon's oom_score_adj, -999 to -1 (recipes use -500)\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
         ),
         "node host retire" => (
             "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",
@@ -912,6 +912,10 @@ fn local_detail(tokens: &str, description: &str) -> String {
         "node authorization revoke" => (
             "ryeos node authorization revoke --fingerprint <FINGERPRINT> --reason <TEXT> [--keep-delegates] [--app-root <DIR>]",
             "--fingerprint     grant to revoke\n--reason          why it is revoked\n--keep-delegates  leave the grants it granted\n--app-root <DIR>  application root",
+        ),
+        "node reset accounting-ledger" => (
+            "ryeos node reset accounting-ledger --confirm [--app-root <DIR>]",
+            "--confirm         confirm that unsettled reservations and spend in the old ledger are lost\n--app-root <DIR>  application root",
         ),
         "node reset replay-indexes" => (
             "ryeos node reset replay-indexes --confirm [--app-root <DIR>]",

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:06:25Z:065fa4bc4ba24f9ee054d8e92d3602ab3e2b0ebe041e9b04c4faa500ddb4361e:oldSH93Cg/JJp65XmBfgfbHu7PVWgStxlvaH2gnzKq0rPF61EHdWYbGiO/jAmfEz90iLVJKp3VDTWDuLIq/qDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T12:30:14Z:191c112cff3624121c4d79949e05e8e36d25f14617d8159d30b850fe5bfe1a3f:kcokix/IR4SKUPPWEW+Xay/Xc+1VxbUPrSikY1YfAzLprrtaDSAo1grjmiQtNAI0fAaMXHQoFck2RKclnFlgDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [item-authoring, runtime-authority, manifest, capabilities, author_item]
@@ -122,7 +122,11 @@ Request params:
   (replaces the existing file, or creates it when there is none) or `remove`
   (removes a runtime-authored item; takes no `content`).
 - `format_ext` — the file extension (e.g. `.md`); required when creating a new
-  item.
+  item. It must be one the item's kind declares; any other is refused with the
+  kind's declared extensions named. Tools and configuration are YAML (`.yaml`
+  or `.yml`): `.json` is not accepted for any kind, because a signed file
+  carries its signature as a comment line and strict JSON has none, so a worker
+  writes configuration as YAML.
 - `expected_digest` — compare-and-swap guard for `upsert` and `remove`.
   **Required when the item already exists**: the write commits only if the incumbent's authored
   `content_digest` (from its provenance, and from the response that wrote it)
@@ -305,7 +309,7 @@ admits its kind. Inspection does: `items.effective` returns an `authorship` row
 for the root, each extends ancestor and each referenced item, with
 `signer_fingerprint`, `signer_role` (`authoring` for a key pinned with the
 authoring role, `node` for this node's key, `other` for any other key, `none`
-when unsigned) and `runtime_authored`, which is true only when an authoring key
+when unsigned) and `runtime_authored`. For an item no pinned key vouches for, the fingerprint its header claims is reported as `claimed_signer_fingerprint` and `signer_fingerprint` is null. The signature of a signer the node does not pin is never checked, so that fingerprint is a claim, not a signer, and the item's `provenance` node carries no `signer_fingerprint`. `runtime_authored` is true only when an authoring key
 signed the item and its signed bytes carry the `ryeos:authored:` provenance
 line. A node-signed item with the line is not runtime-authored.
 

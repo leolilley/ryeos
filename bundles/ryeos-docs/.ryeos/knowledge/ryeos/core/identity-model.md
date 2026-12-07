@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T14:05:27Z:84b46c4981b7aafe142b92e7584bee6bea9dbb299866749ad76f3ff8cfeb4989:mWFkcmGzMmYdZepq3UWTRSlYyh+01BFNS2RpDRN9Apxj2rSMfewgtYny3GvehtJghwo4d84DpTQuIl1n5MMtCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T01:19:21Z:68996c7684df1713fc4f374f8ed6bf22040f00e702b1433588275828ace8dd7f:3a6MiOijQejaGifIobfUxZF9oRNaf6tYkfIDQiRFijcZrTDGRh0pImW+MGCTo/RrC3L4kygrzC0D/UoDp1rWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -185,7 +185,7 @@ tool) are operator-signed as before.
 
 Capacity documents are issued data. Their schemas are `ryeos/native-capacity-reissuance/v2`
 and `ryeos/native-capacity-reanchor/v3`, and the init completion is
-`ryeos/init-completion/v5`. An earlier document is refused by name:
+`ryeos/init-completion/v6`. An earlier document is refused by name:
 `init_completion_old_shape` (cure: stop the node and run `ryeos init` on the
 same app root with its original arguments, which reseals the completion) and
 `capacity_document_old_shape` (cure: stop the node and initialize a fresh app

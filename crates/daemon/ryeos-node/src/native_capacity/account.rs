@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
 use lillux::{
     PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFile, PinnedRegularFileIdentity,
 };
@@ -95,7 +95,8 @@ impl NativeCapacityAccountBinding {
         self.validate()?;
         ensure!(
             self.node_fingerprint == fingerprint,
-            "capacity issuance belongs to another node"
+            "capacity_issuance_foreign_node: the capacity issuance is bound to node fp:{}, this node is fp:{fingerprint}",
+            self.node_fingerprint
         );
         Ok(())
     }
@@ -411,17 +412,60 @@ impl std::error::Error for IssuancePreparationFailure {
     }
 }
 
-/// Initial issuance belongs to the actual stopped-node operator ceremony.
-/// `operator_created` is the result of that ceremony's create-once private-key
-/// operation, never an option supplied by a live caller. Existing operators
-/// can preserve a valid issuance but cannot recreate an absent one here. The
-/// operator key signs a new issuance, so it is needed only where the ceremony
-/// runs in the operator's own process; preserving one needs no key.
+/// What the stopped-node ceremony proved about the node identity before a
+/// first capacity issuance may be minted. Each field is observed by that
+/// ceremony, never supplied by a live caller: an account is minted only for a
+/// node identity this ceremony created, so an existing node whose issuance
+/// was lost can never mint a fresh account and reset its cumulative
+/// consumption, whoever its operator is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FreshNodeIdentity {
+    /// The node key was created by this ceremony through an exclusive create
+    /// under its lock.
+    pub(crate) node_key_created: bool,
+    /// No init completion record existed when the ceremony began.
+    pub(crate) completion_absent: bool,
+    /// No runtime or ledger state of a prior identity existed when the
+    /// ceremony began.
+    pub(crate) prior_state_absent: bool,
+}
+
+impl FreshNodeIdentity {
+    fn require(&self) -> Result<()> {
+        let missing: Vec<&str> = [
+            (
+                self.node_key_created,
+                "the node key existed before this initialization",
+            ),
+            (self.completion_absent, "an init completion record exists"),
+            (
+                self.prior_state_absent,
+                "runtime or ledger state of a prior node identity exists",
+            ),
+        ]
+        .into_iter()
+        .filter(|(held, _)| !held)
+        .map(|(_, why)| why)
+        .collect();
+        ensure!(
+            missing.is_empty(),
+            "capacity issuance absent for an existing node; explicit retained recovery required ({})",
+            missing.join("; ")
+        );
+        Ok(())
+    }
+}
+
+/// Initial issuance belongs to the actual stopped-node operator ceremony that
+/// created the node identity (`fresh`). An existing node can preserve a valid
+/// issuance but cannot recreate an absent one here, whoever its operator is.
+/// The operator key signs a new issuance, so it is needed only where the
+/// ceremony runs in the operator's own process; preserving one needs no key.
 pub(crate) fn prepare_initial_capacity_binding(
     app_root: &Path,
     state_lock: &StateLock,
     operator_key: Option<&SigningKey>,
-    operator_created: bool,
+    fresh: FreshNodeIdentity,
     node_fingerprint: &str,
     policy: &NodeNativeCapacityPolicy,
 ) -> Result<PreparedCapacityIssuance> {
@@ -442,10 +486,7 @@ pub(crate) fn prepare_initial_capacity_binding(
             owner: None,
         });
     }
-    ensure!(
-        operator_created,
-        "capacity issuance absent for existing operator; explicit retained recovery required"
-    );
+    fresh.require()?;
     let operator_key = operator_key.context(
         "a new capacity issuance is signed by the operator key, in the operator's process",
     )?;
@@ -862,7 +903,8 @@ pub(crate) fn load_existing_capacity_binding(
         .context("capacity signature encoding invalid")?;
     let signature =
         Signature::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
-    operator.verify(
+    lillux::crypto::verify_ed25519(
+        operator,
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
     )?;
@@ -2571,6 +2613,39 @@ mod issuance_digest_tests {
     use super::*;
 
     #[test]
+    fn a_first_issuance_needs_every_mark_of_a_fresh_node_identity() {
+        let fresh = FreshNodeIdentity {
+            node_key_created: true,
+            completion_absent: true,
+            prior_state_absent: true,
+        };
+        fresh.require().unwrap();
+        let cases: [(fn(&mut FreshNodeIdentity), &str); 3] = [
+            (
+                |f| f.node_key_created = false,
+                "the node key existed before this initialization",
+            ),
+            (
+                |f| f.completion_absent = false,
+                "an init completion record exists",
+            ),
+            (
+                |f| f.prior_state_absent = false,
+                "runtime or ledger state of a prior node identity exists",
+            ),
+        ];
+        for (unset, why) in cases {
+            let mut existing = fresh;
+            unset(&mut existing);
+            let refusal = format!("{:#}", existing.require().unwrap_err());
+            assert!(
+                refusal.contains("explicit retained recovery required") && refusal.contains(why),
+                "{refusal}"
+            );
+        }
+    }
+
+    #[test]
     fn outside_account_quotes_cover_settlement_and_finalization_checks() {
         let publication = anchor::maximum_publication_work().unwrap();
         assert_eq!(
@@ -3025,6 +3100,13 @@ mod issuance_digest_tests {
                 },
             };
             binding.policy.validate().unwrap();
+            // An issuance is bound to one node; another node's is refused typed.
+            binding.require_node(&"f".repeat(64)).unwrap();
+            let foreign = binding.require_node(&"e".repeat(64)).unwrap_err();
+            assert!(
+                format!("{foreign:#}").contains("capacity_issuance_foreign_node"),
+                "{foreign:#}"
+            );
             let canonical =
                 lillux::canonical_json(&serde_json::to_value(&binding).unwrap()).unwrap();
             let expected: [u8; 32] = sha2::Sha256::digest(canonical.as_bytes()).into();

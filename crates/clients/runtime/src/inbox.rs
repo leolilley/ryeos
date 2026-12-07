@@ -29,8 +29,8 @@ use std::task::{Context, Poll, Waker};
 
 use ryeos_client_base::ui::binding::UiPresentationProducer;
 use ryeos_client_base::ui::{
-    RyeOsEffect, RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind, RyeOsTransportChannel,
-    RyeOsTransportFreshness,
+    RyeosEffect, RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind, RyeosTransportChannel,
+    RyeosTransportFreshness,
 };
 use serde_json::Value;
 
@@ -63,7 +63,7 @@ pub enum Stream {
 #[derive(Debug, Clone, PartialEq)]
 pub enum InboxPayload {
     /// Results of effects that finished together, in emission order.
-    EffectResults(Vec<RyeOsEffectResult>),
+    EffectResults(Vec<RyeosEffectResult>),
     /// A session hint: `kind` plus its payload.
     Hint(Value),
     /// The hint kinds seen in one coalescing window, first seen first.
@@ -78,8 +78,8 @@ pub enum InboxPayload {
     /// The result of a seat task (append, touch, live history, reproof).
     Task(TaskResult),
     TransportState {
-        channel: RyeOsTransportChannel,
-        freshness: RyeOsTransportFreshness,
+        channel: RyeosTransportChannel,
+        freshness: RyeosTransportFreshness,
         observed_at_ms: u64,
     },
     /// An append acknowledgement the seat state machine verified.
@@ -100,9 +100,9 @@ impl InboxPayload {
             }
             Self::ThreadTail { .. } => Stream::FocusedTail,
             Self::TransportState { channel, .. } => match channel {
-                RyeOsTransportChannel::Hints => Stream::Hints,
-                RyeOsTransportChannel::FocusedTail => Stream::FocusedTail,
-                RyeOsTransportChannel::Session => Stream::Seat,
+                RyeosTransportChannel::Hints => Stream::Hints,
+                RyeosTransportChannel::FocusedTail => Stream::FocusedTail,
+                RyeosTransportChannel::Session => Stream::Seat,
             },
             Self::SeatAck(_) | Self::ProducerReady(_) | Self::Task(_) => Stream::Seat,
             Self::Wake => Stream::Control,
@@ -303,10 +303,10 @@ impl Inbox {
     /// once; a repeat is ignored. The accepted results leave flight and, if the
     /// inbox is attached and `tag` is current, are queued as one message in
     /// their given order. Returns whether a message was queued.
-    pub fn finish_effects(&self, tag: StreamTag, results: Vec<RyeOsEffectResult>) -> bool {
+    pub fn finish_effects(&self, tag: StreamTag, results: Vec<RyeosEffectResult>) -> bool {
         let queued = {
             let mut state = self.state.borrow_mut();
-            let accepted: Vec<RyeOsEffectResult> = results
+            let accepted: Vec<RyeosEffectResult> = results
                 .into_iter()
                 .filter(|result| state.in_flight.remove(&result.id))
                 .collect();
@@ -384,32 +384,32 @@ impl Future for Idle<'_> {
 }
 
 /// The result kind an effect's outcome is reported under, success or not.
-pub fn result_kind_for(effect: &RyeOsEffect) -> RyeOsEffectResultKind {
+pub fn result_kind_for(effect: &RyeosEffect) -> RyeosEffectResultKind {
     match &effect.kind {
-        RyeOsEffectKind::ObserveTransferDestination { .. } => {
-            RyeOsEffectResultKind::TransferDestinationObserved
+        RyeosEffectKind::ObserveTransferDestination { .. } => {
+            RyeosEffectResultKind::TransferDestinationObserved
         }
-        RyeOsEffectKind::FetchSource { .. } => RyeOsEffectResultKind::SourceData,
-        RyeOsEffectKind::InvokeBinding { .. }
-        | RyeOsEffectKind::InvokePresentationOperation { .. }
-        | RyeOsEffectKind::PrepareTransfer { .. }
-        | RyeOsEffectKind::ContactTransfer { .. } => RyeOsEffectResultKind::BindingInvoked,
-        RyeOsEffectKind::OpenNewPresentationDocument { .. }
-        | RyeOsEffectKind::ShowPreparedPresentationDocument { .. }
-        | RyeOsEffectKind::SetLocationHash { .. }
-        | RyeOsEffectKind::CopyToClipboard { .. }
-        | RyeOsEffectKind::OpenUrl { .. }
-        | RyeOsEffectKind::ReplaceSession { .. }
-        | RyeOsEffectKind::ReleaseBindingAttachment { .. }
-        | RyeOsEffectKind::ReviseBindingAttachment { .. } => RyeOsEffectResultKind::BrowserOnly,
+        RyeosEffectKind::FetchSource { .. } => RyeosEffectResultKind::SourceData,
+        RyeosEffectKind::InvokeBinding { .. }
+        | RyeosEffectKind::InvokePresentationOperation { .. }
+        | RyeosEffectKind::PrepareTransfer { .. }
+        | RyeosEffectKind::ContactTransfer { .. } => RyeosEffectResultKind::BindingInvoked,
+        RyeosEffectKind::OpenNewPresentationDocument { .. }
+        | RyeosEffectKind::ShowPreparedPresentationDocument { .. }
+        | RyeosEffectKind::SetLocationHash { .. }
+        | RyeosEffectKind::CopyToClipboard { .. }
+        | RyeosEffectKind::OpenUrl { .. }
+        | RyeosEffectKind::ReplaceSession { .. }
+        | RyeosEffectKind::ReleaseBindingAttachment { .. }
+        | RyeosEffectKind::ReviseBindingAttachment { .. } => RyeosEffectResultKind::BrowserOnly,
     }
 }
 
 /// The result reported for an effect whose future failed: not ok, no data,
 /// code `platform_effect_failed`, never retryable, outcome `unknown` only for
 /// an unknown delivery and `refused` otherwise.
-pub fn failed_effect_result(effect: &RyeOsEffect, error: &RuntimeError) -> RyeOsEffectResult {
-    RyeOsEffectResult {
+pub fn failed_effect_result(effect: &RyeosEffect, error: &RuntimeError) -> RyeosEffectResult {
+    RyeosEffectResult {
         id: effect.id,
         ok: false,
         kind: result_kind_for(effect),
@@ -422,7 +422,7 @@ pub fn failed_effect_result(effect: &RyeOsEffect, error: &RuntimeError) -> RyeOs
 mod tests {
     use std::cell::Cell;
 
-    use ryeos_client_base::ui::RyeOsEffectOutcome;
+    use ryeos_client_base::ui::RyeosEffectOutcome;
 
     use super::*;
 
@@ -444,13 +444,13 @@ mod tests {
         InboxPayload::Hint(serde_json::json!({ "kind": kind }))
     }
 
-    fn effect(id: u64, kind: RyeOsEffectKind) -> RyeOsEffect {
-        RyeOsEffect { id, kind }
+    fn effect(id: u64, kind: RyeosEffectKind) -> RyeosEffect {
+        RyeosEffect { id, kind }
     }
 
-    fn failure(id: u64) -> RyeOsEffectResult {
+    fn failure(id: u64) -> RyeosEffectResult {
         failed_effect_result(
-            &effect(id, RyeOsEffectKind::OpenUrl { url: "u".into() }),
+            &effect(id, RyeosEffectKind::OpenUrl { url: "u".into() }),
             &RuntimeError::Network {
                 path: "/p".into(),
                 message: "down".into(),
@@ -553,17 +553,17 @@ mod tests {
 
     #[test]
     fn failure_synthesis_reports_kind_code_and_outcome() {
-        let hash = effect(3, RyeOsEffectKind::SetLocationHash { hash: "#x".into() });
+        let hash = effect(3, RyeosEffectKind::SetLocationHash { hash: "#x".into() });
         let refused = failed_effect_result(&hash, &RuntimeError::BindingRequest("no".into()));
         assert_eq!(refused.id, 3);
         assert!(!refused.ok);
-        assert_eq!(refused.kind, RyeOsEffectResultKind::BrowserOnly);
+        assert_eq!(refused.kind, RyeosEffectResultKind::BrowserOnly);
         assert!(refused.data.is_none());
         let error = refused.error.unwrap();
         assert_eq!(error.code, "platform_effect_failed");
         assert_eq!(error.message, "UI binding request: no");
         assert!(!error.retryable);
-        assert_eq!(error.outcome, RyeOsEffectOutcome::Refused);
+        assert_eq!(error.outcome, RyeosEffectOutcome::Refused);
 
         let unknown = failed_effect_result(
             &hash,
@@ -571,6 +571,6 @@ mod tests {
         );
         let error = unknown.error.unwrap();
         assert_eq!(error.message, "/p: response outcome is unknown");
-        assert_eq!(error.outcome, RyeOsEffectOutcome::Unknown);
+        assert_eq!(error.outcome, RyeosEffectOutcome::Unknown);
     }
 }

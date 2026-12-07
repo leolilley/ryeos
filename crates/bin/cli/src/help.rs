@@ -367,6 +367,10 @@ fn build_top_level_help(
             "node reset policy-generation",
             "Replace an obsolete node-policy generation",
         ),
+        crate::tty::Row::key_value(
+            "node reset accounting-ledger",
+            "Remove an older-format accounting ledger and its anchor under a signed record",
+        ),
     ];
     document.sections.push(lifecycle);
     document.sections.push(
@@ -1027,7 +1031,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         "node host setup" => (
             "ryeos node host setup",
             "Provision one administrator-owned local hosted-worker service",
-            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
+            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> --controller-reserve-bytes <SIZE> --controller-oom-score-adj <SCORE> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
         ),
         "node host retire" => (
             "ryeos node host retire",
@@ -1058,6 +1062,11 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos node authorization revoke",
             "Revoke a grant on a stopped node, leaving a tombstone",
             "ryeos node authorization revoke --fingerprint <FINGERPRINT> --reason <TEXT> [--keep-delegates] [--json] [--app-root <DIR>]",
+        ),
+        "node reset accounting-ledger" => (
+            "ryeos node reset accounting-ledger",
+            "Remove an accounting ledger of an older format, with its financial anchor, under a signed record",
+            "ryeos node reset accounting-ledger --confirm [--json] [--app-root <DIR>]",
         ),
         "node reset replay-indexes" => (
             "ryeos node reset replay-indexes",
@@ -1259,6 +1268,14 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             (
                 "--node-processes <N>",
                 "Required: task ceiling for the node and its worker scopes",
+            ),
+            (
+                "--controller-reserve-bytes <SIZE>",
+                "Required: memory kept for the daemon inside the ceiling; no job gets more than the ceiling less this",
+            ),
+            (
+                "--controller-oom-score-adj <SCORE>",
+                "Required: the daemon's oom_score_adj, -999 to -1 (recipes use -500); jobs can lower themselves no further",
             ),
             ("--app-root <DIR>", "Existing initialized application root"),
             ("--bind <ADDR>", "TCP endpoint persisted before supervision"),

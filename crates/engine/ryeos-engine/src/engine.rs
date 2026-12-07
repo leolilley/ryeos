@@ -990,6 +990,33 @@ pub struct CapturedSignedBundleItemSource {
     pub signed_bytes: Vec<u8>,
 }
 
+/// Whether two paths name one directory: as written, or once both are
+/// resolved. A path that cannot be resolved is compared as written.
+fn same_directory(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (std::fs::canonicalize(left), std::fs::canonicalize(right)),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+/// Refuse a root of `space` at the node-config directory unless it is the
+/// node's own.
+fn refuse_beside_node_config(
+    space: crate::contracts::ItemSpace,
+    node_config_ai_root: &Path,
+) -> Result<(), EngineError> {
+    if space == crate::contracts::ItemSpace::Node {
+        return Ok(());
+    }
+    let mut spaces = [crate::contracts::ItemSpace::Node.as_str(), space.as_str()];
+    spaces.sort_unstable();
+    Err(EngineError::ConfigRootAmbiguous {
+        path: node_config_ai_root.display().to_string(),
+        spaces: spaces.join(", "),
+    })
+}
+
 fn parallel_map_ordered<T, U>(items: &[T], operation: impl Fn(&T) -> U + Sync) -> Vec<U>
 where
     T: Sync,
@@ -1652,7 +1679,7 @@ impl Engine {
         let roots = self.launch_config_roots(&self.resolution_roots(
             None,
             LogicalProject::Absent(LogicalProjectAbsence::Projectless),
-        ));
+        ))?;
         let load_context = ConfigLoadContext {
             roots: &roots,
             parsers: &self.parser_dispatcher,
@@ -1698,6 +1725,30 @@ impl Engine {
         );
         let mut ids: Vec<String> =
             crate::item_resolution::try_enumerate_kind_refs(&roots, schema, "config")?
+                .into_iter()
+                .map(|item| item.bare_id)
+                .filter(|id| id.starts_with(prefix))
+                .collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// The bare ids of the items of `kind` that installed bundles and the node
+    /// ship under `prefix`, sorted. A projectless listing: no project's items
+    /// are candidates, and listing verifies nothing, so a caller reads each id
+    /// through the effective-item read before it trusts one. An unknown kind
+    /// lists nothing.
+    pub fn installed_item_ids(&self, kind: &str, prefix: &str) -> Result<Vec<String>, EngineError> {
+        let Some(schema) = self.kinds.get(kind) else {
+            return Ok(Vec::new());
+        };
+        let roots = self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        );
+        let mut ids: Vec<String> =
+            crate::item_resolution::try_enumerate_kind_refs(&roots, schema, kind)?
                 .into_iter()
                 .map(|item| item.bare_id)
                 .filter(|id| id.starts_with(prefix))
@@ -4630,25 +4681,37 @@ impl Engine {
     /// Launch-config lookup keeps the logical project of `roots`: a pinned
     /// launch's project config layers are judged on the project the
     /// generation stands for, never on its checkout.
-    pub fn launch_config_roots(&self, roots: &ResolutionRoots) -> ResolutionRoots {
+    ///
+    /// A root of another space at the node-config directory itself is refused:
+    /// the node's own config files would be read under that space's signer
+    /// scope.
+    pub fn launch_config_roots(
+        &self,
+        roots: &ResolutionRoots,
+    ) -> Result<ResolutionRoots, EngineError> {
         let mut ordered = roots.ordered.clone();
         let Some(node_config_root) = &self.node_config_root else {
-            return ResolutionRoots {
+            return Ok(ResolutionRoots {
                 logical_project: roots.logical_project.clone(),
                 owned_namespaces: roots.owned_namespaces.clone(),
                 ordered,
-            };
+            });
         };
         let node_config_ai_root = node_config_root.join(crate::AI_DIR);
-        if ordered
-            .iter()
-            .any(|root| root.ai_root == node_config_ai_root)
-        {
-            return ResolutionRoots {
+        let mut already_present = false;
+        for root in &ordered {
+            if !same_directory(&root.ai_root, &node_config_ai_root) {
+                continue;
+            }
+            refuse_beside_node_config(root.space, &node_config_ai_root)?;
+            already_present = true;
+        }
+        if already_present {
+            return Ok(ResolutionRoots {
                 logical_project: roots.logical_project.clone(),
                 owned_namespaces: roots.owned_namespaces.clone(),
                 ordered,
-            };
+            });
         }
         let position = ordered
             .iter()
@@ -4664,11 +4727,11 @@ impl Engine {
                 content_root: Some(node_config_root.clone()),
             },
         );
-        ResolutionRoots {
+        Ok(ResolutionRoots {
             logical_project: roots.logical_project.clone(),
             owned_namespaces: roots.owned_namespaces.clone(),
             ordered,
-        }
+        })
     }
 
     /// Composite cache fingerprint over the kind registry and the
@@ -5047,6 +5110,7 @@ formats:
 
     #[test]
     fn logical_bundle_compile_subject_reverifies_pinned_source_projectlessly() {
+        crate::skip_without_live_bundles!();
         let bundle_root = tempdir();
         let kinds_dir = tempdir();
         let trust_store = test_trust_store();
@@ -5141,6 +5205,7 @@ formats:
 
     #[test]
     fn named_bundle_item_resolution_runs_the_named_bundle_item_as_trusted_bundle() {
+        crate::skip_without_live_bundles!();
         let base = tempdir();
         let early_root = base.join("early");
         let chosen_root = base.join("chosen");
@@ -5270,6 +5335,7 @@ formats:
 
     #[test]
     fn checked_generation_captures_signed_bundle_closure_and_refuses_dependency_drift() {
+        crate::skip_without_live_bundles!();
         let bundle_root = tempdir();
         let kinds_dir = tempdir();
         let trust_store = test_trust_store();
@@ -5520,6 +5586,7 @@ formats:
 
     #[test]
     fn engine_construction() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine();
         // The composite fingerprint is sha256(kinds_fp | parser_tools_fp);
         // both inputs are deterministic so the fingerprint must be
@@ -5531,6 +5598,7 @@ formats:
 
     #[test]
     fn node_config_root_is_added_only_to_launch_config_precedence() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine().with_node_config_root(PathBuf::from("/node-config"));
         let ordinary = engine.resolution_roots(
             Some(PathBuf::from("/project")),
@@ -5550,14 +5618,49 @@ formats:
                 .any(|root| root.space == crate::contracts::ItemSpace::Node)
         );
 
-        let launch = engine.launch_config_roots(&ordinary);
+        let launch = engine.launch_config_roots(&ordinary).unwrap();
         assert_eq!(launch.ordered[0].label, "project");
         assert_eq!(launch.ordered[1].label, "node-config");
         assert_eq!(launch.ordered[1].space, crate::contracts::ItemSpace::Node);
     }
 
     #[test]
+    fn a_project_at_the_node_config_directory_is_refused() {
+        crate::skip_without_live_bundles!();
+        let own = tempdir();
+        std::fs::create_dir_all(own.join(crate::AI_DIR)).unwrap();
+        let engine = test_engine().with_node_config_root(own.clone());
+        let launch = |project: PathBuf| {
+            engine.launch_config_roots(&engine.resolution_roots(
+                Some(project),
+                LogicalProject::Absent(crate::contracts::LogicalProjectAbsence::NotRegistered),
+            ))
+        };
+
+        let refused = launch(own.clone()).unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                EngineError::ConfigRootAmbiguous { spaces, .. } if spaces == "node, project"
+            ),
+            "{refused}"
+        );
+
+        // The daemon's own workspaces are projects under the node's `.ryeos`:
+        // allowed, and the node's files are still the node's.
+        for project in [
+            own.join(".ryeos/state/cache/executions/one"),
+            PathBuf::from("/project"),
+        ] {
+            let roots = launch(project).unwrap();
+            assert_eq!(roots.ordered[0].label, "project");
+            assert_eq!(roots.ordered[1].space, crate::contracts::ItemSpace::Node);
+        }
+    }
+
+    #[test]
     fn checked_generation_batches_multiple_resolutions_under_one_guard() {
+        crate::skip_without_live_bundles!();
         let lifeline = std::sync::Arc::new(CountingGenerationLifeline::default());
         let isolation = crate::isolation::IsolationRuntime::disabled_for_authoring()
             .retain_registered_generation(lifeline.clone(), TrustStore::empty(), vec![]);
@@ -5597,6 +5700,7 @@ formats:
 
     #[test]
     fn nested_guarded_call_is_covered_by_the_enclosing_verification() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, isolation) = engine_with_counted_generation();
 
         engine
@@ -5633,6 +5737,7 @@ formats:
     /// explicit commit point, verify inside a guarded operation too.
     #[test]
     fn effect_side_verification_is_never_covered() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, isolation) = engine_with_counted_generation();
 
         engine
@@ -5674,6 +5779,7 @@ formats:
 
     #[test]
     fn verification_outside_a_guarded_operation_always_verifies() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, isolation) = engine_with_counted_generation();
 
         isolation
@@ -5709,6 +5815,7 @@ formats:
 
     #[test]
     fn guarded_call_for_another_generation_verifies_for_itself() {
+        crate::skip_without_live_bundles!();
         let (outer, outer_lifeline, _) = engine_with_counted_generation();
         let (inner, inner_lifeline, inner_isolation) = engine_with_counted_generation();
 
@@ -5729,6 +5836,7 @@ formats:
 
     #[test]
     fn bundle_change_during_a_guarded_operation_refuses_its_result() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, isolation) = engine_with_counted_generation();
         let committed = std::cell::Cell::new(false);
 
@@ -5766,6 +5874,7 @@ formats:
 
     #[test]
     fn bundle_change_before_a_guarded_operation_never_runs_it() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, _) = engine_with_counted_generation();
         lifeline.changed.store(true, Ordering::SeqCst);
         let ran = std::cell::Cell::new(false);
@@ -5785,6 +5894,7 @@ formats:
 
     #[test]
     fn a_panicking_guarded_operation_leaves_no_coverage_behind() {
+        crate::skip_without_live_bundles!();
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
         let (engine, lifeline, isolation) = engine_with_counted_generation();
@@ -5815,6 +5925,7 @@ formats:
 
     #[test]
     fn a_panicking_batch_worker_leaves_its_thread_uncovered() {
+        crate::skip_without_live_bundles!();
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
         let (engine, lifeline, isolation) = engine_with_counted_generation();
@@ -5859,6 +5970,7 @@ formats:
 
     #[test]
     fn concurrent_operations_on_other_threads_share_no_coverage() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, isolation) = engine_with_counted_generation();
         let (inside, wait_inside) = std::sync::mpsc::channel::<()>();
         let (release, wait_release) = std::sync::mpsc::channel::<()>();
@@ -5908,6 +6020,7 @@ formats:
 
     #[test]
     fn batch_workers_run_under_the_enclosing_verification() {
+        crate::skip_without_live_bundles!();
         let (engine, lifeline, _) = engine_with_counted_generation();
         let ctx = test_plan_context();
         let item_refs: Vec<CanonicalRef> = (0..4)
@@ -5934,6 +6047,7 @@ formats:
 
     #[test]
     fn retained_generation_identity_does_not_alias_same_registered_paths() {
+        crate::skip_without_live_bundles!();
         let roots = vec![crate::item_resolution::RegisteredBundleRoot {
             owned_namespaces: Vec::new(),
             name: "same-name".to_string(),
@@ -5966,6 +6080,7 @@ formats:
 
     #[test]
     fn resolve_rejects_unknown_kind() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine();
         let ctx = test_plan_context();
         let r = CanonicalRef::parse("tool:ryeos/bash/bash").unwrap();
@@ -5978,6 +6093,7 @@ formats:
 
     #[test]
     fn resolution_roots_with_project() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine();
         let roots = engine.resolution_roots(
             Some(PathBuf::from("/workspace/project")),
@@ -5997,6 +6113,7 @@ formats:
 
     #[test]
     fn registered_resolution_roots_keep_project_ai_root_first() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine().with_registered_bundle_roots(vec![
             crate::item_resolution::RegisteredBundleRoot {
                 owned_namespaces: Vec::new(),
@@ -6026,6 +6143,7 @@ formats:
 
     #[test]
     fn resolution_roots_without_project() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine();
         let roots = engine.resolution_roots(
             None,
@@ -6036,6 +6154,7 @@ formats:
 
     #[test]
     fn resolve_finds_item() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6126,6 +6245,7 @@ formats:
 
     #[test]
     fn resolve_then_verify_trusted() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6183,6 +6303,7 @@ formats:
 
     #[test]
     fn resolve_then_verify_unsigned() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6231,6 +6352,7 @@ formats:
 
     #[test]
     fn static_verification_cache_rehashes_live_source_before_hit() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6282,6 +6404,7 @@ formats:
 
     #[test]
     fn verified_attestation_refuses_different_subject_authority() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6349,6 +6472,7 @@ formats:
 
     #[test]
     fn verified_attestation_refuses_caller_modified_resolution_metadata() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6394,6 +6518,7 @@ formats:
 
     #[test]
     fn resolve_then_verify_untrusted_signer() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6444,6 +6569,7 @@ formats:
 
     #[test]
     fn resolve_ignores_project_kind_overlay() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6519,6 +6645,7 @@ formats:
 
     #[test]
     fn resolve_project_first_with_clash() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let system_dir = tempdir();
         let kinds_dir = tempdir();
@@ -6585,6 +6712,7 @@ formats:
     /// that overlays cost nothing when there's no project to overlay.
     #[test]
     fn effective_dispatcher_no_project_root_returns_boot_clone() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine();
         let effective = engine
             .effective_parser_dispatcher(None, &SubjectResolutionAuthority::Projectless)
@@ -6669,6 +6797,7 @@ formats:
     /// project ships its own parser overlay.
     #[test]
     fn effective_dispatcher_with_project_root_includes_overlay() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6738,6 +6867,7 @@ formats:
     /// with `ParserNotRegistered`.
     #[test]
     fn engine_resolve_uses_project_overlay_parser() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6817,6 +6947,7 @@ formats:
     /// overlay reads.
     #[test]
     fn effective_snapshot_fingerprint_matches_its_dispatcher() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_trust_store();
@@ -6866,6 +6997,7 @@ formats:
 
     #[test]
     fn effective_snapshot_rejects_root_authority_substitution() {
+        crate::skip_without_live_bundles!();
         let engine = test_engine();
         let project_dir = tempdir();
 
@@ -6881,6 +7013,145 @@ formats:
             engine
                 .effective_request_snapshot(None, &SubjectResolutionAuthority::LiveFs)
                 .is_err()
+        );
+    }
+
+    /// What installed runtimes and workers declare is listed from verified
+    /// installed bundle content only: an unsigned item and one signed by a key
+    /// the node does not trust contribute nothing, a declaration for a
+    /// protocol the item does not run under is refused typed and listed for
+    /// nothing, and removing the bundle removes the line.
+    #[test]
+    fn installed_recording_depths_list_only_verified_installed_declarations() {
+        let workspace = crate::test_support::workspace_root();
+        let strip = |text: &str| -> String {
+            text.lines()
+                .filter(|line| !line.starts_with("# ryeos:signed:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        };
+        let worker_body = strip(
+            &fs::read_to_string(
+                workspace.join("bundles/claude-code/.ryeos/workers/claude-code/hosted.yaml"),
+            )
+            .unwrap(),
+        );
+        let runtime_body = strip(
+            &fs::read_to_string(workspace.join("bundles/graph/.ryeos/runtimes/graph-runtime.yaml"))
+                .unwrap(),
+        );
+        let session = "protocol:ryeos/core/structured_session";
+        assert!(worker_body.contains(session));
+        let foreign_body = worker_body.replace(
+            &format!("  - {{ protocol: \"{session}\", depth: structured }}"),
+            "  - { protocol: \"protocol:ryeos/core/runtime\", depth: structured }",
+        );
+        assert_ne!(foreign_body, worker_body);
+
+        let other_key = SigningKey::from_bytes(&[43u8; 32]);
+        let install = |bundle: &Path, relative: &str, body: &str, key: Option<&SigningKey>| {
+            let path = bundle.join(AI_DIR).join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = match key {
+                Some(key) => lillux::signature::sign_content(body, key, "#", None),
+                None => body.to_owned(),
+            };
+            fs::write(path, text).unwrap();
+        };
+        let engine_over = |bundle: &Path| {
+            let kinds = crate::test_support::load_live_kind_registry();
+            let composers = crate::composers::ComposerRegistry::from_kinds(
+                &kinds,
+                &crate::test_support::load_live_handler_registry(),
+            )
+            .unwrap();
+            Engine::new(
+                kinds,
+                crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors(),
+                vec![],
+            )
+            .with_composers(composers)
+            .with_trust_store(test_trust_store())
+            .with_registered_bundle_roots(vec![
+                crate::item_resolution::RegisteredBundleRoot {
+                    owned_namespaces: Vec::new(),
+                    name: "fixture".to_owned(),
+                    canonical_root: bundle.to_path_buf(),
+                },
+            ])
+        };
+
+        let bundle = tempdir();
+        let key = test_signing_key();
+        install(
+            &bundle,
+            "workers/claude-code/ok.yaml",
+            &worker_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/foreign.yaml",
+            &foreign_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/unsigned.yaml",
+            &worker_body,
+            None,
+        );
+        install(
+            &bundle,
+            "workers/claude-code/untrusted.yaml",
+            &worker_body,
+            Some(&other_key),
+        );
+        install(
+            &bundle,
+            "runtimes/graph-runtime.yaml",
+            &runtime_body,
+            Some(&key),
+        );
+
+        let listing = engine_over(&bundle).installed_recording_depths().unwrap();
+        let why = format!("{listing:#?}");
+        let declared: Vec<(&str, &str, Vec<&str>)> = listing
+            .declared
+            .iter()
+            .map(|entry| {
+                (
+                    entry.protocol.as_str(),
+                    entry.depth.as_str(),
+                    entry.items.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            declared,
+            vec![
+                (
+                    "protocol:ryeos/core/runtime",
+                    "structured",
+                    vec!["runtime:graph-runtime"]
+                ),
+                (session, "structured", vec!["worker:claude-code/ok"]),
+            ],
+            "{why}"
+        );
+        assert_eq!(listing.refused.len(), 1, "{why}");
+        assert_eq!(listing.refused[0].item, "worker:claude-code/foreign");
+        assert_eq!(listing.refused[0].code, "recording_depth_foreign_protocol");
+        assert_eq!(listing.unverified.len(), 2, "{why}");
+
+        // Removing the bundle's items removes the lines.
+        fs::remove_dir_all(bundle.join(AI_DIR).join("workers")).unwrap();
+        fs::remove_dir_all(bundle.join(AI_DIR).join("runtimes")).unwrap();
+        let empty = engine_over(&bundle).installed_recording_depths().unwrap();
+        assert_eq!(
+            empty,
+            crate::installed_recording_depths::InstalledRecordingDepths::default()
         );
     }
 }

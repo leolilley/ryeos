@@ -5,8 +5,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use base64::Engine;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
+use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
@@ -304,6 +303,9 @@ pub(crate) fn signed_request_digest(
     ))
 }
 
+/// Signing domain a source node's forwarding co-signature is framed with.
+const FORWARDED_REQUEST_DOMAIN: &str = "ryeos-forwarded-request-v1";
+
 /// Hash the exact request facts authenticated by a source-node forwarding
 /// co-signature. The primary signature is included so the source node attests
 /// to this operator authorization, not merely to a coincident request body.
@@ -320,7 +322,8 @@ pub(crate) fn forwarding_request_content_hash(
     forwarding_site_id: &str,
 ) -> String {
     let string_to_sign = format!(
-        "ryeos-forwarded-request-v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        FORWARDED_REQUEST_DOMAIN,
         method.to_uppercase(),
         canonical_path,
         body_hash,
@@ -370,15 +373,17 @@ pub(crate) fn verify_source_node_cosignature(
     if forwarding_key.configured_origin_site_id.as_deref() != Some(forwarding_site_id) {
         return Err("forwarding-node grant does not match the asserted source site".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
-    forwarding_key
-        .public_key
-        .verify(content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &forwarding_key.public_key,
+        content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
@@ -419,6 +424,128 @@ pub fn membership_class_for_key(state: &AppState, key: &str) -> anyhow::Result<O
     let (class, _) = judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     Ok(class)
+}
+
+/// Refuse a request whose timestamp is outside the freshness window, or
+/// earlier than this daemon's start. Every signed-request verifier applies it.
+fn check_request_freshness(state: &AppState, timestamp: &str) -> Result<(), RequestAuthError> {
+    let req_time: u64 = timestamp
+        .parse()
+        .map_err(|_| "invalid timestamp".to_string())?;
+    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let now = now_exact.as_secs();
+    if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
+        return Err("request expired".into());
+    }
+    // The remembered nonces live in memory and are gone after a restart, so
+    // a request signed before this daemon started could be replayed inside
+    // the freshness window. Any such request is refused: the client signs
+    // again. The start is taken in whole seconds from the exact instant, so a
+    // request signed in the same second the daemon started still verifies.
+    let started_at = now_exact
+        .saturating_sub(state.started_at.elapsed())
+        .as_secs();
+    if req_time < started_at {
+        return Err(format!(
+            "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Remember `nonce` for `fingerprint`, refusing a request that repeats one.
+fn record_request_nonce(fingerprint: &str, nonce: &str) -> Result<(), RequestAuthError> {
+    let mut guard = match REPLAY_GUARD.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            tracing::warn!("replay guard mutex was poisoned, recovering");
+            poisoned.into_inner()
+        }
+    };
+    if !guard.check_and_record(fingerprint, nonce) {
+        return Err("replayed request".into());
+    }
+    Ok(())
+}
+
+/// A request signed by a key that holds no grant, which proved it holds the
+/// key the request's own body names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SelfCertifiedRequest {
+    /// Bare fingerprint of the signing key.
+    pub fingerprint: String,
+    /// `ryeos-request-v1` content hash of the signed request.
+    pub request_digest: String,
+}
+
+/// Verify a request signed by a key that may hold no grant. This is the one
+/// narrow exception to "a key with no grant is refused": the key is not read
+/// from a grant but from the `public_key` field of the request body, and the
+/// request must name that key's own fingerprint in `x-ryeos-key-id`. Every
+/// other check is the ordinary signed-request check: the same timestamp
+/// freshness, the same start-of-node bound, the same full signature over the
+/// same content hash, and the same nonce guard. It decides nothing but who
+/// signed; the service the route serves judges eligibility, and a route may
+/// use this verifier only for the two self-enrolment services.
+pub(crate) fn verify_self_certified_request(
+    state: &AppState,
+    method: &str,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Result<SelfCertifiedRequest, RequestAuthError> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let key_id = header("x-ryeos-key-id");
+    let timestamp = header("x-ryeos-timestamp");
+    let nonce = header("x-ryeos-nonce");
+    let signature = header("x-ryeos-signature");
+    if key_id.is_empty() || timestamp.is_empty() || nonce.is_empty() || signature.is_empty() {
+        return Err("missing auth headers".into());
+    }
+    let fingerprint = key_id
+        .strip_prefix("fp:")
+        .ok_or_else(|| RequestAuthError::from("invalid key ID format"))?;
+    check_request_freshness(state, timestamp)?;
+
+    let public_key = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("public_key")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .and_then(|text| {
+            crate::signature_check::role_key(&text, lillux::crypto::role::AUTHORIZED_KEY).ok()
+        })
+        .ok_or_else(|| RequestAuthError::from("the request names no usable public key"))?;
+    if public_key.fingerprint().to_hex() != fingerprint {
+        return Err("the request's public key is not the key it is signed as".into());
+    }
+
+    let audience = state.identity.principal_id();
+    let content_hash = request_content_hash(
+        method,
+        &canonical_path(uri),
+        &lillux::cas::sha256_hex(body),
+        timestamp,
+        nonce,
+        &audience,
+    );
+    crate::signature_check::verify_base64(&public_key, content_hash.as_bytes(), signature)
+        .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
+
+    record_request_nonce(fingerprint, nonce)?;
+    Ok(SelfCertifiedRequest {
+        fingerprint: fingerprint.to_owned(),
+        request_digest: content_hash,
+    })
 }
 
 pub(crate) fn verify_request(
@@ -467,29 +594,7 @@ pub(crate) fn verify_request(
     }
     let fingerprint = &key_id[3..];
 
-    // Check timestamp freshness
-    let req_time: u64 = timestamp
-        .parse()
-        .map_err(|_| "invalid timestamp".to_string())?;
-    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let now = now_exact.as_secs();
-    if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
-        return Err("request expired".into());
-    }
-    // The remembered nonces live in memory and are gone after a restart, so
-    // a request signed before this daemon started could be replayed inside
-    // the freshness window. Any such request is refused: the client signs
-    // again. The start is taken in whole seconds from the exact instant, so a
-    // request signed in the same second the daemon started still verifies.
-    let started_at = now_exact
-        .saturating_sub(state.started_at.elapsed())
-        .as_secs();
-    if req_time < started_at {
-        return Err(format!(
-            "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
-        )
-        .into());
-    }
+    check_request_freshness(state, timestamp)?;
 
     // Load authorized key file. Expiry is judged only after the signature
     // check below, so a caller that does not hold the key learns nothing about
@@ -520,14 +625,12 @@ pub(crate) fn verify_request(
         request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| "invalid signature encoding".to_string())?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| "invalid signature".to_string())?;
-    auth_key
-        .public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| "invalid signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &auth_key.public_key,
+        content_hash.as_bytes(),
+        signature,
+    )
+    .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
     // grant without an end is honoured only for the configured operator.
@@ -645,19 +748,7 @@ pub(crate) fn verify_request(
     let (member_class, scopes) =
         judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())?;
 
-    // Replay check
-    {
-        let mut guard = match REPLAY_GUARD.lock() {
-            Ok(g) => g,
-            Err(poisoned) => {
-                tracing::warn!("replay guard mutex was poisoned, recovering");
-                poisoned.into_inner()
-            }
-        };
-        if !guard.check_and_record(fingerprint, nonce) {
-            return Err("replayed request".into());
-        }
-    }
+    record_request_nonce(fingerprint, nonce)?;
 
     Ok(Principal {
         request_digest: content_hash,
@@ -729,11 +820,6 @@ fn verify_delegated(
     {
         return Err("forwarding-node grant lacks forwarded-operator attestation authority".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
     let forwarding_content_hash = forwarding_request_content_hash(
         request.method,
         request.canonical_path,
@@ -746,10 +832,17 @@ fn verify_delegated(
         forwarding_key_id,
         forwarding_site_id,
     );
-    node_key
-        .public_key
-        .verify(forwarding_content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &node_key.public_key,
+        forwarding_content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
 
     // From here the forwarding node has proved itself, so refusals name their
     // cure.
@@ -893,6 +986,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use lillux::crypto::Signature;
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
@@ -1581,6 +1675,101 @@ mod tests {
         headers
     }
 
+    fn self_certified_body(key: &SigningKey) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "public_key": format!(
+                "ed25519:{}",
+                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            ),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn self_enrol_verifier_admits_a_grantless_key_and_the_ordinary_verifier_refuses_it() {
+        let (_tmp, _store_owner, state) = build_test_state();
+        let key = SigningKey::from_bytes(&[61u8; 32]);
+        let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/identity/self-enrol".parse().unwrap();
+        let body = self_certified_body(&key);
+        let headers = signed_headers(
+            &key,
+            &fp,
+            "POST",
+            &uri,
+            &body,
+            unix_now(),
+            "nonce-self-cert-admit",
+            &audience,
+        );
+
+        // A key with no grant is refused by the ordinary verifier, which
+        // every other route uses.
+        assert!(verify_request(&state, "POST", &uri, &headers, &body).is_err());
+
+        let admitted = verify_self_certified_request(&state, "POST", &uri, &headers, &body)
+            .expect("the key signed its own named public key");
+        assert_eq!(admitted.fingerprint, fp);
+
+        // The same signed request is a replay the second time.
+        let replay = verify_self_certified_request(&state, "POST", &uri, &headers, &body)
+            .expect_err("a repeated nonce is refused");
+        assert!(replay.to_string().contains("replayed"));
+    }
+
+    #[test]
+    fn self_enrol_verifier_binds_the_signature_to_the_key_the_body_names() {
+        let (_tmp, _store_owner, state) = build_test_state();
+        let signer = SigningKey::from_bytes(&[62u8; 32]);
+        let named = SigningKey::from_bytes(&[63u8; 32]);
+        let signer_fp = lillux::signature::compute_fingerprint(&signer.verifying_key());
+        let named_fp = lillux::signature::compute_fingerprint(&named.verifying_key());
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/identity/self-enrol".parse().unwrap();
+
+        // The body names another key than the one signing: refused.
+        let body = self_certified_body(&named);
+        let headers = signed_headers(
+            &signer,
+            &signer_fp,
+            "POST",
+            &uri,
+            &body,
+            unix_now(),
+            "nonce-self-cert-other-key",
+            &audience,
+        );
+        assert!(verify_self_certified_request(&state, "POST", &uri, &headers, &body).is_err());
+
+        // The key id names the other key, signed by someone else: refused.
+        let body = self_certified_body(&named);
+        let headers = signed_headers(
+            &signer,
+            &named_fp,
+            "POST",
+            &uri,
+            &body,
+            unix_now(),
+            "nonce-self-cert-forged",
+            &audience,
+        );
+        assert!(verify_self_certified_request(&state, "POST", &uri, &headers, &body).is_err());
+
+        // A body with no public key names nothing to verify against.
+        let headers = signed_headers(
+            &signer,
+            &signer_fp,
+            "POST",
+            &uri,
+            b"{}",
+            unix_now(),
+            "nonce-self-cert-no-key",
+            &audience,
+        );
+        assert!(verify_self_certified_request(&state, "POST", &uri, &headers, b"{}").is_err());
+    }
+
     #[test]
     fn signed_request_digest_is_the_signed_content_hash() {
         let client_key = SigningKey::from_bytes(&[31u8; 32]);
@@ -1601,13 +1790,12 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        client_key
-            .verifying_key()
-            .verify(
-                digest.as_bytes(),
-                &Signature::from_slice(&signature).unwrap(),
-            )
-            .expect("the request digest is exactly what the caller signed");
+        lillux::crypto::verify_ed25519(
+            &client_key.verifying_key(),
+            digest.as_bytes(),
+            &Signature::from_slice(&signature).unwrap(),
+        )
+        .expect("the request digest is exactly what the caller signed");
         assert_ne!(
             signed_request_digest("fp:audience", "POST", &uri, &headers, b"{}"),
             Some(digest),
@@ -2646,46 +2834,75 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_speaks_for_the_operator_owner_is_never_judged_by_membership() {
+    fn a_key_linked_into_the_operator_owner_is_judged_by_membership() {
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-            &state.config.app_root,
-        )
-        .unwrap();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let signer = SigningKey::from_bytes(&[116u8; 32]);
+        let retired = SigningKey::from_bytes(&[117u8; 32]);
+        let signer_fp = crate::test_support::add_operator_role_signer(
+            &mut state,
+            &signer,
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        let retired_fp = crate::test_support::add_operator_role_signer(
+            &mut state,
+            &retired,
+            ryeos_engine::trust::SignerStatus::Retired,
+        );
+        // Two keys linked into the operator's owner in turn: one granted with
+        // no class, then one granted into a class (one grant per key). The
+        // helper pins one link at a time, so each key is linked just before
+        // it is judged.
         let linked = SigningKey::from_bytes(&[107u8; 32]);
-        let operator_owner = state
-            .engine
-            .trust_store
-            .owner_for(&operator.principal_id())
-            .unwrap()
-            .principal
-            .to_string();
-        let link = ryeos_engine::trust::pin_link_for_tests(
-            &state.config.app_root,
-            state.identity.signing_key(),
-            operator.signing_key(),
-            &linked,
-            &operator_owner,
-            3600,
-        )
-        .unwrap();
-        let mut engine = (*state.engine).clone();
-        engine.trust_store = engine.trust_store.with_key_links(vec![link]);
-        state.engine = std::sync::Arc::new(engine);
+        crate::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
 
-        // Admitted by a token whose record has no class, and the policy names
-        // no class at all: the key still acts as the operator's owner.
-        let granted_by = retain_claimed_token(&state, "token-linked", 2, None, "");
-        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &granted_by);
-        let principal = verify_as(&state, &linked, &fp, "nonce-member-linked")
-            .expect("a key speaking for the operator owner is not refused by membership");
+        // A token whose record has no class, with the policy naming a class
+        // only for other tokens.
+        let classless = retain_claimed_token(&state, "token-linked", 2, None, "");
+        let guest = retain_claimed_token(
+            &state,
+            "token-linked-guest",
+            token_format_version(),
+            None,
+            "membership_class = \"guest\"\n",
+        );
+
+        // The linked key keeps only its own grant: with no class it is
+        // refused, and with a class its scopes are cut by the class ceiling.
+        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &classless);
+        let error = verify_as(&state, &linked, &fp, "nonce-member-linked")
+            .expect_err("a linked key is judged by membership");
+        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+        let linked_member = SigningKey::from_bytes(&[109u8; 32]);
+        crate::test_support::link_key_into_operator_owner(&mut state, &linked_member, 3600);
+        let fp = grant_issued_by(&state, &linked_member, &MEMBER_SCOPES, &guest);
+        let principal = verify_as(&state, &linked_member, &fp, "nonce-member-linked-guest")
+            .expect("a linked key with a class is admitted at its class");
+        assert_eq!(principal.member_class.as_deref(), Some("guest"));
+        assert_eq!(principal.scopes, ["ryeos.fetch.item.read"]);
+
+        // The configured operator key and an active operator signer are not
+        // judged by membership.
+        let fp = grant_issued_by(&state, &signer, &MEMBER_SCOPES, &classless);
+        assert_eq!(fp, signer_fp.trim_start_matches("fp:"));
+        let principal = verify_as(&state, &signer, &fp, "nonce-member-signer")
+            .expect("an active operator signer is never judged by membership");
         assert_eq!(principal.member_class, None);
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
-        // A key that does not speak for the owner, admitted the same way, is.
+        // A retired operator signer is judged by membership.
+        let fp = grant_issued_by(&state, &retired, &MEMBER_SCOPES, &classless);
+        assert_eq!(fp, retired_fp.trim_start_matches("fp:"));
+        let error = verify_as(&state, &retired, &fp, "nonce-member-retired")
+            .expect_err("a retired operator signer is judged by membership");
+        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+
+        // A key with its own owner, admitted the same way, is judged too.
         let stranger = SigningKey::from_bytes(&[108u8; 32]);
-        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &granted_by);
+        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &classless);
         let error = verify_as(&state, &stranger, &fp, "nonce-member-stranger")
             .expect_err("a key outside the operator owner is judged by membership");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));

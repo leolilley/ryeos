@@ -21,10 +21,20 @@ impl Default for StopOptions {
     }
 }
 
+/// The start of the error a stop gives when the node was asked to stop and
+/// had not exited when the timeout ended. A reader that must tell this from
+/// the stop's other failures matches on it.
+pub const GRACEFUL_STOP_TIMEOUT: &str = "timed out waiting for graceful shutdown";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopReport {
     pub status: LifecycleStatus,
     pub already_stopped: bool,
+    /// What the stop established about the daemon it signalled: `proven`
+    /// (the node key signed its identity) or `unproven-locked` (it could not
+    /// sign, and its pinned incarnation matched its lifecycle marker).
+    /// `None` when no live daemon was pinned.
+    pub daemon_identity: Option<String>,
 }
 
 pub async fn stop(env: &LocalLifecycleEnv, opts: StopOptions) -> Result<StopReport> {
@@ -62,6 +72,7 @@ pub async fn stop_supervised_with_invalid_config(
             capacity_error: None,
         },
         already_stopped: false,
+        daemon_identity: None,
     })
 }
 
@@ -99,8 +110,8 @@ pub async fn stop_with_progress(
         // A pre-control failure has already exited and therefore has no peer
         // to pin. Down intent is sufficient to inhibit another supervisor
         // attempt; retained failure testimony remains available for diagnosis.
-        match pin_live_daemon(env).await {
-            Ok(target) => Some(target),
+        match pin_stoppable_daemon(env).await {
+            Ok(pinned) => Some(pinned),
             Err(_) => return acknowledge_failed_start(env).await,
         }
     } else {
@@ -117,6 +128,7 @@ pub async fn stop_with_progress(
             return Ok(StopReport {
                 status,
                 already_stopped: true,
+                daemon_identity: None,
             });
         }
         LifecycleStatus::Stale { diagnostics, .. } => {
@@ -156,6 +168,7 @@ pub async fn stop_with_progress(
                     capacity_error: None,
                 },
                 already_stopped: false,
+                daemon_identity: None,
             });
         }
     }
@@ -164,10 +177,10 @@ pub async fn stop_with_progress(
     // control must never be routed over that socket. Signal the positively
     // identified local daemon instead; SIGTERM enters the same graceful
     // shutdown coordinator as Ctrl-C.
-    let target = match pre_pinned_target {
-        Some(target) => target,
-        None => match pin_live_daemon(env).await {
-            Ok(target) => target,
+    let (target, identity_label) = match pre_pinned_target {
+        Some(pinned) => pinned,
+        None => match pin_stoppable_daemon(env).await {
+            Ok(pinned) => pinned,
             // A daemon that closed its control socket and then held, unable
             // to prove its own drain, cannot be pinned. Its supervisor still
             // owns the exact process: under `--force` it ends it, and the
@@ -220,6 +233,7 @@ pub async fn stop_with_progress(
             return Ok(StopReport {
                 status,
                 already_stopped: false,
+                daemon_identity: Some(identity_label.to_owned()),
             });
         }
 
@@ -241,7 +255,7 @@ pub async fn stop_with_progress(
             if forced {
                 bail!("daemon remained live after pidfd SIGKILL escalation");
             }
-            bail!("timed out waiting for graceful shutdown; try: ryeos stop --force");
+            bail!("{GRACEFUL_STOP_TIMEOUT}; try: ryeos stop --force");
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -285,6 +299,7 @@ async fn force_through_supervisor(
                 return Ok(StopReport {
                     status,
                     already_stopped: false,
+                    daemon_identity: None,
                 });
             }
         }
@@ -313,6 +328,7 @@ async fn acknowledge_failed_start(env: &LocalLifecycleEnv) -> Result<StopReport>
     Ok(StopReport {
         status: settled,
         already_stopped: false,
+        daemon_identity: None,
     })
 }
 
@@ -332,17 +348,39 @@ fn observe(observer: &mut Option<&mut dyn LifecycleProgressObserver>, status: &L
     }
 }
 
-/// Connect to the configured live control/callback socket, take the kernel's
-/// peer PID (rather than trusting daemon.json or an RPC field), pin that exact
-/// incarnation with a pidfd, verify it is ryeosd, and signal through the pidfd.
+/// Connect to the configured live control/callback socket, pin the kernel's
+/// peer incarnation with a pidfd (never daemon.json or an RPC field), and have
+/// the daemon prove its identity with a signed answer to a fresh challenge.
+/// Signals go through the pidfd. What was proven is carried as `identity`;
+/// each caller decides what it accepts.
 pub(crate) struct LiveDaemonTarget {
     pid: u32,
     peer: lillux::local_ipc::AuthenticatedUnixPeer,
+    identity: crate::daemon_identity::DaemonIdentity,
 }
 
 impl LiveDaemonTarget {
     pub(crate) fn pid(&self) -> u32 {
         self.pid
+    }
+
+    pub(crate) fn identity(&self) -> &crate::daemon_identity::DaemonIdentity {
+        &self.identity
+    }
+
+    /// Accept this daemon as a stop target: proven, or locked with a pinned
+    /// incarnation matching the lifecycle marker. Returns the identity label
+    /// the stop reports.
+    fn require_stoppable(&self, env: &LocalLifecycleEnv) -> Result<&'static str> {
+        let state_dir =
+            ryeos_engine::roots::RuntimeRoot::new(env.config().app_root.clone()).state();
+        match &self.identity {
+            crate::daemon_identity::DaemonIdentity::Proven { .. } => Ok("proven"),
+            crate::daemon_identity::DaemonIdentity::UnprovenLocked { .. } => {
+                crate::daemon_identity::require_recorded_incarnation(&self.peer, &state_dir)?;
+                Ok("unproven-locked")
+            }
+        }
     }
 
     fn request_termination(&self) -> Result<()> {
@@ -360,19 +398,34 @@ impl LiveDaemonTarget {
     fn has_exited(&self) -> Result<bool> {
         self.peer.has_exited()
     }
-
-    pub(crate) fn executable_digest_exact(&self, expected_bytes: u64) -> Result<String> {
-        self.peer.executable_digest_exact(expected_bytes)
-    }
 }
+
+/// Bound on one identity exchange with a live daemon. The exchange pins the
+/// peer and carries a signed proof, so the short budget of an ordinary
+/// lifecycle RPC is not its bound.
+pub(crate) const IDENTITY_PROOF_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Pin the live daemon and run the identity exchange on the same connection.
 pub(crate) async fn pin_live_daemon(env: &LocalLifecycleEnv) -> Result<LiveDaemonTarget> {
-    let timeout = env.rpc_timeout();
+    let timeout = IDENTITY_PROOF_TIMEOUT;
+    let app_root = env.config().app_root.clone();
     for candidate in env.uds_candidates() {
+        let app_root = app_root.clone();
         let pinned = tokio::time::timeout(
             timeout,
             tokio::task::spawn_blocking(move || {
-                let stream = lillux::LocalDuplexStream::connect(&candidate)?;
-                pin_verified_ryeosd_peer(&stream)
+                let mut stream = lillux::LocalDuplexStream::connect(&candidate)?;
+                let proven = crate::daemon_identity::prove_connected_daemon(
+                    &mut stream,
+                    &app_root,
+                    timeout,
+                )?;
+                let pid = u32::try_from(proven.peer.pid()).context("invalid daemon peer PID")?;
+                Ok::<_, anyhow::Error>(LiveDaemonTarget {
+                    pid,
+                    peer: proven.peer,
+                    identity: proven.identity,
+                })
             }),
         )
         .await
@@ -388,11 +441,12 @@ pub(crate) async fn pin_live_daemon(env: &LocalLifecycleEnv) -> Result<LiveDaemo
     ))
 }
 
-fn pin_verified_ryeosd_peer(stream: &lillux::LocalDuplexStream) -> Result<LiveDaemonTarget> {
-    let peer = stream.authenticated_peer()?;
-    let pid = u32::try_from(peer.pid()).context("invalid daemon peer PID")?;
-    peer.require_executable_name(std::ffi::OsStr::new("ryeosd"))?;
-    Ok(LiveDaemonTarget { pid, peer })
+/// [`pin_live_daemon`] for a stop: refuses a daemon that is neither proven nor
+/// a locked daemon matching its lifecycle marker.
+async fn pin_stoppable_daemon(env: &LocalLifecycleEnv) -> Result<(LiveDaemonTarget, &'static str)> {
+    let target = pin_live_daemon(env).await?;
+    let label = target.require_stoppable(env)?;
+    Ok((target, label))
 }
 
 #[cfg(test)]
@@ -458,6 +512,94 @@ mod tests {
             capacity_error: None,
         };
         assert!(!supervisor_force_applies(&stopped, true));
+    }
+
+    /// A fake daemon that answers `lifecycle.identity_proof` correctly but
+    /// only after a delay, signing with a real node identity. The stop's
+    /// identity exchange must wait for it.
+    #[tokio::test]
+    async fn slow_identity_proof_is_pinned_within_the_identity_bound() {
+        use std::io::{Read as _, Write as _};
+
+        let delay = Duration::from_millis(1500);
+        assert!(delay > LocalLifecycleEnv::RPC_TIMEOUT);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app_root = tmp.path().join("state");
+        let identity_dir = app_root.join(".ryeos/node/identity");
+        std::fs::create_dir_all(&identity_dir).unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::create(
+            &identity_dir.join("private_key.pem"),
+        )
+        .unwrap();
+        node.write_public_identity(&identity_dir.join("public-identity.json"))
+            .unwrap();
+
+        let socket_dir = tmp.path().join("runtime");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        let authority = lillux::PinnedDirectory::open(&socket_dir).unwrap().unwrap();
+        authority.tighten_owner_private_directory().unwrap();
+        let listener = lillux::OwnerPrivateLocalDuplexListener::bind(&authority, "slow").unwrap();
+        let config = NodeConfig {
+            app_root,
+            bind: "127.0.0.1:7400".parse().unwrap(),
+            uds_path: listener.endpoint().to_path_buf(),
+        };
+        let env = LocalLifecycleEnv::from_config(config);
+
+        // The only client is this process, so its credentials are the ones
+        // the kernel reports for the accepted connection.
+        let own = lillux::current_process_credentials();
+        let server = std::thread::spawn(move || {
+            let mut stream = listener
+                .accept_before(lillux::time::MonotonicDeadline::after(Duration::from_secs(
+                    5,
+                )))
+                .unwrap()
+                .unwrap();
+            let mut length = [0u8; 4];
+            stream.read_exact(&mut length).unwrap();
+            let mut frame = vec![0u8; u32::from_be_bytes(length) as usize];
+            stream.read_exact(&mut frame).unwrap();
+            let request: serde_json::Value = rmp_serde::from_slice(&frame).unwrap();
+            assert_eq!(
+                request["method"],
+                crate::daemon_identity::IDENTITY_PROOF_METHOD
+            );
+            std::thread::sleep(delay);
+            let answer = crate::daemon_identity::answer_identity_proof(
+                &request["params"],
+                own,
+                own.pid,
+                Some(&node),
+                || Ok("ab".repeat(32)),
+            )
+            .unwrap();
+            let reply = rmp_serde::to_vec_named(&serde_json::json!({
+                "request_id": request["request_id"],
+                "result": answer,
+            }))
+            .unwrap();
+            stream
+                .write_all(&u32::try_from(reply.len()).unwrap().to_be_bytes())
+                .unwrap();
+            stream.write_all(&reply).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let started = Instant::now();
+        let target = pin_live_daemon(&env).await.unwrap();
+        let elapsed = started.elapsed();
+        server.join().unwrap();
+        assert!(
+            elapsed > LocalLifecycleEnv::RPC_TIMEOUT,
+            "the exchange took {elapsed:?}, so it does not show the old bound failing"
+        );
+        assert_eq!(target.pid(), own.pid);
+        assert!(matches!(
+            target.identity(),
+            crate::daemon_identity::DaemonIdentity::Proven { .. }
+        ));
     }
 
     #[tokio::test]

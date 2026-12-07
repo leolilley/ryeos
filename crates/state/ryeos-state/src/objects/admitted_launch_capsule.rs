@@ -87,8 +87,13 @@ impl std::error::Error for ProductBuildReuseRefused {}
 // (`evaluator_origin_chain`), both required-nullable. Every schema change here
 // requires a matching
 // Operational dispatch-effect replay-index epoch bump, which retires effects
-// sealed under predecessor capsule contracts.
-pub const ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION: u32 = 42;
+// sealed under predecessor capsule contracts. V43: the direct closure retains
+// the executor's `recording_depths` so recovery and session restore can
+// re-judge the recording depth without any registry. V44: the sealed
+// financial authority names the unit of its spend bound (`unit` on the
+// certificate and on the embedded tariff, in place of `currency`), so a
+// capsule sealed under V43 no longer decodes.
+pub const ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION: u32 = 44;
 pub const MAX_ADMITTED_LAUNCH_CAPSULE_BYTES: usize = 16 * 1024 * 1024;
 pub const ADMITTED_DIRECT_COMMAND_ROOT: &str = "/ryeos/admitted-direct-command";
 pub const ADMITTED_DIRECT_PROJECT_ROOT: &str = "/ryeos/admitted-project";
@@ -436,6 +441,41 @@ where
     Option::<T>::deserialize(deserializer)
 }
 
+/// One recording depth the resolved executor declared for a protocol, retained
+/// in the admitted direct closure. The depth is the closed vocabulary name
+/// (`opaque`, `captured`, `signalled`, `structured`) because this crate cannot
+/// depend on the engine that owns the vocabulary type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdmittedRecordingDepth {
+    pub protocol: String,
+    pub depth: String,
+}
+
+const ADMITTED_RECORDING_DEPTH_NAMES: [&str; 4] = ["opaque", "captured", "signalled", "structured"];
+
+fn validate_recording_depths(depths: &[AdmittedRecordingDepth]) -> anyhow::Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in depths {
+        validate_trimmed_control_free("recording depth protocol", &entry.protocol, false)?;
+        if !ADMITTED_RECORDING_DEPTH_NAMES.contains(&entry.depth.as_str()) {
+            anyhow::bail!(
+                "admitted recording depth `{}` for protocol `{}` is not a known depth",
+                entry.depth,
+                entry.protocol
+            );
+        }
+        if !seen.insert((entry.protocol.as_str(), entry.depth.as_str())) {
+            anyhow::bail!(
+                "admitted recording depths repeat `{}` for protocol `{}`",
+                entry.depth,
+                entry.protocol
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Exact, secret-free execution material retained at first admission.
 ///
 /// Recovery may apply stricter current trust and isolation policy, but it
@@ -456,6 +496,9 @@ pub enum AdmittedExecutionClosure {
         command: AdmittedDirectCommandClosure,
         #[serde(deserialize_with = "deserialize_required_nullable")]
         admitted_project_root: Option<std::path::PathBuf>,
+        /// Recording depths the resolved executor declared, retained so a
+        /// recovered or restored launch is re-judged without a registry.
+        recording_depths: Vec<AdmittedRecordingDepth>,
     },
 }
 
@@ -492,6 +535,21 @@ pub enum AdmittedDirectCommandClosure {
 }
 
 impl AdmittedExecutionClosure {
+    /// The signed protocol descriptor retained at admission, whichever driver
+    /// launched the run.
+    pub fn protocol_descriptor_document(&self) -> &str {
+        match self {
+            Self::ManagedRuntime {
+                protocol_descriptor_document,
+                ..
+            }
+            | Self::DirectItemExecutor {
+                protocol_descriptor_document,
+                ..
+            } => protocol_descriptor_document,
+        }
+    }
+
     pub fn launch_driver(&self) -> ExecutionLaunchDriver {
         match self {
             Self::ManagedRuntime { .. } => ExecutionLaunchDriver::ManagedRuntime,
@@ -533,8 +591,10 @@ impl AdmittedExecutionClosure {
                 protocol_descriptor_document,
                 command,
                 admitted_project_root,
+                recording_depths,
             } => {
                 require_object("admitted direct execution plan", execution_plan)?;
+                validate_recording_depths(recording_depths)?;
                 validate_descriptor_document(
                     "admitted protocol descriptor",
                     protocol_descriptor_document,
@@ -3236,6 +3296,7 @@ mod tests {
                 protocol_descriptor_document,
                 command,
                 admitted_project_root: None,
+                recording_depths: Vec::new(),
             },
             execution_realization_hash: "9".repeat(64),
             source_binding_hash: None,
@@ -5018,6 +5079,74 @@ mod tests {
                 .same_cross_site_continuation_program_admission(&pinned("low"))
                 .unwrap()
         );
+    }
+
+    fn set_recording_depths(capsule: &mut AdmittedLaunchCapsule, depths: &[(&str, &str)]) {
+        let AdmittedExecutionClosure::DirectItemExecutor {
+            recording_depths, ..
+        } = &mut capsule.execution_closure
+        else {
+            unreachable!()
+        };
+        *recording_depths = depths
+            .iter()
+            .map(|(protocol, depth)| AdmittedRecordingDepth {
+                protocol: (*protocol).to_string(),
+                depth: (*depth).to_string(),
+            })
+            .collect();
+    }
+
+    #[test]
+    fn retained_recording_depths_are_covered_by_the_capsule_hash() {
+        let mut base = direct_capsule(DirectExecutableIdentity::CapturedContent {
+            content_hash: "f".repeat(64),
+        });
+        set_recording_depths(&mut base, &[("protocol:a", "structured")]);
+        let mut same = base.clone();
+        set_recording_depths(&mut same, &[("protocol:a", "structured")]);
+        assert_eq!(base.content_hash().unwrap(), same.content_hash().unwrap());
+        let mut tampered = base.clone();
+        set_recording_depths(&mut tampered, &[("protocol:a", "captured")]);
+        assert_ne!(
+            base.content_hash().unwrap(),
+            tampered.content_hash().unwrap()
+        );
+        let mut emptied = base.clone();
+        set_recording_depths(&mut emptied, &[]);
+        assert_ne!(
+            base.content_hash().unwrap(),
+            emptied.content_hash().unwrap()
+        );
+    }
+
+    #[test]
+    fn retained_recording_depths_refuse_unknown_duplicate_and_unnamed_entries() {
+        let capsule = |depths: &[(&str, &str)]| {
+            let mut capsule = direct_capsule(DirectExecutableIdentity::CapturedContent {
+                content_hash: "f".repeat(64),
+            });
+            set_recording_depths(&mut capsule, depths);
+            capsule
+        };
+        capsule(&[("protocol:a", "structured"), ("protocol:a", "captured")])
+            .validate()
+            .unwrap();
+        assert!(
+            capsule(&[("protocol:a", "verbose")])
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("not a known depth")
+        );
+        assert!(
+            capsule(&[("protocol:a", "captured"), ("protocol:a", "captured")])
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("repeat")
+        );
+        assert!(capsule(&[("", "captured")]).validate().is_err());
     }
 
     #[test]

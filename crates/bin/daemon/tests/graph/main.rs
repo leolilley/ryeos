@@ -11,3 +11,4 @@ mod graph_follow_e2e;
 mod graph_native_resume_after_restart_e2e;
 mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
+mod walkthrough_e2e;

@@ -301,6 +301,7 @@ async fn run_core_initialization(
     let ceremony = InitOperatorCeremony {
         profile: profile.profile,
         entropy_contribution: profile.contribution,
+        supplied_key: None,
     };
     let mut task = tokio::task::spawn_blocking(move || {
         ryeos_node::run_init_with_operator_ceremony(&options, ceremony, |progress| {

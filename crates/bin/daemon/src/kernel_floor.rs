@@ -5,74 +5,7 @@
 //! node proves both here and refuses to start, naming the missing feature and
 //! the Linux release that introduced it.
 
-use std::fmt;
-
-/// A kernel feature the node cannot run without. The set is closed: each
-/// entry is a distinct kernel mechanism with its own introduction release.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KernelFeature {
-    /// `SO_PEERPIDFD` on Unix sockets, used to authenticate a runtime peer.
-    SoPeerPidfd,
-    /// `PIDFD_SIGNAL_PROCESS_GROUP` in `pidfd_send_signal`, used for exact
-    /// process-group delivery.
-    PidfdSignalProcessGroup,
-}
-
-impl KernelFeature {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::SoPeerPidfd => "so_peerpidfd",
-            Self::PidfdSignalProcessGroup => "pidfd_signal_process_group",
-        }
-    }
-
-    /// The Linux release that introduced the feature.
-    pub const fn floor(self) -> &'static str {
-        match self {
-            Self::SoPeerPidfd => "6.5",
-            Self::PidfdSignalProcessGroup => "6.9",
-        }
-    }
-}
-
-/// Fixed-vocabulary start refusal: the code is always `kernel_feature_missing`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub struct KernelFeatureMissing {
-    pub feature: KernelFeature,
-    pub reason: String,
-}
-
-impl KernelFeatureMissing {
-    pub const CODE: &'static str = "kernel_feature_missing";
-}
-
-impl fmt::Display for KernelFeatureMissing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}: feature {} requires Linux {} or newer: {}",
-            Self::CODE,
-            self.feature.name(),
-            self.feature.floor(),
-            self.reason
-        )
-    }
-}
-
-/// Map the two probe results to the refusal, peer identity first.
-pub fn check_kernel_floor(
-    peer_pidfd: Result<(), String>,
-    group_signal: Result<(), String>,
-) -> Result<(), KernelFeatureMissing> {
-    peer_pidfd.map_err(|reason| KernelFeatureMissing {
-        feature: KernelFeature::SoPeerPidfd,
-        reason,
-    })?;
-    group_signal.map_err(|reason| KernelFeatureMissing {
-        feature: KernelFeature::PidfdSignalProcessGroup,
-        reason,
-    })
-}
+pub use lillux::host_floor::{KernelFeatureMissing, check_kernel_floor};
 
 /// Run both real probes. The group probe needs the process to lead its own
 /// session, so this runs after the session is established.
@@ -83,9 +16,18 @@ pub fn require_kernel_floor() -> Result<(), KernelFeatureMissing> {
     )
 }
 
+/// The daemon's start refusal: the missing feature and the step that clears
+/// it, on one line.
+pub fn refusal_with_fix(missing: KernelFeatureMissing) -> anyhow::Error {
+    let line = missing.to_string();
+    let fix = lillux::host_floor::HostFloorRefused::from(missing).fix();
+    anyhow::anyhow!("{line}; fix: {fix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lillux::host_floor::KernelFeature;
 
     #[test]
     fn both_probes_passing_admits() {
@@ -123,6 +65,16 @@ mod tests {
         let error =
             anyhow::Error::from(check_kernel_floor(Ok(()), Err("EINVAL".into())).unwrap_err());
         assert!(error.downcast_ref::<KernelFeatureMissing>().is_some());
+    }
+
+    #[test]
+    fn the_start_refusal_is_one_line_with_the_fix() {
+        let missing = check_kernel_floor(Ok(()), Err("EINVAL".into())).unwrap_err();
+        let line = format!("{:#}", refusal_with_fix(missing));
+        assert!(!line.contains('\n'), "{line}");
+        assert!(line.starts_with("kernel_feature_missing: "), "{line}");
+        assert!(line.contains("; fix: boot Linux 6.9 or newer"), "{line}");
+        assert!(line.contains("linux-generic-hwe-24.04"), "{line}");
     }
 
     #[cfg(target_os = "linux")]

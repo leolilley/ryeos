@@ -282,6 +282,21 @@ impl LinuxSealedPrivateSourceFilesystem {
     }
 }
 
+/// Observation run inside the window in which the private source owner is
+/// temporarily dumpable for its identity-mapping writes. An error terminates
+/// the owner like any other failed transition step. Compiled only under
+/// `test-support`; production builds carry no hook.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+static DUMPABLE_WINDOW_PROBE: std::sync::OnceLock<fn() -> Result<(), String>> =
+    std::sync::OnceLock::new();
+
+/// Install the observation for the next private source entry in this
+/// process. Only the first installation takes effect.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub fn install_dumpable_window_probe(probe: fn() -> Result<(), String>) {
+    let _ = DUMPABLE_WINDOW_PROBE.set(probe);
+}
+
 /// Enter a fresh private filesystem view in a dedicated single-threaded
 /// occurrence-owner process, before importing any untrusted package bytes.
 /// The call changes the process's user and mount namespaces and hides its old
@@ -484,6 +499,11 @@ pub struct LinuxSandboxProcess {
     applied_launch: Option<std::fs::File>,
     #[cfg(target_os = "linux")]
     observed_applied_launch: Option<LinuxSandboxAppliedLaunchReceipt>,
+    /// The launch-failure channel as read by [`Self::observe_exec_outcome`]:
+    /// `Some(None)` for EOF without a record, `Some(Some(_))` for a record,
+    /// kept so the terminal status reports the same outcome.
+    #[cfg(target_os = "linux")]
+    observed_launch_failure: Option<Option<LinuxSandboxLaunchFailure>>,
     /// Child-origin observation of declared mount destinations after pivot,
     /// before readiness. The parent binds it to its exact host child PID.
     #[cfg(target_os = "linux")]
@@ -798,7 +818,70 @@ impl LinuxSandboxTargetExit {
 /// return any code, including Lillux's private child-failure sentinel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinuxSandboxLaunchFailure {
+    stage: LinuxSandboxLaunchStage,
+    errno: u32,
     diagnostic: String,
+}
+
+/// What [`LinuxSandboxProcess::observe_exec_outcome`] saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinuxSandboxExecOutcome {
+    /// The channel closed without a record. The target executed, or the
+    /// child was killed before it could write one: never a classification.
+    NoFailureRecorded,
+    /// Lillux's child recorded that the target was never executed.
+    NotExecuted(LinuxSandboxLaunchFailure),
+    /// The deadline passed first; the terminal status decides.
+    Undecided,
+}
+
+/// The step of Lillux's own target preparation that failed. The set is
+/// closed: a record naming any other stage is refused on decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxSandboxLaunchStage {
+    /// Waiting for the owner's release of a held target.
+    Release,
+    /// Any other preparation step before `execve`.
+    Setup,
+    /// `execve` itself returned.
+    Exec,
+}
+
+impl LinuxSandboxLaunchStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Setup => "setup",
+            Self::Exec => "exec",
+        }
+    }
+
+    /// The stage named by [`Self::as_str`], or `None` for any other name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "release" => Some(Self::Release),
+            "setup" => Some(Self::Setup),
+            "exec" => Some(Self::Exec),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn wire(self) -> u8 {
+        match self {
+            Self::Release => 1,
+            Self::Setup => 2,
+            Self::Exec => 3,
+        }
+    }
+
+    pub(crate) fn from_wire(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::Release),
+            2 => Some(Self::Setup),
+            3 => Some(Self::Exec),
+            _ => None,
+        }
+    }
 }
 
 impl LinuxSandboxTermination {
@@ -814,6 +897,27 @@ impl LinuxSandboxTermination {
 impl LinuxSandboxLaunchFailure {
     pub fn diagnostic(&self) -> &str {
         &self.diagnostic
+    }
+
+    pub fn stage(&self) -> LinuxSandboxLaunchStage {
+        self.stage
+    }
+
+    /// The OS error number of the failed step, or 0 where there was none.
+    pub fn errno(&self) -> u32 {
+        self.errno
+    }
+}
+
+impl std::fmt::Display for LinuxSandboxLaunchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "stage={} errno={} {}",
+            self.stage.as_str(),
+            self.errno,
+            self.diagnostic
+        )
     }
 }
 
@@ -1637,9 +1741,13 @@ impl LinuxSandboxProcess {
                 }))
             );
             if needs_failure_read {
-                let result = match self.launch_failure.take() {
-                    Some(channel) => imp::read_launch_failure(Some(channel)),
-                    None => Err("native terminal launch-failure channel is missing".into()),
+                let result = match (
+                    self.observed_launch_failure.take(),
+                    self.launch_failure.take(),
+                ) {
+                    (Some(observed), _) => Ok(observed),
+                    (None, Some(channel)) => imp::read_launch_failure(Some(channel)),
+                    (None, None) => Err("native terminal launch-failure channel is missing".into()),
                 };
                 let Some(NativeTerminalObservationState::Reaped(reaped)) =
                     self.native_terminal_observation.as_mut()
@@ -1867,7 +1975,7 @@ impl LinuxSandboxProcess {
         } else {
             return Err("sandbox namespace has an unsupported terminal status".into());
         };
-        let launch_failure = imp::read_launch_failure(self.launch_failure.take())?;
+        let launch_failure = self.settle_launch_failure()?;
         self.cancel_namespace_occupancy_after_owned_reap()?;
         Ok(Some(LinuxSandboxTermination {
             exit,
@@ -1885,6 +1993,78 @@ impl LinuxSandboxProcess {
         }
         self.namespace_occupancy_watchdog = None;
         Ok(())
+    }
+
+    /// The launch failure after the child is gone: one already observed by
+    /// [`Self::observe_exec_outcome`], or the channel's record, or none.
+    #[cfg(target_os = "linux")]
+    fn settle_launch_failure(&mut self) -> Result<Option<LinuxSandboxLaunchFailure>, String> {
+        if let Some(observed) = self.observed_launch_failure.take() {
+            self.launch_failure = None;
+            return Ok(observed);
+        }
+        imp::read_launch_failure(self.launch_failure.take())
+    }
+
+    /// Observe, after the applied-launch receipt, whether the target was
+    /// executed. The launch-failure channel is close-on-exec and written only
+    /// by Lillux's own child: EOF means no failure was recorded (the target
+    /// executed, or the child was killed before writing), and a record means
+    /// the target was never executed. Expiry of `deadline` is neither: the
+    /// channel is kept and [`Self::wait`] decides. A record is kept for the
+    /// terminal status.
+    pub fn observe_exec_outcome(
+        &mut self,
+        deadline: crate::time::MonotonicDeadline,
+    ) -> Result<LinuxSandboxExecOutcome, String> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd as _;
+            if self.observed_applied_launch.is_none() {
+                return Err("exec outcome requires the observed applied-launch receipt".into());
+            }
+            if self.observed_launch_failure.is_some() {
+                return Err("exec outcome was already observed".into());
+            }
+            let Some(channel) = self.launch_failure.as_ref() else {
+                return Err("sandbox launch-failure channel was already consumed".into());
+            };
+            let mut descriptor = libc::pollfd {
+                fd: channel.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            loop {
+                let remaining = deadline.remaining();
+                if remaining.is_zero() {
+                    return Ok(LinuxSandboxExecOutcome::Undecided);
+                }
+                let timeout = i32::try_from(remaining.as_millis().max(1)).unwrap_or(i32::MAX);
+                let ready = unsafe { libc::poll(&mut descriptor, 1, timeout) };
+                if ready < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
+                    return Err(format!("observe sandbox exec outcome: {error}"));
+                }
+                if ready == 0 {
+                    continue;
+                }
+                break;
+            }
+            let observed = imp::read_launch_failure(self.launch_failure.take())?;
+            self.observed_launch_failure = Some(observed.clone());
+            Ok(match observed {
+                None => LinuxSandboxExecOutcome::NoFailureRecorded,
+                Some(failure) => LinuxSandboxExecOutcome::NotExecuted(failure),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = deadline;
+            Err("Linux sandbox processes are unavailable on this platform".into())
+        }
     }
 
     pub fn child_pid(&self) -> u32 {
@@ -1914,23 +2094,15 @@ impl LinuxSandboxProcess {
                     }
                     if libc::WIFEXITED(status) {
                         let exit = LinuxSandboxExit::Code(libc::WEXITSTATUS(status));
-                        if let Some(failure) = imp::read_launch_failure(self.launch_failure.take())?
-                        {
-                            return Err(format!(
-                                "sandbox target was not executed: {}",
-                                failure.diagnostic()
-                            ));
+                        if let Some(failure) = self.settle_launch_failure()? {
+                            return Err(format!("sandbox target was not executed: {failure}"));
                         }
                         return Ok(exit);
                     }
                     if libc::WIFSIGNALED(status) {
                         let exit = LinuxSandboxExit::Signal(libc::WTERMSIG(status));
-                        if let Some(failure) = imp::read_launch_failure(self.launch_failure.take())?
-                        {
-                            return Err(format!(
-                                "sandbox target was not executed: {}",
-                                failure.diagnostic()
-                            ));
+                        if let Some(failure) = self.settle_launch_failure()? {
+                            return Err(format!("sandbox target was not executed: {failure}"));
                         }
                         return Ok(exit);
                     }
@@ -2676,12 +2848,15 @@ mod imp {
     const APPLIED_LAUNCH_RECORD: u8 = 0xA8;
     const APPLIED_LAUNCH_RECORD_BYTES: usize = 1 + 4 * 7 + 32 * 5;
     pub(super) const CHILD_ERROR: u8 = 1;
+    /// The launch-failure pipe's only record: kind, stage, errno, length and
+    /// the diagnostic, written in one `write` below `PIPE_BUF`.
+    pub(super) const LAUNCH_FAILURE: u8 = 2;
     pub(super) const MAX_CHILD_ERROR_BYTES: usize = 64 * 1024;
     // The private failure channel is drained only after the exact child exits.
     // Its sole record must fit in an otherwise empty Linux pipe without a
     // concurrent reader, including the kind and length prefix. The readiness
     // error uses the same bound because it is written after this record.
-    pub(super) const MAX_LAUNCH_FAILURE_BYTES: usize = libc::PIPE_BUF - 5;
+    pub(super) const MAX_LAUNCH_FAILURE_BYTES: usize = libc::PIPE_BUF - 10;
     const MOUNT_ATTR_RDONLY: u64 = 0x0000_0001;
     const MOUNT_ATTR_NOSUID: u64 = 0x0000_0002;
     const MOUNT_ATTR_NODEV: u64 = 0x0000_0004;
@@ -3474,6 +3649,10 @@ mod imp {
                 unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) },
                 "make private source owner dumpable for its identity mapping",
             )?;
+            #[cfg(feature = "test-support")]
+            if let Some(probe) = super::DUMPABLE_WINDOW_PROBE.get() {
+                probe()?;
+            }
             enter_mapped_user_namespace()?;
             syscall_zero(
                 unsafe { libc::unshare(libc::CLONE_NEWNS) },
@@ -5922,13 +6101,13 @@ mod imp {
                 stdio,
             );
             if let Err(error) = outcome {
-                let _ = write_child_error(launch_failure[1], &error);
+                let _ = write_launch_failure(launch_failure[1], &error);
                 match CHILD_PLACEHOLDER_REFUSAL_SLOT.with(|slot| slot.borrow_mut().take()) {
                     Some(refusal) => {
                         let _ = write_placeholder_refusal(ready[1], &refusal);
                     }
                     None => {
-                        let _ = write_child_error(ready[1], &error);
+                        let _ = write_child_error(ready[1], &error.to_string());
                     }
                 }
             }
@@ -5953,6 +6132,7 @@ mod imp {
             launch_failure: Some(unsafe { File::from_raw_fd(launch_failure[0]) }),
             applied_launch: Some(unsafe { File::from_raw_fd(applied_launch[0]) }),
             observed_applied_launch: None,
+            observed_launch_failure: None,
             mount_preparation: None,
             termination_requested: false,
         };
@@ -6020,6 +6200,65 @@ mod imp {
         Ok(process)
     }
 
+    /// The sandbox child's own failure before or at `execve`. A plain string
+    /// error from a preparation step is the `setup` stage with no errno.
+    #[derive(Debug)]
+    pub(super) struct ChildLaunchFailure {
+        stage: LinuxSandboxLaunchStage,
+        errno: u32,
+        message: String,
+    }
+
+    impl ChildLaunchFailure {
+        pub(super) fn new(stage: LinuxSandboxLaunchStage, errno: i32, message: String) -> Self {
+            Self {
+                stage,
+                errno: u32::try_from(errno).unwrap_or(0),
+                message,
+            }
+        }
+    }
+
+    impl From<String> for ChildLaunchFailure {
+        fn from(message: String) -> Self {
+            Self::new(LinuxSandboxLaunchStage::Setup, 0, message)
+        }
+    }
+
+    impl From<&str> for ChildLaunchFailure {
+        fn from(message: &str) -> Self {
+            Self::from(message.to_owned())
+        }
+    }
+
+    impl std::fmt::Display for ChildLaunchFailure {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(
+                f,
+                "stage={} errno={} {}",
+                self.stage.as_str(),
+                self.errno,
+                self.message
+            )
+        }
+    }
+
+    /// Write the launch-failure pipe's one record in a single `write`.
+    pub(super) fn write_launch_failure(
+        fd: RawFd,
+        failure: &ChildLaunchFailure,
+    ) -> Result<(), String> {
+        let message = failure.message.as_bytes();
+        let message = &message[..message.len().min(MAX_LAUNCH_FAILURE_BYTES)];
+        let mut record = Vec::with_capacity(10 + message.len());
+        record.push(LAUNCH_FAILURE);
+        record.push(failure.stage.wire());
+        record.extend_from_slice(&failure.errno.to_ne_bytes());
+        record.extend_from_slice(&(message.len() as u32).to_ne_bytes());
+        record.extend_from_slice(message);
+        write_all_fd(fd, &record)
+    }
+
     fn child_target_main(
         request: &LinuxSandboxRequest,
         final_identities: &BTreeMap<PathBuf, FinalMountIdentity>,
@@ -6027,9 +6266,9 @@ mod imp {
         launch_failure_fd: RawFd,
         applied_launch_fd: RawFd,
         stdio: Option<&[std::fs::File; 3]>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ChildLaunchFailure> {
         if unsafe { libc::getpid() } != 1 {
-            return Err("sandbox target is not PID 1 in its isolated namespace".to_string());
+            return Err("sandbox target is not PID 1 in its isolated namespace".into());
         }
         syscall_zero(
             unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) },
@@ -6112,17 +6351,19 @@ mod imp {
                 }
                 let error = std::io::Error::last_os_error();
                 if error.raw_os_error() != Some(libc::EINTR) {
-                    return Err(format!(
-                        "stage=release errno={} read sandbox release boundary: {error}",
-                        error.raw_os_error().unwrap_or(0)
+                    return Err(ChildLaunchFailure::new(
+                        LinuxSandboxLaunchStage::Release,
+                        error.raw_os_error().unwrap_or(0),
+                        format!("read sandbox release boundary: {error}"),
                     ));
                 }
             };
             if count != 1 || release[0] != 1 {
-                return Err(
-                    "stage=release errno=0 sandbox release boundary closed or carried invalid data"
-                        .to_string(),
-                );
+                return Err(ChildLaunchFailure::new(
+                    LinuxSandboxLaunchStage::Release,
+                    0,
+                    "sandbox release boundary closed or carried invalid data".into(),
+                ));
             }
             close_fd(raw_fd(release_fd)?);
             close_fd(raw_fd(release_keepalive_fd)?);
@@ -6173,15 +6414,10 @@ mod imp {
         )
     }
 
-    #[cfg(test)]
-    fn exec_target(request: &LinuxSandboxRequest) -> Result<(), String> {
-        exec_target_with_receipt(request, None)
-    }
-
     fn exec_target_with_receipt(
         request: &LinuxSandboxRequest,
         applied_launch: Option<(RawFd, LinuxSandboxMountPreparationCommitments)>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ChildLaunchFailure> {
         let executable = c_string(request.executable.as_os_str(), "sandbox executable")?;
         let argv0 = c_string(&request.argv0, "sandbox argv0")?;
         let mut arguments = Vec::with_capacity(request.arguments.len() + 1);
@@ -6219,10 +6455,10 @@ mod imp {
             libc::execve(executable.as_ptr(), argv.as_ptr(), envp.as_ptr());
         }
         let error = std::io::Error::last_os_error();
-        Err(format!(
-            "stage=exec errno={} target={}: {error}",
+        Err(ChildLaunchFailure::new(
+            LinuxSandboxLaunchStage::Exec,
             error.raw_os_error().unwrap_or(0),
-            request.executable.display(),
+            format!("target={}: {error}", request.executable.display()),
         ))
     }
 
@@ -7888,7 +8124,7 @@ mod imp {
         }
     }
 
-    fn read_child_error(fd: RawFd) -> Result<String, String> {
+    pub(super) fn read_child_error(fd: RawFd) -> Result<String, String> {
         let mut length = [0_u8; 4];
         read_exact_fd(fd, &mut length)?;
         let length = u32::from_ne_bytes(length) as usize;
@@ -7945,9 +8181,16 @@ mod imp {
         if count == 0 {
             return Ok(None);
         }
-        if count != 1 || kind[0] != CHILD_ERROR {
+        if count != 1 || kind[0] != LAUNCH_FAILURE {
             return Err("sandbox child emitted an invalid launch-failure record".to_string());
         }
+        let mut stage = [0_u8; 1];
+        read_exact_fd(fd, &mut stage)?;
+        let stage = LinuxSandboxLaunchStage::from_wire(stage[0])
+            .ok_or_else(|| "sandbox launch failure names an unknown stage".to_string())?;
+        let mut errno = [0_u8; 4];
+        read_exact_fd(fd, &mut errno)?;
+        let errno = u32::from_ne_bytes(errno);
         let mut length = [0_u8; 4];
         read_exact_fd(fd, &mut length)?;
         let length = u32::from_ne_bytes(length) as usize;
@@ -7971,6 +8214,8 @@ mod imp {
             return Err("sandbox child emitted multiple launch-failure records".to_string());
         }
         Ok(Some(LinuxSandboxLaunchFailure {
+            stage,
+            errno,
             diagnostic: String::from_utf8_lossy(&bytes).into_owned(),
         }))
     }
@@ -8809,8 +9054,8 @@ mod imp {
                         libc::signal(libc::SIGALRM, libc::SIG_DFL);
                         libc::alarm(5);
                     }
-                    let error = exec_target(&request).unwrap_err();
-                    let recorded = write_child_error(pipe[1], &error).is_ok();
+                    let error = exec_target_with_receipt(&request, None).unwrap_err();
+                    let recorded = write_launch_failure(pipe[1], &error).is_ok();
                     unsafe { libc::_exit(if recorded { 125 } else { 126 }) };
                 }
                 close_fd(pipe[1]);
@@ -8822,6 +9067,7 @@ mod imp {
                     launch_failure: Some(unsafe { File::from_raw_fd(pipe[0]) }),
                     applied_launch: None,
                     observed_applied_launch: None,
+                    observed_launch_failure: None,
                     mount_preparation: None,
                     termination_requested: false,
                 }
@@ -8867,6 +9113,129 @@ mod imp {
             let error = spawn(request).wait().unwrap_err();
             assert!(error.contains("target was not executed"), "{error}");
             assert!(error.contains("stage=exec errno=2"), "{error}");
+        }
+
+        /// After the applied-launch receipt, a recorded failure is
+        /// `NotExecuted` and the terminal status reports the same failure; a
+        /// closed channel without a record is `NoFailureRecorded`; a deadline
+        /// first is `Undecided`, and then `wait()` alone decides.
+        #[test]
+        fn exec_outcome_reads_only_lillux_records_and_never_classifies_a_timeout() {
+            use std::os::fd::FromRawFd as _;
+
+            fn receipt() -> LinuxSandboxAppliedLaunchReceipt {
+                LinuxSandboxAppliedLaunchReceipt {
+                    owned_child_pid: 0,
+                    namespace_pid: 1,
+                    effective_uid: 0,
+                    effective_gid: 0,
+                    no_new_privs: true,
+                    seccomp_mode: 0,
+                    executable_sha256: [0; 32],
+                    argv_sha256: [0; 32],
+                    environment_sha256: [0; 32],
+                    cwd_sha256: [0; 32],
+                    post_release_mount_view: LinuxSandboxMountPreparationCommitments {
+                        schema: 1,
+                        mount_count: 0,
+                        destination_access_sha256: [0; 32],
+                    },
+                }
+            }
+
+            /// A child that runs `body` with the launch-failure writer, after
+            /// a receipt was observed.
+            fn spawn(body: fn(RawFd)) -> LinuxSandboxProcess {
+                let mut pipe = [0; 2];
+                assert_eq!(
+                    unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) },
+                    0
+                );
+                let pid = unsafe { libc::fork() };
+                assert!(pid >= 0);
+                if pid == 0 {
+                    close_fd(pipe[0]);
+                    unsafe {
+                        libc::signal(libc::SIGALRM, libc::SIG_DFL);
+                        libc::alarm(5);
+                    }
+                    body(pipe[1]);
+                    unsafe { libc::_exit(126) };
+                }
+                close_fd(pipe[1]);
+                LinuxSandboxProcess {
+                    pid,
+                    namespace_lifetime: None,
+                    native_terminal_observation: None,
+                    namespace_occupancy_watchdog: None,
+                    launch_failure: Some(unsafe { File::from_raw_fd(pipe[0]) }),
+                    applied_launch: None,
+                    observed_applied_launch: Some(receipt()),
+                    observed_launch_failure: None,
+                    mount_preparation: None,
+                    termination_requested: false,
+                }
+            }
+
+            let deadline =
+                || crate::time::MonotonicDeadline::after(crate::time::Duration::from_secs(5));
+
+            let mut not_executed = spawn(|fd| {
+                let failure = ChildLaunchFailure::new(
+                    LinuxSandboxLaunchStage::Exec,
+                    libc::ENOENT,
+                    "target=/missing: No such file or directory".into(),
+                );
+                let _ = write_launch_failure(fd, &failure);
+                unsafe { libc::_exit(125) };
+            });
+            let LinuxSandboxExecOutcome::NotExecuted(failure) =
+                not_executed.observe_exec_outcome(deadline()).unwrap()
+            else {
+                panic!("a recorded failure is NotExecuted");
+            };
+            assert_eq!(failure.stage(), LinuxSandboxLaunchStage::Exec);
+            assert_eq!(failure.errno(), libc::ENOENT as u32);
+            let error = not_executed.wait().unwrap_err();
+            assert!(error.contains("stage=exec errno=2"), "{error}");
+
+            let mut executed = spawn(|fd| {
+                close_fd(fd);
+                unsafe { libc::_exit(125) };
+            });
+            assert_eq!(
+                executed.observe_exec_outcome(deadline()).unwrap(),
+                LinuxSandboxExecOutcome::NoFailureRecorded
+            );
+            assert_eq!(executed.wait().unwrap(), LinuxSandboxExit::Code(125));
+
+            let mut held = spawn(|fd| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let failure = ChildLaunchFailure::new(
+                    LinuxSandboxLaunchStage::Exec,
+                    libc::ENOENT,
+                    "late".into(),
+                );
+                let _ = write_launch_failure(fd, &failure);
+                unsafe { libc::_exit(125) };
+            });
+            assert_eq!(
+                held.observe_exec_outcome(crate::time::MonotonicDeadline::after(
+                    crate::time::Duration::from_millis(20)
+                ))
+                .unwrap(),
+                LinuxSandboxExecOutcome::Undecided
+            );
+            let error = held.wait().unwrap_err();
+            assert!(error.contains("late"), "{error}");
+
+            let mut no_receipt = spawn(|fd| {
+                close_fd(fd);
+                unsafe { libc::_exit(0) };
+            });
+            no_receipt.observed_applied_launch = None;
+            assert!(no_receipt.observe_exec_outcome(deadline()).is_err());
+            let _ = no_receipt.wait();
         }
 
         #[test]
@@ -9873,6 +10242,66 @@ mod imp {
                 std::io::Error::last_os_error().raw_os_error(),
                 Some(libc::EPERM)
             );
+            if std::env::var_os("LILLUX_PROBE_NESTED").is_none() {
+                // The job sees none of the host's resource-control surface:
+                // no cgroup tree, no way to mount one, and no view of the
+                // launcher's process or of any descriptor into /sys.
+                assert!(!std::path::Path::new("/sys/fs/cgroup").exists());
+                assert_eq!(
+                    unsafe {
+                        libc::mount(
+                            c"cgroup2".as_ptr(),
+                            c"/tmp".as_ptr(),
+                            c"cgroup2".as_ptr(),
+                            0,
+                            std::ptr::null(),
+                        )
+                    },
+                    -1
+                );
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(libc::EPERM)
+                );
+                for entry in std::fs::read_dir("/proc/self/fd").unwrap() {
+                    let entry = entry.unwrap();
+                    let number: i32 = entry.file_name().to_string_lossy().parse().unwrap();
+                    if number < 3 {
+                        continue;
+                    }
+                    // The directory handle this listing holds has no link
+                    // once it is read; any other descriptor must resolve.
+                    if let Ok(target) = std::fs::read_link(entry.path()) {
+                        assert!(
+                            !target.starts_with("/sys"),
+                            "descriptor {number} resolves under /sys: {target:?}"
+                        );
+                    }
+                }
+                if stage == "root" || stage == "alias-race" {
+                    let host_pid: i32 = std::env::var("LILLUX_PROBE_HOST_PID")
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    let mut visible: Vec<String> = std::fs::read_dir("/proc")
+                        .unwrap()
+                        .filter_map(|entry| {
+                            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                            name.chars()
+                                .all(|character| character.is_ascii_digit())
+                                .then_some(name)
+                        })
+                        .collect();
+                    visible.sort();
+                    assert_eq!(visible, vec!["1".to_owned()]);
+                    assert!(std::fs::File::open(format!("/proc/{host_pid}/root")).is_err());
+                    assert_eq!(unsafe { libc::kill(host_pid, 0) }, -1);
+                    assert_eq!(
+                        std::io::Error::last_os_error().raw_os_error(),
+                        Some(libc::ESRCH)
+                    );
+                }
+            }
             if stage == "root" || stage == "alias-race" {
                 assert_eq!(unsafe { libc::getpid() }, 1);
                 // The launcher is outside this fresh PID namespace: inherited
@@ -10350,6 +10779,10 @@ mod imp {
                     (
                         OsString::from("LILLUX_PROBE_HOST_LOOPBACK"),
                         OsString::from(host_loopback_address.to_string()),
+                    ),
+                    (
+                        OsString::from("LILLUX_PROBE_HOST_PID"),
+                        OsString::from(std::process::id().to_string()),
                     ),
                 ]
                 .into();
@@ -11703,6 +12136,7 @@ mod tests {
                 launch_failure: None,
                 applied_launch: None,
                 observed_applied_launch: None,
+                observed_launch_failure: None,
                 mount_preparation: None,
                 termination_requested: false,
             },
@@ -11778,6 +12212,7 @@ mod tests {
                 launch_failure: None,
                 applied_launch: None,
                 observed_applied_launch: None,
+                observed_launch_failure: None,
                 mount_preparation: None,
                 termination_requested: false,
             },
@@ -11815,6 +12250,7 @@ mod tests {
             launch_failure: None,
             applied_launch: None,
             observed_applied_launch: None,
+            observed_launch_failure: None,
             mount_preparation: None,
             termination_requested: false,
         };
@@ -11864,20 +12300,31 @@ mod tests {
                 .is_none()
         );
 
-        let mut exact = vec![imp::CHILD_ERROR];
+        let mut exact = vec![imp::LAUNCH_FAILURE, LinuxSandboxLaunchStage::Exec.wire()];
+        exact.extend_from_slice(&2_u32.to_ne_bytes());
         exact.extend_from_slice(&5_u32.to_ne_bytes());
         exact.extend_from_slice(b"exact");
-        assert_eq!(
-            imp::read_launch_failure(Some(channel(&exact)))
-                .unwrap()
-                .unwrap()
-                .diagnostic(),
-            "exact"
-        );
+        let failure = imp::read_launch_failure(Some(channel(&exact)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(failure.diagnostic(), "exact");
+        assert_eq!(failure.stage(), LinuxSandboxLaunchStage::Exec);
+        assert_eq!(failure.errno(), 2);
+        assert_eq!(failure.to_string(), "stage=exec errno=2 exact");
 
         assert!(imp::read_launch_failure(Some(channel(&[0xff]))).is_err());
 
-        let mut oversized = vec![imp::CHILD_ERROR];
+        // The old untyped record and an unknown stage are refused.
+        let mut untyped = vec![imp::CHILD_ERROR];
+        untyped.extend_from_slice(&5_u32.to_ne_bytes());
+        untyped.extend_from_slice(b"exact");
+        assert!(imp::read_launch_failure(Some(channel(&untyped))).is_err());
+        let mut unknown_stage = exact.clone();
+        unknown_stage[1] = 9;
+        assert!(imp::read_launch_failure(Some(channel(&unknown_stage))).is_err());
+
+        let mut oversized = vec![imp::LAUNCH_FAILURE, LinuxSandboxLaunchStage::Setup.wire()];
+        oversized.extend_from_slice(&0_u32.to_ne_bytes());
         oversized.extend_from_slice(&((imp::MAX_LAUNCH_FAILURE_BYTES + 1) as u32).to_ne_bytes());
         assert!(imp::read_launch_failure(Some(channel(&oversized))).is_err());
 
@@ -11920,7 +12367,12 @@ mod tests {
                 libc::close(failure_reader.as_raw_fd());
                 libc::close(ready_reader.as_raw_fd());
             }
-            let result = imp::write_child_error(failure_writer.as_raw_fd(), &diagnostic)
+            let failure = imp::ChildLaunchFailure::new(
+                LinuxSandboxLaunchStage::Exec,
+                libc::ENOENT,
+                diagnostic.clone(),
+            );
+            let result = imp::write_launch_failure(failure_writer.as_raw_fd(), &failure)
                 .and_then(|()| imp::write_child_error(ready_writer.as_raw_fd(), &diagnostic));
             unsafe { libc::_exit(if result.is_ok() { 0 } else { 1 }) };
         }
@@ -11941,11 +12393,20 @@ mod tests {
             "failure writer did not finish: {status}"
         );
         assert_eq!(libc::WEXITSTATUS(status), 0);
-        for reader in [failure_reader, ready_reader] {
-            let failure = imp::read_launch_failure(Some(reader)).unwrap().unwrap();
-            assert_eq!(failure.diagnostic().len(), imp::MAX_LAUNCH_FAILURE_BYTES);
-            assert!(failure.diagnostic().bytes().all(|byte| byte == b'x'));
-        }
+        let failure = imp::read_launch_failure(Some(failure_reader))
+            .unwrap()
+            .unwrap();
+        assert_eq!(failure.stage(), LinuxSandboxLaunchStage::Exec);
+        assert_eq!(failure.errno(), libc::ENOENT as u32);
+        assert_eq!(failure.diagnostic().len(), imp::MAX_LAUNCH_FAILURE_BYTES);
+        assert!(failure.diagnostic().bytes().all(|byte| byte == b'x'));
+        let mut kind = [0_u8; 1];
+        use std::io::Read as _;
+        let mut ready_reader = ready_reader;
+        ready_reader.read_exact(&mut kind).unwrap();
+        assert_eq!(kind[0], imp::CHILD_ERROR);
+        let ready = imp::read_child_error(ready_reader.as_raw_fd()).unwrap();
+        assert_eq!(ready.len(), imp::MAX_LAUNCH_FAILURE_BYTES);
     }
 
     #[test]

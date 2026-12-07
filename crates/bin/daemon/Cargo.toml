@@ -234,3 +234,13 @@ path = "tests/compiled_service_handlers_guard.rs"
 [[test]]
 name = "install_boundary_guard"
 path = "tests/install_boundary_guard.rs"
+
+# needs the release-authority bundle set and a process-scope enclosure: routed by its coverage entry (bundle_set, isolation) to the process-scope job.
+[[test]]
+name = "bundle_release_bootstrap_e2e"
+path = "tests/bundle_release_bootstrap_e2e.rs"
+
+# needs a process-scope enclosure with a small memory envelope: routed by its coverage entry (isolation) to the process-scope job.
+[[test]]
+name = "job_memory_limit_e2e"
+path = "tests/job_memory_limit_e2e.rs"

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T08:12:14Z:c7287f2d400466f03248c93b5c1993951f9b971085407d4d750b70e38f6ad00b:eXUvyaf4FJkhBYzbjN0xRJawI3BebKhu0+lK8eMzcPp0gw80snYX2PnTjIKBzXook9I2L7iClbvdhBq4j905AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:919b3e04ddb3649f96518b216ea2e5d6eaa98cc55c4fb554a22933a5222c4fc8:0ruU+U/LU7X9IzdBF8cGzbXZvmKOt8wir6RTMR1aE6dWh2LuADY6vSE9tErlSV7qTdVzYyhRr7g8wViV3YBqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/directive"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked
@@ -148,6 +148,15 @@ execution:
           schema: ryeos.hooks.context.v1
           allowed_roots: [event]
         allowed_results: [discard, observation]
+# How a listing names an item of this kind: its authored `title`, then the
+# first level-one heading of its markdown body, read only from an item the
+# reader judges trusted; otherwise the leaf of its bare id.
+display_name:
+  authored: [title]
+  heading: true
+  heading_scan_bytes: 65536
+  max_chars: 120
+
 formats:
   - extensions: [".md"]
     parser: parser:ryeos/core/markdown/directive

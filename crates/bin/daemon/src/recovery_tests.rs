@@ -555,7 +555,7 @@ fn unattached_resource_owner_startup_releases_hold_and_fences_without_relaunch()
     .unwrap();
     let tariff = ryeos_accounting::ResourceTariffDocument {
         version: ryeos_accounting::RESOURCE_TARIFF_VERSION,
-        currency: ryeos_accounting::Currency::Usd,
+        unit: "usd".to_string(),
         pricing_generation: "unattached-recovery-v1".to_owned(),
         charge_class: ryeos_accounting::ResourceChargeClass::InternalAllocation,
         rate_per_million_milliseconds: ryeos_accounting::UsdNanos::parse_canonical("1").unwrap(),
@@ -791,7 +791,7 @@ fn resource_owner_startup_reconciliation_retries_settlement_after_cleanup() {
     .unwrap();
     let tariff = ryeos_accounting::ResourceTariffDocument {
         version: ryeos_accounting::RESOURCE_TARIFF_VERSION,
-        currency: ryeos_accounting::Currency::Usd,
+        unit: "usd".to_string(),
         pricing_generation: "recovery-fixture-v1".to_owned(),
         charge_class: ryeos_accounting::ResourceChargeClass::InternalAllocation,
         rate_per_million_milliseconds: ryeos_accounting::UsdNanos::parse_canonical("1").unwrap(),
@@ -3179,6 +3179,7 @@ fn store_structured_session_capsule(state: &AppState) -> (String, String, serde_
                 host_origin: None,
             },
             admitted_project_root: None,
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "8".repeat(64),
         source_binding_hash: None,

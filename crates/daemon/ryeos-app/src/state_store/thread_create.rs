@@ -33,6 +33,8 @@ pub(super) fn build_snapshot(thread: &NewThreadRecord) -> ThreadSnapshot {
         budget: None,
         artifacts: vec![],
         managed_runtime_terminal: None,
+        recording_depth: None,
+        turn_metrics: None,
         captured_history_policy: thread.captured_history_policy.clone(),
         facets: Default::default(),
         last_event_hash: None,

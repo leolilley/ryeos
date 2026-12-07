@@ -11,10 +11,11 @@ use anyhow::{Context, Result};
 /// participant. A node's composition selects the scheduler exactly when it
 /// installs at least one of them. The refs are literal so the selection can be
 /// read by a build that does not compile the handlers.
-const SCHEDULER_SERVICE_REFS: [&str; 8] = [
+const SCHEDULER_SERVICE_REFS: [&str; 9] = [
     "service:scheduler/register",
     "service:scheduler/deregister",
     "service:scheduler/explain",
+    "service:scheduler/explain_fire",
     "service:scheduler/list",
     "service:scheduler/show_fires",
     "service:scheduler/pause",
@@ -285,12 +286,14 @@ mod tests {
 
     #[test]
     fn a_composition_without_scheduler_services_does_not_select_the_scheduler() {
+        ryeos_engine::skip_without_live_bundles!();
         let engine = engine_over(&[]);
         assert!(!scheduler_selected_by_composition(&engine).unwrap());
     }
 
     #[test]
     fn installed_trusted_scheduler_services_select_the_scheduler() {
+        ryeos_engine::skip_without_live_bundles!();
         let scheduling = scheduling_bundle_root();
         let engine = engine_over(&[scheduling.as_path()]);
         assert!(scheduler_selected_by_composition(&engine).unwrap());
@@ -298,6 +301,7 @@ mod tests {
 
     #[test]
     fn an_unsigned_scheduler_service_refuses_instead_of_deselecting() {
+        ryeos_engine::skip_without_live_bundles!();
         let root = root_with_scheduler_list(&scheduler_list_body());
         let engine = engine_over(&[root.path()]);
         let refusal = refusal(&engine);
@@ -306,6 +310,7 @@ mod tests {
 
     #[test]
     fn a_scheduler_service_signed_by_an_unknown_key_refuses_instead_of_deselecting() {
+        ryeos_engine::skip_without_live_bundles!();
         let unknown = lillux::crypto::SigningKey::from_bytes(&[0x5a; 32]);
         let signed = lillux::signature::sign_content(&scheduler_list_body(), &unknown, "#", None);
         let root = root_with_scheduler_list(&signed);
@@ -316,6 +321,7 @@ mod tests {
 
     #[test]
     fn an_unresolvable_scheduler_service_refuses_instead_of_deselecting() {
+        ryeos_engine::skip_without_live_bundles!();
         let root = root_with_scheduler_list("category: [unterminated\n");
         let engine = engine_over(&[root.path()]);
         let refusal = refusal(&engine);

@@ -148,6 +148,7 @@ async fn max_fires_pauses_the_schedule_with_a_typed_reason() {
 /// schedule fires with.
 const OWNER_SCOPES: &[&str] = &[
     "ryeos.execute.service.scheduler/explain",
+    "ryeos.execute.service.scheduler/explain_fire",
     "ryeos.execute.service.scheduler/pause",
     "ryeos.execute.service.scheduler/reauthorize",
     "ryeos.execute.service.scheduler/register",
@@ -683,6 +684,81 @@ async fn revoke_pauses_schedule_before_next_boundary() {
         json!([]),
         "no boundary fired after the revocation: {fires:#}"
     );
+}
+
+/// `scheduler.explain_fire` follows `scheduler.explain`'s ownership: the owner
+/// reads their own fire, and a caller who may not see the schedule is refused
+/// with the same answer whether or not the fire exists.
+#[tokio::test(flavor = "multi_thread")]
+async fn explain_fire_is_owner_filtered_and_hides_whether_a_fire_exists() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    owner.grant(&h, OWNER_SCOPES).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "explain-fire-project")
+        .expect("register the owner's checkout");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            doctor_registration(&h, "explain-fire-owner", &project),
+        )
+        .await;
+    result(status, &body, "owner registers the schedule");
+    await_dispatched_fire(&h, &owner, "explain-fire-owner").await;
+
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": "explain-fire-owner"}),
+        )
+        .await;
+    let fires = result(status, &body, "owner reads fire history");
+    // Under load an earlier boundary can be recorded as skipped for overlap;
+    // the fire that went out is the one that explains as a normal dispatch.
+    let fire_id = fires["fires"]
+        .as_array()
+        .expect("fire list")
+        .iter()
+        .find(|fire| matches!(fire["status"].as_str(), Some("dispatched" | "completed")))
+        .and_then(|fire| fire["fire_id"].as_str())
+        .expect("a dispatched fire")
+        .to_owned();
+    let missing_id = "explain-fire-owner@1";
+
+    // The owner reads their fire.
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/explain_fire",
+            json!({"fire_id": fire_id}),
+        )
+        .await;
+    let explained = result(status, &body, "owner explains their fire");
+    assert_eq!(explained["fire_id"], fire_id.as_str());
+    assert_eq!(explained["path_class"], "normal_dispatch", "{explained:#}");
+
+    // The operator holds no node-owned right over another principal's
+    // schedule: the recorded fire and an id that was never recorded are
+    // refused identically.
+    let (existing_status, existing_body) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": fire_id}),
+    )
+    .await;
+    let (missing_status, missing_body) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": missing_id}),
+    )
+    .await;
+    assert!(!existing_status.is_success(), "{existing_body:#}");
+    assert_eq!(existing_status, missing_status);
+    assert_eq!(existing_body, missing_body);
 }
 
 /// Poll `scheduler.explain` as `owner` until `done` accepts it.

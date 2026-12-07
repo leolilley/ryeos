@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:035734a549f53230896a5233c7c776929a781da1f0db4e7f8af1b1657b2ae4d7:lZeKNjcd6yXlWmz5mKjQQkU9a4v/oTmQffbRd5Yo3pFrrWXVESzYgvWaWqD7KXtqqSkpxLT02tNMGB/hzvZDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T18:06:16Z:3733b6a8e634f8eda221d7b67010e9a19f5a513fd3f61ce331014ce51a8e02bc:jK+goWsOM9emQrgGaF3xqdj8IWvHMzZRkpb0kN8G95VU9w3XSL09s3gUV797rp2Yvd4jI3sBDKSEs50YcoM9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
-version: "1.2.0"
+version: "1.2.1"
 description: >
   Supported RyeOS host, architecture, packaging, container, isolation, and
   filesystem boundaries.
@@ -25,6 +25,26 @@ not mean every distribution currently runs on every operating system or CPU.
 | Linux musl | Not yet distributed | Not yet supported as a complete node distribution | Official bundle binaries currently target glibc. |
 | macOS and other Unix systems | Not distributed | Not supported | Some libraries have Unix fallbacks, but the complete distribution depends on Linux-target payloads and Linux-only activation/durability guarantees. The current enforced isolation bundle is Linux-only. |
 | Windows | Not distributed | Not supported | Process isolation and several filesystem guarantees do not have a production backend. |
+
+The host floor is Linux 6.9 or newer and glibc 2.34 or newer. The glibc number
+is the highest any shipped binary needs, and the release build checks that the
+floor equals it. The kernel is a separate requirement, for the process control
+the node uses, and is usually the one that binds. Tested and promised: Debian 13
+or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel (its stock 6.8 kernel
+is below the floor), Fedora, Arch and Void. Any other host that meets both floors
+runs without that promise. Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15)
+have a new enough glibc but need a newer kernel. `ryeos init` refuses a host below the floor before it writes anything,
+naming what is missing (`kernel_feature_missing`, `glibc_below_floor` or
+`glibc_missing`); `ryeos node doctor` reports the same in its `host_floor` row;
+and the release installer checks it before it fetches anything. A host whose
+glibc is older than the binaries need is stopped by the dynamic loader before
+`ryeos` runs, which is why the installer checks first.
+
+The init system is reported as found (runit, systemd or none) in the
+`host_floor` doctor row. Only runit has a host-service adapter today: where a
+host class needs a host service on another init system, `ryeos init` warns,
+and `ryeos node host setup` and `ryeos start` refuse it with
+`host_service_init_unsupported`. This holds until systemd has an adapter.
 
 The supported Linux node requires kernel 6.9 or newer, including
 `PIDFD_SIGNAL_PROCESS_GROUP` (Linux 6.9) and `SO_PEERPIDFD` (Linux 6.5). Node

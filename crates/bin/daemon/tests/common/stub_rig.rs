@@ -120,8 +120,8 @@ spend_authority:
   credential_authority_generation: gen-1
   pricing_contract_subject: e2e-stub-2026-11
   tariff:
-    schema_version: 1
-    currency: usd
+    schema_version: 2
+    unit: usd
     pricing_generation: e2e-2026-11
     input_per_million: "2"
     output_per_million: "10"
@@ -138,8 +138,8 @@ spend_authority:
   credential_authority_generation: gen-1
   pricing_contract_subject: e2e-stub-2026-11
   tariff:
-    schema_version: 1
-    currency: usd
+    schema_version: 2
+    unit: usd
     pricing_generation: e2e-2026-11
     input_per_million: "2"
     output_per_million: "10"
@@ -306,10 +306,34 @@ pub fn plant_python_function_tool(
     plant_python_tool_on(root, name, "function", code, signer)
 }
 
+/// A python script tool whose header also carries `schema_header`: header
+/// lines such as a `config_schema` or `input_schema` block, each starting
+/// `#   ` and ending in a newline.
+pub fn plant_python_tool_with_header(
+    root: &Path,
+    name: &str,
+    schema_header: &str,
+    code: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_python_tool_headed(root, name, "script", schema_header, code, signer)
+}
+
 fn plant_python_tool_on(
     root: &Path,
     name: &str,
     runtime: &str,
+    code: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_python_tool_headed(root, name, runtime, "", code, signer)
+}
+
+fn plant_python_tool_headed(
+    root: &Path,
+    name: &str,
+    runtime: &str,
+    header_extra: &str,
     code: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
@@ -323,7 +347,7 @@ fn plant_python_tool_on(
 #   executor_id: "tool:ryeos/core/runtimes/python/{runtime}"
 #   execution_protocol: "protocol:ryeos/core/opaque"
 #   description: "stub probe tool {name}"
-
+{header_extra}
 import json, os, time
 {code}
 "#
@@ -910,6 +934,34 @@ pub async fn launch_item_with(
     ref_bindings: Value,
     parameters: Value,
 ) -> anyhow::Result<String> {
+    launch_item_with_policy(
+        bind,
+        user,
+        node,
+        project,
+        item_ref,
+        ref_bindings,
+        parameters,
+        json!(ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Accepted
+        )),
+    )
+    .await
+}
+
+/// Launch any item with an explicit execution policy (which must answer
+/// `Accepted`).
+#[allow(clippy::too_many_arguments)]
+pub async fn launch_item_with_policy(
+    bind: SocketAddr,
+    user: &SigningKey,
+    node: &SigningKey,
+    project: &str,
+    item_ref: &str,
+    ref_bindings: Value,
+    parameters: Value,
+    execution_policy: Value,
+) -> anyhow::Result<String> {
     let path = "/execute/launch";
     let body = json!({
         "item_ref": item_ref,
@@ -917,9 +969,7 @@ pub async fn launch_item_with(
         "ref_bindings": ref_bindings,
         "project_path": project,
         "parameters": parameters,
-        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
-            ryeos_app::execution_policy::ExecutionResponse::Accepted
-        ),
+        "execution_policy": execution_policy,
     });
     let bytes = serde_json::to_vec(&body)?;
     let mut request = reqwest::Client::new()

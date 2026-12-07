@@ -1270,6 +1270,24 @@ impl ControllerBootstrap {
         self.controller.ensure_path_binding_fixed().map_err(display)
     }
 
+    /// Set `memory.min` to the controller reserve on the delegation and its
+    /// controller leaf, reading each back. Ancestors above the delegation are
+    /// the host's and are never written.
+    pub(crate) fn install_controller_reserve(&self, reserve_bytes: u64) -> Result<(), String> {
+        let value = reserve_bytes.to_string();
+        for directory in [&self.parent, &self.controller] {
+            directory.ensure_path_binding_fixed().map_err(display)?;
+            let fd = directory.try_clone_descriptor().map_err(display)?;
+            let control = open_control(&fd, c"memory.min", libc::O_WRONLY)?;
+            write_control(&control, value.as_bytes())?;
+            let readback = open_control(&fd, c"memory.min", libc::O_RDONLY)?;
+            if read_control(&readback)?.trim() != value {
+                return Err("memory.min did not retain the controller reserve".to_owned());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn configure_command(
         &self,
         command: &mut std::process::Command,
@@ -1465,6 +1483,33 @@ impl DelegatedCgroup {
         self.directory.identity().map_err(display)
     }
 
+    /// The delegation's own limits on how many job scopes and tasks it can
+    /// hold: `cgroup.max.descendants` and `pids.max`, each None when `max`.
+    pub fn scope_budgets(&self) -> Result<(Option<u64>, Option<u64>), String> {
+        let fd = self.directory.try_clone_descriptor().map_err(display)?;
+        let read = |name: &CStr| -> Result<Option<u64>, String> {
+            let control = open_control(&fd, name, libc::O_RDONLY)?;
+            let raw = read_control(&control)?;
+            let value = raw.trim();
+            if value == "max" {
+                return Ok(None);
+            }
+            value
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| format!("{name:?} {value:?} is not a count"))
+        };
+        Ok((read(c"cgroup.max.descendants")?, read(c"pids.max")?))
+    }
+
+    /// The delegation's own `memory.max`, where host setup installed the node
+    /// envelope: None when it reads `max` (no envelope is in force here).
+    pub fn memory_max(&self) -> Result<Option<u64>, String> {
+        let fd = self.directory.try_clone_descriptor().map_err(display)?;
+        let control = open_control(&fd, c"memory.max", libc::O_RDONLY)?;
+        parse_memory_max(&read_control(&control)?)
+    }
+
     /// Reserve a new exact execution child. Existing children are never
     /// adopted. The caller supplies its existing execution allocation name.
     pub fn create(&self, name: &str, timeout: Duration) -> Result<Arc<ProcessCgroup>, String> {
@@ -1576,6 +1621,67 @@ impl DelegatedCgroup {
         self.remove_child(&identity, true)
     }
 
+    /// Immediate child directories of the delegation with the facts a sweep
+    /// needs. Nothing is followed and no child is entered beyond listing its
+    /// own subdirectories. A child that vanishes mid-walk is skipped.
+    pub fn child_leaves(&self) -> Result<Vec<super::scope::StrandedLeafFacts>, String> {
+        let mut leaves = Vec::new();
+        for entry in self
+            .directory
+            .entries_no_follow_present()
+            .map_err(display)?
+        {
+            if entry.entry_type != crate::PinnedEntryType::Directory {
+                continue;
+            }
+            let Some(name) = entry.name.to_str() else {
+                continue;
+            };
+            let Some(child) = self
+                .directory
+                .open_child_directory(entry.name.as_os_str())
+                .map_err(display)?
+            else {
+                continue;
+            };
+            let descriptor = child.try_clone_descriptor().map_err(display)?;
+            let events = open_control(&descriptor, c"cgroup.events", libc::O_RDONLY)?;
+            let populated = parse_events(&read_control(&events)?)?.populated;
+            let has_child_cgroups = directory_has_subdirectory(&child)?;
+            leaves.push(super::scope::StrandedLeafFacts {
+                name: name.to_owned(),
+                populated,
+                has_child_cgroups,
+            });
+        }
+        Ok(leaves)
+    }
+
+    /// Remove one empty leaf nothing owns any more. The caller must already
+    /// have proved that no live owner names this leaf and have read any
+    /// evidence it needs from it. This is a kernel leaf removal, never
+    /// recursive deletion: a populated leaf, or one with child cgroups, is
+    /// refused and kept.
+    pub fn retire_stranded_leaf(&self, name: &str) -> Result<(), String> {
+        child_name(name)?;
+        let Some(directory) = self
+            .directory
+            .open_child_directory(name.as_ref())
+            .map_err(display)?
+        else {
+            return Ok(());
+        };
+        if directory_has_subdirectory(&directory)? {
+            return Err("stranded leaf has child cgroups; kept".to_owned());
+        }
+        let identity = CgroupIdentity {
+            parent: self.directory.identity().map_err(display)?,
+            directory: directory.identity().map_err(display)?,
+            name: name.to_owned(),
+        };
+        self.remove_child(&identity, true)
+    }
+
     /// Resume an already durably authorized resource retirement. This is not
     /// observation of a process lifetime. An absent leaf only settles this
     /// removal operation; ordinary recovery continues to reject absence.
@@ -1650,7 +1756,30 @@ impl ProcessCgroup {
         limits: super::scope::ProcessScopeResourceLimits,
     ) -> Result<(), String> {
         let directory = self.directory.try_clone_descriptor().map_err(display)?;
-        install_empty_scope_resource_limits(&directory, limits)
+        install_empty_scope_resource_limits(&directory, limits)?;
+        // A job's scope is killed whole when it reaches its own memory.max, so
+        // no half-killed tree outlives the refusal. Only job leaves set this:
+        // the node envelope and the controller leaf never do, because a kill
+        // there would take the daemon with it.
+        let group = open_control(&directory, c"memory.oom.group", libc::O_RDWR)?;
+        write_control(&group, b"1")?;
+        if read_control(&group)?.trim() != "1" {
+            return Err("memory.oom.group did not retain the whole-scope kill".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn memory_events(&self) -> Result<super::scope::ScopeMemoryEvents, String> {
+        let directory = self.directory.try_clone_descriptor().map_err(display)?;
+        let events = open_control(&directory, c"memory.events", libc::O_RDONLY)?;
+        parse_memory_events(&read_control(&events)?)
+    }
+
+    /// This scope's own `memory.max`: None when it reads `max`.
+    pub(crate) fn memory_max(&self) -> Result<Option<u64>, String> {
+        let directory = self.directory.try_clone_descriptor().map_err(display)?;
+        let control = open_control(&directory, c"memory.max", libc::O_RDONLY)?;
+        parse_memory_max(&read_control(&control)?)
     }
 
     pub(crate) fn clone_kill_descriptor(&self) -> Result<File, String> {
@@ -2141,6 +2270,46 @@ struct CgroupEvents {
     frozen: bool,
 }
 
+/// `memory.events`: one `name value` pair per line. `max`, `oom` and
+/// `oom_kill` are required; `oom_group_kill` only exists on newer kernels.
+/// Other counters (`low`, `high`) are read past.
+fn parse_memory_events(raw: &str) -> Result<super::scope::ScopeMemoryEvents, String> {
+    let (mut max, mut oom, mut oom_kill, mut oom_group_kill) = (None, None, None, None);
+    for line in raw.lines() {
+        let mut fields = line.split_whitespace();
+        let name = fields
+            .next()
+            .ok_or_else(|| "empty memory event field".to_owned())?;
+        let value = fields
+            .next()
+            .ok_or_else(|| "missing memory event value".to_owned())?;
+        if fields.next().is_some() {
+            return Err("malformed memory event field".to_owned());
+        }
+        let slot = match name {
+            "max" => &mut max,
+            "oom" => &mut oom,
+            "oom_kill" => &mut oom_kill,
+            "oom_group_kill" => &mut oom_group_kill,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return Err(format!("duplicate memory event field {name}"));
+        }
+        *slot = Some(
+            value
+                .parse::<u64>()
+                .map_err(|_| format!("memory event {name} is not a count"))?,
+        );
+    }
+    Ok(super::scope::ScopeMemoryEvents {
+        max: max.ok_or_else(|| "memory.events has no max field".to_owned())?,
+        oom: oom.ok_or_else(|| "memory.events has no oom field".to_owned())?,
+        oom_kill: oom_kill.ok_or_else(|| "memory.events has no oom_kill field".to_owned())?,
+        oom_group_kill: oom_group_kill.unwrap_or(0),
+    })
+}
+
 fn parse_events(raw: &str) -> Result<CgroupEvents, String> {
     let (mut populated, mut frozen) = (None, None);
     for line in raw.lines() {
@@ -2191,6 +2360,14 @@ fn require_domain(directory: &File) -> Result<(), String> {
         return Err("execution lifecycle requires a domain cgroup".to_owned());
     }
     Ok(())
+}
+
+fn directory_has_subdirectory(directory: &PinnedDirectory) -> Result<bool, String> {
+    Ok(directory
+        .entries_no_follow_present()
+        .map_err(display)?
+        .iter()
+        .any(|entry| entry.entry_type == crate::PinnedEntryType::Directory))
 }
 
 fn child_name(name: &str) -> Result<CString, String> {
@@ -2536,6 +2713,19 @@ fn enable_node_resource_controllers(
     Ok(())
 }
 
+/// One `memory.max` value: `max`, or a positive byte count.
+fn parse_memory_max(raw: &str) -> Result<Option<u64>, String> {
+    let value = raw.trim();
+    if value == "max" {
+        return Ok(None);
+    }
+    match value.parse::<u64>() {
+        Ok(0) => Err("memory.max is zero".to_owned()),
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(_) => Err(format!("memory.max {value:?} is not a byte count")),
+    }
+}
+
 fn effective_oci_node_limits(
     directory: &File,
     requested: super::scope::ProcessScopeResourceLimits,
@@ -2610,6 +2800,47 @@ fn install_held_oci_node_limits(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn memory_events_read_the_kill_counters_and_pass_other_fields() {
+        let events =
+            parse_memory_events("low 0\nhigh 0\nmax 12\noom 2\noom_kill 3\noom_group_kill 1\n")
+                .unwrap();
+        assert_eq!(
+            events,
+            super::super::scope::ScopeMemoryEvents {
+                max: 12,
+                oom: 2,
+                oom_kill: 3,
+                oom_group_kill: 1,
+            }
+        );
+        assert!(events.killed_for_memory());
+        let quiet = parse_memory_events("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n").unwrap();
+        assert_eq!(
+            quiet.oom_group_kill, 0,
+            "an older kernel has no group counter"
+        );
+        assert!(!quiet.killed_for_memory());
+    }
+
+    #[test]
+    fn memory_events_refuse_missing_duplicate_and_malformed_fields() {
+        assert!(parse_memory_events("max 0\noom 0\n").is_err());
+        assert!(parse_memory_events("max 0\nmax 1\noom 0\noom_kill 0\n").is_err());
+        assert!(parse_memory_events("max zero\noom 0\noom_kill 0\n").is_err());
+        assert!(parse_memory_events("max 0 extra\noom 0\noom_kill 0\n").is_err());
+        assert!(parse_memory_events("max\noom 0\noom_kill 0\n").is_err());
+    }
+
+    #[test]
+    fn memory_max_reads_max_or_a_positive_count() {
+        assert_eq!(parse_memory_max("max\n"), Ok(None));
+        assert_eq!(parse_memory_max("1073741824\n"), Ok(Some(1073741824)));
+        assert!(parse_memory_max("0\n").is_err());
+        assert!(parse_memory_max("12k\n").is_err());
+        assert!(parse_memory_max("").is_err());
+    }
 
     #[test]
     fn supervised_claim_requires_the_exact_controller_leaf() {

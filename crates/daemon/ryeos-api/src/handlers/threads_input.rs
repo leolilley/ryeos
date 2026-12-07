@@ -773,13 +773,7 @@ pub async fn handle(
                 "notice": Value::Null,
             }));
         }
-        Target::Thread { thread_id, rebind } => {
-            // Checked before the thread is even looked up, so a malformed
-            // rebind is a bad request on every path, including input folded
-            // into a running thread, where the rebind is otherwise unused.
-            validate_rebind_request(&rebind)?;
-            (thread_id, rebind)
-        }
+        Target::Thread { thread_id, rebind } => (thread_id, rebind),
     };
 
     // Resolve the prior turn. Eligibility only — a
@@ -792,6 +786,23 @@ pub async fn handle(
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
         ctx.require_owner(detail.requested_by.as_deref())?;
+
+        // A rebind is judged by the names it asks to replace, first of all:
+        // what the thread's sealed contract declares for each name decides
+        // whether anyone, only the operator, or no one may replace it. Nothing
+        // about the request's values is read first, so a caller who may not
+        // rebind learns nothing of the sealed binding, of the shape of its
+        // ref or of any choice. A malformed rebind is a bad request on every
+        // path after that, including input folded into a running thread,
+        // where the rebind is otherwise unused.
+        if !rebind.is_empty() {
+            super::models_options::judge_requested_rebind(
+                super::models_options::declared_continuation_rebinds(&state, &thread_id)?.as_ref(),
+                rebind.keys().map(String::as_str),
+                ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator(),
+            )?;
+        }
+        validate_rebind_request(&rebind)?;
 
         // Kind eligibility, enforced at the API boundary, applies to BOTH
         // live delivery and settled continuation: a kind that cannot
@@ -1026,6 +1037,19 @@ pub async fn handle(
             }),
             rebind_report(&rebind, RebindOutcome::Conflict),
         ));
+    }
+
+    // A model rebind names one of the choices the options read lists as
+    // enabled for this thread. A retry already answered above is not judged
+    // again, so a later edit of the choices cannot undo it.
+    if let Some(new_ref) = rebind_changes.get(super::models_options::MODEL_BINDING) {
+        super::models_options::model_choice_offered(
+            &super::models_options::EngineSource { state: &state },
+            &previous.thread_id,
+            new_ref,
+            &ctx,
+            &state,
+        )?;
     }
 
     // The successor preparer restores the predecessor's sealed admitted
@@ -1322,6 +1346,8 @@ mod tests {
             lifecycle_authority: Some(
                 ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
             ),
+            recording_depth: None,
+            turn_metrics: None,
             admitted_launch_capsule_hash: None,
             created_at: "2026-07-24T00:00:00Z".to_string(),
             updated_at: "2026-07-24T00:00:00Z".to_string(),

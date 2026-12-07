@@ -6,7 +6,18 @@
 //! operator admits them, per kind, in the node-signed policy generation. It can
 //! only widen within what each kind allows: the gates intersect it with the
 //! kind's `operator_may_admit`, and a kind that does not list a class gains
-//! nothing from it. Unsigned work is never admissible.
+//! nothing from it. Unsigned work (no signature line) is never
+//! admissible.
+//!
+//! `untrusted_project` means the item's signature line is well formed and
+//! its content hash matches the body, and either the key is not pinned or it
+//! is pinned but outside its scope in project space. The signature is
+//! checked for a pinned key alone, so under a fingerprint the node does not
+//! pin, a signature that would not verify is still `untrusted_project`, not
+//! unsigned; admitting the class admits such items. A hash mismatch, a
+//! signature that is not valid base64 or not 64 bytes, a bad signature
+//! under a pinned key, and a revoked signer under any fingerprint are
+//! refused outright, with no class.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -116,6 +127,28 @@ impl NodeLaunchTrustPolicy {
         Ok(())
     }
 
+    /// Read and verify the `launch_trust` member of a stopped node's signed
+    /// policy generation.
+    pub fn load_offline(
+        app_root: &std::path::Path,
+        node: &crate::identity::NodeIdentity,
+    ) -> anyhow::Result<Self> {
+        let body = crate::node_policy::generation::load_signed_policy_member(
+            app_root,
+            node,
+            SECTION_NAME,
+        )?;
+        let record: Self =
+            serde_json::from_value(body).context("parse node launch_trust policy")?;
+        record.validate()?;
+        Ok(record)
+    }
+
+    /// Whether the policy admits any class for any kind.
+    pub fn admits_anything(&self) -> bool {
+        self.admit.values().any(|classes| !classes.is_empty())
+    }
+
     /// The classes the operator admits for `kind`; empty when the policy does
     /// not name it.
     pub fn admitted_for(&self, kind: &str) -> &[TrustClass] {
@@ -130,6 +163,10 @@ impl TypedNodePolicy for NodeLaunchTrustPolicy {
 pub struct NodeLaunchTrustPolicySection;
 
 impl NodePolicySection for NodeLaunchTrustPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
@@ -144,6 +181,50 @@ impl NodePolicySection for NodeLaunchTrustPolicySection {
         record.validate()?;
         Ok(Arc::new(record))
     }
+}
+
+/// Whether `body` reads as this section.
+pub fn parses(body: &Value) -> bool {
+    read_current(body).is_some()
+}
+
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<NodeLaunchTrustPolicy> {
+    serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone())
+        .ok()
+        .filter(|policy| policy.schema == 1)
+}
+
+/// The body of a section that admits nothing beyond each kind's default.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({"schema": 1, "admit": {}})
+}
+
+/// Whether `node` admits more than `shipped`: an admit key `shipped` lacks,
+/// whatever its classes (every key is checked against its kind schema when
+/// the node starts, so a new key can change whether the node starts even
+/// with no classes), or a (kind, class) pair `shipped` does not admit. A body
+/// that does not read as the current schema of this section is judged wider,
+/// so a section that cannot be compared is never passed as safe; [`parses`]
+/// tells that case apart.
+pub fn widens(shipped: &Value, node: &Value) -> bool {
+    let (Some(shipped), Some(node)) = (read_current(shipped), read_current(node)) else {
+        return true;
+    };
+    // Every field is named, so a field added to the policy is a compile
+    // error here until it is given a rule or stated to grant nothing.
+    let NodeLaunchTrustPolicy {
+        // Checked on reading; grants nothing.
+        schema: _,
+        admit: shipped_admit,
+    } = &shipped;
+    let NodeLaunchTrustPolicy { schema: _, admit } = &node;
+    admit.iter().any(|(kind, classes)| {
+        let Some(admitted) = shipped_admit.get(kind) else {
+            return true;
+        };
+        classes.iter().any(|class| !admitted.contains(class))
+    })
 }
 
 #[cfg(test)]
@@ -171,6 +252,51 @@ mod tests {
         .unwrap();
         assert_eq!(policy.admitted_for("tool"), [TrustClass::UntrustedProject]);
         assert!(policy.admitted_for("knowledge").is_empty());
+    }
+
+    #[test]
+    fn widening_is_an_added_admit_entry() {
+        let shipped = serde_json::json!({"schema": 1, "admit": {"tool": ["untrusted_project"]}});
+        let more = serde_json::json!({
+            "schema": 1,
+            "admit": {"tool": ["untrusted_project"], "knowledge": ["untrusted_project"]}
+        });
+        assert!(super::widens(&shipped, &more));
+        assert!(super::widens(
+            &serde_json::json!({"schema": 1, "admit": {}}),
+            &shipped
+        ));
+        let none = serde_json::json!({"schema": 1, "admit": {}});
+        assert!(!super::widens(&shipped, &none));
+        assert!(!super::widens(&shipped, &shipped));
+        assert!(super::widens(&shipped, &serde_json::json!({"schema": 1})));
+    }
+
+    #[test]
+    fn an_admit_key_the_base_lacks_is_wider_even_with_no_classes() {
+        let empty_key = serde_json::json!({"schema": 1, "admit": {"tool": []}});
+        let none = serde_json::json!({"schema": 1, "admit": {}});
+        assert!(super::widens(&none, &empty_key));
+        assert!(super::widens(&super::grants_nothing(), &empty_key));
+        assert!(!super::widens(&empty_key, &none));
+        assert!(!super::widens(&empty_key, &super::grants_nothing()));
+    }
+
+    #[test]
+    fn a_body_of_another_schema_does_not_parse_and_is_wider() {
+        let other = serde_json::json!({"schema": 2, "admit": {}});
+        assert!(!super::parses(&other));
+        assert!(super::widens(&super::grants_nothing(), &other));
+    }
+
+    #[test]
+    fn the_grants_nothing_body_parses_and_a_bare_schema_does_not() {
+        assert!(super::parses(&super::grants_nothing()));
+        assert!(!super::parses(&serde_json::json!({"schema": 1})));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
     }
 
     #[test]

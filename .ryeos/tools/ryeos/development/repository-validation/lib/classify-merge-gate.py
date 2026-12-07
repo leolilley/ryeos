@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-03T00:02:20Z:b815d9bf46af37fde24eb57bb6117813a7a8f3f8f1030f9198c4158087b83198:MRGCdSADabPvyDuoc4xPpZxGZ7Jq0CMYu90XoSSPaARVmKkqY+R6hof4lpBFJm5mkSwHz+ptsM6yW2jps4VRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:34:55Z:0febe09286c2beb80ef854888f0c7c1a1d31ad1df576e21c1ff3a4bed54d4a03:SVZ+IRJOFxEUIBm9mYJtSCUjC4nXZXwmACA2c9uxGUoh0EhDEsAKVnfe5Xtr8mZLgW9IRaLDa5ECHzb+NW/ZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -22,6 +22,10 @@ merge gate must run for this branch (see `touched_packages`), plus the
 workspace source guards whenever any Rust file under crates/ changed (see
 `add_source_guards`). A fault yields
 `test_packages=ERROR`, which the workflow treats as a failure, never as "none".
+And `test_sharded=true|false`: whether those packages' measured test seconds
+(workspace-test-binary-seconds.yaml) exceed [merge_gate] sharded_budget_seconds
+in the coverage map, in which case the merge gate runs the workspace archive
+and its shards instead of the changed-crates job; any fault yields `true`.
 
 It also prints `e2e_tests=<json>` and `e2e_shards=<json>`: the daemon
 end-to-end test binaries the merge gate must build and run, chosen from the
@@ -34,6 +38,31 @@ listed in `e2e_uncovered=<json>`, which the workflow prints as warnings.
                    check the coverage map against the test files and the
                    workspace instead of classifying; exits 1 on a fault and
                    reports workspace packages no test covers
+
+  --delta-since OLD
+                   answer a different question: the branch's merge gate was
+                   green on OLD, and the branch has since re-merged the base
+                   ref; must it be gated again? Run with HEAD at the re-merged
+                   tip. Prints `regate=true` or `regate=false`, then `#
+                   delta-since:` lines naming each finding and the case that
+                   applied. OLD must be a full 40-hex commit id (a symbolic
+                   name or short id answers `true`). It answers `false` only
+                   when every commit since OLD is an automatic two-parent merge
+                   that keeps OLD on its first-parent line (the same tree in
+                   either parent order), and the base ref's new commits: leave
+                   the gate's own wiring (workflow, composite actions, lint and
+                   deny config, CI scripts, static test discovery, Dockerfiles,
+                   the dependency set) alone; leave the workspace source guard
+                   tests alone whenever the branch changes Rust; share no
+                   package, no workspace dependency path in either direction,
+                   no daemon e2e test, no full-CI suite and no bundle refresh
+                   with what the branch's own diff selects. A side whose
+                   selection is empty, or a branch with no changed paths,
+                   answers `true`; the one allowance is a base-ref delta of
+                   documentation files only (.md or .txt outside crates,
+                   bundles and .ryeos), which carries the earlier gate. Any
+                   doubt, fault or unreadable ref answers `true`; the exit
+                   code is 0 either way
 
   --base-ref REF   the ref the branch will merge into (default origin/next)
   --root DIR       repository to classify (default: this checkout)
@@ -491,6 +520,10 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
 # that binary, and optionally path globs (`paths`) for finer grain inside
 # crates most binaries depend on.
 E2E_PACKAGE = "ryeosd"
+# Where a test that needs more than the ordinary e2e shards runs (its coverage
+# entry's `isolation`): "process_scope" is the process-scope e2e job.
+E2E_ISOLATIONS = {"process_scope"}
+BUNDLE_SETS = "scripts/pkg/bundle-sets.sh"
 E2E_COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
 # Paths inside the daemon package that feed every test binary: its own
 # sources, its manifest and the shared test helpers and fixtures. A change
@@ -596,12 +629,12 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
     """
     doc = tomllib.loads((root / E2E_COVERAGE).read_text())
     tests = doc.get("tests")
-    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority", "readers"}:
-        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority] and [readers] tables")
+    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority", "readers", "merge_gate"}:
+        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority"} or "covers" not in entry:
-            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths` and `authority`, nothing else")
+        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
+            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set` and `isolation`, nothing else")
         lists = {}
         for key in ("covers", "paths"):
             value = entry.get(key, [])
@@ -611,11 +644,52 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         if "authority" in entry and entry["authority"] is not True:
             raise ValueError(f"[tests.{name}].authority must be true when present")
         lists["authority"] = entry.get("authority") is True
+        bundle_set = entry.get("bundle_set")
+        if bundle_set is not None and (not isinstance(bundle_set, str) or not bundle_set):
+            raise ValueError(f"[tests.{name}].bundle_set must be a bundle set name")
+        isolation = entry.get("isolation")
+        if isolation is not None and isolation not in E2E_ISOLATIONS:
+            raise ValueError(f"[tests.{name}].isolation must be one of {sorted(E2E_ISOLATIONS)}")
+        lists["bundle_set"] = bundle_set
+        lists["isolation"] = isolation
         out[name] = lists
     return out
 
 
 FULL_CI_SUITES = ("process_scope", "crash")
+
+
+def known_bundle_sets(root: Path) -> set[str]:
+    """The bundle set names scripts/pkg/bundle-sets.sh defines."""
+    done = subprocess.run(
+        ["bash", "-c", 'source "$1" && ryeos_bundle_set_ids', "bash", str(root / BUNDLE_SETS)],
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"{BUNDLE_SETS}: could not list the bundle sets: {done.stderr.strip()}")
+    return set(done.stdout.split())
+
+
+def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
+    """The routed tests among `names`, grouped by (bundle_set, isolation).
+
+    A test whose coverage entry names a bundle_set or an isolation does not run
+    in the ordinary e2e shards: it runs in a job that populates that bundle set
+    (development when unnamed) and, for isolation "process_scope", in the
+    process-scope e2e job, which provides the per-scope contract.
+    """
+    groups: dict[tuple[str, str], list[str]] = {}
+    for name in sorted(names):
+        entry = coverage.get(name, {})
+        if entry.get("bundle_set") is None and entry.get("isolation") is None:
+            continue
+        key = (entry.get("bundle_set") or "development", entry.get("isolation") or "none")
+        groups.setdefault(key, []).append(name)
+    return [{"bundle_set": b, "isolation": i, "tests": t} for (b, i), t in sorted(groups.items())]
+
+
+def routed_names(coverage: dict[str, dict]) -> set[str]:
+    return {n for n, e in coverage.items() if e.get("bundle_set") is not None or e.get("isolation") is not None}
 
 
 def load_full_ci(root: Path) -> dict[str, dict]:
@@ -949,8 +1023,33 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         for module in sorted(declared):
             if not (main.parent / f"{module}.rs").is_file():
                 faults.append(f"tests/{family}/main.rs declares `mod {module};` but tests/{family}/{module}.rs does not exist")
+    # A top-level tests/<name>.rs is a binary of its own only for a reason, which
+    # its [[test]] entry in the daemon's Cargo.toml states; any other test file
+    # belongs in a family.
+    manifest = tests_dir.parent / "Cargo.toml"
+    declared_tests = set()
+    if manifest.is_file():
+        for entry in tomllib.loads(manifest.read_text()).get("test", []):
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                declared_tests.add(entry["path"])
+    for name in sorted(n for n, family in layout.items() if family is None):
+        if f"tests/{name}.rs" not in declared_tests:
+            faults.append(f"tests/{name}.rs is its own test binary but has no [[test]] entry (with its reason) in the daemon's Cargo.toml: put it in a family or declare it")
     for name in sorted(names - set(coverage)):
         faults.append(f"{file_of(name)} has no [tests.{name}] entry in {E2E_COVERAGE}")
+    routed = sorted(routed_names(coverage))
+    if routed:
+        try:
+            sets = known_bundle_sets(top)
+        except (OSError, RuntimeError) as error:
+            faults.append(str(error))
+            sets = None
+        for name in routed:
+            entry = coverage[name]
+            if layout.get(name) is not None:
+                faults.append(f"[tests.{name}] names bundle_set or isolation but is a module of family {layout[name]}: a routed test must be its own binary")
+            if sets is not None and entry["bundle_set"] is not None and entry["bundle_set"] not in sets:
+                faults.append(f"[tests.{name}].bundle_set {entry['bundle_set']!r} is not a set {BUNDLE_SETS} defines")
     for name in sorted(set(coverage) - names):
         faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs or a family module {name})")
     files = [f for f in git(root, "ls-files", "-z").decode().split("\0") if f]
@@ -1028,6 +1127,95 @@ def bundles_reason(root: str, paths: list[str]) -> str | None:
         return f"could not decide whether a bundle bin is affected ({error})"
 
 
+TEST_SECONDS = ".ryeos/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml"
+
+
+def binary_test_seconds(root: Path) -> dict[str, float]:
+    """Measured test seconds per test binary key: `<pkg>` (lib unit tests),
+    `<pkg>::<test binary>` and `<pkg>::bin/<binary>`."""
+    seconds: dict[str, float] = {}
+    for line in (root / TEST_SECONDS).read_text().splitlines():
+        m = re.fullmatch(r"\s+([A-Za-z0-9_.:/-]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
+        if m:
+            seconds[m.group(1)] = float(m.group(2))
+    if not seconds:
+        raise ValueError(f"{TEST_SECONDS} holds no measured seconds")
+    return seconds
+
+
+def selected_keys(entry: dict, keys: list[str]) -> list[str] | None:
+    """The measured keys one test_packages entry runs, or None when its whole
+    package runs (no args, or an argument this does not narrow by)."""
+    package, args = entry["package"], list(entry.get("args") or [])
+    if not args:
+        return None
+    chosen: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--test" and i + 1 < len(args):
+            chosen.append(f"{package}::{args[i + 1]}")
+            i += 2
+            continue
+        if arg == "--lib":
+            chosen.append(package)
+        elif arg == "--bins":
+            chosen += [k for k in keys if k.startswith(f"{package}::bin/")]
+        elif arg != "--no-tests=pass":
+            return None
+        i += 1
+    return chosen
+
+
+def sharded_budget(root: Path) -> float:
+    """[merge_gate] sharded_budget_seconds: the changed-crates job's selection above which a merge gate shards."""
+    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
+    if not isinstance(table, dict) or set(table) != {"sharded_budget_seconds"}:
+        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table with only sharded_budget_seconds")
+    budget = table["sharded_budget_seconds"]
+    if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
+        raise ValueError("[merge_gate] sharded_budget_seconds must be a positive number")
+    return float(budget)
+
+
+def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
+    """Whether the merge gate runs the workspace archive and shards instead of the
+    changed-crates job: the measured seconds of the test binaries the entries select
+    above the budget. An entry with no args (or an argument this does not narrow by)
+    counts its whole package; a selected binary, or a package, with no measurement
+    counts as the mean measured package. Returns the decision and its reason."""
+    seconds = binary_test_seconds(root)
+    keys = list(seconds)
+    budget = sharded_budget(root)
+    packages: dict[str, float] = {}
+    for key, value in seconds.items():
+        name = key.split("::", 1)[0]
+        packages[name] = packages.get(name, 0.0) + value
+    mean = sum(packages.values()) / len(packages)
+    selected, unmeasured = 0.0, 0
+    for entry in entries:
+        chosen = selected_keys(entry, keys)
+        if chosen is None:
+            if entry["package"] in packages:
+                selected += packages[entry["package"]]
+            else:
+                selected += mean
+                unmeasured += 1
+            continue
+        for key in chosen:
+            if key in seconds:
+                selected += seconds[key]
+            else:
+                selected += mean
+                unmeasured += 1
+    total = sum(packages.values()) + mean * unmeasured
+    sharded = selected > budget
+    reason = (f"{selected:.0f} s of measured tests selected, budget {budget:.0f} s, "
+              f"{100 * selected / total:.0f}% of the workspace's {total:.0f} s: "
+              f"{'the workspace archive and shards' if sharded else 'the changed-crates job'}")
+    return sharded, reason
+
+
 def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
     """Return (mode, changed paths, reason, bundles_changed, bundles reason)."""
     if not base_ref or base_ref.startswith("-"):
@@ -1051,13 +1239,454 @@ def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
     return "ui-only", paths, "every changed path is in the UI set", bundles_changed, why
 
 
+def selection(
+    root: str, base_ref: str, paths: list[str], mode: str, rule: str, reason: str, base: str | None = None
+) -> dict:
+    """Compute what the merge gate runs for the changed `paths`.
+
+    `base` is the revision the paths are measured from; when None it is the
+    merge base of HEAD and `base_ref`. Every part fails closed on its own:
+    a fault leaves that part as "ERROR" (and its parsed form as None) rather
+    than as "nothing to run". `guard_only` names the packages present only
+    because the workspace source guards were added. `reason` is extended when package detection
+    fails and returned in the result.
+    """
+    try:
+        if not paths and reason != "no changed paths":
+            raise RuntimeError(reason)
+        pkg_base = base
+        if pkg_base is None:
+            pkg_base = git(root, "merge-base", "HEAD", base_ref).decode().strip() if paths else ""
+        packages = touched_packages(root, pkg_base, paths, rule)
+        if mode == "ui-only":
+            packages = [p for p in packages if p["package"] not in UI_GATE_PACKAGES]
+        before_guards = {p["package"] for p in packages}
+        packages = add_source_guards(root, paths, packages)
+        guard_only = {p["package"] for p in packages} - before_guards
+        packages = add_authority_packages(root, pkg_base, paths, packages)
+        packages = add_reader_packages(root, paths, packages)
+        test_packages = json.dumps(packages, separators=(",", ":"))
+    except BaseException as error:  # a fault must not read as "no tests to run"
+        packages, test_packages, guard_only = None, "ERROR", set()
+        reason += f"; test package detection failed: {error}"
+    try:
+        if test_packages == "ERROR":
+            raise RuntimeError("no package list")
+        on, sharding_reason = test_sharding(Path(root).resolve(), json.loads(test_packages))
+        test_sharded = "true" if on else "false"
+    except BaseException as error:  # a fault shards, never the single job that runs past its limit
+        test_sharded, sharding_reason = "true", f"sharding decision failed ({error}): the workspace archive and shards"
+    try:
+        if not paths and reason != "no changed paths":
+            raise RuntimeError(reason)
+        e2e, uncovered, e2e_reason = select_e2e_tests(root, paths)
+        auth_base = base
+        if auth_base is None:
+            auth_base = git(root, "merge-base", "HEAD", base_ref).decode().strip()
+        authority = select_authority(root, auth_base, paths)
+        suites = authority["suites"]
+        if authority["selected"]:
+            e2e = sorted(set(e2e) | set(authority["tests"]) & set(e2e_test_names(Path(root).resolve())))
+            e2e_reason += f"; authority change: {authority['reason']}"
+        process_scope_suites = json.dumps(suites, separators=(",", ":"))
+        top = Path(root).resolve()
+        coverage = load_e2e_coverage(top)
+        routed = routed_names(coverage)
+        layout = e2e_layout(top)
+        e2e_routed = json.dumps(routed_groups(coverage, e2e), separators=(",", ":"))
+        e2e_routed_all = json.dumps(routed_groups(coverage, sorted(layout)), separators=(",", ":"))
+        # The ordinary shards never run a routed test (each is its own binary).
+        e2e_exclude = " | ".join(f"binary({n})" for n in sorted(routed & set(layout)))
+        e2e_names = list(e2e)
+        e2e = [n for n in e2e if n not in routed]
+        e2e_tests = json.dumps(e2e, separators=(",", ":"))
+        binaries, e2e_filter = e2e_binaries_and_filter(layout, e2e)
+        e2e_binaries = json.dumps(binaries, separators=(",", ":"))
+        # Never empty: a matrix with no values is a workflow error even when the job is skipped.
+        e2e_shards = json.dumps(list(range(1, e2e_shard_count(len(e2e)) + 1)))
+        e2e_uncovered = json.dumps(uncovered, separators=(",", ":"))
+    except BaseException as error:  # a fault must not read as "no e2e tests"
+        e2e_names = None
+        e2e_tests, e2e_shards, e2e_uncovered = "ERROR", "[1]", "[]"
+        e2e_binaries, e2e_filter = "ERROR", "ERROR"
+        e2e_routed, e2e_routed_all, e2e_exclude = "ERROR", "ERROR", "ERROR"
+        process_scope_suites, authority = "ERROR", {"selected": False, "packages": []}
+        e2e_reason = f"e2e selection failed: {error}"
+    try:
+        if not paths and reason != "no changed paths":
+            raise RuntimeError(reason)
+        suites = select_full_ci_suites(root, paths)
+        suite_values = {n: ("true" if on else "false") for n, (on, _) in suites.items()}
+        suite_reasons = {n: why for n, (_, why) in suites.items()}
+    except BaseException as error:  # a fault must not read as "the suite is not needed"
+        suites = None
+        suite_values = {n: "ERROR" for n in FULL_CI_SUITES}
+        suite_reasons = {n: f"selection failed: {error}" for n in FULL_CI_SUITES}
+    return {
+        "reason": reason,
+        "packages": packages,
+        "guard_only": guard_only,
+        "test_packages": test_packages,
+        "test_sharded": test_sharded,
+        "sharding_reason": sharding_reason,
+        "e2e_names": e2e_names,
+        "e2e_tests": e2e_tests,
+        "e2e_shards": e2e_shards,
+        "e2e_uncovered": e2e_uncovered,
+        "e2e_binaries": e2e_binaries,
+        "e2e_filter": e2e_filter,
+        "e2e_routed": e2e_routed,
+        "e2e_routed_all": e2e_routed_all,
+        "e2e_exclude": e2e_exclude,
+        "e2e_reason": e2e_reason,
+        "process_scope_suites": process_scope_suites,
+        "suite_values": suite_values,
+        "suite_reasons": suite_reasons,
+    }
+
+
+GATE_WIRING_FILES = (
+    ".github/workflows/ci.yml",
+    E2E_COVERAGE,
+    PAYLOAD_OWNERSHIP,
+    BUNDLE_SETS,
+    "Cargo.toml",
+    "Cargo.lock",
+    "Cargo.lock.freeze",
+    "clippy.toml",
+    "deny.toml",
+    ".gitleaks.toml",
+    ".ryeos/PUBLISHER_TRUST.toml",
+)
+GATE_WIRING_PREFIXES = (
+    ".github/actions/",
+    ".ryeos/tools/ryeos/development/repository-validation/",
+    ".ryeos/tools/ryeos/development/runner-host/",
+    ".ryeos/tools/ryeos/development/dev-host/",
+    # Maintainer helpers the static job runs (official claims, signing checks).
+    ".ryeos/tools/ryeos/development/maintainer/",
+    ".ryeos/tools/ryeos/development/browser-assets-production/",
+    ".ryeos/tools/ryeos/development/release-rollover/",
+    ".ryeos/config/development/",
+    "rust-toolchain",
+    ".cargo/",
+    "scripts/",
+    # The whole of deploy/: the gate runs its install test, and a matrix
+    # label names the directory.
+    "deploy/",
+    # The static job's unittest discovery runs everything under tests/.
+    "tests/",
+    # The static job installs and tests the MCP integration on every gate.
+    "integrations/",
+)
+# Files the workspace source guards read besides the Rust sources under
+# crates/ and tests/.
+GUARD_INPUT_FILES = ("crates/daemon/ryeos-app/src/seat_authority.rs",)
+FULL_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def is_gate_wiring(path: str) -> bool:
+    """Whether a path is part of how the merge gate itself runs."""
+    return (
+        path in GATE_WIRING_FILES
+        or path.startswith(GATE_WIRING_PREFIXES)
+        or path.rsplit("/", 1)[-1].startswith("Dockerfile")
+    )
+
+
+# Repository paths the workflow names that are selected by other rules rather
+# than being part of how the gate itself runs.
+CI_PATH_EXEMPTIONS = {
+    "crates/": "selected by the package rules",
+    "bundles/": "selected by the bundle rules",
+}
+CI_TOKEN_SPLIT = re.compile(r"""[\s"'`=:,;()<>|&\[\]]+|\$\{\{|\}\}""")
+
+
+
+
+# A mapping that holds one of these keys is a job or a step, so its `name:` is
+# a label; anywhere else (matrix entries, `with`, `env`) a `name:` is a value.
+CI_LABEL_SIBLINGS = ("steps", "runs-on", "run", "uses")
+# A variable that starts a path: `$VAR/`, `${VAR}/` or `${{ expression }}/`.
+CI_VARIABLE_PREFIX = re.compile(r"(?<![\w/.\-])(?:\$\{\{[^}]*\}\}|\$\{\w+\}|\$\w+)/+")
+CI_PYTHON_MODULE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][\w.]*)")
+
+
+def ci_path_strings(node) -> list[str]:
+    """Every string value in the workflow except job and step `name:` labels
+    (where prose lives); a path reached through a matrix, an `if:` or an
+    output is read like one in a `run:`."""
+    out: list[str] = []
+    if isinstance(node, dict):
+        label = any(key in node for key in CI_LABEL_SIBLINGS)
+        for key, value in node.items():
+            if key == "name" and label:
+                continue
+            out += ci_path_strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            out += ci_path_strings(value)
+    elif isinstance(node, str):
+        out.append(node)
+    return out
+
+
+def ci_named_paths(text: str, tracked: list[str]) -> list[str]:
+    """Every token in the workflow's run-or-point-at-files values that names a
+    tracked repository path.
+
+    A token counts when it equals a tracked file or is a directory that
+    contains tracked files; globs and variables cut it at their first
+    wildcard. A leading variable prefix is dropped first. A token with a `/`
+    that names nothing tracked (a generated file, a cut glob) resolves to its
+    nearest tracked ancestor directory, never the repository root. A
+    `python -m a.b` module is read as the path `a/b`.
+    """
+    import yaml
+
+    files = set(tracked)
+    directories = {f.rsplit("/", 1)[0] + "/" for f in tracked if "/" in f}
+    for directory in list(directories):
+        parts = directory.rstrip("/").split("/")
+        directories.update("/".join(parts[:i]) + "/" for i in range(1, len(parts)))
+    found = set()
+
+    def resolve(bare: str, module: bool = False) -> None:
+        if bare in files:
+            found.add(bare)
+            return
+        if bare and bare + "/" in directories:
+            found.add(bare + "/")
+            return
+        if "/" not in bare:
+            return
+        parts = bare.split("/")
+        for i in range(len(parts), 0, -1):
+            prefix = "/".join(parts[:i])
+            if module and i == len(parts) and prefix + ".py" in files:
+                found.add(prefix + ".py")
+                return
+            if prefix in files:
+                found.add(prefix)
+                return
+            if prefix + "/" in directories:
+                found.add(prefix + "/")
+                return
+
+    for value in ci_path_strings(yaml.safe_load(text)):
+        for module in CI_PYTHON_MODULE.findall(value):
+            resolve(module.replace(".", "/"), module=True)
+        stripped = value
+        while True:
+            again = CI_VARIABLE_PREFIX.sub("", stripped)
+            if again == stripped:
+                break
+            stripped = again
+        for raw in CI_TOKEN_SPLIT.split(stripped):
+            token = re.split(r"[*{$]", raw)[0]
+            token = token.rstrip("\\")
+            while token.startswith("./"):
+                token = token[2:]
+            token = token.rstrip(".,;)")
+            if not token or token.startswith("/"):
+                continue
+            resolve(token.rstrip("/"))
+    return sorted(found)
+
+
+def unlisted_ci_paths(text: str, tracked: list[str]) -> list[str]:
+    """Named paths that are neither gate wiring nor selected by another rule."""
+    return [
+        path for path in ci_named_paths(text, tracked)
+        if not is_gate_wiring(path) and not path.startswith(tuple(CI_PATH_EXEMPTIONS))
+    ]
+
+
+def named_by_ci(path: str, named: list[str]) -> bool:
+    """Whether a path is, or is under, a file or directory the workflow names.
+    The bare `crates/` and `bundles/` roots are selected by the package and
+    bundle rules, so only entries deeper than them count."""
+    for entry in named:
+        if entry in CI_PATH_EXEMPTIONS:
+            continue
+        if path == entry or (entry.endswith("/") and path.startswith(entry)):
+            return True
+    return False
+
+
+def guard_files(root: str, paths: list[str]) -> list[str]:
+    """The paths the workspace source guards are made of or read besides crates/ Rust."""
+    members = workspace_packages(Path(root).resolve())
+    directories = [f"{members[package]}/tests/" for package, _ in SOURCE_GUARD_TESTS if package in members]
+    return sorted(p for p in paths if p.startswith(tuple(directories)) or p in GUARD_INPUT_FILES)
+
+
+def git_ok(root: str, *args: str) -> bool:
+    return subprocess.run(["git", "-C", root, *args], capture_output=True).returncode == 0
+
+
+def automatic_tree(root: str, first: str, second: str) -> str:
+    made = subprocess.run(["git", "-C", root, "merge-tree", "--write-tree", first, second], capture_output=True, text=True)
+    return made.stdout.split("\n", 1)[0].strip() if made.returncode == 0 else ""
+
+
+def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], str]:
+    """Decide whether a re-merged branch needs a fresh gate.
+
+    The branch's gate was green at `old`; HEAD is the tip after re-merging
+    `base_ref`. Returns (regate, finding lines, case). It answers False only
+    when HEAD differs from `old` by nothing but automatic merges of the base
+    ref and the new base commits touch none of what the branch's own diff
+    selects, directly or through a workspace dependency. Every doubt returns
+    True.
+    """
+    found: list[str] = []
+
+    def again(reason: str) -> tuple[bool, list[str], str]:
+        found.append(reason)
+        return True, found, f"re-gate: {reason}"
+
+    if not base_ref or base_ref.startswith("-"):
+        return again("unusable base ref")
+    if not FULL_COMMIT_ID.fullmatch(old or ""):
+        return again("old tip must be a full commit id")
+    verified = subprocess.run(["git", "-C", root, "rev-parse", "--verify", f"{old}^{{commit}}"], capture_output=True, text=True)
+    if verified.returncode != 0 or verified.stdout.strip() != old:
+        return again("old tip is not a commit")
+    short = old[:10]
+    if not git_ok(root, "merge-base", "--is-ancestor", old, "HEAD"):
+        return again("old tip is not an ancestor")
+    own = git(root, "rev-list", f"{old}..HEAD", "--not", base_ref).decode().split()
+    loose = []
+    for commit in own:
+        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
+        if len(parents) < 2:
+            loose.append(commit[:10])
+            continue
+        if len(parents) > 2:
+            return again(f"merge {commit[:10]} has more than two parents")
+        if not git_ok(root, "merge-base", "--is-ancestor", old, parents[0]):
+            return again(f"merge {commit[:10]} does not keep the old tip on its first-parent line")
+        actual = git(root, "rev-parse", f"{commit}^{{tree}}").decode().strip()
+        forward = automatic_tree(root, parents[0], parents[1])
+        reverse = automatic_tree(root, parents[1], parents[0])
+        if not forward or forward != actual or reverse != actual:
+            return again(f"merge {commit[:10]} differs from the automatic merge")
+    if loose:
+        return again(f"branch commits since the old tip: {' '.join(loose)}")
+    mode, paths, reason, bundles_changed, _ = classify(root, base_ref)
+    if not paths:
+        return again(f"the branch has no changed paths ({reason})")
+    out = git(root, "diff", "--name-only", "--no-renames", "-z", old, "HEAD")
+    delta = sorted(name for name in out.decode().split("\0") if name)
+    if not delta:
+        return False, found, f"no re-gate: no paths changed since {short}"
+    for path in delta:
+        if is_gate_wiring(path):
+            return again(f"next changed the gate's own wiring or the dependency set: {path}")
+    try:
+        workflow = git(root, "show", "HEAD:.github/workflows/ci.yml").decode()
+        tracked = [n for n in git(root, "ls-files", "-z").decode().split("\0") if n]
+        named = ci_named_paths(workflow, tracked)
+    except BaseException as error:
+        return again(f"the workflow's named paths could not be read: {error}")
+    for path in delta:
+        if named_by_ci(path, named):
+            return again(f"next changed a path the gate runs or reads: {path} (named by ci.yml)")
+    if all(
+        p.endswith(DOC_SUFFIXES) and not p.startswith(("crates/", "bundles/", ".ryeos/")) for p in delta
+    ):
+        return False, found, f"no re-gate: next's commits since {short} change documentation only"
+    for path in paths:
+        if is_gate_wiring(path) or named_by_ci(path, named):
+            return again(f"the branch changes a path the gate runs or reads: {path}")
+    branch_base = git(root, "merge-base", "HEAD", base_ref).decode().strip()
+    branch = selection(root, base_ref, paths, mode, "wide", reason, base=branch_base)
+    since = selection(root, base_ref, delta, "full", "wide", "", base=old)
+    if branch["packages"] is None or since["packages"] is None:
+        return again("package selection failed on one side")
+    if branch["e2e_names"] is None or since["e2e_names"] is None:
+        return again("e2e selection failed on one side")
+    if "ERROR" in branch["suite_values"].values() or "ERROR" in since["suite_values"].values():
+        return again("full-CI suite selection failed on one side")
+    since_bundles = bundles_reason(root, delta) is not None
+    # The source guards run on any Rust change, so a package that is only
+    # there to carry them would intersect on every pair of Rust changes.
+    branch_packages = {p["package"] for p in branch["packages"]} - branch["guard_only"]
+    if mode == "ui-only":
+        # The UI-only gate tests these crates in its own job.
+        branch_packages |= set(UI_GATE_PACKAGES)
+    since_packages = {p["package"] for p in since["packages"]} - since["guard_only"]
+    branch_suites = [n for n in FULL_CI_SUITES if branch["suite_values"][n] == "true"]
+    since_suites = [n for n in FULL_CI_SUITES if since["suite_values"][n] == "true"]
+    for side, empty in (
+        ("the branch", not (branch["packages"] or branch["e2e_names"] or branch_suites or bundles_changed)),
+        (f"next since {short}", not (since["packages"] or since["e2e_names"] or since_suites or since_bundles)),
+    ):
+        if empty:
+            return again(f"the selection of {side} is empty although its paths changed")
+    shared_packages = sorted(branch_packages & since_packages)
+    shared_e2e = sorted(set(branch["e2e_names"]) & set(since["e2e_names"]))
+    shared_suites = [n for n in branch_suites if n in since_suites]
+    edges = workspace_edges(Path(root).resolve(), READER_DEPENDENCY_KINDS)
+    linked = []
+    for mine in sorted(branch_packages):
+        for theirs in sorted((package_closure(edges, mine) & since_packages) - {mine}):
+            linked.append(f"{mine} (branch) depends on {theirs} (next)")
+    for theirs in sorted(since_packages):
+        for mine in sorted((package_closure(edges, theirs) & branch_packages) - {theirs}):
+            linked.append(f"{theirs} (next) depends on {mine} (branch)")
+    guards_next = guard_files(root, delta)
+    guards_branch = guard_files(root, paths)
+    rust_branch = any(p.startswith("crates/") and p.endswith(".rs") for p in paths)
+    rust_next = any(p.startswith("crates/") and p.endswith(".rs") for p in delta)
+    if guards_next and rust_branch:
+        found.append(f"next changed a source guard test ({guards_next[0]}) and the branch changes crates Rust")
+    if guards_branch and rust_next:
+        found.append(f"the branch changed a source guard test ({guards_branch[0]}) and next changes crates Rust")
+    if shared_packages:
+        found.append(f"packages in both selections: {', '.join(shared_packages)}")
+    found.extend(linked)
+    if shared_e2e:
+        found.append(f"e2e tests in both selections: {', '.join(shared_e2e)}")
+    if shared_suites:
+        found.append(f"full-CI suites on in both: {', '.join(shared_suites)}")
+    if bundles_changed and since_bundles:
+        found.append("both refresh bundles")
+    found.append(
+        f"selection sizes: branch {len(branch_packages)} packages, {len(set(branch['e2e_names']))} e2e tests;"
+        f" next since {short} {len(since_packages)} packages, {len(set(since['e2e_names']))} e2e tests"
+        f" ({len(delta)} paths)"
+    )
+    if len(found) > 1:
+        return True, found, f"re-gate: {found[0]}"
+    return False, found, f"no re-gate: next's commits since {short} touch none of the branch's selection"
+
+
+def print_delta_since(root: str, old: str, base_ref: str) -> None:
+    try:
+        regate, found, case = delta_since(root, old, base_ref)
+    except BaseException as error:  # any fault means a fresh gate
+        regate, found, case = True, [f"classifier error: {error}"], f"re-gate: classifier error: {error}"
+    print(f"regate={'true' if regate else 'false'}")
+    for line in found:
+        print(f"# delta-since: {line}")
+    print(f"# delta-since: case: {case}")
+    sys.stdout.flush()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-ref", default="origin/next")
     parser.add_argument("--root", default=".")
     parser.add_argument("--rule", choices=("wide", "narrow"), default="wide")
     parser.add_argument("--check-e2e-coverage", action="store_true")
+    parser.add_argument("--delta-since", metavar="OLD")
     args = parser.parse_args()
+    if args.delta_since is not None:
+        print_delta_since(args.root, args.delta_since, args.base_ref)
+        return
     if args.check_e2e_coverage:
         faults, gaps = check_e2e_coverage(args.root)
         for fault in faults:
@@ -1071,55 +1700,22 @@ def main() -> None:
     except BaseException as error:  # any fault means the full gate
         mode, paths, reason, bundles_changed = "full", [], f"classifier error: {error}", True
         bundles_why = "classifier error"
-    try:
-        if not paths and reason != "no changed paths":
-            raise RuntimeError(reason)
-        base = git(args.root, "merge-base", "HEAD", args.base_ref).decode().strip() if paths else ""
-        packages = touched_packages(args.root, base, paths, args.rule)
-        if mode == "ui-only":
-            packages = [p for p in packages if p["package"] not in UI_GATE_PACKAGES]
-        packages = add_source_guards(args.root, paths, packages)
-        packages = add_authority_packages(args.root, base, paths, packages)
-        packages = add_reader_packages(args.root, paths, packages)
-        test_packages = json.dumps(packages, separators=(",", ":"))
-    except BaseException as error:  # a fault must not read as "no tests to run"
-        test_packages = "ERROR"
-        reason += f"; test package detection failed: {error}"
-    try:
-        if not paths and reason != "no changed paths":
-            raise RuntimeError(reason)
-        e2e, uncovered, e2e_reason = select_e2e_tests(args.root, paths)
-        base = git(args.root, "merge-base", "HEAD", args.base_ref).decode().strip()
-        authority = select_authority(args.root, base, paths)
-        suites = authority["suites"]
-        if authority["selected"]:
-            e2e = sorted(set(e2e) | set(authority["tests"]) & set(e2e_test_names(Path(args.root).resolve())))
-            e2e_reason += f"; authority change: {authority['reason']}"
-        process_scope_suites = json.dumps(suites, separators=(",", ":"))
-        e2e_tests = json.dumps(e2e, separators=(",", ":"))
-        binaries, e2e_filter = e2e_binaries_and_filter(e2e_layout(Path(args.root).resolve()), e2e)
-        e2e_binaries = json.dumps(binaries, separators=(",", ":"))
-        # Never empty: a matrix with no values is a workflow error even when the job is skipped.
-        e2e_shards = json.dumps(list(range(1, e2e_shard_count(len(e2e)) + 1)))
-        e2e_uncovered = json.dumps(uncovered, separators=(",", ":"))
-    except BaseException as error:  # a fault must not read as "no e2e tests"
-        e2e_tests, e2e_shards, e2e_uncovered = "ERROR", "[1]", "[]"
-        e2e_binaries, e2e_filter = "ERROR", "ERROR"
-        process_scope_suites, authority = "ERROR", {"selected": False, "packages": []}
-        e2e_reason = f"e2e selection failed: {error}"
-    try:
-        if not paths and reason != "no changed paths":
-            raise RuntimeError(reason)
-        suites = select_full_ci_suites(args.root, paths)
-        suite_values = {n: ("true" if on else "false") for n, (on, _) in suites.items()}
-        suite_reasons = {n: why for n, (_, why) in suites.items()}
-    except BaseException as error:  # a fault must not read as "the suite is not needed"
-        suite_values = {n: "ERROR" for n in FULL_CI_SUITES}
-        suite_reasons = {n: f"selection failed: {error}" for n in FULL_CI_SUITES}
+    sel = selection(args.root, args.base_ref, paths, mode, args.rule, reason)
+    reason = sel["reason"]
+    test_packages, e2e_tests, e2e_shards = sel["test_packages"], sel["e2e_tests"], sel["e2e_shards"]
+    test_sharded, sharding_reason = sel["test_sharded"], sel["sharding_reason"]
+    e2e_uncovered, e2e_binaries, e2e_filter = sel["e2e_uncovered"], sel["e2e_binaries"], sel["e2e_filter"]
+    e2e_routed, e2e_routed_all, e2e_exclude = sel["e2e_routed"], sel["e2e_routed_all"], sel["e2e_exclude"]
+    e2e_reason, process_scope_suites = sel["e2e_reason"], sel["process_scope_suites"]
+    suite_values, suite_reasons = sel["suite_values"], sel["suite_reasons"]
     print(f"test_packages={test_packages}")
+    print(f"test_sharded={test_sharded}")
     print(f"e2e_tests={e2e_tests}")
     print(f"e2e_binaries={e2e_binaries}")
     print(f"e2e_filter={e2e_filter}")
+    print(f"e2e_routed={e2e_routed}")
+    print(f"e2e_routed_all={e2e_routed_all}")
+    print(f"e2e_exclude={e2e_exclude}")
     print(f"e2e_shards={e2e_shards}")
     print(f"e2e_uncovered={e2e_uncovered}")
     for name in FULL_CI_SUITES:
@@ -1129,6 +1725,7 @@ def main() -> None:
     print(f"bundles_changed={'true' if bundles_changed else 'false'}")
     print(f"# classification: {mode} ({reason})")
     print(f"# bundles: {'refresh from the branch' if bundles_changed else 'restore next'} ({bundles_why})")
+    print(f"# changed crates' tests: {sharding_reason}")
     print(f"# daemon e2e: {e2e_reason}")
     for name in FULL_CI_SUITES:
         print(f"# full-CI suite {name}: {suite_values[name]} ({suite_reasons[name]})")

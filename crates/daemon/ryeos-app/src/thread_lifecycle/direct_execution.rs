@@ -309,6 +309,16 @@ impl ItemReleaseError {
                 if source.cleanup_is_settled()
         )
     }
+
+    /// Lillux's own statement that the released target was never executed.
+    pub fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        match self {
+            Self::Release(ryeos_engine::error::EngineError::AttachmentReleaseFailed { source }) => {
+                source.target_not_executed()
+            }
+            _ => None,
+        }
+    }
 }
 
 impl SpawnedItemAwaitingAttachment {
@@ -501,6 +511,33 @@ pub struct PreparedItemPlan {
     /// Set by closure admission when a captured plan's callback authority was
     /// admitted through the captured-compatible protocol class.
     captured_callback_class: bool,
+    /// The recording depths the item's resolved executor declared, retained
+    /// into the admitted closure so recovery can re-judge without a registry.
+    recording_depths: Vec<ryeos_state::objects::AdmittedRecordingDepth>,
+}
+
+/// The recording depths a composed item descriptor declares, in the closed
+/// form the admitted closure retains. A malformed declaration is an error.
+fn admitted_recording_depths(
+    execution: &ryeos_engine::kind_registry::ExecutionSchema,
+    composed: &Value,
+) -> Result<Vec<ryeos_state::objects::AdmittedRecordingDepth>> {
+    Ok(retained_recording_depths(
+        ryeos_engine::protocols::item_recording_depths(execution, composed)
+            .context("recording_depths in the composed item descriptor")?,
+    ))
+}
+
+fn retained_recording_depths(
+    declarations: Vec<ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration>,
+) -> Vec<ryeos_state::objects::AdmittedRecordingDepth> {
+    declarations
+        .into_iter()
+        .map(|declaration| ryeos_state::objects::AdmittedRecordingDepth {
+            protocol: declaration.protocol,
+            depth: declaration.depth.name().to_owned(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1608,6 +1645,7 @@ impl PreparedItemPlan {
                     protocol_descriptor_document,
                     command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
                     admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                    recording_depths: self.recording_depths.clone(),
                 },
             );
         };
@@ -1650,6 +1688,7 @@ impl PreparedItemPlan {
                             execution_path,
                         },
                     admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                    recording_depths: self.recording_depths.clone(),
                 },
             );
         }
@@ -1730,6 +1769,7 @@ impl PreparedItemPlan {
                     host_origin,
                 },
                 admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                recording_depths: self.recording_depths.clone(),
             },
         )
     }
@@ -1807,6 +1847,7 @@ impl PreparedItemPlan {
         let ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
             command,
             admitted_project_root,
+            recording_depths,
             ..
         } = execution_closure
         else {
@@ -1910,6 +1951,7 @@ impl PreparedItemPlan {
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: recording_depths.clone(),
         })
     }
 
@@ -3476,6 +3518,7 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 resource_policy: PersistentSessionResourcePolicy::QualificationNoResources,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
+                recording_depths: admitted_recording_depths(execution, &resolution.composed.composed)?,
             },
             declaration,
             signed_protocol,
@@ -3576,6 +3619,23 @@ fn prepare_item_plan_with_logical_context(
             }
             None => bail!("item plan is empty"),
         };
+        let recording_depths = match resolved.root_admission.as_ref() {
+            Some(admission) => {
+                let execution = engine
+                    .kinds
+                    .get(&resolved.resolved_item.kind)
+                    .and_then(|schema| schema.execution.as_ref())
+                    .ok_or_else(|| anyhow!("execution kind has no execution schema"))?;
+                admitted_recording_depths(execution, &admission.resolution_output().composed.composed)?
+            }
+            // A fresh direct launch is admitted before it is planned, so a
+            // request with no admission has no composed descriptor to record
+            // the executor's depths from. Refuse it here rather than seal a
+            // launch whose depth cannot be judged again on recovery.
+            None => bail!(
+                "fresh direct launch has no admitted root to record the executor's recording depths from"
+            ),
+        };
         Ok(PreparedItemPlan {
             plan,
             timeout_secs,
@@ -3585,6 +3645,7 @@ fn prepare_item_plan_with_logical_context(
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths,
         })
     })
 }
@@ -3711,6 +3772,10 @@ fn assemble_captured_item_plan(
         resource_policy: PersistentSessionResourcePolicy::Ordinary,
         persistent_session_capsule_hash: None,
         captured_callback_class: false,
+        recording_depths: admitted_recording_depths(
+            execution,
+            &program.resolution().composed.composed,
+        )?,
     })
 }
 
@@ -3853,6 +3918,16 @@ impl ProcessContainmentRequirement {
     /// release-authority node; the node exceeds that floor with its own
     /// containment and the signed policy is not rewritten. A non-enforced
     /// node keeps the requirement unchanged.
+    /// Where the node gives every job its own memory ceiling, every launch
+    /// runs in its own cgroup scope: no job shares the controller's leaf.
+    pub fn with_job_ceiling(self, ceiling_applied: bool) -> Self {
+        if ceiling_applied {
+            self.at_least(Self::CgroupScope)
+        } else {
+            self
+        }
+    }
+
     pub fn with_enforced_floor(self, enforced: bool) -> Self {
         if enforced {
             self.at_least(Self::AnyQualifiedContainment)
@@ -4247,7 +4322,11 @@ pub fn spawn_item(
     {
         Some(
             crate::execution_resources::prepare_thread_scope_only(state, thread_id, launch_owner)
-                .map_err(SpawnItemFailure::before_contact)?,
+                .map_err(|error| {
+                SpawnItemFailure::before_contact(crate::execution_resources::require_job_scope(
+                    state, error,
+                ))
+            })?,
         )
     } else {
         None
@@ -4504,6 +4583,64 @@ mod process_containment_requirement_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn depth_descriptor(depth: &str) -> ryeos_engine::protocols::ProtocolDescriptor {
+        serde_yaml::from_str(&format!(
+            "kind: protocol\nname: depth_fixture\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections: []\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: none\nrecording_depth: {depth}\n"
+        ))
+        .unwrap()
+    }
+
+    /// What a fresh launch judges from the item's composed descriptor is what
+    /// recovery judges again from the declarations the closure retained from
+    /// that same descriptor: both admit, or both refuse.
+    #[test]
+    fn what_a_fresh_launch_judges_is_what_recovery_rejudges() {
+        let reference = "protocol:ryeos/core/depth_fixture";
+        for depth in ["opaque", "captured", "signalled", "structured"] {
+            let descriptor = depth_descriptor(depth);
+            for composed in [
+                json!({}),
+                json!({
+                    "execution_protocol": reference,
+                    "recording_depths": [{"protocol": reference, "depth": depth}],
+                }),
+                json!({
+                    "execution_protocol": reference,
+                    "recording_depths": [{"protocol": reference, "depth": "captured"}],
+                }),
+            ] {
+                let declarations: Vec<
+                    ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration,
+                > = composed
+                    .get("recording_depths")
+                    .map(|value| serde_json::from_value(value.clone()).unwrap())
+                    .unwrap_or_default();
+                let fresh = ryeos_engine::protocols::admit_recording_depth(
+                    reference,
+                    &descriptor,
+                    &declarations,
+                )
+                .is_ok();
+                let closure = ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+                    execution_plan: json!({}),
+                    protocol_descriptor_document: String::new(),
+                    command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
+                    admitted_project_root: None,
+                    recording_depths: retained_recording_depths(declarations),
+                };
+                let recovered =
+                    crate::persistent_session_admission::admit_retained_recording_depth(
+                        reference,
+                        &descriptor,
+                        &closure,
+                    )
+                    .is_ok();
+                assert_eq!(fresh, recovered, "{depth} against {composed}");
+            }
+        }
+    }
 
     fn captured_callback_protocol(
         digest: &str,
@@ -4521,7 +4658,7 @@ mod tests {
             format!("qualification_callback: {qualification}\n")
         };
         serde_yaml::from_str(&format!(
-            "kind: protocol\nname: t\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - {{ name: RYEOSD_SOCKET_PATH, source: callback_socket_path }}\n  - {{ name: RYEOSD_CALLBACK_TOKEN, source: callback_token }}\n  - {{ name: RYEOSD_THREAD_AUTH_TOKEN, source: thread_auth_token }}\ncapabilities:\n  allows_pushed_head: true\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: runtime_socket\n{qualification_yaml}{class_yaml}"
+            "kind: protocol\nname: t\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - {{ name: RYEOSD_SOCKET_PATH, source: callback_socket_path }}\n  - {{ name: RYEOSD_CALLBACK_TOKEN, source: callback_token }}\n  - {{ name: RYEOSD_THREAD_AUTH_TOKEN, source: thread_auth_token }}\ncapabilities:\n  allows_pushed_head: true\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: runtime_socket\nrecording_depth: structured\n{qualification_yaml}{class_yaml}"
         ))
         .unwrap()
     }
@@ -5039,6 +5176,7 @@ mod tests {
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: Vec::new(),
         }
     }
 
@@ -5958,7 +6096,7 @@ execution:
         let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();
 
         let descriptor: ryeos_engine::protocols::ProtocolDescriptor = serde_yaml::from_str(
-            "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n",
+            "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n",
         )
         .unwrap();
         let body = serde_yaml::to_string(&descriptor).unwrap();
@@ -6044,6 +6182,7 @@ execution:
                 resource_policy: PersistentSessionResourcePolicy::Ordinary,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
+                recording_depths: Vec::new(),
             }
         };
         let admit = |prepared: &mut PreparedItemPlan| {
