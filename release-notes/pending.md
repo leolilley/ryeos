@@ -98,9 +98,17 @@ The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shi
 
 Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
 
+## Web fetch
+
+The web fetch tool's private-network check now also refuses shared address space (100.64.0.0/10), the benchmarking and reserved ranges, multicast, site-local addresses and the IPv6 forms that carry an IPv4 address (NAT64, 6to4, IPv4-compatible). With private blocking on, a fetch an environment proxy (`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, minus `NO_PROXY`) would carry is refused with `fetch_proxy_unchecked` and nothing is sent; a host that can only reach the network through a proxy needs two steps: the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml`, and the tool call passes `block_private_networks: false`.
+
 ## Setup steps
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
+
+## Local operator files and the app root
+
+A node started with `--app-root` and no matching `RYEOS_APP_ROOT` could write its local operator's project list, ryeos-ui settings, recent list and terminal home under the user's default data directory (`.local/share/ryeos`). Every node started with `ryeos start` was such a node, because its daemon runs under the host service with no `RYEOS_APP_ROOT`. Those files stay there; this release no longer reads or writes them. To keep them, move `.ryeos/config/projects.yaml`, the ryeos-ui settings `.ryeos/config/ryeos-ui.yaml`, and the ryeos-ui and ryeos-tty state files (`.ryeos/state/ryeos-ui/recent.yaml`, `.ryeos/state/ryeos-tty/home.yaml`) into the node's own app root, with the node stopped.
 
 ## Cuts
 
@@ -392,6 +400,14 @@ Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed environment-qualification bundle.
 - A release-authority node re-qualifies its Cargo vendor environment product before its next release calibration, because the qualification it holds was measured against the previous lock. Other nodes do nothing.
+
+### bundle-resign web
+
+The web bundle is re-signed because its fetch config now documents the `fetch_proxy_unchecked` refusal (a comment only; the config's values are unchanged).
+
+Detector: D3b
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed web bundle.
 
 ### bundle-resign .ryeos
 Detector: D3b

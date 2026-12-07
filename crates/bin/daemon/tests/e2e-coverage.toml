@@ -256,7 +256,7 @@ paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos
 
 [tests.directive_runtime_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
-paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
+paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-api/src/handlers/models_options.rs", "crates/daemon/ryeos-api/src/handlers/threads_input.rs", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
 
 [tests.node_status_exit_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
@@ -333,7 +333,7 @@ paths = ["bundles/core/.ryeos/services/identity/**", "crates/daemon/ryeos-api/sr
 authority = true
 
 [tests.graph_action_completes_with_permitted_cap_e2e]
-covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
+covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/callback_token.rs"]
 
 [tests.graph_crash_recovery_e2e]
@@ -393,7 +393,7 @@ paths = ["crates/daemon/ryeos-app/src/host_access.rs"]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
 [tests.inline_in_process_child_lineage_e2e]
-covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
+covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]
 
 [tests.install_boundary_guard]

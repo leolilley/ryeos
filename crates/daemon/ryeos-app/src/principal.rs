@@ -26,15 +26,6 @@ pub struct PrincipalPaths {
 }
 
 impl PrincipalPaths {
-    pub fn resolve() -> Result<Self> {
-        LocalPrincipalResolver.resolve(LOCAL_PRINCIPAL_ID)
-    }
-
-    fn resolve_local() -> Result<Self> {
-        let root = ryeos_engine::roots::app_root().context("failed to resolve app root")?;
-        Ok(Self { root })
-    }
-
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
@@ -77,15 +68,30 @@ pub trait PrincipalResolver {
     fn resolve(&self, principal_id: &str) -> Result<PrincipalPaths>;
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct LocalPrincipalResolver;
+/// Resolves the local single-user space: the node's own app root, the one
+/// the daemon was started on. It is never looked up from the process
+/// environment or the user's data directory, because a daemon started by the
+/// host service carries no app-root variable, and a daemon on one app root
+/// must never write another's files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPrincipalResolver {
+    app_root: PathBuf,
+}
+
+impl LocalPrincipalResolver {
+    pub fn for_app_root(app_root: impl Into<PathBuf>) -> Self {
+        Self {
+            app_root: app_root.into(),
+        }
+    }
+}
 
 impl PrincipalResolver for LocalPrincipalResolver {
     fn resolve(&self, principal_id: &str) -> Result<PrincipalPaths> {
         if principal_id.trim().is_empty() {
             anyhow::bail!("principal id is required to resolve principal space");
         }
-        PrincipalPaths::resolve_local()
+        Ok(PrincipalPaths::new(self.app_root.clone()))
     }
 }
 
@@ -186,8 +192,13 @@ pub struct LockedPrincipalStore {
 }
 
 impl PrincipalStore {
-    pub fn resolve_principal(principal_id: &str) -> Result<Self> {
-        Self::resolve_with(&LocalPrincipalResolver, principal_id)
+    /// The local space of the node at `app_root` (the daemon's own
+    /// `config.app_root`).
+    pub fn resolve_principal(app_root: &Path, principal_id: &str) -> Result<Self> {
+        Self::resolve_with(
+            &LocalPrincipalResolver::for_app_root(app_root),
+            principal_id,
+        )
     }
 
     pub fn resolve_with<R>(resolver: &R, principal_id: &str) -> Result<Self>
@@ -199,8 +210,16 @@ impl PrincipalStore {
         })
     }
 
-    pub async fn locked_principal(principal_id: &str) -> Result<LockedPrincipalStore> {
-        Self::locked_with(&LocalPrincipalResolver, principal_id).await
+    /// [`Self::resolve_principal`] with the principal YAML gate held.
+    pub async fn locked_principal(
+        app_root: &Path,
+        principal_id: &str,
+    ) -> Result<LockedPrincipalStore> {
+        Self::locked_with(
+            &LocalPrincipalResolver::for_app_root(app_root),
+            principal_id,
+        )
+        .await
     }
 
     pub async fn locked_with<R>(resolver: &R, principal_id: &str) -> Result<LockedPrincipalStore>
@@ -375,13 +394,26 @@ mod tests {
 
     #[test]
     fn local_resolver_requires_a_principal_but_keeps_local_storage() {
-        let err = LocalPrincipalResolver.resolve("").unwrap_err();
+        let local = LocalPrincipalResolver::for_app_root("/srv/node-a");
+        let err = local.resolve("").unwrap_err();
         assert!(err.to_string().contains("principal id is required"));
 
-        let resolved = LocalPrincipalResolver
+        let resolved = local
             .resolve("fp:test")
             .expect("local resolver should ignore principal storage partitioning");
-        assert_eq!(resolved, PrincipalPaths::resolve().unwrap());
+        assert_eq!(resolved, PrincipalPaths::new(PathBuf::from("/srv/node-a")));
+    }
+
+    /// The local space is the node's own app root, the one the resolver is
+    /// given, whatever the process environment names.
+    #[test]
+    fn the_local_space_is_the_nodes_app_root() {
+        let resolved = PrincipalStore::resolve_principal(Path::new("/srv/node-a"), "local")
+            .expect("resolve the local space");
+        assert_eq!(
+            resolved.paths().projects_config(),
+            PathBuf::from("/srv/node-a/.ryeos/config/projects.yaml")
+        );
     }
 
     fn record(
