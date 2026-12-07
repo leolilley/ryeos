@@ -248,6 +248,8 @@ mod tests {
             ),
             fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
             owner: "test-publisher".to_string(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         doc.to_toml()
     }

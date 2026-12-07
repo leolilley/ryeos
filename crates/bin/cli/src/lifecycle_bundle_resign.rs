@@ -490,6 +490,8 @@ mod tests {
             public_key: entry.public_key,
             fingerprint: entry.fingerprint,
             owner: entry.label,
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         std::fs::write(root.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
         (root, format!("fp:{}", fingerprint_of(key)))
@@ -754,6 +756,8 @@ printf '%s\n' "$response"
             public_key: entry.public_key,
             fingerprint: entry.fingerprint,
             owner: entry.label,
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         std::fs::write(registry.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
         registry
@@ -842,6 +846,8 @@ printf '%s\n' "$response"
             ),
             fingerprint: OFFICIAL_PUBLISHER_FP.to_owned(),
             owner: "official".to_owned(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         std::fs::write(root.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
         bind_registry_publishers(std::slice::from_ref(&root), &[], OFFICIAL_PUBLISHER_FP).unwrap();
@@ -898,6 +904,8 @@ printf '%s\n' "$response"
             public_key: trusted_entry(&key_a, "a").public_key,
             fingerprint: fingerprint_of(&key_b),
             owner: "liar".to_owned(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         std::fs::write(root.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
 

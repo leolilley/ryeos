@@ -1094,6 +1094,8 @@ mod tests {
             public_key: encoded,
             fingerprint: ryeos_engine::trust::compute_fingerprint(&new.verifying_key()),
             owner: "t".to_owned(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         std::fs::write(&path, doc.to_toml()).unwrap();
         assert_eq!(

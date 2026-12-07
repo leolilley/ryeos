@@ -201,6 +201,8 @@ async fn pin_then_revoke(h: &mut DaemonHarness, operator: &SigningKey, key: &Sig
         ),
         fingerprint: fingerprint.clone(),
         owner: "e2e-signer".to_owned(),
+        namespaces: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml();
     for (operation, arguments, inputs) in [

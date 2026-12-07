@@ -131,6 +131,8 @@ fn trust_text(key: &SigningKey) -> String {
         ),
         fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
         owner: "test-publisher".to_string(),
+        namespaces: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml()
 }
