@@ -172,7 +172,7 @@ pub(super) fn signed_payload_fixed(
     algorithm_tag: &str,
 ) -> Option<([u8; 256], usize)> {
     let mut buffer = [0u8; 256];
-    let mut used = 0;
+    let mut used = 0_usize;
     for part in [
         SIGNED_PAYLOAD_DOMAIN.as_bytes(),
         b"\n",
