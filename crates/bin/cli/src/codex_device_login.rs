@@ -109,7 +109,7 @@ pub(crate) async fn run(
                 console.text(&error.render().to_string())?;
                 return Ok(());
             }
-            _ => return Err(local(error.to_string())),
+            _ => return Err(usage(error.to_string())),
         },
     };
     let mut node = DaemonCommands {
@@ -187,18 +187,20 @@ pub(crate) async fn device_login<N: NodeCommands, O: Operator>(
     let session = launch
         .get("thread_id")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("the login launch was accepted without a thread_id"))?
+        .ok_or_else(|| node_bug("the login launch was accepted without a thread_id"))?
         .to_owned();
     operator.progress(&format!("login session {session} opened"))?;
 
     if let Err(error) = observe_account(node, operator, timing, &session, profile_id).await {
         let ended = node.call(terminate_argv(&session)).await;
-        return Err(local(match ended {
-            Ok(_) => format!("{error}; login session {session} was ended"),
-            Err(end_error) => format!(
-                "{error}; ending login session {session} also failed ({end_error}); run `ryeos worker session terminate {session} cancelled`"
+        let again = format!("run `ryeos codex login device {profile_id}` again");
+        return Err(match ended {
+            Ok(_) => refused(format!("{error}; login session {session} was ended"), again),
+            Err(end_error) => refused(
+                format!("{error}; ending login session {session} also failed ({end_error})"),
+                format!("run `ryeos worker session terminate {session} cancelled`, then {again}"),
             ),
-        }));
+        });
     }
 
     // Confirmation bumps the credential generation, so it needs no live
@@ -210,24 +212,28 @@ pub(crate) async fn device_login<N: NodeCommands, O: Operator>(
     let login_epoch = profile
         .get("login_epoch")
         .and_then(Value::as_u64)
-        .ok_or_else(|| local("the profile has no login epoch"))?;
+        .ok_or_else(|| node_bug("the profile has no login epoch"))?;
     if state != "confirming" {
-        return Err(local(format!(
-            "credential profile '{profile_id}' is {state} after the login, not confirming; read it with `ryeos credential-profile get {profile_id}`"
-        )));
+        return Err(refused(
+            format!("credential profile '{profile_id}' is {state} after the login, not confirming"),
+            format!("read it with `ryeos credential-profile get {profile_id}`"),
+        ));
     }
     let account = profile
         .get("sanitized_account")
         .filter(|account| !account.is_null())
-        .ok_or_else(|| local("the profile has no observed account"))?;
+        .ok_or_else(|| node_bug("the profile has no observed account"))?;
     let digest = profile
         .get("sanitized_account_digest")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("the profile has no observed account digest"))?;
+        .ok_or_else(|| node_bug("the profile has no observed account digest"))?;
     if !operator.approve_account(account, digest)? {
-        return Err(local(format!(
-            "account not confirmed. Credential profile '{profile_id}' stays confirming; confirm it with `ryeos credential-profile confirm {profile_id} {login_epoch} {digest}` before the window closes, or after it closes run `ryeos credential-profile abandon-login {profile_id} {login_epoch}`"
-        )));
+        return Err(refused(
+            format!("account not confirmed. Credential profile '{profile_id}' stays confirming"),
+            format!(
+                "confirm it with `ryeos credential-profile confirm {profile_id} {login_epoch} {digest}` before the window closes, or after it closes run `ryeos credential-profile abandon-login {profile_id} {login_epoch}`"
+            ),
+        ));
     }
     let login_epoch_text = login_epoch.to_string();
     let confirmed = node
@@ -259,21 +265,27 @@ fn require_ready_for_login(profile: &Value, profile_id: &str) -> Result<(), CliE
         .and_then(Value::as_u64)
         .unwrap_or_default();
     if let Some(holder) = profile.get("lock_owner").and_then(Value::as_str) {
-        return Err(local(format!(
-            "credential profile '{profile_id}' is held by {holder}; end the session using it before logging in"
-        )));
+        return Err(refused(
+            format!("credential profile '{profile_id}' is held by {holder}"),
+            "end the session using it before logging in",
+        ));
     }
     match state {
         "unauthenticated" => Ok(()),
-        "enrolling" | "confirming" => Err(local(format!(
-            "credential profile '{profile_id}' already has login epoch {epoch} {state}; finish it, or once its window closes run `ryeos credential-profile abandon-login {profile_id} {epoch}`"
-        ))),
-        "active" => Err(local(format!(
-            "credential profile '{profile_id}' is already active; revoke it before logging in again"
-        ))),
-        other => Err(local(format!(
-            "credential profile '{profile_id}' is {other} and cannot log in"
-        ))),
+        "enrolling" | "confirming" => Err(refused(
+            format!("credential profile '{profile_id}' already has login epoch {epoch} {state}"),
+            format!(
+                "finish it, or once its window closes run `ryeos credential-profile abandon-login {profile_id} {epoch}`"
+            ),
+        )),
+        "active" => Err(refused(
+            format!("credential profile '{profile_id}' is already active"),
+            "revoke it before logging in again",
+        )),
+        other => Err(refused(
+            format!("credential profile '{profile_id}' is {other} and cannot log in"),
+            format!("read it with `ryeos credential-profile get {profile_id}`"),
+        )),
     }
 }
 
@@ -297,7 +309,7 @@ async fn observe_account<N: NodeCommands, O: Operator>(
         device.get("verificationUrl").and_then(Value::as_str),
         device.get("userCode").and_then(Value::as_str),
     ) else {
-        return Err(local("credential.login.start returned no device code"));
+        return Err(node_bug("credential.login.start returned no device code"));
     };
     operator.show_device_code(url, code)?;
 
@@ -326,9 +338,10 @@ async fn observe_account<N: NodeCommands, O: Operator>(
             return Ok(());
         }
         if node.now_ms() >= window_closes_at_ms {
-            return Err(local(format!(
-                "the device login window closed before the account was observed; run `ryeos codex login device {profile_id}` again"
-            )));
+            return Err(refused(
+                "the device login window closed before the account was observed",
+                format!("run `ryeos codex login device {profile_id}` again"),
+            ));
         }
         node.pause(timing.poll).await;
     }
@@ -358,9 +371,10 @@ async fn wait_for_ready_session<N: NodeCommands>(
                     return Ok(());
                 }
                 if state == "terminal" {
-                    return Err(local(format!(
-                        "login session {session} ended before it was ready"
-                    )));
+                    return Err(refused(
+                        format!("login session {session} ended before it was ready"),
+                        "run `ryeos codex login device` again; if it repeats, run `ryeos node doctor`",
+                    ));
                 }
                 last = format!("state {state}");
             }
@@ -368,9 +382,10 @@ async fn wait_for_ready_session<N: NodeCommands>(
             Err(error) => last = error.to_string(),
         }
         if node.now_ms() >= deadline {
-            return Err(local(format!(
-                "login session {session} was not ready in time ({last})"
-            )));
+            return Err(refused(
+                format!("login session {session} was not ready in time ({last})"),
+                "run `ryeos codex login device` again; if it repeats, run `ryeos node doctor`",
+            ));
         }
         node.pause(timing.poll).await;
     }
@@ -396,9 +411,12 @@ async fn wait_for_released_profile<N: NodeCommands>(
             return Ok(profile);
         };
         if node.now_ms() >= deadline {
-            return Err(local(format!(
-                "credential profile '{profile_id}' is still held by {holder} after the login session ended; confirm with `ryeos credential-profile confirm` once it is released"
-            )));
+            return Err(refused(
+                format!(
+                    "credential profile '{profile_id}' is still held by {holder} after the login session ended"
+                ),
+                "confirm with `ryeos credential-profile confirm` once it is released",
+            ));
         }
         node.pause(timing.poll).await;
     }
@@ -429,10 +447,21 @@ fn duration_ms(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-fn local(detail: impl Into<String>) -> CliError {
+fn refused(detail: impl Into<String>, fix: impl Into<String>) -> CliError {
     CliError::Local {
         detail: detail.into(),
+        fix: fix.into(),
     }
+}
+
+/// The arguments did not fit the command.
+fn usage(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::USAGE)
+}
+
+/// The node's answer was not what this CLI and the node agree on.
+fn node_bug(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::BUG)
 }
 
 struct DaemonCommands<'a> {
@@ -498,7 +527,7 @@ impl Operator for TerminalOperator<'_> {
 
     fn approve_account(&mut self, account: &Value, account_digest: &str) -> Result<bool, CliError> {
         let rendered = serde_json::to_string_pretty(account)
-            .map_err(|error| local(format!("render observed account: {error}")))?;
+            .map_err(|error| node_bug(format!("render observed account: {error}")))?;
         self.console.info(&crate::tty::Diagnostic::info(format!(
             "Observed account (digest {account_digest}): {}",
             crate::tty::sanitize_terminal_inline(&rendered.replace('\n', " "))
@@ -672,7 +701,7 @@ mod tests {
             ),
             (
                 "worker session status",
-                Err(local("HTTP 404 before the session row exists")),
+                Err(node_bug("HTTP 404 before the session row exists")),
             ),
             (
                 "worker session status",
@@ -803,9 +832,17 @@ mod tests {
             &timing(),
         )
         .await
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("ryeos credential-profile abandon-login personal 4"));
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("login epoch 4 confirming"),
+            "{error}"
+        );
+        assert!(
+            error.diagnostic().fix().is_some_and(
+                |fix| fix.contains("ryeos credential-profile abandon-login personal 4")
+            ),
+            "{error:?}"
+        );
         assert_eq!(node.calls.len(), 1, "nothing is opened for a stuck profile");
     }
 
