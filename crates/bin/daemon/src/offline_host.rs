@@ -53,6 +53,10 @@ impl OfflineHost for DaemonOfflineHost<'_> {
         true
     }
 
+    fn consumer_target(&self) -> Option<&str> {
+        Some(ryeos_api::remote::bundle_set_update::CONSUMER_TARGET)
+    }
+
     fn scheduler_history_participant(
         &self,
         app_root: &Path,

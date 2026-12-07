@@ -80,10 +80,27 @@ pub fn apply_stopped_bundle_set<F>(
 where
     F: Fn(&BundleSetJournal) -> anyhow::Result<()>,
 {
-    let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(app_root),
     )
     .context("bundle-set apply requires the daemon to be stopped")?;
+    apply_stopped_bundle_set_locked(app_root, &state_lock, request, admit)
+}
+
+/// The same mutation for a caller that already holds the node's state lock for
+/// this app root: the offline-operation applier holds it for the whole call.
+pub fn apply_stopped_bundle_set_locked<F>(
+    app_root: &Path,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    request: StoppedBundleSetApplyRequest,
+    admit: F,
+) -> anyhow::Result<()>
+where
+    F: Fn(&BundleSetJournal) -> anyhow::Result<()>,
+{
+    state_lock
+        .ensure_protects_app_root(app_root)
+        .context("bundle-set apply requires this app root's state lock")?;
     let registry_lock =
         ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(app_root)?;
     let authority = StoppedNodeBundleSetAuthority::new(app_root, admit);

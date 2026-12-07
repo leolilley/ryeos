@@ -16,6 +16,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::bundle_apply;
+use super::bundle_set_apply;
+use super::bundle_set_update;
 use super::contract::{RequestBody, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
@@ -879,6 +881,34 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle-set.update",
+        authority_bearing: true,
+        // A delegate may submit it where the node's signed policy lists it, but
+        // an allowed catalog rollback needs the local operator (refused in the
+        // handler and again by every reader).
+        local_signer_only: false,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The closure comes from the node's own CAS, staged at submit, never
+        // from the request: an input slot would be a second byte source.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_set_update::BundleSetUpdateArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(bundle_set_apply::bundle_set_update),
+        recovery: Recovery {
+            record: "the node-signed receipt that records the request's digest, or the installed set whose bundle-set document equals the request's expected set",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "the request is replay-protected by its digest; a start that finds the update half applied finishes or undoes it through the bundle-set transaction journal, and a refusal keeps the staged record so the same request refuses identically until it is withdrawn",
+        },
+    },
+    OperationSpec {
         id: "node.bundle-state.export",
         authority_bearing: true,
         local_signer_only: true,
@@ -1391,6 +1421,7 @@ mod tests {
             "node.bundle.replace",
             "node.bundle.apply-staged",
             "node.bundle.apply-staged-plan",
+            "node.bundle-set.update",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1412,7 +1443,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 43);
+        assert_eq!(operations().len(), 44);
     }
 
     #[test]
@@ -1461,6 +1492,7 @@ mod tests {
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
                 "node.bundle.apply-staged-plan",
+                "node.bundle-set.update",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",

@@ -156,6 +156,13 @@ pub trait OfflineHost {
         false
     }
 
+    /// The consumer's own build target, for applying a staged bundle-set
+    /// update. `None` for a host that cannot apply one, which then refuses the
+    /// operation.
+    fn consumer_target(&self) -> Option<&str> {
+        None
+    }
+
     /// Pin a remote from its descriptor. The remotes file and its schema
     /// belong to a crate above this one, so the host that has it does the
     /// write; a host without it refuses.

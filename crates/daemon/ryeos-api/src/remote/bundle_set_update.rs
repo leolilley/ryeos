@@ -14,6 +14,11 @@ use ryeos_node::bundle_set_update::{
     StoppedBundleSetUpdateReport, StoppedBundleSetUpdateRequest,
 };
 
+/// The build target of this consumer (the triple the build script names), for
+/// the hosts that apply a staged update: the node's own crate reads no build
+/// environment.
+pub const CONSUMER_TARGET: &str = env!("RYEOS_CONSUMER_TARGET");
+
 use super::{
     client::{
         NodeAdmittedObjectsClosureRequestOptions, ObjectsClosureRequestOptions, RemoteClient,
@@ -212,14 +217,14 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
         ryeos_node::bundle_set_update::prepare_from_cas(
             ryeos_node::bundle_set_update::PrepareFromCas {
                 app_root,
-                request,
+                catalog_namespace: &request.catalog_namespace,
                 signer: ryeos_node::bundle_set_update::DeploymentSigner::Operator {
                     key_path: &request.operator_signing_key,
                 },
                 policy: &self.policy,
                 completion: &self.completion,
                 substrate: &self.substrate,
-                consumer_target: env!("RYEOS_CONSUMER_TARGET"),
+                consumer_target: CONSUMER_TARGET,
                 cas,
                 resolution,
             },
@@ -231,26 +236,6 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
         prepared: &PreparedStoppedBundleSetUpdate,
         journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
     ) -> anyhow::Result<()> {
-        if journal.selection_hash != prepared.apply.selection_hash
-            || journal.new_installed_set_digest != prepared.installed_set_digest
-            || journal.old_catalog_high_water != prepared.apply.old_catalog_high_water
-            || journal.new_catalog_high_water != prepared.apply.new_catalog_high_water
-            || journal.catalog_rollback != prepared.apply.catalog_rollback
-            || journal.actions.len() != prepared.plan.entries.len()
-        {
-            bail!("transaction journal differs from admitted exact-set plan");
-        }
-        for (journal_action, admitted) in journal.actions.iter().zip(&prepared.apply.actions) {
-            if journal_action.bundle_name != admitted.bundle_name
-                || journal_action.kind != admitted.kind
-                || journal_action.old_tree_digest != admitted.old_tree_digest
-                || journal_action.new_tree_digest != admitted.new_tree_digest
-                || journal_action.old_registration_digest != admitted.old_registration_digest
-                || journal_action.new_registration_digest != admitted.new_registration_digest
-            {
-                bail!("transaction journal action differs from admitted prospective identity");
-            }
-        }
-        Ok(())
+        ryeos_node::bundle_set_update::admit_prepared_journal(prepared, journal)
     }
 }

@@ -785,10 +785,6 @@ pub struct NodeUnderRequest<'a> {
 }
 
 impl<'a> NodeUnderRequest<'a> {
-    #[allow(
-        dead_code,
-        reason = "the offline apply handler is its only caller and lands next"
-    )]
     pub(crate) fn new(
         node: &'a ryeos_node_runtime::identity::NodeIdentity,
         operator_fingerprint: &'a str,
@@ -851,7 +847,7 @@ impl DeploymentSigner<'_> {
 /// closure is already in `cas`.
 pub struct PrepareFromCas<'a> {
     pub app_root: &'a Path,
-    pub request: &'a StoppedBundleSetUpdateRequest,
+    pub catalog_namespace: &'a str,
     pub signer: DeploymentSigner<'a>,
     pub policy: &'a consumer::CurrentConsumerPublicationPolicy,
     pub completion: &'a crate::InitCompletionReport,
@@ -869,7 +865,6 @@ pub fn prepare_from_cas(
     inputs: PrepareFromCas<'_>,
 ) -> anyhow::Result<PreparedStoppedBundleSetUpdate> {
     let app_root = inputs.app_root;
-    let request = inputs.request;
     let cas = inputs.cas.clone();
     let resolution = inputs.resolution;
     let active = load_active_published_set(app_root, cas.as_ref())?;
@@ -880,12 +875,12 @@ pub fn prepare_from_cas(
     let coordinate = resolution.coordinate;
     let mut new_catalog_high_water = old_catalog_high_water.clone();
     new_catalog_high_water.insert(
-        request.catalog_namespace.clone(),
+        inputs.catalog_namespace.to_owned(),
         resolution.admission.high_water,
     );
     let catalog_rollback = resolution.admission.rollback;
     let binding = ryeos_app::bundle_publication::ReleasePolicyBinding {
-        catalog_namespace: request.catalog_namespace.clone(),
+        catalog_namespace: inputs.catalog_namespace.to_owned(),
         bundle_publication_policy_section_digest: inputs
             .policy
             .release_proof_policy()
@@ -1219,6 +1214,35 @@ mod target_tests {
             assert!(admit_substrate_target(&target, 0, 0, host).is_err());
         }
     }
+}
+
+/// Recheck the admitted immutable roots from the transaction journal at the
+/// last boundary before local mutation.
+pub fn admit_prepared_journal(
+    prepared: &PreparedStoppedBundleSetUpdate,
+    journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
+) -> anyhow::Result<()> {
+    if journal.selection_hash != prepared.apply.selection_hash
+        || journal.new_installed_set_digest != prepared.installed_set_digest
+        || journal.old_catalog_high_water != prepared.apply.old_catalog_high_water
+        || journal.new_catalog_high_water != prepared.apply.new_catalog_high_water
+        || journal.catalog_rollback != prepared.apply.catalog_rollback
+        || journal.actions.len() != prepared.plan.entries.len()
+    {
+        bail!("transaction journal differs from admitted exact-set plan");
+    }
+    for (journal_action, admitted) in journal.actions.iter().zip(&prepared.apply.actions) {
+        if journal_action.bundle_name != admitted.bundle_name
+            || journal_action.kind != admitted.kind
+            || journal_action.old_tree_digest != admitted.old_tree_digest
+            || journal_action.new_tree_digest != admitted.new_tree_digest
+            || journal_action.old_registration_digest != admitted.old_registration_digest
+            || journal_action.new_registration_digest != admitted.new_registration_digest
+        {
+            bail!("transaction journal action differs from admitted prospective identity");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

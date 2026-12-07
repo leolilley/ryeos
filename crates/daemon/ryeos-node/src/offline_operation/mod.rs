@@ -22,6 +22,7 @@
 
 pub mod apply;
 pub mod bundle_apply;
+mod bundle_set_apply;
 pub mod bundle_set_stage;
 pub mod bundle_set_update;
 pub mod contract;

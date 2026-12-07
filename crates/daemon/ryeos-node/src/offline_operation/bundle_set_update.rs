@@ -169,15 +169,29 @@ pub fn receipt_result(
     class: &SignerClass,
     rollback: CatalogRollback,
 ) -> Result<Value> {
+    Ok(receipt_result_for_hash(
+        &selection_hash(selection)?,
+        class,
+        rollback,
+    ))
+}
+
+/// [`receipt_result`] from the selection's hash, for a handler that holds the
+/// prepared update's hash and not the selection document.
+pub fn receipt_result_for_hash(
+    selection_hash: &str,
+    class: &SignerClass,
+    rollback: CatalogRollback,
+) -> Value {
     let mut result = serde_json::json!({
-        "selection_hash": selection_hash(selection)?,
+        "selection_hash": selection_hash,
         "signer_class": class.name(),
         "catalog_rollback": rollback,
     });
     if let SignerClass::Delegate { grant_digest } = class {
         result["grant_digest"] = Value::String(grant_digest.clone());
     }
-    Ok(result)
+    result
 }
 
 /// Judges that `request` is an admitted `node.bundle-set.update` whose
