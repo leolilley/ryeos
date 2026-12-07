@@ -64,8 +64,8 @@ markers = ["node/init/profiles"]
 [authority]
 paths = [
     "crates/bin/daemon/tests/e2e-coverage.toml",
+    "crates/bin/cli/src/doctor_record_keys.rs",
     "crates/bin/cli/src/lifecycle_credential_backup.rs",
-    "crates/bin/cli/src/lifecycle_key_link.rs",
     "crates/bin/cli/src/lifecycle_offline_operation.rs",
     "crates/bin/cli/src/lifecycle_trust.rs",
     "crates/daemon/ryeos-api/src/handlers/offline_operations.rs",
@@ -80,7 +80,6 @@ paths = [
     "crates/daemon/ryeos-app/src/principal.rs",
     "crates/daemon/ryeos-app/src/project_owner.rs",
     "crates/daemon/ryeos-app/src/project_registry.rs",
-    "crates/daemon/ryeos-node/src/key_link.rs",
     "crates/daemon/ryeos-node/src/offline_operation/**",
     "crates/engine/ryeos-engine/src/authority/trust/**",
     "crates/engine/ryeos-engine/src/principal_contract.rs",
