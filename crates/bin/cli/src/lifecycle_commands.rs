@@ -1334,6 +1334,7 @@ fn run_node_policy_generation_reset_command(
         std::collections::BTreeMap::from([("policy_generation".to_owned(), policy_generation)]),
     )?;
 
+    let widened = publishers_widened(&applied.result)?;
     if args.json {
         crate::tty::write_json(&serde_json::json!({
             "status": "replaced",
@@ -1343,6 +1344,7 @@ fn run_node_policy_generation_reset_command(
             "node_fingerprint": applied.result["node_fingerprint"],
             "bundles": applied.result["bundles"],
             "invalidated_bindings": applied.result["invalidated_bindings"],
+            "publishers_widened": widened,
             "receipt": applied.receipt.digest()?,
         }))?;
     } else {
@@ -1351,8 +1353,23 @@ fn run_node_policy_generation_reset_command(
             args.node_profile,
             app_root.display()
         ))?;
+        for widening in &widened {
+            console.text(&format!("{}\n", widening.summary()))?;
+        }
     }
     Ok(())
+}
+
+/// The publisher pins a policy-generation reset widened, read from the
+/// operation's result. A result that names none widened nothing.
+fn publishers_widened(
+    result: &serde_json::Value,
+) -> Result<Vec<ryeos_node::trust_registry::PublisherWidening>> {
+    match result.get("publishers_widened") {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(value) => serde_json::from_value(value.clone())
+            .context("read the publishers the reset widened from its result"),
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -2826,6 +2843,14 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
                 },
             ));
         }
+        // One line per publisher pin this init widened, naming only what was
+        // added.
+        status.rows.extend(
+            report
+                .publishers_widened
+                .iter()
+                .map(|widening| crate::tty::Row::text(widening.summary())),
+        );
         console.success(&status)?;
     }
     Ok(())
@@ -8428,6 +8453,39 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// The reset prints one line per widened publisher, naming only what was
+    /// added, and nothing when the result names no widening.
+    #[test]
+    fn a_reset_prints_each_widened_publisher_and_only_what_it_gained() {
+        let result = serde_json::json!({
+            "publishers_widened": [{
+                "fingerprint": "ab".repeat(32),
+                "owner": "ryeos-official",
+                "added_namespaces": ["scheduling"],
+                "added_runtime_authority": { "core": ["state_home"] },
+            }],
+        });
+        let lines: Vec<String> = super::publishers_widened(&result)
+            .unwrap()
+            .iter()
+            .map(|widening| widening.summary())
+            .collect();
+        assert_eq!(
+            lines,
+            [format!(
+                "publisher ryeos-official (fp:{}) now also claims: scheduling; runtime \
+                 authority: core=state_home",
+                "ab".repeat(32)
+            )]
+        );
+        for empty in [
+            serde_json::json!({}),
+            serde_json::json!({ "publishers_widened": [] }),
+        ] {
+            assert!(super::publishers_widened(&empty).unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {

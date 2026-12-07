@@ -1136,6 +1136,7 @@ pub(super) fn reset_policy_generation(ctx: &HandlerContext<'_>) -> Result<Value>
         "policy_generation": expected,
         "capacity_amendment": report.capacity_amendment,
         "invalidated_bindings": report.invalidated_bindings,
+        "publishers_widened": report.publishers_widened,
     }))
 }
 

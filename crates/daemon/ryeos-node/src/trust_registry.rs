@@ -299,6 +299,58 @@ pub struct Outcome {
     pub events_written: usize,
     /// Registry digest after the change.
     pub registry_digest: String,
+    /// The publishers a re-run init widened, each with exactly what it gained.
+    /// Empty for every other change.
+    pub widened: Vec<PublisherWidening>,
+}
+
+/// One publisher pin a re-run init widened to the claims of the trust
+/// documents it installs: exactly the namespaces and runtime-authority kinds
+/// added, never the whole scope.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PublisherWidening {
+    pub fingerprint: String,
+    /// The record's owner label.
+    pub owner: String,
+    pub added_namespaces: Vec<String>,
+    /// Kinds added per namespace, the namespace's existing kinds left out.
+    pub added_runtime_authority: BTreeMap<String, Vec<RuntimeAuthorityKind>>,
+}
+
+impl PublisherWidening {
+    /// One line for an operator: who gained what.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.added_namespaces.is_empty() {
+            parts.push(format!(
+                "now also claims: {}",
+                self.added_namespaces.join(", ")
+            ));
+        }
+        if !self.added_runtime_authority.is_empty() {
+            parts.push(format!(
+                "runtime authority: {}",
+                self.added_runtime_authority
+                    .iter()
+                    .map(|(segment, kinds)| format!(
+                        "{segment}={}",
+                        kinds
+                            .iter()
+                            .map(|kind| kind.as_str())
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+        }
+        format!(
+            "publisher {} (fp:{}) {}",
+            self.owner,
+            self.fingerprint,
+            parts.join("; ")
+        )
+    }
 }
 
 /// The registry as the trust verbs read it: records plus the verified chain.
@@ -978,21 +1030,38 @@ pub fn apply_change_with<T>(
 
 /// The claims `requested` adds to an existing publisher scope: `existing`
 /// with every namespace and runtime-authority kind of `requested` it lacks
-/// added, or `None` when it already holds them all. Nothing is removed.
-fn widened_publisher_scope(existing: &SignerScope, requested: &SignerScope) -> Option<SignerScope> {
+/// added, and what was added, or `None` when it already holds them all.
+/// Nothing is removed.
+fn widened_publisher_scope(
+    existing: &SignerScope,
+    requested: &SignerScope,
+) -> Option<(
+    SignerScope,
+    Vec<String>,
+    BTreeMap<String, Vec<RuntimeAuthorityKind>>,
+)> {
     let mut next = existing.clone();
+    let mut added_namespaces = Vec::new();
     for segment in &requested.namespaces {
         if !next.namespaces.contains(segment) {
             next.namespaces.push(segment.clone());
+            added_namespaces.push(segment.clone());
         }
     }
+    let mut added_runtime_authority = BTreeMap::new();
     for (segment, kinds) in &requested.runtime_authority {
-        next.runtime_authority
-            .entry(segment.clone())
-            .or_default()
-            .extend(kinds.iter().copied());
+        let held = next.runtime_authority.entry(segment.clone()).or_default();
+        let added: Vec<RuntimeAuthorityKind> = kinds
+            .iter()
+            .copied()
+            .filter(|kind| !held.contains(kind))
+            .collect();
+        held.extend(added.iter().copied());
+        if !added.is_empty() {
+            added_runtime_authority.insert(segment.clone(), added);
+        }
     }
-    (next != *existing).then_some(next)
+    (next != *existing).then_some((next, added_namespaces, added_runtime_authority))
 }
 
 /// Record the signers a fresh or re-run `ryeos init` pins. A key with no
@@ -1013,6 +1082,7 @@ pub fn record_init_signers(
         records: Vec::new(),
         events_written: 0,
         registry_digest: String::new(),
+        widened: Vec::new(),
     };
     for (key, label, role, scope) in signers {
         let view = load_view(app_root)?;
@@ -1029,9 +1099,15 @@ pub fn record_init_signers(
                 && *role == SignerRole::Publisher)
                 .then(|| widened_publisher_scope(&existing.scope, scope))
                 .flatten();
-            let Some(widened) = widened else {
+            let Some((widened, added_namespaces, added_runtime_authority)) = widened else {
                 combined.records.push(existing.clone());
                 continue;
+            };
+            let widening = PublisherWidening {
+                fingerprint: fingerprint.clone(),
+                owner: existing.label.clone(),
+                added_namespaces,
+                added_runtime_authority,
             };
             let node_key = load_node_verifying_key(app_root)?;
             let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
@@ -1069,6 +1145,7 @@ pub fn record_init_signers(
             let outcome = write_steps(app_root, &widening_actor, view, steps)?;
             combined.events_written += outcome.events_written;
             combined.records.extend(outcome.records);
+            combined.widened.push(widening);
             continue;
         }
         let node_key = load_node_verifying_key(app_root)?;
@@ -1168,6 +1245,7 @@ fn write_steps(
         records: outcome_records,
         events_written: written,
         registry_digest: current_digest(app_root)?,
+        widened: Vec::new(),
     })
 }
 
@@ -3054,12 +3132,52 @@ composed_value_contract:
                 .namespaces
                 .clone()
         };
-        assert_eq!(init(&["alpha"]).events_written, 1);
+        let first = init(&["alpha"]);
+        assert_eq!(first.events_written, 1);
+        assert!(first.widened.is_empty(), "a first pin widens nothing");
         assert_eq!(namespaces_now(), vec!["alpha"]);
 
-        // The installed documents now claim `beta` too: the record gains it
-        // in one scope change, and the same init again writes nothing.
-        assert_eq!(init(&["alpha", "beta"]).events_written, 1);
+        // The installed documents now claim `beta` too, with a runtime
+        // authority kind for it: the record gains exactly those in one scope
+        // change, and the widening names only what was added.
+        let widened = record_init_signers(
+            root.path(),
+            &l,
+            &actor(&node, "init"),
+            &[(
+                key,
+                "publisher".into(),
+                SignerRole::Publisher,
+                SignerScope::publisher_default().with_publisher_claims(
+                    &["alpha", "beta"],
+                    &[
+                        ("alpha", &[RuntimeAuthorityKind::StateHome]),
+                        ("beta", &[RuntimeAuthorityKind::BundleEvents]),
+                    ],
+                ),
+            )],
+        )
+        .unwrap();
+        assert_eq!(widened.events_written, 1);
+        assert_eq!(
+            widened.widened,
+            vec![PublisherWidening {
+                fingerprint: fingerprint.clone(),
+                owner: "publisher".to_owned(),
+                added_namespaces: vec!["beta".to_owned()],
+                added_runtime_authority: BTreeMap::from([(
+                    "beta".to_owned(),
+                    vec![RuntimeAuthorityKind::BundleEvents],
+                )]),
+            }]
+        );
+        assert_eq!(
+            widened.widened[0].summary(),
+            format!(
+                "publisher publisher (fp:{fingerprint}) now also claims: beta; runtime \
+                 authority: beta=bundle_events"
+            )
+        );
         assert_eq!(namespaces_now(), vec!["alpha", "beta"]);
         let event = load_view(root.path())
             .unwrap()
@@ -3069,10 +3187,34 @@ composed_value_contract:
             .clone();
         assert_eq!(event.kind, TrustEventKind::ScopeChanged);
         assert_eq!(event.signer, fingerprint);
-        assert_eq!(init(&["alpha", "beta"]).events_written, 0);
+
+        // A rerun asking for what the record holds converges: nothing is
+        // written and nothing is reported as widened.
+        let converged = record_init_signers(
+            root.path(),
+            &l,
+            &actor(&node, "init"),
+            &[(
+                key,
+                "publisher".into(),
+                SignerRole::Publisher,
+                SignerScope::publisher_default().with_publisher_claims(
+                    &["alpha", "beta"],
+                    &[
+                        ("alpha", &[RuntimeAuthorityKind::StateHome]),
+                        ("beta", &[RuntimeAuthorityKind::BundleEvents]),
+                    ],
+                ),
+            )],
+        )
+        .unwrap();
+        assert_eq!(converged.events_written, 0);
+        assert!(converged.widened.is_empty());
 
         // Documents that claim less never narrow the record.
-        assert_eq!(init(&["alpha"]).events_written, 0);
+        let narrower = init(&["alpha"]);
+        assert_eq!(narrower.events_written, 0);
+        assert!(narrower.widened.is_empty());
         assert_eq!(namespaces_now(), vec!["alpha", "beta"]);
     }
 

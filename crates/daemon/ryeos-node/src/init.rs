@@ -276,6 +276,10 @@ pub struct InitReport {
     pub bundles_installed: Vec<String>,
     /// What each publisher was pinned for and where those claims came from.
     pub publisher_claims: Vec<PublisherClaimsReceipt>,
+    /// Existing publisher pins this initialization widened to the claims of
+    /// the trust documents it installs, each naming only what was added.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub publishers_widened: Vec<crate::trust_registry::PublisherWidening>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1308,7 +1312,7 @@ fn run_init_under_lock_on_storage(
     ));
     let init_request_digest =
         lillux::sha256_hex(format!("ryeos/init-trust/v1:{user_fp}:{node_fp}").as_bytes());
-    crate::trust_registry::record_init_signers(
+    let publishers_widened = crate::trust_registry::record_init_signers(
         &opts.app_root,
         state_lock,
         &crate::trust_registry::Actor {
@@ -1318,7 +1322,8 @@ fn run_init_under_lock_on_storage(
         },
         &registry_pins,
     )
-    .context("record init signers in the node trust registry")?;
+    .context("record init signers in the node trust registry")?
+    .widened;
 
     // ── 6. Discover bundles in source_dir ──
     progress(InitPhase::DiscoveringBundles, None, None, None)?;
@@ -2018,6 +2023,7 @@ fn run_init_under_lock_on_storage(
         vault_pubkey_fingerprint,
         bundles_installed,
         publisher_claims: claims_receipts,
+        publishers_widened,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
         substrate_identity: load_substrate_identity_record(&opts.app_root)?,
