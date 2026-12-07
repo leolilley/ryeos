@@ -121,10 +121,10 @@ impl NodeCapabilitySource for crate::state::AppState {
 /// [`classify_report_failure`].
 pub fn current_node_capabilities(state: &impl NodeCapabilitySource) -> Result<HostCapabilities> {
     let Some(reader) = state.node_capability_report_reader() else {
-        bail!(NodeRequirementRefused(
+        bail!(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportAbsent,
             "launch refused: this node has no signed capability report to prove what the launch \
-             requires"
-                .to_owned()
+             requires",
         ));
     };
     reader.current().map_err(classify_report_failure)
@@ -153,9 +153,12 @@ fn classify_report_failure(error: anyhow::Error) -> anyhow::Error {
         anyhow::Error::new(NodeReportUnreadable(format!("{error:#}")))
             .context("launch refused: read the node's signed capability report")
     } else {
-        anyhow::Error::new(NodeRequirementRefused(format!(
-            "launch refused: the node's signed capability report does not stand: {error:#}"
-        )))
+        anyhow::Error::new(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportInvalid,
+            format!(
+                "launch refused: the node's signed capability report does not stand: {error:#}"
+            ),
+        ))
     }
 }
 
@@ -255,11 +258,14 @@ impl UnreadableReportEpisodes {
         }
         let attempts = episode.attempts;
         self.rows.remove(row);
-        Err(anyhow::Error::new(NodeRequirementRefused(format!(
-            "launch refused: the node's signed capability report stayed unreadable for {}s \
-             across {attempts} launch attempts of {row}: {error:#}",
-            unreadable_for.as_secs()
-        ))))
+        Err(anyhow::Error::new(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportUnreadablePersistent,
+            format!(
+                "launch refused: the node's signed capability report stayed unreadable for {}s \
+                 across {attempts} launch attempts of {row}: {error:#}",
+                unreadable_for.as_secs()
+            ),
+        )))
     }
 }
 
@@ -297,11 +303,104 @@ pub type RequirementsMet = BTreeMap<String, BTreeMap<String, RequirementMetBy>>;
 /// every unmet entry with the report's reason. It is a fact of this node:
 /// launching again changes nothing until the node or the declaration does.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeRequirementRefused(pub String);
+pub struct NodeRequirementRefused {
+    /// Which cause refused the launch.
+    pub code: NodeRequirementRefusedCode,
+    /// The refusal in words, for people.
+    pub message: String,
+    /// Every requirement entry the node does not prove, for
+    /// [`NodeRequirementRefusedCode::Unmet`]; empty for every other cause.
+    pub unmet: Vec<UnmetRequirement>,
+    /// Structured facts of a cause that names no unmet entry, such as the
+    /// declared and bound credential kinds; `None` when it has none.
+    pub facts: Option<Value>,
+}
+
+/// Why a launch's node requirements refused it. Each code names one cause,
+/// and its text is the stable machine-readable form of that cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeRequirementRefusedCode {
+    /// A declared entry is not met by what the node's report proves.
+    Unmet,
+    /// The node has no signed capability report to judge against.
+    ReportAbsent,
+    /// The node's signed capability report does not stand: it fails
+    /// verification, is stale, or describes another host or policy
+    /// generation.
+    ReportInvalid,
+    /// The node's report stayed unreadable past the bounded retry window.
+    ReportUnreadablePersistent,
+    /// The credential kinds a launch declares or binds cannot be judged: a
+    /// declaration with more than one kind, or a binding that names no kind
+    /// or one the declaration does not carry.
+    CredentialKindRefused,
+    /// The declared `requires` block is not a valid declaration.
+    DeclarationInvalid,
+}
+
+impl NodeRequirementRefusedCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unmet => "node_requirement_unmet",
+            Self::ReportAbsent => "node_capability_report_absent",
+            Self::ReportInvalid => "node_capability_report_invalid",
+            Self::ReportUnreadablePersistent => "node_capability_report_unreadable_persistent",
+            Self::CredentialKindRefused => "node_requirement_credential_kind_refused",
+            Self::DeclarationInvalid => "node_requirement_declaration_invalid",
+        }
+    }
+}
+
+/// One requirement entry the node does not prove, keyed the way
+/// [`RequirementsMet`] keys the entries it does.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct UnmetRequirement {
+    /// The list the entry is declared in (`requires.node`,
+    /// `requires.credential_kinds.<kind>`, `requires.controller`).
+    pub list: String,
+    /// The entry's label within its list.
+    pub label: String,
+    /// The capability names of the entry: one for a single name, several
+    /// for a set of which any one would have met it.
+    pub names: Vec<String>,
+    /// The report's reason the entry is unmet.
+    pub reason: String,
+}
+
+impl NodeRequirementRefused {
+    /// A refusal that carries no unmet entries.
+    pub fn new(code: NodeRequirementRefusedCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            unmet: Vec::new(),
+            facts: None,
+        }
+    }
+
+    /// This refusal with structured facts of its cause attached.
+    pub fn with_facts(mut self, facts: Value) -> Self {
+        self.facts = Some(facts);
+        self
+    }
+
+    /// The structured details a refusal's record carries beside its code:
+    /// every unmet entry, or the facts of a cause that names none. `None`
+    /// when the cause carries neither.
+    pub fn details(&self) -> Option<Value> {
+        if self.unmet.is_empty() {
+            return self.facts.clone();
+        }
+        Some(serde_json::json!({
+            "unmet": serde_json::to_value(&self.unmet)
+                .expect("unmet requirements always serialize"),
+        }))
+    }
+}
 
 impl std::fmt::Display for NodeRequirementRefused {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&self.message)
     }
 }
 
@@ -330,9 +429,16 @@ pub fn admit_item_requirements_met_by(
     if let Some(reason) =
         ryeos_bundle::runtime_authority::credential_kinds_refusal(&requires.credential_kinds)
     {
-        bail!(NodeRequirementRefused(format!(
-            "launch refused: {item_ref}: {reason}"
-        )));
+        bail!(
+            NodeRequirementRefused::new(
+                NodeRequirementRefusedCode::CredentialKindRefused,
+                format!("launch refused: {item_ref}: {reason}"),
+            )
+            .with_facts(credential_kind_facts(
+                requires.credential_kinds.keys().map(String::as_str),
+                None,
+            ))
+        );
     }
     if requires.node.is_empty() && requires.credential_kinds.is_empty() {
         return Ok(RequirementsMet::new());
@@ -364,6 +470,18 @@ fn judge_item_requirements(
             .map(|(list, entries)| (list.as_str(), *entries)),
     );
     refuse_unmet(item_ref, &lists, view)
+}
+
+/// The facts of a credential-kind refusal: the kinds the declaration
+/// carries and the kind the launch binds, if it names one.
+fn credential_kind_facts<'a>(
+    declared: impl Iterator<Item = &'a str>,
+    bound: Option<&str>,
+) -> Value {
+    serde_json::json!({
+        "declared_kinds": declared.collect::<Vec<_>>(),
+        "bound_kind": bound,
+    })
 }
 
 /// Admit a structured-session profile's controller requirements while its
@@ -424,6 +542,10 @@ fn select_credential_kind<'a>(
     requirements: &'a ryeos_engine::structured_session_profile::PlacementRequirements,
     binding_kind: Option<&str>,
 ) -> Result<&'a [CapabilityRequirement]> {
+    let facts = credential_kind_facts(
+        requirements.credential_kinds.keys().map(String::as_str),
+        binding_kind,
+    );
     let declared = requirements
         .credential_kinds
         .keys()
@@ -431,20 +553,28 @@ fn select_credential_kind<'a>(
         .collect::<Vec<_>>()
         .join(", ");
     let Some(kind) = binding_kind else {
-        return Err(NodeRequirementRefused(format!(
-            "launch refused: {} supports credential kinds {declared}, and the launch's credential \
-             binding names no credential kind",
-            requirements.workload_class
-        ))
+        return Err(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::CredentialKindRefused,
+            format!(
+                "launch refused: {} supports credential kinds {declared}, and the launch's \
+                 credential binding names no credential kind",
+                requirements.workload_class
+            ),
+        )
+        .with_facts(facts)
         .into());
     };
     match requirements.credential_kinds.get(kind) {
         Some(entries) => Ok(entries),
-        None => Err(NodeRequirementRefused(format!(
-            "launch refused: {} supports credential kinds {declared}; the launch's credential \
-             binding names {kind}, which it does not declare",
-            requirements.workload_class
-        ))
+        None => Err(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::CredentialKindRefused,
+            format!(
+                "launch refused: {} supports credential kinds {declared}; the launch's \
+                 credential binding names {kind}, which it does not declare",
+                requirements.workload_class
+            ),
+        )
+        .with_facts(facts)
         .into()),
     }
 }
@@ -457,9 +587,21 @@ fn refuse_unmet(
     view: &HostCapabilities,
 ) -> Result<RequirementsMet> {
     let mut text = String::new();
+    let mut unmet = Vec::new();
     for (list, entries) in lists {
         for (label, reason) in unmet_entries(entries, view) {
             text.push_str(&format!("\n  {list} {label}: {reason}"));
+            let names: Vec<String> = entries
+                .iter()
+                .find(|entry| entry.label() == label)
+                .map(|entry| entry.names().to_vec())
+                .unwrap_or_default();
+            unmet.push(UnmetRequirement {
+                list: (*list).to_owned(),
+                label,
+                names,
+                reason,
+            });
         }
     }
     if text.is_empty() {
@@ -470,15 +612,20 @@ fn refuse_unmet(
             .collect());
     }
     let proven: Vec<&str> = view.provided.keys().map(String::as_str).collect();
-    bail!(NodeRequirementRefused(format!(
-        "launch refused: this node cannot prove what {subject} requires{text}\n  this node can \
-         prove: {}",
-        if proven.is_empty() {
-            "nothing".to_owned()
-        } else {
-            proven.join(", ")
-        }
-    )));
+    bail!(NodeRequirementRefused {
+        code: NodeRequirementRefusedCode::Unmet,
+        message: format!(
+            "launch refused: this node cannot prove what {subject} requires{text}\n  this node \
+             can prove: {}",
+            if proven.is_empty() {
+                "nothing".to_owned()
+            } else {
+                proven.join(", ")
+            }
+        ),
+        unmet,
+        facts: None,
+    });
 }
 
 /// Each unmet entry, by its label, with the reason. A name is met only by
@@ -647,7 +794,7 @@ mod tests {
         error
             .downcast_ref::<NodeRequirementRefused>()
             .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-            .0
+            .message
             .clone()
     }
 
@@ -914,6 +1061,157 @@ mod tests {
         );
     }
 
+    fn refusal_of(error: &anyhow::Error) -> &NodeRequirementRefused {
+        error
+            .downcast_ref::<NodeRequirementRefused>()
+            .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
+    }
+
+    #[test]
+    fn a_job_guarantee_the_node_cannot_enforce_is_refused_with_a_structured_unmet_entry() {
+        for (name, reason) in [
+            (
+                "limits:job_memory",
+                "no delegated subtree holds a memory ceiling",
+            ),
+            (
+                "isolation:job_controls",
+                "this host cannot hide the cgroup filesystem from a job",
+            ),
+        ] {
+            let requires = ryeos_bundle::runtime_authority::parse_runtime_requires_block(
+                &json!({"node": [{"name": name, "accept": ["measured", "trusted"]}]}),
+            )
+            .unwrap();
+            let node = node_reporting(view(&[("time", ProofSource::Measured)], &[(name, reason)]));
+            let error = admit_item_requirements(&node, "tool:fixture/job", &requires).unwrap_err();
+            let refused = refusal_of(&error);
+            assert_eq!(refused.code.as_str(), "node_requirement_unmet");
+            assert_eq!(
+                refused.unmet,
+                [UnmetRequirement {
+                    list: "requires.node".to_owned(),
+                    label: name.to_owned(),
+                    names: vec![name.to_owned()],
+                    reason: reason.to_owned(),
+                }]
+            );
+            assert!(
+                refused
+                    .message
+                    .contains(&format!("requires.node {name}: {reason}")),
+                "{}",
+                refused.message
+            );
+            assert_eq!(
+                refused.details().unwrap()["unmet"][0]["names"],
+                json!([name])
+            );
+        }
+    }
+
+    #[test]
+    fn every_unmet_entry_is_listed_by_its_list_label_names_and_reason() {
+        let mut requires = login_requires();
+        requires
+            .node
+            .push(CapabilityRequirement::Spec(CapabilityRequirementSpec {
+                name: None,
+                any_of: vec!["recovery:a".into(), "recovery:b".into()],
+                accept: Vec::new(),
+                providers: Vec::new(),
+            }));
+        let node = node_reporting(view(
+            &[("time", ProofSource::Measured)],
+            &[("credential:private_home", "not private")],
+        ));
+        let error = admit_item_requirements(&node, "login", &requires).unwrap_err();
+        let unmet = &refusal_of(&error).unmet;
+        let lists: Vec<(&str, &str)> = unmet
+            .iter()
+            .map(|entry| (entry.list.as_str(), entry.label.as_str()))
+            .collect();
+        assert_eq!(
+            lists,
+            [
+                ("requires.node", "any_of(recovery:a, recovery:b)"),
+                ("requires.node", "persistence:durable_state"),
+                (
+                    "requires.credential_kinds.credential_profile",
+                    "credential:private_home"
+                ),
+            ]
+        );
+        assert_eq!(unmet[0].names, ["recovery:a", "recovery:b"]);
+        assert_eq!(unmet[2].reason, "not private");
+    }
+
+    #[test]
+    fn each_cause_that_is_not_an_unmet_entry_has_its_own_code() {
+        let code = |error: anyhow::Error| refusal_of(&error).code.as_str();
+        // No signed report, and no reader at all.
+        let absent = admit_item_requirements(&ExtensionState::new(), "login", &login_requires())
+            .unwrap_err();
+        assert_eq!(
+            refusal_of(&absent).code.as_str(),
+            "node_capability_report_absent"
+        );
+        assert!(refusal_of(&absent).unmet.is_empty());
+        // A report that does not stand.
+        let invalid =
+            admit_item_requirements(&node_with_stale_report(), "login", &login_requires())
+                .unwrap_err();
+        assert_eq!(code(invalid), "node_capability_report_invalid");
+        // A declaration of several credential kinds.
+        let mut several = login_requires();
+        several.credential_kinds.insert(
+            "provider_env".to_owned(),
+            vec![CapabilityRequirement::from("secrets:provider_env")],
+        );
+        let error =
+            admit_item_requirements(&node_reporting(login_node()), "login", &several).unwrap_err();
+        let refused = refusal_of(&error);
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_credential_kind_refused"
+        );
+        assert_eq!(
+            refused.details().unwrap(),
+            json!({"declared_kinds": ["credential_profile", "provider_env"], "bound_kind": null})
+        );
+        // A binding that names no credential kind, and one that is not declared.
+        let contract = remote_contract();
+        let error = admit_structured_session_start(&node_reporting(login_node()), &contract, None)
+            .unwrap_err();
+        let refused = refusal_of(&error);
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_credential_kind_refused"
+        );
+        assert_eq!(
+            refused.details().unwrap(),
+            json!({"declared_kinds": ["credential_profile", "provider_env"], "bound_kind": null})
+        );
+        let error = admit_structured_session_start(
+            &node_reporting(login_node()),
+            &contract,
+            Some("unknown_kind"),
+        )
+        .unwrap_err();
+        let refused = refusal_of(&error);
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_credential_kind_refused"
+        );
+        assert_eq!(
+            refused.details().unwrap(),
+            json!({
+                "declared_kinds": ["credential_profile", "provider_env"],
+                "bound_kind": "unknown_kind",
+            })
+        );
+    }
+
     fn remote_contract() -> Value {
         json!({
             "external_candidate": {"schema": 7},
@@ -1076,10 +1374,16 @@ mod tests {
             )
             .unwrap_err();
         assert!(!is_report_unreadable(&refused), "{refused:#}");
+        assert_eq!(
+            refused
+                .downcast_ref::<NodeRequirementRefused>()
+                .map(|refusal| refusal.code.as_str()),
+            Some("node_capability_report_unreadable_persistent")
+        );
         let text = refused
             .downcast_ref::<NodeRequirementRefused>()
             .unwrap_or_else(|| panic!("not a refusal: {refused:#}"))
-            .0
+            .message
             .clone();
         assert!(
             text.contains("stayed unreadable for 600s across 4 launch attempts of T-row"),

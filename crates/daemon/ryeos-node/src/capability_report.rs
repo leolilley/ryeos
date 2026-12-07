@@ -1408,19 +1408,23 @@ fn current_report_and_view(
     SignedNodeCapabilityReport,
     lillux::process_control::HostCapabilities,
 )> {
-    use ryeos_app::node_requirement_admission::{NodeReportUnreadable, NodeRequirementRefused};
+    use ryeos_app::node_requirement_admission::{
+        NodeReportUnreadable, NodeRequirementRefused, NodeRequirementRefusedCode,
+    };
     let signed = SignedNodeCapabilityReport::read_verified(app_root)?.ok_or_else(|| {
-        NodeRequirementRefused(
-            "launch refused: no verified node capability report is recorded".to_owned(),
+        NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportAbsent,
+            "launch refused: no verified node capability report is recorded",
         )
     })?;
     let staleness = signed.staleness(Some(policy_generation)).map_err(|error| {
         NodeReportUnreadable(format!("observe this host's generation: {error:#}"))
     })?;
     if let Some(reason) = staleness {
-        anyhow::bail!(NodeRequirementRefused(format!(
-            "launch refused: the recorded node capability report is stale: {reason}"
-        )));
+        anyhow::bail!(NodeRequirementRefused::new(
+            NodeRequirementRefusedCode::ReportInvalid,
+            format!("launch refused: the recorded node capability report is stale: {reason}"),
+        ));
     }
     let mut view = lillux::process_control::HostCapabilities {
         provided: signed.report.provided.clone(),

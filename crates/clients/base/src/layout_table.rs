@@ -304,15 +304,6 @@ pub struct TileTable {
     pub chip_border: f32,
     pub chip_divider: f32,
     pub chip_name: f32,
-    /// The authored heading above a view.
-    pub heading_pt: f32,
-    pub heading_px: f32,
-    pub heading_pb: f32,
-    pub heading_title_max_width: f32,
-    pub heading_title_mt: f32,
-    pub heading_title_mb: f32,
-    pub heading_summary_max_width: f32,
-    pub heading_metadata_mt: f32,
 }
 
 /// The supplement excerpt and footer, and the tile actions menu.
@@ -578,6 +569,37 @@ pub struct ShellTable {
     pub filter_height: f32,
 }
 
+/// The hero widget: one record at display size (the look study's home.png).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeroTable {
+    /// The block's inset from the tile's left and bottom edges.
+    pub pad_x: f32,
+    pub pad_bottom: f32,
+    pub pad_top: f32,
+    /// The widest the title and line may run before they wrap or truncate.
+    pub max_width: f32,
+    pub eyebrow: f32,
+    pub title: f32,
+    pub line: f32,
+    pub numeral: f32,
+    pub numeral_label: f32,
+    pub numeral_gap: f32,
+    pub action_height: f32,
+    pub action_px: f32,
+    pub action_radius: f32,
+    pub action_gap: f32,
+    pub small: f32,
+    /// Vertical gaps between the parts, top to bottom.
+    pub eyebrow_to_title: f32,
+    pub title_to_line: f32,
+    pub line_to_numerals: f32,
+    pub numerals_to_actions: f32,
+    pub actions_to_quiet: f32,
+    pub quiet_to_provenance: f32,
+    /// The ink of an action's key chip, as a share of the action's ink.
+    pub key_ink: f32,
+}
+
 /// The field view's graph metrics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldTable {
@@ -608,6 +630,7 @@ pub struct PixelTable {
     pub launcher: LauncherTable,
     pub shell: ShellTable,
     pub field: FieldTable,
+    pub hero: HeroTable,
 }
 
 /// The terminal's measures, in character cells.
@@ -760,14 +783,6 @@ pub const LAYOUT: LayoutTable = LayoutTable {
             chip_border: 0.22,
             chip_divider: 0.18,
             chip_name: 0.85,
-            heading_pt: 28.0,
-            heading_px: 34.0,
-            heading_pb: 22.0,
-            heading_title_max_width: 720.0,
-            heading_title_mt: 14.0,
-            heading_title_mb: 10.0,
-            heading_summary_max_width: 620.0,
-            heading_metadata_mt: 17.0,
         },
         supplement: SupplementTable {
             caption_px: 12.0,
@@ -1013,6 +1028,30 @@ pub const LAYOUT: LayoutTable = LayoutTable {
             group_header_height: 26.0,
             transcript_rows: 16,
             key_figure_cells: 5,
+        },
+        hero: HeroTable {
+            pad_x: 84.0,
+            pad_bottom: 40.0,
+            pad_top: 32.0,
+            max_width: 720.0,
+            eyebrow: 11.0,
+            title: 56.0,
+            line: 15.0,
+            numeral: 34.0,
+            numeral_label: 13.0,
+            numeral_gap: 44.0,
+            action_height: 42.0,
+            action_px: 20.0,
+            action_radius: 10.0,
+            action_gap: 10.0,
+            small: 13.0,
+            eyebrow_to_title: 10.0,
+            title_to_line: 12.0,
+            line_to_numerals: 34.0,
+            numerals_to_actions: 30.0,
+            actions_to_quiet: 18.0,
+            quiet_to_provenance: 6.0,
+            key_ink: 0.6,
         },
     },
     cells: CellTable {

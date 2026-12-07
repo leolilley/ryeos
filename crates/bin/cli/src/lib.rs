@@ -51,6 +51,7 @@ mod person_key;
 pub mod presenter;
 mod product_publish;
 pub mod project_resolve;
+pub mod release_manifest;
 mod runtime_snapshot_run;
 #[cfg(feature = "model-provider-setup")]
 pub(crate) mod setup;

@@ -136,7 +136,7 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
         eprintln!("skipping: bundles/core not found");
         return;
     }
-    let dev = lillux::crypto::load_signing_key(
+    let dev = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root()
             .join(".dev-keys")
             .join("PUBLISHER_DEV.pem"),

@@ -1430,12 +1430,8 @@ fn render_authorized_key_toml_for_subject(
             .map_err(|error| anyhow::anyhow!("authorized-key scope is not canonical: {error}"))?;
     }
     reject_offline_scope_wildcards(scopes)?;
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        bail!("authorized-key fingerprint must be a lowercase SHA-256 digest");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("authorized-key fingerprint must be a lowercase SHA-256 digest: {error}");
     }
     let key_bytes = base64::engine::general_purpose::STANDARD
         .decode(public_key_b64)
@@ -2484,6 +2480,35 @@ mod tests {
             WildcardPolicy::Reject,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn uppercase_authorized_key_fingerprint_is_refused() {
+        let node = NodeIdentity::from_signing_key(SigningKey::from_bytes(&[26; 32])).unwrap();
+        let client = SigningKey::from_bytes(&[42; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&client.verifying_key());
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes());
+        let directory = tempfile::tempdir().unwrap();
+        let error = write_authorized_key_toml(
+            directory.path(),
+            &fingerprint.to_ascii_uppercase(),
+            &encoded,
+            &["ryeos.execute.service.remote/run".to_owned()],
+            "client",
+            "test",
+            "2026-01-01T00:00:00Z",
+            &GrantTerms::for_tests(),
+            node.signing_key(),
+            WildcardPolicy::Reject,
+        )
+        .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("authorized-key fingerprint must be a lowercase SHA-256 digest"),
+            "{message}"
+        );
+        assert!(message.contains("64 lowercase hex"), "{message}");
     }
 
     #[test]

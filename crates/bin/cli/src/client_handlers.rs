@@ -1474,10 +1474,13 @@ pub(crate) async fn thread_verify_attestation(
         None | Some(Value::Null) => None,
         Some(Value::String(node)) => {
             let raw = node.strip_prefix("fp:").unwrap_or(node);
-            if raw.len() != 64 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(local("--node takes a node fingerprint, fp:<64 hex>"));
+            let prefix = if raw.len() == node.len() { "" } else { "fp:" };
+            if let Some(reason) = crate::error::typed_fingerprint_refusal(raw, prefix) {
+                return Err(local(format!(
+                    "--node takes a node fingerprint, fp:<64 hex>: {reason}"
+                )));
             }
-            Some(raw.to_ascii_lowercase())
+            Some(raw.to_owned())
         }
         Some(_) => return Err(local("--node takes a node fingerprint, fp:<64 hex>")),
     };
@@ -1644,6 +1647,31 @@ mod tests {
             assert!(
                 matches!(error, CliError::Local { .. }),
                 "{parameters}: {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_uppercase_node_fingerprint_flag_is_refused_with_the_lowercased_fix() {
+        let root = tempfile::tempdir().unwrap();
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        for (given, suggestion) in [
+            (format!("fp:{upper}"), format!("fp:{lower}")),
+            (upper.clone(), lower.clone()),
+        ] {
+            let error = thread_verify_attestation(
+                root.path(),
+                &json!({ "thread_id": "T-1", "node": given }),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("--node takes a node fingerprint"), "{error}");
+            assert!(error.contains("64 lowercase hex"), "{error}");
+            assert!(
+                error.contains(&format!("did you mean `{suggestion}`?")),
+                "{error}"
             );
         }
     }
