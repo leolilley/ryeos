@@ -1644,13 +1644,26 @@ mod tests {
         std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         std::fs::write(
             bundle.join(".ryeos/manifest.yaml"),
-            "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+            lillux::signature::sign_content(
+                "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+                &node_key,
+                "#",
+                None,
+            ),
         )
         .unwrap();
         let registrations = node.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
-        let body =
-            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
+        let body = serde_yaml::to_string(
+            &ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap(),
+        )
+        .unwrap();
+        // The registration bound the signed manifest; now it is no longer signed.
+        std::fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+        )
+        .unwrap();
         std::fs::write(
             registrations.join("dep.yaml"),
             lillux::signature::sign_content(&body, &node_key, "#", None),
@@ -1738,8 +1751,10 @@ mod tests {
             )
             .unwrap();
 
-            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            let mut registration =
+                ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap();
             if let Some(lane) = lane {
+                registration["publisher_fingerprint"] = lane.publisher_fingerprint.clone().into();
                 registration["lane"] = serde_json::to_value(lane).unwrap();
             }
             let yaml = serde_yaml::to_string(&registration).unwrap();
@@ -1880,7 +1895,10 @@ mod tests {
             std::fs::write(
                 &registration,
                 lillux::signature::sign_content(
-                    &format!("kind: node\npath: {}\n", bundle.display()),
+                    &format!(
+                        "kind: node\npath: {}\npublisher_fingerprint: broken\nmanifest_digest: broken\nfiles: {{}}\n",
+                        bundle.display()
+                    ),
                     &self.node_key,
                     "#",
                     None,
@@ -2004,7 +2022,10 @@ mod tests {
         std::fs::write(
             registrations.join("dep.yaml"),
             lillux::signature::sign_content(
-                &format!("kind: node\npath: {}\n", dep.display()),
+                &serde_yaml::to_string(
+                    &ryeos_node_runtime::bundle_tree::registration_body(&dep).unwrap(),
+                )
+                .unwrap(),
                 &fixture.node_key,
                 "#",
                 None,
