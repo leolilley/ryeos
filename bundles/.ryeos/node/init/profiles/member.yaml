@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T08:20:02Z:8ac7acb3b04c8a88a887786f53245eff2983c5ec04a5ace7d322369b516e71e6:60OrkoG+ZFFYLE1RDx8RAkk2MO8jrNMha2r38e9XoHOWUaEzCuypKbe3RFd16qW7/NBwrZdyhUGXCUNUi7IkBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:56:13Z:c9eb8e24b33ca52535403acabf23701207c90e159613fc732088fa1f1c737aa0:0RzR+eB8ciWl8uss2fC7jVLfaW3nBTZQ8O3ukmY9HTfj5DHlc8vOxDVSNqptv0Em0fOjTgwJvNO2+NdbjJV3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -445,13 +445,12 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 2
+    schema: 3
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:
