@@ -44,9 +44,16 @@ class ConsumerUpdateContract(unittest.TestCase):
         for marker in ("materialize_bundle_tree", "safe_relative", "atomic_create_regular",
                        "inspect_bundle_tree(destination)", "root.sync_tree()"):
             self.assertIn(marker, tree)
-        for marker in ("prepare_signed_bundle_registration", "read_regular_file_bounded_no_follow",
+        for marker in ("prepare_signed_bundle_registration", "lillux::crypto::load_signing_key(node_signing_key)",
                        "sign_content", '"kind": "node"'):
             self.assertIn(marker, registration)
+        # The registration key is read through the key-file loader, whose one
+        # file read is bounded and does not follow a link.
+        key_file = (ROOT / "crates/kernel/lillux/src/crypto/key_file.rs").read_text()
+        open_path = key_file.split("pub fn open_path(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("crate::read_regular_file_bounded_no_follow(path, MAX_KEY_FILE_BYTES)", open_path)
+        crypto = (ROOT / "crates/kernel/lillux/src/crypto.rs").read_text()
+        self.assertIn("signing_key_of(key_file::open_path(path, unlock)?)", crypto)
 
     def test_bootstrap_profiles_authorize_no_unmeasured_catalog(self):
         profiles = ROOT / "bundles/.ryeos/node/init/profiles"

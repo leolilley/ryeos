@@ -249,3 +249,35 @@ async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
         );
     }
 }
+
+/// The release-authority profile's signed key_custody admits no
+/// `platform_held` operator key: a node whose operator key file opens with the
+/// platform's secret alone is refused at start, naming the role and the class.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_authority_node_with_a_platform_held_operator_key_is_refused_at_start() {
+    let refused = DaemonHarness::start_fast_release_authority_with(
+        |state_path, _, fixture| {
+            plant_release_catalog(state_path, fixture, NAMESPACE)?;
+            // Replace the operator key file with one sealed under the test
+            // unlock alone: a supplied-secret slot, so `platform_held`.
+            let operator_key_path = ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
+                .operator_signing_key_path();
+            lillux::crypto::create_signing_key_file_from(
+                &operator_key_path,
+                "fixture",
+                &fixture.user,
+            )?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await;
+    let error = match refused {
+        Ok(_) => panic!("a release-authority node started with a platform_held operator key"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        error.contains("key_custody_below_policy: role `operator` stored as `platform_held`"),
+        "{error}"
+    );
+}

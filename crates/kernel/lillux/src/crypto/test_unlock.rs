@@ -33,10 +33,6 @@ const MARKER: &[u8] = b"ryeos/test-unlock/v1\0";
 const SECRET_LEN: usize = 32;
 const PAYLOAD_LEN: usize = MARKER.len() + SECRET_LEN;
 
-/// The lowest number the parent's retained copy may take, above the reserved
-/// number so the two never coincide.
-const RETAINED_DESCRIPTOR_FLOOR: i32 = 1100;
-
 static RETAINED: OnceLock<i32> = OnceLock::new();
 static ADOPTED: AtomicBool = AtomicBool::new(false);
 
@@ -51,16 +47,11 @@ fn retained_descriptor() -> Result<i32, String> {
     payload.extend_from_slice(secret.as_slice());
     let sealed = crate::sealed_secret_descriptor::seal_secret_payload(&payload)?;
     let source = sealed.file().as_raw_fd();
-    // SAFETY: `source` is a live descriptor owned by `sealed`; F_DUPFD_CLOEXEC
-    // creates an independent close-on-exec copy this process keeps for its
-    // lifetime, so every spawn can map the same sealed file.
-    let copy = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, RETAINED_DESCRIPTOR_FLOOR) };
-    if copy < 0 {
-        return Err(format!(
-            "retain the unlock descriptor: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+    // An independent close-on-exec copy this process keeps for its lifetime,
+    // so every spawn can map the same sealed file.
+    let copy =
+        crate::sealed_secret_descriptor::retain_close_on_exec_copy(source, RESERVED_DESCRIPTOR)
+            .map_err(|error| format!("retain the unlock descriptor: {error}"))?;
     let _ = RETAINED.set(copy);
     Ok(RETAINED.get().copied().unwrap_or(copy))
 }
@@ -100,6 +91,54 @@ pub fn write_platform_source_file(path: &std::path::Path) -> Result<(), String> 
         "this process's unlock was not derived from platform-source content".to_owned()
     })?;
     key_file::write_new_bytes(path, &content).map_err(|error| format!("{error:#}"))
+}
+
+/// The password a fixture seals a person-held key file under. It is derived
+/// from this process's test unlock, so it is random per process and known
+/// only to a process holding that unlock.
+fn fixture_password() -> Result<Zeroizing<Vec<u8>>, String> {
+    // Make sure the process has an unlock to derive from.
+    let _ = key_file::process_unlock();
+    let secret = key_file::installed_supplied_secret().ok_or_else(|| {
+        "this process holds no supplied secret to derive a password from".to_owned()
+    })?;
+    let derived = key_file::hkdf_sha256_32(secret.as_slice(), MARKER, b"fixture-password");
+    Ok(Zeroizing::new(
+        derived
+            .iter()
+            .flat_map(|byte| format!("{byte:02x}").into_bytes())
+            .collect(),
+    ))
+}
+
+/// Write `key` at `path` as a new key file a person unlocks: one password
+/// slot, under a password derived from this process's test unlock, and no
+/// supplied-secret slot. Its class is `operator_unlocked`; the unlock a
+/// spawned node is handed does not open it. An existing file is not
+/// replaced.
+pub fn create_password_signing_key_file(
+    path: &std::path::Path,
+    role: &str,
+    key: &super::SigningKey,
+) -> Result<(), String> {
+    let password = fixture_password()?;
+    let seed = Zeroizing::new(key.to_bytes());
+    key_file::create_path(
+        path,
+        key_file::KeyFileAlgorithm::Ed25519,
+        &seed,
+        role,
+        &[key_file::SlotSpec::password(&password)],
+    )
+    .map_err(|error| format!("{error:#}"))
+}
+
+/// Load a signing key file this process wrote under its test unlock,
+/// whichever slot it carries: the supplied secret, or the password
+/// [`create_password_signing_key_file`] sealed it under.
+pub fn load_fixture_signing_key(path: &std::path::Path) -> anyhow::Result<super::SigningKey> {
+    let password = fixture_password().map_err(anyhow::Error::msg)?;
+    super::load_signing_key_with(path, &key_file::process_unlock().with_password(&password))
 }
 
 /// Hand an unlock this process adopted on to a child it spawns itself (a CLI
@@ -167,6 +206,27 @@ mod tests {
     fn duplicate(sealed: &crate::InheritedDescriptorAuthority) -> i32 {
         // SAFETY: duplicating a live descriptor.
         unsafe { libc::dup(sealed.file().as_raw_fd()) }
+    }
+
+    #[test]
+    fn a_password_fixture_key_is_operator_unlocked_and_opens_only_with_the_fixture_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        let key = super::super::SigningKey::from_bytes(&[44u8; 32]);
+        create_password_signing_key_file(&path, "operator", &key).unwrap();
+        let header = key_file::read_header(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(header.slot_kinds, ["password"]);
+        // The process unlock alone (the supplied secret) does not open it.
+        assert!(super::super::load_signing_key(&path).is_err());
+        let loaded = load_fixture_signing_key(&path).unwrap();
+        assert_eq!(loaded.to_bytes(), key.to_bytes());
+        // A supplied-secret fixture key still opens through the same loader.
+        let supplied = dir.path().join("supplied.pem");
+        super::super::create_signing_key_file_from(&supplied, "node", &key).unwrap();
+        assert_eq!(
+            load_fixture_signing_key(&supplied).unwrap().to_bytes(),
+            key.to_bytes()
+        );
     }
 
     #[test]

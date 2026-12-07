@@ -144,6 +144,35 @@ fn authored_exact_bundles(profile: &str) -> Result<Vec<String>> {
         .collect()
 }
 
+/// Whether the authored profile's signed `key_custody` policy admits
+/// `platform_held` for the operator role. A profile without the section is
+/// left as it was (the test unlock); a section that names no operator role
+/// admits no class for it.
+fn authored_operator_custody_admits_platform_held(profile: &str) -> Result<bool> {
+    let source = super::workspace_root()
+        .join("bundles")
+        .join(AI_DIR)
+        .join(INIT_PROFILES)
+        .join(format!("{profile}.yaml"));
+    let raw = fs::read_to_string(&source)
+        .with_context(|| format!("read node init profile {}", source.display()))?;
+    let document: serde_json::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+            .with_context(|| format!("parse node init profile {}", source.display()))?;
+    let Some(roles) = document.pointer("/policies/key_custody/roles") else {
+        return Ok(true);
+    };
+    let Some(operator) = roles.get("operator") else {
+        return Ok(false);
+    };
+    let classes = operator
+        .as_array()
+        .with_context(|| format!("node init profile {profile}: operator custody is not a list"))?;
+    Ok(classes
+        .iter()
+        .any(|class| class.as_str() == Some("platform_held")))
+}
+
 #[derive(Clone, Copy)]
 pub enum FastFixtureProfile {
     Core,
@@ -564,15 +593,26 @@ pub fn populate_initialized_state_with_profile_and_identities(
         .context("materialize complete node policy generation")?;
 
     // ── Operator Ed25519 identity ──
-    write_key_file_signing_key(
-        &state_path
-            .join(AI_DIR)
-            .join("node")
-            .join("operator")
-            .join("signing")
-            .join("private_key.pem"),
-        &user,
-    )
+    // Sealed in a class the profile's signed key_custody admits for the
+    // operator role: under the test unlock (`platform_held`) where it is
+    // admitted, otherwise under a password slot (`operator_unlocked`), which
+    // the node judges from the file's header and never opens.
+    let operator_key_path = state_path
+        .join(AI_DIR)
+        .join("node")
+        .join("operator")
+        .join("signing")
+        .join("private_key.pem");
+    if authored_operator_custody_admits_platform_held(profile.name())? {
+        write_key_file_signing_key(&operator_key_path, &user)
+    } else {
+        lillux::crypto::test_unlock::create_password_signing_key_file(
+            &operator_key_path,
+            "fixture",
+            &user,
+        )
+        .map_err(anyhow::Error::msg)
+    }
     .with_context(|| format!("write operator signing key under {}", state_path.display()))?;
 
     // The operator's public genesis, which the daemon reads in place of the key.
@@ -646,7 +686,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
 pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
     // The fixture plays the operator's command-line tool, which is the one
     // process that holds the operator key.
-    let operator = lillux::crypto::load_signing_key(
+    let operator = lillux::crypto::test_unlock::load_fixture_signing_key(
         &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
             .operator_signing_key_path(),
     )

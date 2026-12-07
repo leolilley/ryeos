@@ -42,7 +42,6 @@ pub const REASON_TOO_SHORT: &str = "too_short";
 
 const DERIVE_SALT: &[u8] = b"ryeos/platform-unlock/v1";
 const DERIVE_INFO: &[u8] = b"supplied_secret";
-const RETAINED_DESCRIPTOR_FLOOR: i32 = 1100;
 
 /// Where the platform's secret lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -505,16 +504,11 @@ pub fn forward_to_command(
     use std::os::unix::process::CommandExt as _;
     let sealed = crate::sealed_secret_descriptor::seal_secret_payload(&secret.0)?;
     let source = sealed.file().as_raw_fd();
-    // SAFETY: `source` is a live descriptor owned by `sealed`; F_DUPFD_CLOEXEC
-    // makes an independent close-on-exec copy that stays open until this
-    // process exits, so the spawn can map it.
-    let copy = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, RETAINED_DESCRIPTOR_FLOOR) };
-    if copy < 0 {
-        return Err(format!(
-            "retain the platform unlock descriptor: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+    // An independent close-on-exec copy that stays open until this process
+    // exits, so the spawn can map it.
+    let copy =
+        crate::sealed_secret_descriptor::retain_close_on_exec_copy(source, FORWARDED_DESCRIPTOR)
+            .map_err(|error| format!("retain the platform unlock descriptor: {error}"))?;
     // SAFETY: the closure runs between fork and exec and calls only dup2,
     // which is async-signal-safe; dup2 clears close-on-exec on the new number.
     unsafe {

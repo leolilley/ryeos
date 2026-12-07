@@ -28,6 +28,50 @@ pub fn seal_secret_payload(payload: &[u8]) -> Result<InheritedDescriptorAuthorit
     crate::sealed_memfd(SEALED_SECRET_FILE_NAME, payload)
 }
 
+/// The number a retained copy prefers: well above the low fixed numbers a
+/// child finds its hand-offs at.
+const RETAINED_COPY_PREFERRED_FLOOR: i32 = 1100;
+
+/// Make a close-on-exec copy of `source` that this process keeps, so that a
+/// later spawn can `dup2` it onto `mapped_onto` in the child. The copy never
+/// sits on `mapped_onto` itself: `dup2` of a number onto itself leaves
+/// close-on-exec set and the child would not inherit it.
+///
+/// The copy prefers a number at or above 1100. `F_DUPFD` refuses (`EINVAL`) a
+/// floor at or above the soft descriptor limit, which is 1024 under many
+/// service managers and under `sudo`; then the lowest free number is taken.
+pub fn retain_close_on_exec_copy(source: i32, mapped_onto: i32) -> std::io::Result<i32> {
+    // SAFETY: F_DUPFD_CLOEXEC creates a new descriptor or fails; it changes
+    // nothing about `source`.
+    let preferred =
+        unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, RETAINED_COPY_PREFERRED_FLOOR) };
+    if preferred >= 0 {
+        return Ok(preferred);
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() != Some(libc::EINVAL) {
+        return Err(error);
+    }
+    // SAFETY: as above.
+    let first = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, 3) };
+    if first < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if first != mapped_onto {
+        return Ok(first);
+    }
+    // While `first` holds `mapped_onto`, the next copy lands elsewhere.
+    // SAFETY: as above.
+    let second = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, 3) };
+    let second_error = std::io::Error::last_os_error();
+    // SAFETY: `first` is the copy made above and owned only here.
+    unsafe { libc::close(first) };
+    if second < 0 {
+        return Err(second_error);
+    }
+    Ok(second)
+}
+
 /// Prove that a live descriptor is a regular sealable memory file carrying all
 /// four seals, and return its exact byte length. Nothing is read or changed.
 #[cfg(target_os = "linux")]
@@ -168,6 +212,17 @@ pub fn read_sealed_secret_payload(
 mod tests {
     use super::*;
     use std::os::fd::FromRawFd as _;
+
+    #[test]
+    fn a_retained_copy_is_close_on_exec_and_never_the_mapped_number() {
+        let sealed = seal_secret_payload(b"value").unwrap();
+        let raw = sealed.inherited_descriptor().unwrap() as i32;
+        let copy = retain_close_on_exec_copy(raw, 977).unwrap();
+        assert_ne!(copy, 977);
+        let flags = unsafe { libc::fcntl(copy, libc::F_GETFD) };
+        assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        unsafe { libc::close(copy) };
+    }
 
     #[test]
     fn payload_round_trips_and_descriptor_is_cloexec() {
