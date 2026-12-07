@@ -3730,9 +3730,9 @@ fn validate_resolution_signer_authority(
                     node.resolved_ref
                 )
             })?;
-            if !lillux::valid_hash(signer) || signer.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
                 bail!(
-                    "admitted resolution node `{}` has a non-canonical signer fingerprint",
+                    "admitted resolution node `{}` has a non-canonical signer fingerprint: {error}",
                     node.resolved_ref
                 );
             }
@@ -10254,5 +10254,41 @@ mod tests {
             terminal_error_summary(&raw).as_deref(),
             Some("Error: compile graph Caused by: bad expression")
         );
+    }
+}
+
+#[cfg(test)]
+mod signer_case_tests {
+    use super::*;
+    use ryeos_engine::resolution::{ResolutionStepName, ResolvedAncestor};
+
+    fn signed_node(signer: &str) -> ResolvedAncestor {
+        ResolvedAncestor {
+            requested_id: "example".to_string(),
+            resolved_ref: "directive:example".to_string(),
+            source_path: PathBuf::from("/project/.ryeos/directives/example.md"),
+            source_space: ItemSpace::Project,
+            source_root: ItemSourceRoot::Project,
+            trust_class: ryeos_engine::resolution::TrustClass::TrustedProject,
+            signer_fingerprint: Some(signer.to_owned()),
+            alias_resolution: None,
+            added_by: ResolutionStepName::PipelineInit,
+            raw_content: "# Example\n".to_string(),
+            source_content_digest: "1".repeat(64),
+            raw_content_digest: "2".repeat(64),
+        }
+    }
+
+    #[test]
+    fn an_uppercase_signer_fingerprint_is_refused_in_an_admitted_resolution() {
+        validate_resolution_signer_authority(&signed_node(&"ab".repeat(32))).unwrap();
+        let error = validate_resolution_signer_authority(&signed_node(&"AB".repeat(32)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("non-canonical signer fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 }

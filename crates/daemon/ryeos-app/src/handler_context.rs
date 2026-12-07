@@ -423,10 +423,7 @@ impl HandlerContext {
             .fingerprint
             .strip_prefix("fp:")
             .unwrap_or(&self.fingerprint);
-        let is_key = hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        let is_key = lillux::crypto::Fingerprint::parse(hex).is_ok();
         is_key.then(|| crate::seat_authority::ThreadReader::for_signed_key(hex))
     }
 
@@ -1357,6 +1354,15 @@ mod tests {
             Some(crate::seat_authority::ThreadReader::for_signed_key(&key()))
         );
         assert!(!ctx.has_seat_reader());
+    }
+
+    #[test]
+    fn an_uppercase_key_principal_reads_no_thread() {
+        let upper = "A".repeat(64);
+        for fingerprint in [upper.clone(), format!("fp:{upper}")] {
+            let ctx = HandlerContext::new(fingerprint, vec![], true);
+            assert_eq!(ctx.thread_reader(), None, "{}", ctx.fingerprint);
+        }
     }
 
     #[test]

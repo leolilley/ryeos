@@ -385,7 +385,8 @@ pub(crate) fn compile_session_binding(
                 },
                 &composition.compile_body,
                 |target_ref| compile_target(generation, &prepared, target_ref),
-            )?;
+            )
+            .map_err(crate::compiled_binding::view_shape_refusal_to_handler)?;
             let sanitized = binding.sanitize_effective_surface(&composition.compile_body)?;
             let presentation = composition.into_presentation(sanitized)?;
             Ok((binding, presentation))
