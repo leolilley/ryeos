@@ -1487,18 +1487,15 @@ pub fn group_holds_only_zombie_leader(
 pub(crate) fn proc_mount_super_options(mountinfo: &str) -> Option<String> {
     // A later line is mounted over an earlier one at the same point, so the
     // last matching line is the topmost mount: search from the end.
-    mountinfo
-        .lines()
-        .rev()
-        .find_map(|line| {
-            let (before, after) = line.split_once(" - ")?;
-            let mount_point = before.split_whitespace().nth(4)?;
-            let mut tail = after.split_whitespace();
-            let fs_type = tail.next()?;
-            let _source = tail.next()?;
-            let options = tail.next().unwrap_or("");
-            (mount_point == "/proc" && fs_type == "proc").then(|| options.to_owned())
-        })
+    mountinfo.lines().rev().find_map(|line| {
+        let (before, after) = line.split_once(" - ")?;
+        let mount_point = before.split_whitespace().nth(4)?;
+        let mut tail = after.split_whitespace();
+        let fs_type = tail.next()?;
+        let _source = tail.next()?;
+        let options = tail.next().unwrap_or("");
+        (mount_point == "/proc" && fs_type == "proc").then(|| options.to_owned())
+    })
 }
 
 /// Whether a procfs with these super-block options shows every process to this
