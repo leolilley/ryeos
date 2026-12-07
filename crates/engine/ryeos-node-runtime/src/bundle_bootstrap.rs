@@ -576,13 +576,25 @@ mod tests {
 
         fn bundle_dir(&self, name: &str) -> PathBuf {
             let dir = self.root.path().join(".ryeos/bundles").join(name);
-            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(dir.join(".ryeos")).unwrap();
+            // A registered bundle holds a signed manifest, whose signer and
+            // digest its registration records.
+            std::fs::write(
+                dir.join(".ryeos/manifest.yaml"),
+                lillux::signature::sign_content(
+                    &format!("name: {name}\n"),
+                    &self.publisher,
+                    "#",
+                    None,
+                ),
+            )
+            .unwrap();
             dir
         }
 
         fn register_signed_by(&self, name: &str, bundle: &Path, key: &lillux::crypto::SigningKey) {
             std::fs::create_dir_all(self.registrations()).unwrap();
-            let body = serde_json::json!({ "kind": "node", "path": bundle });
+            let body = crate::bundle_tree::registration_body(bundle).unwrap();
             let yaml = serde_yaml::to_string(&body).unwrap();
             std::fs::write(
                 self.registrations().join(format!("{name}.yaml")),
@@ -939,20 +951,31 @@ mod tests {
         .unwrap()
     }
 
+    /// A registration body naming `/b` with a binding that parses.
+    fn bound_body() -> Value {
+        let manifest = "d".repeat(64);
+        serde_json::json!({
+            "kind": "node",
+            "path": "/b",
+            "publisher_fingerprint": "a".repeat(64),
+            "manifest_digest": manifest,
+            "files": { ".ryeos/manifest.yaml": manifest },
+        })
+    }
+
     #[test]
     fn registration_without_a_lane_parses_with_none() {
-        let record =
-            parse_bundle(&ctx(), &serde_json::json!({"kind": "node", "path": "/b"})).unwrap();
+        let record = parse_bundle(&ctx(), &bound_body()).unwrap();
         assert!(record.lane.is_none());
+        assert_eq!(record.publisher_fingerprint, "a".repeat(64));
+        assert_eq!(record.files.len(), 1);
     }
 
     #[test]
     fn registration_lane_is_carried_into_the_record() {
-        let record = parse_bundle(
-            &ctx(),
-            &serde_json::json!({"kind": "node", "path": "/b", "lane": lane_value()}),
-        )
-        .unwrap();
+        let mut body = bound_body();
+        body["lane"] = lane_value();
+        let record = parse_bundle(&ctx(), &body).unwrap();
         assert_eq!(record.lane.unwrap().name, "publication");
     }
 
@@ -960,12 +983,109 @@ mod tests {
     fn registration_with_a_malformed_lane_is_refused() {
         let mut lane = lane_value();
         lane["record_hash"] = serde_json::json!("not-hex");
-        let error = parse_bundle(
-            &ctx(),
-            &serde_json::json!({"kind": "node", "path": "/b", "lane": lane}),
-        )
-        .unwrap_err();
+        let mut body = bound_body();
+        body["lane"] = lane;
+        let error = parse_bundle(&ctx(), &body).unwrap_err();
         assert!(format!("{error:#}").contains("record_hash"), "{error:#}");
+    }
+
+    #[test]
+    fn a_registration_without_its_binding_is_refused() {
+        for field in ["publisher_fingerprint", "manifest_digest", "files"] {
+            let mut body = bound_body();
+            body.as_object_mut().unwrap().remove(field);
+            let error = parse_bundle(&ctx(), &body).unwrap_err();
+            assert!(format!("{error:#}").contains(field), "{field}: {error:#}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_digest_that_is_not_the_manifest_files_entry_is_refused() {
+        let mut body = bound_body();
+        body["manifest_digest"] = serde_json::json!("e".repeat(64));
+        let error = parse_bundle(&ctx(), &body).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("manifest digest"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_lane_whose_publisher_is_not_the_manifest_signer_is_refused() {
+        let mut body = bound_body();
+        body["lane"] = lane_value();
+        body["publisher_fingerprint"] = serde_json::json!("9".repeat(64));
+        let error = parse_bundle(&ctx(), &body).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("bundle_registration_publisher_mismatch"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_planted_a_changed_and_a_removed_file_each_refuse_a_native_start() {
+        let node = Node::new();
+        node.register("core");
+        let core = node.root.path().join(".ryeos/bundles/core");
+        std::fs::write(core.join("kept.txt"), b"kept").unwrap();
+        node.register_signed_by("core", &core, node.identity.signing_key());
+        assert!(node.loader().load_bundle_section().is_ok());
+
+        // Signed by an active trusted publisher, but nobody registered it.
+        std::fs::write(core.join("planted.py"), b"planted").unwrap();
+        let error = node.loader().load_bundle_section().unwrap_err();
+        assert_eq!(
+            BundleRegistrationRefusal::find(&error).unwrap().code,
+            crate::bundle_tree::BUNDLE_TREE_FILE_UNREGISTERED
+        );
+        std::fs::remove_file(core.join("planted.py")).unwrap();
+
+        std::fs::write(core.join("kept.txt"), b"changed").unwrap();
+        let error = node.loader().load_bundle_section().unwrap_err();
+        assert_eq!(
+            BundleRegistrationRefusal::find(&error).unwrap().code,
+            crate::bundle_tree::BUNDLE_TREE_FILE_CHANGED
+        );
+        std::fs::write(core.join("kept.txt"), b"kept").unwrap();
+
+        std::fs::remove_file(core.join("kept.txt")).unwrap();
+        let error = node.loader().load_bundle_section().unwrap_err();
+        assert_eq!(
+            BundleRegistrationRefusal::find(&error).unwrap().code,
+            crate::bundle_tree::BUNDLE_TREE_FILE_MISSING
+        );
+    }
+
+    #[test]
+    fn a_laned_bundle_with_a_planted_file_is_skipped_while_the_node_loads_the_rest() {
+        let node = Node::new();
+        node.register("core");
+        let pulled = node.bundle_dir("pulled");
+        let mut body = crate::bundle_tree::registration_body(&pulled).unwrap();
+        body["publisher_fingerprint"] = lane_value()["publisher_fingerprint"].clone();
+        body["lane"] = lane_value();
+        let yaml = serde_yaml::to_string(&body).unwrap();
+        std::fs::write(
+            node.registrations().join("pulled.yaml"),
+            lillux::signature::sign_content(&yaml, node.identity.signing_key(), "#", None),
+        )
+        .unwrap();
+        std::fs::write(pulled.join("planted.py"), b"planted").unwrap();
+
+        let (loaded, skipped) = node
+            .loader()
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert_eq!(
+            loaded.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["core"]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "pulled");
+        assert_eq!(
+            skipped[0].code,
+            crate::bundle_tree::BUNDLE_TREE_FILE_UNREGISTERED
+        );
     }
 
     // ── Signer standing at load ─────────────────────────────────────
@@ -1047,7 +1167,9 @@ mod tests {
 
     fn register_laned(node: &Node, name: &str, bundle: &Path) {
         std::fs::create_dir_all(node.registrations()).unwrap();
-        let body = serde_json::json!({ "kind": "node", "path": bundle, "lane": lane_value() });
+        let mut body = crate::bundle_tree::registration_body(bundle).unwrap();
+        body["publisher_fingerprint"] = lane_value()["publisher_fingerprint"].clone();
+        body["lane"] = lane_value();
         let yaml = serde_yaml::to_string(&body).unwrap();
         std::fs::write(
             node.registrations().join(format!("{name}.yaml")),
