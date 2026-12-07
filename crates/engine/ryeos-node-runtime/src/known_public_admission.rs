@@ -249,8 +249,13 @@ fn is_exempt(app_root: &Path, trust: &TrustStore, subject: AdmissionSubject<'_>)
             let bare = key.strip_prefix("fp:").unwrap_or(key);
             !bare.is_empty() && own_keys.iter().any(|own| own == bare)
         }
+        // The principal a key belongs to is the ownership resolver's answer,
+        // never computed here: an own key owns its principal, and a record
+        // pinned for it extends that principal.
         AdmissionSubject::Principal(principal) => own_keys.iter().any(|own| {
-            PrincipalId::solo(&format!("fp:{own}")).is_ok_and(|solo| solo == *principal)
+            trust
+                .owner_for(own)
+                .is_ok_and(|owner| owner.principal == *principal)
         }),
     }
 }
