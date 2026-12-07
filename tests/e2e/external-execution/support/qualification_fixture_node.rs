@@ -115,12 +115,11 @@ where
 
 /// Make `remote_operator` an operator of this node. A key from another node is
 /// this node's operator only through its own Active Operator-role signer
-/// entry here (what `ryeos trust pin --role operator` records); a key link
+/// entry here (what `ryeos trust pin --role operator` records); ownership
 /// alone gives it no operator authority. So register the remote key as an
-/// Operator signer, then pin its link into the owner the receiver's own
-/// operator acts for (signed by the receiver's operator and node and by the
-/// remote key), so ownership reads name that owner too.
-pub fn link_remote_operator(
+/// Operator signer, then pin a record of the receiver's own operator that adds
+/// the remote key, so ownership reads name that owner too.
+pub fn admit_remote_operator(
     state: &mut ryeos_app::state::AppState,
     remote_operator: &lillux::crypto::SigningKey,
 ) {
@@ -143,21 +142,9 @@ pub fn link_remote_operator(
     engine.trust_store = engine
         .trust_store
         .with_registry_record_for_tests(signer)
-        .with_succession_chain(&[]);
-    let owner = engine
-        .trust_store
-        .owner_for(&operator.principal_id())
-        .unwrap()
-        .principal
-        .to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        operator.signing_key(),
-        remote_operator,
-        &owner,
-        3600,
-    )
-    .unwrap();
-    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
+        .with_succession_chain(&[])
+        .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(
+            operator.signing_key(),
+            &[remote_operator],
+        ));
 }

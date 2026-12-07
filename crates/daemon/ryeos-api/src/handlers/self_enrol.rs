@@ -350,7 +350,6 @@ fn eligibility(
 fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> GrantTerms {
     GrantTerms {
         expires_at: GrantExpiry::At(now + eligible.admitted.policy().grant_lifetime_secs),
-        offline_constraints: Vec::new(),
         authorized_by: AuthorizedBy::principal_request(
             &ctx.fingerprint,
             ctx.signed_request_digest.clone(),
@@ -1187,7 +1186,6 @@ mod tests {
         let existing = grant_of(&node, &laptop).unwrap();
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
-            offline_constraints: Vec::new(),
             authorized_by: existing.authorized_by.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
@@ -1230,7 +1228,6 @@ mod tests {
         let existing = grant_of(&node, &laptop).unwrap();
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
-            offline_constraints: Vec::new(),
             authorized_by: existing.authorized_by.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
@@ -1448,7 +1445,6 @@ mod tests {
         let existing = grant_of(&node, &rotated).unwrap();
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
-            offline_constraints: Vec::new(),
             authorized_by: existing.authorized_by.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
@@ -1569,7 +1565,6 @@ mod tests {
         let existing = grant_of(&node, &laptop).unwrap();
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
-            offline_constraints: Vec::new(),
             authorized_by: existing.authorized_by.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
