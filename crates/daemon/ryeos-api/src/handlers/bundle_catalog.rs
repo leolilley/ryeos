@@ -378,6 +378,7 @@ pub async fn restore_genesis(
 ) -> Result<Value> {
     ctx.require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
+    let uploader = caller_key_hex(&ctx)?;
     let policy = state.node_policy.require::<BundlePublicationPolicy>()?;
     if req.bundle_publication_policy_section_digest != policy.section_digest()?
         || req.node_policy_generation_digest != state.node_policy.generation_digest()
