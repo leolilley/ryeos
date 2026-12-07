@@ -1491,7 +1491,6 @@ impl FlowUi {
         }
     }
 
-    #[cfg(feature = "model-provider-setup")]
     async fn message(&mut self, title: &str, body: &str) -> Result<()> {
         loop {
             let mut lines = self.header(title);

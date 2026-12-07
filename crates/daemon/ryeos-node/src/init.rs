@@ -5252,15 +5252,18 @@ mod tests {
         }
     }
 
-    /// No file under `root` is a plain PEM or holds the key's seed bytes.
+    /// No file under `root` holds a plain PEM private key or the key's seed
+    /// bytes. Installed bundles may carry public PEM material, which is not a
+    /// key leak.
     fn assert_no_plain_key_under(root: &Path, seed: &[u8; 32]) {
         let mut files = Vec::new();
         every_file_under(root, &mut files);
+        let armour = b"PRIVATE KEY-----";
         for file in files {
             let bytes = fs::read(&file).expect("read file");
             assert!(
-                !bytes.windows(10).any(|window| window == b"-----BEGIN"),
-                "{} holds PEM armour",
+                !bytes.windows(armour.len()).any(|window| window == armour),
+                "{} holds PEM private-key armour",
                 file.display()
             );
             assert!(
