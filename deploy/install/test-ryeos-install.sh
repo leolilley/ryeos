@@ -87,7 +87,7 @@ rh=(--rehearsal --trust-pubkey "$tmp/pub.pem")
 # The installer's verifier block is the library's, and the inline official key
 # is the compiled one's fingerprint.
 block() { sed -n '/^# >>> release-manifest-verify$/,/^# <<< release-manifest-verify$/p' "$1"; }
-cmp <(block "$root/scripts/lib/release-manifest-verify.sh") <(block "$installer")
+cmp <(block "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh") <(block "$installer")
 
 # A good pair.
 "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" "${rh[@]}" > "$tmp/out.log"

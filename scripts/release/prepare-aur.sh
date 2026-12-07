@@ -11,8 +11,8 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=scripts/lib/ryeos-terminal.sh
 source "$root/scripts/lib/ryeos-terminal.sh"
 ryeos_term_init
-# shellcheck source=scripts/lib/release-manifest-verify.sh
-source "$root/scripts/lib/release-manifest-verify.sh"
+# shellcheck source=.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh
+source "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh"
 
 usage() {
     ryeos_term_fail "usage: $0 --tag vX.Y.Z --archive PATH --bundle-archive PATH --output DIR --signer-fingerprint HEX --manifest FILE --manifest-sig FILE [--trust-pubkey PEM (rehearsal manifests only)]"

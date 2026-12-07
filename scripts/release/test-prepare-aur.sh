@@ -223,14 +223,14 @@ refuses "a signature made without the context prefix" --archive "$tmp/v1.2.3.tar
 
 # The inline official key and fingerprint are the compiled ones, and the
 # installer carries a byte-identical copy of the verifier block.
-[[ "$(sed -n 's/^_RYEOS_OFFICIAL_PUBLISHER_FP=//p' "$root/scripts/lib/release-manifest-verify.sh")" == "$official_fp" ]] || {
+[[ "$(sed -n 's/^_RYEOS_OFFICIAL_PUBLISHER_FP=//p' "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh")" == "$official_fp" ]] || {
     echo "the inline official publisher fingerprint differs from the compiled one" >&2
     exit 1
 }
 block() { sed -n '/^# >>> release-manifest-verify$/,/^# <<< release-manifest-verify$/p' "$1"; }
-[[ -n "$(block "$root/scripts/lib/release-manifest-verify.sh")" ]]
-cmp <(block "$root/scripts/lib/release-manifest-verify.sh") <(block "$root/deploy/install/ryeos-install.sh") || {
-    echo "ryeos-install.sh's verifier block differs from scripts/lib/release-manifest-verify.sh" >&2
+[[ -n "$(block "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh")" ]]
+cmp <(block "$root/.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh") <(block "$root/deploy/install/ryeos-install.sh") || {
+    echo "ryeos-install.sh's verifier block differs from .ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh" >&2
     exit 1
 }
 

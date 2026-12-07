@@ -40,7 +40,9 @@ mod tests {
     #[test]
     fn the_shell_verifier_holds_the_compiled_key_and_fingerprint() {
         use base64::Engine as _;
-        let script = include_str!("../../../../../scripts/lib/release-manifest-verify.sh");
+        let script = include_str!(
+            "../../../../../.ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh"
+        );
         let raw = pinned_raw();
         // The fixed ASN.1 prefix of an Ed25519 SubjectPublicKeyInfo.
         let mut der = vec![
@@ -52,7 +54,7 @@ mod tests {
             script.contains(&format!(
                 "-----BEGIN PUBLIC KEY-----\n{pem_body}\n-----END PUBLIC KEY-----"
             )),
-            "scripts/lib/release-manifest-verify.sh does not hold the compiled official key"
+            ".ryeos/tools/ryeos/development/release-manifest/lib/release-manifest-verify.sh does not hold the compiled official key"
         );
         assert!(script.contains(&format!(
             "_RYEOS_OFFICIAL_PUBLISHER_FP={}",
