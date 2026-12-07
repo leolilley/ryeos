@@ -1430,12 +1430,27 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
             "signer_fingerprint": applied.result["signer_fingerprint"],
             "receipt": applied.receipt.digest()?,
             "capacity_amendment": capacity_amendment,
+            "added": applied.result["added"],
+            "widens": applied.result["widens"],
         }))?;
     } else {
         console.text(&format!(
             "Installed signed node policy: {}\n",
             installed.display()
         ))?;
+        // The operation judges whether the apply grants more than what was
+        // installed (or than the section's absence, when it was added).
+        if applied.result["widens"].as_bool() == Some(true) {
+            console.text(&format!(
+                "This {} the `{}` section and widens the node's policy\n",
+                if applied.result["added"].as_bool() == Some(true) {
+                    "adds"
+                } else {
+                    "replaces"
+                },
+                args.section
+            ))?;
+        }
         if let Some(amendment) = &capacity_amendment {
             let already = amendment["already_applied"].as_bool().unwrap_or(false);
             console.text(&format!(

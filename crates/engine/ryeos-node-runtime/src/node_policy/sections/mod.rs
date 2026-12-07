@@ -52,6 +52,24 @@ pub struct SectionJudge {
     pub grants_nothing: fn() -> serde_json::Value,
 }
 
+/// Whether applying `applied` to `section` widens the node's policy: judged
+/// against the installed body, or, for a section the generation does not hold,
+/// against what its absence grants. A section with no judge, or an unreadable
+/// body, reads as widening.
+pub fn applied_widens(
+    section: &str,
+    installed: Option<&serde_json::Value>,
+    applied: &serde_json::Value,
+) -> bool {
+    let Some(judge) = section_judge(section) else {
+        return true;
+    };
+    match installed {
+        Some(installed) => (judge.widens)(installed, applied),
+        None => (judge.widens)(&(judge.grants_nothing)(), applied),
+    }
+}
+
 /// The judge of a section, or `None` for a section type that declares none;
 /// such a section's difference is reported without a verdict.
 pub fn section_judge(section: &str) -> Option<SectionJudge> {

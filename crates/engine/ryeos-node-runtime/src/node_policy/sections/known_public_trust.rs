@@ -261,4 +261,20 @@ mod tests {
         .unwrap();
         assert_eq!(profiles_declaring_it(directory.path()), ["planted.yaml"]);
     }
+
+    #[test]
+    fn applying_rehearsal_over_refuse_widens_and_the_reverse_does_not() {
+        let rehearsal = serde_json::json!({ "schema": 1, "mode": "rehearsal" });
+        let refuse = grants_nothing();
+        let applied_widens = super::super::applied_widens;
+        // Replacing an installed section.
+        assert!(applied_widens(SECTION_NAME, Some(&refuse), &rehearsal));
+        assert!(!applied_widens(SECTION_NAME, Some(&rehearsal), &refuse));
+        assert!(!applied_widens(SECTION_NAME, Some(&rehearsal), &rehearsal));
+        // Adding it where the generation holds none.
+        assert!(applied_widens(SECTION_NAME, None, &rehearsal));
+        assert!(!applied_widens(SECTION_NAME, None, &refuse));
+        // A section with no judge reads as widening.
+        assert!(applied_widens("no_such_section", Some(&refuse), &refuse));
+    }
 }
