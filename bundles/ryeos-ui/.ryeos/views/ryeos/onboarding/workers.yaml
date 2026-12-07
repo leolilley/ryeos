@@ -1,0 +1,39 @@
+# ryeos:signed:2026-12-07T01:30:44Z:34b09235748d2bdc00aab994da6f1e1fde860e29b6421461353155e9d90698e4:al+N7zmiymy2bC3mic79ekiTAtmmszPvtt2vMKVvyjq5DhNq4lac8iMASiP2PeBhE/xEq0DnaUHyq23r7ou/Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: onboarding-workers
+title: Workers
+version: "1.0.0"
+description: The first-run onboarding screen "workers"; its words are the signed onboarding wording and its one action advances the caller's own marker.
+
+widget: sections
+sources:
+  default:
+    ref: service:ui/ryeos-ui/config/get
+    params: {}
+affordances:
+  - id: advance
+    label: Continue
+    invoke:
+      plane: rye
+      ref: service:ui/ryeos-ui/onboarding/advance
+      args:
+        to: "{record.to}"
+sections:
+  - title: ""
+    source_channel: default
+    collection: onboarding_screen.steps.workers.heading
+    projection:
+      primary: text
+  - title: ""
+    source_channel: default
+    collection: onboarding_screen.steps.workers.paragraphs
+    projection:
+      primary: text
+  - title: ""
+    source_channel: default
+    collection: onboarding_screen.steps.workers.actions
+    projection:
+      primary: text
+    activate: advance
+refresh:
+  on_hint: [service]
+  after_invoke: true

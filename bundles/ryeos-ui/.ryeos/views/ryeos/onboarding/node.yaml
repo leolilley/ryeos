@@ -1,0 +1,39 @@
+# ryeos:signed:2026-12-07T01:30:44Z:446007895c509fa30d904bcf3c9be750fe7a0ac4f60783de795c4ae115b5caa2:edAlhD2ogdcuVCjqp8+EVCUlcSD1wgbwegejYYoUF/5r0fFVfPMZ65TLE8BqKJy91nO3bRXy/ZdAzuQpUAY7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: onboarding-node
+title: This node
+version: "1.0.0"
+description: The first-run onboarding screen "node"; its words are the signed onboarding wording and its one action advances the caller's own marker.
+
+widget: sections
+sources:
+  default:
+    ref: service:ui/ryeos-ui/config/get
+    params: {}
+affordances:
+  - id: advance
+    label: Continue
+    invoke:
+      plane: rye
+      ref: service:ui/ryeos-ui/onboarding/advance
+      args:
+        to: "{record.to}"
+sections:
+  - title: ""
+    source_channel: default
+    collection: onboarding_screen.steps.node.heading
+    projection:
+      primary: text
+  - title: ""
+    source_channel: default
+    collection: onboarding_screen.steps.node.paragraphs
+    projection:
+      primary: text
+  - title: ""
+    source_channel: default
+    collection: onboarding_screen.steps.node.actions
+    projection:
+      primary: text
+    activate: advance
+refresh:
+  on_hint: [service]
+  after_invoke: true

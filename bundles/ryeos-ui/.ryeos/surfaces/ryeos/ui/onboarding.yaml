@@ -1,0 +1,46 @@
+# ryeos:signed:2026-12-07T01:30:44Z:8d6b7b20ffbf79b18ed0ae50fb5f720be480e1f5440cfd08920d54edd7097460:TJw9qrwn2T9jABkvC/T7nuFlrvBYjY440wSmEfYI8c2/i4mlJeTyANCflM46UvArxTk7m5YqupkZ9bULbsXbBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-onboarding
+title: Welcome
+version: "1.0.0"
+description: The first run of a new identity. Its view list is the ordered list of onboarding steps; the step shown follows the caller's own marker, read from the node.
+
+chip:
+  mark: grid
+
+# A root of its own: it names only what the first-run screens read and the one
+# act that moves the marker.
+capabilities:
+  sources:
+    - ryeos.execute.service.ui/ryeos-ui/config/get
+  affordances:
+    - ryeos.execute.service.ui/ryeos-ui/onboarding/advance
+
+sources:
+  # The marker steers the shown view; the words and the next step of each
+  # screen ride the same read.
+  onboarding_step:
+    ref: service:ui/ryeos-ui/config/get
+    role: onboarding_step
+    refresh: { on_hint: [service] }
+
+tiling:
+  mode: master_stack
+  master: { side: right, arrange: vertical, ratio: 1.0, count: 1 }
+  stack: { arrange: horizontal }
+  insert: end
+
+tiles: []
+
+style:
+  border: thin
+  view_set_tabs: false
+
+view_sets: []
+
+library:
+  - group: Steps
+    views:
+      - view:ryeos/onboarding/welcome
+      - view:ryeos/onboarding/key
+      - view:ryeos/onboarding/node
+      - view:ryeos/onboarding/workers

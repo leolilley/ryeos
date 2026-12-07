@@ -130,7 +130,7 @@ fn steps_of(surface: &Value) -> Vec<String> {
 
 /// The steps of the installed, trusted onboarding Surface. Resolved with no
 /// project, so no project can add, drop or reorder one.
-fn installed_steps(state: &AppState) -> Result<Vec<String>> {
+pub(super) fn installed_steps(state: &AppState) -> Result<Vec<String>> {
     use ryeos_engine::contracts::{
         LogicalProject, LogicalProjectAbsence, SubjectResolutionAuthority,
     };

@@ -61,12 +61,53 @@ pub fn wording_from_config(mut value: Value) -> Result<Wording, String> {
     Ok(wording)
 }
 
+/// The step id a view ref names: the last segment of its path.
+fn step_id(view_ref: &str) -> &str {
+    view_ref.rsplit('/').next().unwrap_or(view_ref)
+}
+
+/// The words as the rows the onboarding views read: per step a `heading`, its
+/// `paragraphs` and one `actions` row whose `to` is the next step of the
+/// signed Surface's view list, or `complete` from the last. A step the
+/// Surface lists with no words, or words for a step it does not list, refuses
+/// the whole block: the screen shows all of its steps or none.
+pub fn screen_of(wording: &Wording, steps: &[String]) -> Result<Value, String> {
+    let ids: Vec<&str> = steps.iter().map(|step| step_id(step)).collect();
+    for id in &ids {
+        if !wording.steps.contains_key(*id) {
+            return Err(format!("onboarding wording has no step `{id}`"));
+        }
+    }
+    for id in wording.steps.keys() {
+        if !ids.contains(&id.as_str()) {
+            return Err(format!(
+                "onboarding wording names `{id}`, which the Surface does not list"
+            ));
+        }
+    }
+    let mut out = serde_json::Map::new();
+    for (index, id) in ids.iter().enumerate() {
+        let step = &wording.steps[*id];
+        let to = steps.get(index + 1).map_or("complete", String::as_str);
+        out.insert(
+            (*id).to_string(),
+            json!({
+                "heading": [{ "text": step.title }],
+                "paragraphs": step.paragraphs.iter().map(|text| json!({ "text": text })).collect::<Vec<_>>(),
+                "actions": [{ "text": step.continue_label, "to": to }],
+            }),
+        );
+    }
+    Ok(json!({ "steps": out }))
+}
+
 /// The signed words, as the response block clients read under
 /// `/onboarding_screen`.
 pub fn load_wording(state: &AppState) -> Result<Value> {
     let value = super::ui_attention::load_signed_config(state, CONFIG_PATH, CONFIG_REF)?;
     let wording = wording_from_config(value).map_err(HandlerError::Internal)?;
-    Ok(json!(wording))
+    let steps = super::ui_onboarding::installed_steps(state)?;
+    Ok(screen_of(&wording, &steps).map_err(HandlerError::Internal)?)
 }
 
 #[cfg(test)]
@@ -93,6 +134,39 @@ mod tests {
         assert!(text("key").contains("operator of this node, the one who may"));
         assert!(text("key").contains("a vault, an encrypted store"));
         assert!(text("node").contains("A node is the program"));
+    }
+
+    fn four() -> Vec<String> {
+        ["welcome", "key", "node", "workers"]
+            .map(|id| format!("view:ryeos/onboarding/{id}"))
+            .to_vec()
+    }
+
+    #[test]
+    fn each_step_gets_rows_and_the_next_step_to_go_to() {
+        let wording = wording_from_config(shipped()).unwrap();
+        let screen = screen_of(&wording, &four()).unwrap();
+        let steps = &screen["steps"];
+        assert_eq!(
+            steps["welcome"]["actions"][0]["to"],
+            "view:ryeos/onboarding/key"
+        );
+        assert_eq!(steps["workers"]["actions"][0]["to"], "complete");
+        assert_eq!(steps["key"]["heading"][0]["text"], "Your key");
+        assert!(steps["node"]["paragraphs"].as_array().unwrap().len() >= 2);
+    }
+
+    #[test]
+    fn a_step_without_words_or_words_without_a_step_refuse_the_block() {
+        let wording = wording_from_config(shipped()).unwrap();
+        let mut extra = four();
+        extra.push("view:ryeos/onboarding/extra".into());
+        assert!(screen_of(&wording, &extra).unwrap_err().contains("`extra`"));
+        assert!(
+            screen_of(&wording, &four()[..3])
+                .unwrap_err()
+                .contains("`workers`")
+        );
     }
 
     #[test]
