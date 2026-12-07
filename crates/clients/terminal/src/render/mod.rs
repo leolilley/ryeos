@@ -297,6 +297,7 @@ fn page_title(title: &str, page: bool, focused: bool) -> String {
 /// exceeds 4, and the first child clamped to at least 1. The shared,
 /// policy-parameterized resolver (Phase B) replaces this with this exact
 /// behavior under a `GridPolicy` — these tests are its guard.
+#[cfg(test)]
 fn split_rect(rect: Rect, axis: RyeosSplitAxisVm, ratio: f32) -> (Rect, Option<Rect>) {
     split_rect_with(rect, axis, ratio, false)
 }
