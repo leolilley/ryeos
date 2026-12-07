@@ -217,6 +217,64 @@ pub fn known_public_beside_third_party<'a>(
     Some((known_public.0, third_party))
 }
 
+/// The first key the node holds Active whose private half is published, or
+/// `None`. While such a key is trusted, anything anyone signs with it loads,
+/// so a node holding it admits no principal other than its own operator
+/// unless its operator declares it a rehearsal node. A retired or revoked key
+/// does not count: a retired signer admits no new registration and verifies
+/// only what the node held when it was retired.
+pub fn active_known_public<'a>(
+    held: impl IntoIterator<Item = (&'a str, SignerStatus)>,
+) -> Option<&'a str> {
+    held.into_iter()
+        .find(|(fingerprint, status)| {
+            *status == SignerStatus::Active
+                && (is_known_public(fingerprint) || test_known_public::contains(fingerprint))
+        })
+        .map(|(fingerprint, _)| fingerprint)
+}
+
+/// Tests cannot pin the development key on every fixture node, so a test may
+/// mark one of its own keys as known-public on the current thread, for
+/// [`active_known_public`] only. It feeds no other judgement, so it can make
+/// the admission guard refuse more, never anything load or verify more.
+#[cfg(any(test, feature = "test-support"))]
+mod test_known_public {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ADDED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn contains(fingerprint: &str) -> bool {
+        ADDED.with(|added| added.borrow().iter().any(|f| f == fingerprint))
+    }
+
+    /// Keeps `fingerprint` known-public on this thread until dropped.
+    pub struct TreatedAsKnownPublic(String);
+
+    impl Drop for TreatedAsKnownPublic {
+        fn drop(&mut self) {
+            ADDED.with(|added| added.borrow_mut().retain(|f| f != &self.0));
+        }
+    }
+
+    pub fn treat_as_known_public(fingerprint: &str) -> TreatedAsKnownPublic {
+        ADDED.with(|added| added.borrow_mut().push(fingerprint.to_owned()));
+        TreatedAsKnownPublic(fingerprint.to_owned())
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+mod test_known_public {
+    pub(super) fn contains(_fingerprint: &str) -> bool {
+        false
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub use test_known_public::{TreatedAsKnownPublic, treat_as_known_public};
+
 /// Known-public keys a node still holds as retired, for doctor's warning
 /// that the move off the development key is unfinished.
 pub fn retired_known_public<'a>(
@@ -408,5 +466,39 @@ mod tests {
                 "admitted because new registrations under a retired signer are refused"
             )
         };
+    }
+
+    #[test]
+    fn only_an_active_known_public_key_counts_as_trusted() {
+        assert_eq!(
+            active_known_public([(DEV, SignerStatus::Active)]),
+            Some(DEV)
+        );
+        assert_eq!(active_known_public([(DEV, SignerStatus::Retired)]), None);
+        assert_eq!(active_known_public([(DEV, SignerStatus::Revoked)]), None);
+        assert_eq!(
+            active_known_public([
+                (OFFICIAL, SignerStatus::Active),
+                (THIRD_PARTY, SignerStatus::Active)
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_key_treated_as_known_public_counts_only_while_held_and_only_here() {
+        {
+            let _held = treat_as_known_public(THIRD_PARTY);
+            assert_eq!(
+                active_known_public([(THIRD_PARTY, SignerStatus::Active)]),
+                Some(THIRD_PARTY)
+            );
+            // It feeds no other judgement.
+            assert!(!is_known_public(THIRD_PARTY));
+        }
+        assert_eq!(
+            active_known_public([(THIRD_PARTY, SignerStatus::Active)]),
+            None
+        );
     }
 }

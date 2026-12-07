@@ -13,6 +13,7 @@ pub mod host_access;
 pub mod hosted;
 pub mod ingest_ignore;
 pub mod isolation;
+pub mod known_public_trust;
 pub mod launch_trust;
 pub mod maintenance;
 pub mod membership;
@@ -89,6 +90,11 @@ pub fn section_judge(section: &str) -> Option<SectionJudge> {
             widens: native_capacity::widens,
             parses: native_capacity::parses,
             grants_nothing: native_capacity::grants_nothing,
+        }),
+        known_public_trust::SECTION_NAME => Some(SectionJudge {
+            widens: known_public_trust::widens,
+            parses: known_public_trust::parses,
+            grants_nothing: known_public_trust::grants_nothing,
         }),
         _ => None,
     }
