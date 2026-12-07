@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T21:48:21Z:de061de7defb6ccdf88f79fefe7b8ec09ec2a9cb0483d692a9e9c0878898b514:r0R/RXvMMYcSpoBIiNQjzkNefoa16Q1RL9XBKpDKK2HRPipLyCpz2i7n1SHBpToYOc4zm6NiwrzMd6IpA61YCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:24:43Z:1d57dce0c4a6784ca85ccddf921fc986d2a18143c1e97d029f35ef8871e9d7d6:oTUyHIkRMDM0UckDzC2FxuodFLMnwbVMO9KaANmWcbttNwg0C+hvzGQj+RWAsHhGg7FGv42OhFD5I46mifPbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -80,7 +80,7 @@ that class's `scope_ceiling`; a grant carries no ceiling of its own, so the
 class comes from the node-signed retained token record and the ceiling from the
 applied membership policy. The operator sees every grant and who granted it.
 Any other verified key sees only the grants of keys with its own owner (its own
-grant and its linked keys') and never `granted_by`; the page total counts only
+grant and those of the other keys its owner's principal record adds) and never `granted_by`; the page total counts only
 those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
 for every caller when any revocation tombstone on the node fails to verify:
 that is a fact about the node, and it names no grant and no count. A label
@@ -139,8 +139,9 @@ authentication reads it back through the grant's `granted_by`. A token grant
 whose retained record is missing, altered or classless, or whose class the
 policy no longer names, is refused `membership_class_unknown`; a key that
 is the operator (the configured operator key, or an Active Operator-role
-signer) is never judged by membership. A key linked to the operator's owner
-holds no operator authority and is judged by membership like any other.
+signer) is never judged by membership. Another key of the operator's
+principal holds no operator authority and is judged by membership like any
+other.
 
 The claim signature covers:
 

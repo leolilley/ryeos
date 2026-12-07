@@ -1876,7 +1876,7 @@ fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<Pri
         return PrincipalStore::resolve_with(&resolver, &user_principal_id);
     }
     require_local_store_principal(ctx, state)?;
-    PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)
+    PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)
 }
 
 async fn locked_principal_store(
@@ -1891,7 +1891,7 @@ async fn locked_principal_store(
         return PrincipalStore::locked_with(&resolver, &user_principal_id).await;
     }
     require_local_store_principal(ctx, state)?;
-    PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await
+    PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await
 }
 
 fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
@@ -2049,7 +2049,7 @@ pub(crate) fn authorize_launch_project(
     let requested = canonical_project_root(requested_root, &state.config.app_root)?;
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
-    let store = PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)?;
+    let store = PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)?;
     let registered_project_id = store
         .load_projects()?
         .projects
@@ -2070,7 +2070,7 @@ pub(crate) async fn lock_launch_project_registration(
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
     let store = if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-        PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await?
+        PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await?
     } else {
         let resolver = HostedPrincipalResolver::for_app_root(
             &state.config.app_root,
@@ -2396,12 +2396,12 @@ mod tests {
     }
 
     /// A node registry with three active keys: `a`, `b` (a different
-    /// person), and `c`, which a live key link joins to `a`'s principal.
+    /// person), and `c`, which `a`'s pinned principal record adds.
     /// Returns the keys as `fp:` fingerprints in that order.
     fn person_registry() -> (ryeos_engine::trust::TrustStore, [String; 3]) {
         use ryeos_engine::trust::{
-            KeyLinkEntry, SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionGraph,
-            TrustStore, compute_fingerprint,
+            SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore, compute_fingerprint,
+            principal_pin_for_tests,
         };
         let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
         let keys =
@@ -2422,22 +2422,10 @@ mod tests {
                 )
             })
             .collect();
-        let principal = SuccessionGraph::default()
-            .ownership_of(&bare[0])
-            .unwrap()
-            .principal;
-        let link = KeyLinkEntry {
-            id: "link-test".into(),
-            principal,
-            key: bare[2].clone(),
-            linked_by: bare[0].clone(),
-            created_at_secs: 1,
-            not_after_secs: u64::MAX,
-        };
         let trust = TrustStore::from_registry(node, records)
             .unwrap()
             .with_succession_chain(&[])
-            .with_key_links(vec![link]);
+            .with_pinned_record_for_tests(principal_pin_for_tests(&keys[0], &[&keys[2]]));
         (trust, [0, 1, 2].map(|index| format!("fp:{}", bare[index])))
     }
 
@@ -2458,7 +2446,7 @@ mod tests {
         )
         .unwrap();
 
-        // Key C, joined to A's person, lists the same project from the same file.
+        // Key C, which A's record adds, lists the same project from the same file.
         let from_c = PrincipalStore::resolve_with(&resolver, &key_c).unwrap();
         assert_eq!(from_c.paths(), from_a.paths());
         let listed = from_c.load_projects().unwrap().projects;

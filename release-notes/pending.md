@@ -21,7 +21,7 @@ new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
 policy generation was built from a profile whose shipped content changed), `D5`
 (native substrate identity of the installed binaries differs), `D6` (runtime
 operator schema epoch), `D7` (the publication store holds a document of an
-older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store or calibration platform evidence, is at a schema this build refuses), joined with `, `; or `fresh-install-only`; or
+older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store or calibration platform evidence, is at a schema this build refuses, or a removed record such as a key link file is still present), joined with `, `; or `fresh-install-only`; or
 `none: <reason>` when the cut needs nothing on an existing node. A release that
 crosses a minor or major version as a clean cut (every node reinstalls fresh)
 may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
@@ -61,6 +61,14 @@ signer never adds another one. A second known limit, beside the callback
 one: a guest scratch area keeps the authority judged when it was issued and
 is not re-judged at use.
 
+## Key links removed
+
+Key links are gone: `ryeos key link-body`, `link-sign`, `link` and `unlink`, the offline operations `node.key.link` and `node.key.unlink`, and the node's link store. A second key joins its owner only when the owner's principal record lists it (an `add_key` event signed by an existing key of the owner and by the new key), pinned with `ryeos trust principal pin`; what the key may do still comes from its own grant, and the grant's expiry limits it. This release has no command that writes record events; a later release before 0.6.0 adds one. Until then a key that was linked can be given its own grant with `ryeos authorize-client`: a grant gives it scopes but not its owner, so the owner's threads and project heads do not show under the grant.
+
+A node that still holds link files does not start: `ryeos node upgrade --dry-run` lists each file as a stored-record finding (D8), so `ryeos start` refuses `node_upgrade_required`, and the daemon itself refuses `key_links_retired`, listing each link's key, principal and expiry; `ryeos node doctor` lists the same files. A signed request for `node.key.link` or `node.key.unlink` is refused as an unknown operation. Items signed by a formerly linked key under an `own:`-scoped signer record stop verifying as its person's until the person's record adds the key. `ryeos node doctor` gains `principal_keys_without_grant`: keys a pinned record lists as active that hold no live grant here.
+
+Grants are no longer narrowed to one request's arguments: the grant field `offline_constraints`, the grant-use ledger, `ryeos-core-tools authorize-client --offline-bind` and the authorization policy's `single_use_grant_max_lifetime_secs` are gone. A grant that still carries `offline_constraints` is refused `grant_constraints_retired`; re-issue it without them. Offline-operation refusal records that name a removed refusal reason (the grant-constraint reasons and `key_link_grant_not_operator_issued`) are ignored: they drop from refusal listings, and they may be deleted.
+
 ## Upgrading an installed node from rc.1
 
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
@@ -90,9 +98,17 @@ The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shi
 
 Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
 
+## Web fetch
+
+The web fetch tool's private-network check now also refuses shared address space (100.64.0.0/10), the benchmarking and reserved ranges, multicast, site-local addresses and the IPv6 forms that carry an IPv4 address (NAT64, 6to4, IPv4-compatible). With private blocking on, a fetch an environment proxy (`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, minus `NO_PROXY`) would carry is refused with `fetch_proxy_unchecked` and nothing is sent; a host that can only reach the network through a proxy needs two steps: the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml`, and the tool call passes `block_private_networks: false`.
+
 ## Setup steps
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
+
+## Local operator files and the app root
+
+A node started with `--app-root` and no matching `RYEOS_APP_ROOT` could write its local operator's project list, ryeos-ui settings, recent list and terminal home under the user's default data directory (`.local/share/ryeos`). Every node started with `ryeos start` was such a node, because its daemon runs under the host service with no `RYEOS_APP_ROOT`. Those files stay there; this release no longer reads or writes them. To keep them, move `.ryeos/config/projects.yaml`, the ryeos-ui settings `.ryeos/config/ryeos-ui.yaml`, and the ryeos-ui and ryeos-tty state files (`.ryeos/state/ryeos-ui/recent.yaml`, `.ryeos/state/ryeos-tty/home.yaml`) into the node's own app root, with the node stopped.
 
 ## Cuts
 
@@ -150,6 +166,47 @@ The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a vers
 Detector: D8
 Operator steps:
 1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
+
+### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::KEY_LINK_SCHEMA
+
+Key links (`ryeos/key-link/v1`) are removed; see "Key links removed" above. The node never reads a link file again: while any remain, the upgrade check finds each (D8) and start refuses, and the daemon refuses `key_links_retired`, listing each.
+
+Detector: D8
+
+Operator steps:
+1. Nodes that never linked a key: none.
+2. Otherwise, with the node stopped, note the keys `ryeos node doctor` lists under `key_links_retired`.
+3. For each key that should keep its owner, add it to the owner's principal record and pin it with `ryeos trust principal pin` once record authoring is released, or meanwhile give it its own grant with `ryeos authorize-client` (scopes only, not ownership).
+4. Remove `<app>/.ryeos/node/trust/links/`, then `ryeos start`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::STORE_SCHEMA_VERSION
+
+The link store version that held `ryeos/key-link/v1` links and their withdrawals.
+
+Detector: D8
+
+Operator steps:
+1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
+
+### version crates/engine/ryeos-node-runtime/src/grant_use_ledger.rs::GRANT_USE_SCHEMA_VERSION
+
+The ledger of uses of constrained grants is removed with the constraints themselves. Nothing reads it.
+
+Detector: none: nothing in this release reads `node/auth/grant-uses`; the directory left on an older node is inert
+
+Operator steps:
+1. Optionally remove `<app>/.ryeos/node/auth/grant-uses/` with the node stopped; nothing reads it.
+2. A grant still carrying `offline_constraints` is refused `grant_constraints_retired`: re-issue it with `ryeos authorize-client` (without `--offline-bind`, which is gone).
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/authorization.rs::SCHEMA
+
+The authorization policy section is read at schema 3, which drops `single_use_grant_max_lifetime_secs`. A schema-2 section is refused by number.
+
+Detector: D4
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init there writes this release's profiles, whose authorization section is at schema 3.
+- A node that keeps its own policy: run `ryeos node reset policy-generation`, or edit the section to schema 3 without `single_use_grant_max_lifetime_secs` and apply it.
 
 ### version crates/engine/ryeos-engine/src/authority/isolation/policy.rs::ISOLATION_POLICY_VERSION
 
@@ -323,12 +380,20 @@ Operator steps:
 
 ### bundle-resign environment-qualification
 
-The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) names this release's `Cargo.lock`, which changes in this release (among them the workspace-internal dependency of `web-tools` on `ryeos-http-egress`; no new external crate).
+The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) names this release's `Cargo.lock`, which changes in this release: the workspace-internal dependency of `web-tools` on `ryeos-http-egress` (no new external crate), and `serde_json` 1.0.149 to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed environment-qualification bundle.
 - A release-authority node re-qualifies its Cargo vendor environment product before its next release calibration, because the qualification it holds was measured against the previous lock. Other nodes do nothing.
+
+### bundle-resign web
+
+The web bundle is re-signed because its fetch config now documents the `fetch_proxy_unchecked` refusal (a comment only; the config's values are unchanged).
+
+Detector: D3b
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed web bundle.
 
 ### bundle-resign .ryeos
 Detector: D3b
