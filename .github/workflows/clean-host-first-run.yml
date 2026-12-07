@@ -7,8 +7,9 @@ name: Clean host first run
 # repository access.
 #
 # Dispatched with a run id, or, before this workflow exists on the default
-# branch, by pushing the qualification branch with "rehearsal-run: <id>" as a
-# line of the head commit message.
+# branch (a dispatch needs it there), by a push to the opt-in branch below
+# whose head commit message has "rehearsal-run: <id>" as a line. A push
+# without that line runs nothing.
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +18,7 @@ on:
         required: true
         type: string
   push:
-    branches: [qualification/clean-host-first-run]
+    branches: [work/d28-clean-host-steps]
 
 permissions:
   contents: none
@@ -30,6 +31,7 @@ concurrency:
 jobs:
   steps-1-to-5:
     name: Steps 1 to 5 on a clean host
+    if: "${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'rehearsal-run:') }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
