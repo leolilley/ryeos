@@ -262,7 +262,7 @@ impl PullRefusal {
             Self::ChannelExpired => "catalog_channel_expired",
             Self::ChannelRollback { .. } => "catalog_channel_rollback_refused",
             Self::NameAmbiguous { .. } => "index_name_ambiguous",
-            Self::Coordinate { code, .. } => *code,
+            Self::Coordinate { code, .. } => code,
             Self::ChannelHighWater(_) => "catalog_channel_high_water_unusable",
             Self::ChannelStage(_) => "catalog_channel_stage_failed",
             Self::PublisherRetired { .. } => "trust_signer_retired",
@@ -1144,6 +1144,7 @@ pub(crate) fn lane_receipt(
 
 /// `core` is never installed through a publication pull.
 fn refuse_core_name(bundle_name: &str) -> HandlerResult<()> {
+    ryeos_app::admission_events::refuse_reserved_bundle_id(bundle_name)?;
     if bundle_name == "core" {
         return Err(ryeos_app::handler_error::typed_refusal(
             "bundle_core_never_pulled",

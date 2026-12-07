@@ -613,6 +613,7 @@ impl Refused {
     }
 }
 
+#[derive(Debug)]
 struct Served {
     content_type: &'static str,
     bytes: Vec<u8>,

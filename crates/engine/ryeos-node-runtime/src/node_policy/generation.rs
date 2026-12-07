@@ -608,7 +608,7 @@ fn validate_policy_generation(
 ) -> Result<NodePolicyGeneration> {
     validate_policy_bodies(policy_table, &policies, source_file)?;
     for section in policy_table.sections() {
-        if !policies.contains_key(section.name()) {
+        if !policies.contains_key(section.name()) && section.when_absent().is_none() {
             bail!(
                 "node policy generation requires exactly one `{}` policy",
                 section.name()
@@ -934,6 +934,7 @@ fn load_policy_generation_from_directory(
     } = read_signed_policy_bodies(directory, trust_store)?;
     let missing = policy_table
         .sections()
+        .filter(|section| section.when_absent().is_none())
         .map(|section| section.name())
         .filter(|name| !policies.contains_key(*name))
         .map(str::to_owned)
@@ -974,6 +975,37 @@ fn load_policy_generation_from_directory(
 struct SignedPolicyBodies {
     policies: BTreeMap<String, Value>,
     operator_sections: Option<BTreeSet<String>>,
+}
+
+/// The node-signed section bodies of an installed policy generation, and the
+/// record of which sections an operator applied, read without compiling any
+/// section.
+#[derive(Debug, Clone)]
+pub struct InstalledPolicyBodies {
+    /// Raw section bodies by section name.
+    pub policies: BTreeMap<String, Value>,
+    /// The operator-applied record; `None` when the generation predates it.
+    pub operator_sections: Option<BTreeSet<String>>,
+}
+
+/// Read the installed generation's signed members meaning-blind, exactly as a
+/// policy replacement does before it carries operator sections: every member
+/// must verify under the node key, but no section is compiled, so a
+/// generation whose sections no longer load under this release's schemas can
+/// still be listed. `Ok(None)` when the node has no generation directory.
+pub fn read_installed_policy_bodies(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+) -> Result<Option<InstalledPolicyBodies>> {
+    let Some(directory) = lillux::PinnedDirectory::open(&policy_directory(app_root))? else {
+        return Ok(None);
+    };
+    validate_schema_cut_directory_occupant(&directory, trust_store)?;
+    let installed = read_signed_policy_bodies(&directory, trust_store)?;
+    Ok(Some(InstalledPolicyBodies {
+        policies: installed.policies,
+        operator_sections: installed.operator_sections,
+    }))
 }
 
 /// Signature/shape verification shared by strict loading and explicit cuts.
@@ -1033,6 +1065,50 @@ fn read_signed_policy_bodies(
         policies,
         operator_sections,
     })
+}
+
+/// Fixtures that lay a policy generation on disk as a node writes one.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::*;
+
+    /// Replace the generation under `app_root` with `policies`, every member
+    /// signed by `identity` (the node key), plus the operator-applied record
+    /// naming `record` when it is `Some`.
+    pub fn install_signed_generation(
+        app_root: &Path,
+        identity: &NodeIdentity,
+        policies: &BTreeMap<String, Value>,
+        record: Option<&[&str]>,
+    ) {
+        let directory = policy_directory(app_root);
+        if directory.exists() {
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+        std::fs::create_dir_all(&directory).unwrap();
+        for (section, body) in policies {
+            std::fs::write(
+                directory.join(format!("{section}.yaml")),
+                crate::node_document::render_signed_item(section, "policy", body, identity)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+        if let Some(record) = record {
+            let sections = record.iter().map(|name| (*name).to_owned()).collect();
+            std::fs::write(
+                directory.join(OPERATOR_SECTIONS_FILE),
+                crate::node_document::render_signed_item(
+                    "operator_sections",
+                    "policy",
+                    &operator_sections_body(&sections),
+                    identity,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+    }
 }
 
 /// Read one node-signed policy member as a raw body, verifying only that
@@ -1734,38 +1810,12 @@ mod tests {
 
         /// Install a generation as it lies on disk, with or without a record.
         fn install(&self, policies: &BTreeMap<String, Value>, record: Option<&[&str]>) {
-            let directory = policy_directory(self.root.path());
-            if directory.exists() {
-                std::fs::remove_dir_all(&directory).unwrap();
-            }
-            std::fs::create_dir_all(&directory).unwrap();
-            for (section, body) in policies {
-                std::fs::write(
-                    directory.join(format!("{section}.yaml")),
-                    crate::node_document::render_signed_item(
-                        section,
-                        "policy",
-                        body,
-                        &self.identity,
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-            }
-            if let Some(record) = record {
-                let sections = record.iter().map(|name| (*name).to_owned()).collect();
-                std::fs::write(
-                    directory.join(OPERATOR_SECTIONS_FILE),
-                    crate::node_document::render_signed_item(
-                        "operator_sections",
-                        "policy",
-                        &operator_sections_body(&sections),
-                        &self.identity,
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-            }
+            super::test_support::install_signed_generation(
+                self.root.path(),
+                &self.identity,
+                policies,
+                record,
+            );
         }
 
         fn cut(&self, choices: &PolicyCarryChoices) -> Result<NodePolicyGeneration> {
@@ -2055,6 +2105,75 @@ mod tests {
             "{}",
             stale.cure_command()
         );
+    }
+
+    #[test]
+    fn installed_bodies_list_a_generation_the_strict_loader_refuses() {
+        let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
+        let fixture = CarryFixture::new();
+        let mut installed = fixture.profile.policies().clone();
+        let body = installed.get_mut(section).unwrap();
+        body["schema"] = serde_json::json!(5);
+        body.as_object_mut().unwrap().remove("max_art_grants");
+        fixture.install(&installed, Some(&[section]));
+
+        // The strict loader refuses the stale section.
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-5 section does not load");
+        assert!(
+            error
+                .downcast_ref::<NodePolicySectionSchemaStale>()
+                .is_some()
+        );
+
+        // The meaning-blind read lists every section and the operator record.
+        let listed = read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .unwrap()
+            .expect("the node has a generation");
+        assert_eq!(listed.policies, installed);
+        assert_eq!(listed.operator_sections, Some(sections(&[section])));
+
+        // A generation without the record lists it as absent.
+        fixture.install(&installed, None);
+        let listed = read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .unwrap()
+            .unwrap();
+        assert_eq!(listed.operator_sections, None);
+
+        // A node with no generation directory lists nothing.
+        std::fs::remove_dir_all(policy_directory(fixture.root.path())).unwrap();
+        assert!(
+            read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn installed_bodies_refuse_a_member_changed_after_signing() {
+        let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
+        let fixture = CarryFixture::new();
+        let mut installed = fixture.profile.policies().clone();
+        installed.get_mut(section).unwrap()["schema"] = serde_json::json!(5);
+        fixture.install(&installed, Some(&[section]));
+        read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .expect("the untouched generation reads");
+
+        let path = policy_directory(fixture.root.path()).join(format!("{section}.yaml"));
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&path, text).unwrap();
+        read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .expect_err("a member changed after signing is refused");
+
+        // The operator record is a signed member too.
+        fixture.install(&installed, Some(&[section]));
+        let path = policy_directory(fixture.root.path()).join(OPERATOR_SECTIONS_FILE);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("tampered: true\n");
+        std::fs::write(&path, text).unwrap();
+        read_installed_policy_bodies(fixture.root.path(), &fixture.trust)
+            .expect_err("an operator record changed after signing is refused");
     }
 
     #[test]

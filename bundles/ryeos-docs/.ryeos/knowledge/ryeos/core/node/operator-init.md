@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:11:38Z:89b7c00bf2a4490dbb16cd6af44e56eb271f81bef853cdf9511cf2561aa26ef9:Gh55OQguoK04vsMTP6dcOXNYUFABYg2eg+pmQwovvDoMhQEok9nOp5NgcLDf+7FaDZ/6wy4ZOuMXEsj5a2uECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T01:56:53Z:d311bf5ad6872519a05efae34508e4f2758bdb1c5c8d0327dabedca698c14f56:ejsQisTQ2m8fSgg/jVaWEUpedgd4WSLlsoZrOwQ4hIqKQxZ0VKBTpIcCTKljf+DLZYzoiAQfeDP0mBd8j9DMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -17,7 +17,7 @@ registrations. The daemon must not substitute for it.
 ## Inputs
 
 ```bash
-ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>]
+ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>] [--operator-key <file>]
 ```
 
 Defaults are the bundle tree beside the running binary
@@ -41,7 +41,8 @@ default.
 
 1. Validate the bundle source directory exists.
 2. Create the app-root layout (`<app_root>/.ryeos/{node,state,bundles,config}`).
-3. Load-or-create the operator Ed25519 signing key.
+3. Load-or-create the operator Ed25519 signing key, or take the key given
+   with `--operator-key` (below).
 4. Load-or-create the node Ed25519 signing key.
 5. Initialize the signer registry under `<app_root>/.ryeos/node/trust/` and
    write the node-signed signer record for the operator key (the node key is
@@ -89,6 +90,66 @@ The init report includes the app root, operator/node key fingerprints,
 official publisher fingerprint, vault public-key fingerprint, and
 installed bundle names. It also names the explicitly selected node init profile,
 when present.
+
+## An operator key you already hold
+
+`--operator-key <file>` makes a key the operator already holds the node's
+operator, instead of a key init creates. One key can drive several nodes this
+way, each initialised with the same file.
+
+- The file is an absolute path to an owner-only (mode 0600) PKCS#8 Ed25519
+  key outside the app root. A path inside the app root is refused
+  (`operator_key_inside_app_root`), as is a key equal to the node key
+  (`operator_key_is_node_key`) or a node that already keeps a different
+  operator key on its volume (`operator_key_conflicts_volume_key`).
+- Init reads the key into memory only. It signs the operator's signer record,
+  the operator genesis, the init completion and the node's first capacity
+  issuance, and is dropped when init ends. It is never written into the app
+  root; the init report says `operator_key: supplied`.
+- Later operator commands find the key the way every operator-side command
+  does: the key named by `RYEOS_CLIENT_KEY` (or a command's `--signing-key`)
+  first, then a key on the node's volume. A named key that cannot be used is
+  refused, never replaced by another, and it must be an active operator signer
+  of the node. On a node initialised with `--operator-key` there is no volume
+  key, so run operator commands with `RYEOS_CLIENT_KEY` set.
+- `ryeos node doctor`'s `operator_key` row says the key is held off the node.
+- A node's first capacity issuance is minted only by the init that creates
+  the node's identity: the node key created then, no earlier completion
+  record, and no state of an earlier identity. An existing node whose issuance
+  is lost is refused with the retained-recovery code, whoever its operator is.
+  Each node's issuance is bound to its own node key.
+- **Limit:** one key on several nodes makes a compromise of that key a
+  compromise of every one of them. Rotating it on one node would split it, so
+  `ryeos node operator rotate` refuses a key held off the node
+  (`operator_rotation_off_volume_key`). Rotating a shared key across its nodes
+  is not built yet; until it is, answer a compromised key by re-initialising
+  each node under a new key.
+
+## Who the operator is
+
+The node's operator is its configured operator key or an Active Operator-role
+signer in the node's signer registry. A key linked to your operator identity
+(a key link or a pinned principal record) is not the operator: a linked device
+acts on its own grant. To give a key on another of your nodes operator
+authority here, re-pin or re-issue the work under your operator key
+(preferred), or register the key with `ryeos trust pin --role operator <key>`,
+which gives that key full operator authority on this node.
+A signer registered so that it can endorse is no exception: an Active
+Operator-role signer is a full operator everywhere, and there is no narrower
+endorsing key.
+Only a signed act of the configured operator key, run on this node, makes a
+key an Operator-role signer: `ryeos init`, `ryeos node operator rotate`, or
+`ryeos trust pin --role operator <key>` (local-signer only). An Operator
+signer never adds another one.
+
+`ryeos node doctor` lists every Active Operator-role signer in its
+`operator_signers` row, and its `retained_operator_owners` row lists the
+retained sessions, requests, allocations and bindings whose pinning key is no
+longer the operator, each with its cure; other retained owners fail closed
+when used.
+Two kinds of retained authority are not re-judged at use: a running
+thread's callback capabilities last until the thread ends, and a guest
+scratch area keeps the authority judged when it was issued.
 
 ## Official publisher trust
 

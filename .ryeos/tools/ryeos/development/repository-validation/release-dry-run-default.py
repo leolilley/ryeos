@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T10:26:53Z:2bec20bbbdaa42744082f14059e021da18892c427d2cf0ee36bee1856e1c453d:4326+nZws09e/a522LRPp6cx6sftp9CwgMPCjQuiEhCwWumrrKrCWWpW4AGN+vyM5afXvvgq0Xhp0ZejZv4hAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T08:17:57Z:3d8430098dfc455658d5ed8df232ed13873ed5394dfa2f0efd274cd1efc0845a:WFKR08oeBHJWWmoaSuhN0UqFlEDNbrZvG0PuLz8kln4RsPmui2gAybjd0GrgqhGmBAF6I9U84TPDS/W5HiyhBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -28,8 +28,13 @@ inputs. For each such file this check holds:
    header reads a secret. Every other job needs another job.
 4. Every step that writes outside the runner, found by the closed marker list
    below, carries `!inputs.dry_run` in its own `if:` or its job's `if:`. A
-   bake is allowed ungated only if its text sets `cacheonly` under
-   `inputs.dry_run`. A new kind of publishing step must be added to
+   bake is allowed ungated only under `inputs.dry_run`, and only if every
+   target it names either sets `<target>.output=type=cacheonly` in the step or
+   is declared in docker-bake.release.hcl with a `type=local` output only. Even
+   then a rehearsal bake is refused if its action input `push` is not plainly
+   false, or any `set:` entry (anywhere in the list: the last override wins in
+   bake) sets an `output` to a registry or push, sets `push` on, or cannot be
+   parsed. A new kind of publishing step must be added to
    MARKERS; until then the check cannot see it.
 5. No line reads `github.event.inputs.dry_run` (a string, where "false" is
    truthy).
@@ -143,7 +148,104 @@ def _step_if(step):
     return ""
 
 
-def check_text(name, text):
+BAKE_FILE = "docker-bake.release.hcl"
+
+
+def bake_target_outputs(project):
+    """target -> its declared `output = [...]` text, from the release bake file."""
+    path = project / BAKE_FILE
+    if not path.is_file():
+        return {}
+    outputs = {}
+    current = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r'^target "([\w-]+)" \{', line)
+        if m:
+            current = m.group(1)
+            continue
+        m = re.match(r"^\s+output\s*=\s*(\[.*\])\s*$", line)
+        if current and m:
+            outputs[current] = m.group(1)
+        if line.startswith("}"):
+            current = None
+    return outputs
+
+
+_FALSE_FORMS = {"false", "0", "no", "off", "null", "~"}
+
+
+def _bake_push_problem(body):
+    """Why a rehearsal bake step could push, or None if it provably cannot.
+
+    A bake pushes if the action input `push` is truthy, or if any `set:` entry
+    overrides a target's output to a registry or turns push on. Bake applies
+    overrides in order and the last one for a key wins, so every entry is
+    judged wherever it sits in the list, never only the first or the last.
+    Anything about `push:` or `set:` that cannot be read as plain text fails
+    closed.
+
+    Only the `output` and `push` leaves are judged: a `*.cache-to=type=registry`
+    override would also write to a registry, which is harmless while the
+    rehearsal job holds no registry write credential.
+    """
+    lines = body.splitlines()
+    for l in lines:
+        m = re.match(r"^\s+push:\s*(.*?)\s*$", l)
+        if m:
+            value = m.group(1).split(" #", 1)[0].strip().strip("\"'").strip().lower()
+            if value not in _FALSE_FORMS:
+                return f"sets the action input `push: {m.group(1)}`, which is not plainly false"
+    for n, l in enumerate(lines):
+        m = re.match(r"^(\s+)set:\s*(.*?)\s*$", l)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        head = m.group(2).split(" #", 1)[0].strip()
+        if re.fullmatch(r"[|>][+-]?", head):
+            entries = []
+            for e in lines[n + 1 :]:
+                if e.strip() and len(e) - len(e.lstrip(" ")) <= indent:
+                    break
+                entries.append(e)
+        elif head:
+            entries = [head.strip("\"'")]
+        else:
+            return "has a `set:` that is not a block scalar, so its overrides cannot be read"
+        for e in entries:
+            e = e.strip()
+            if not e or e.startswith("#"):
+                continue
+            key, eq, value = e.partition("=")
+            if not eq or not key or re.search(r"\s", key):
+                return f"has a `set:` entry that cannot be parsed: {e!r}"
+            leaf = key.rsplit(".", 1)[-1]
+            value = value.strip().strip("\"'")
+            if leaf == "output":
+                if re.search(r"registry|push\s*=\s*(true|1)\b", value, re.I) or "${{" in value:
+                    return f"overrides an output so it can push: `{e}`"
+            elif leaf == "push":
+                if value.lower() not in _FALSE_FORMS:
+                    return f"turns push on in `set:`: `{e}`"
+    return None
+
+
+def _rehearsal_bake_stays_local(body, bake_outputs):
+    """Every target the bake names is overridden to cacheonly or writes local files only."""
+    m = re.search(r"^\s*targets:\s*(\S+)\s*$", body, re.M)
+    if not m:
+        return False
+    targets = [t for t in m.group(1).split(",") if t]
+    for target in targets:
+        if f"{target}.output=type=cacheonly" in body:
+            continue
+        declared = (bake_outputs or {}).get(target, "")
+        kinds = re.findall(r"type=(\w+)", declared)
+        if not kinds or any(kind != "local" for kind in kinds):
+            return False
+    return bool(targets)
+
+
+def check_text(name, text, bake_outputs=None):
     """Failures for one workflow file; empty means it passes."""
     lines = text.splitlines()
     live = _live(lines)
@@ -280,8 +382,17 @@ def check_text(name, text):
             for label, pat in MARKERS.items():
                 if not pat.search(body):
                     continue
-                if label == "bake" and job_if.strip() == "${{ inputs.dry_run }}" and body.count("output=type=cacheonly") >= 4:
-                    continue
+                if label == "bake" and job_if.strip() == "${{ inputs.dry_run }}":
+                    problem = _bake_push_problem(body)
+                    if problem:
+                        title = next((l.strip() for l in step if "name:" in l or "uses:" in l), step[0].strip())
+                        failures.append(
+                            f"job `{jname}`: ungated publishing step ({label}): {title}; "
+                            f"a rehearsal bake must stay local but it {problem}"
+                        )
+                        break
+                    if _rehearsal_bake_stays_local(body, bake_outputs):
+                        continue
                 if not gated:
                     title = next((l.strip() for l in step if "name:" in l or "uses:" in l), step[0].strip())
                     failures.append(
@@ -302,8 +413,9 @@ def check(project):
         print(f"release-dry-run-default: no publish-*.yml under {WORKFLOW_DIR}", file=sys.stderr)
         return 1
     bad = 0
+    bake_outputs = bake_target_outputs(project)
     for path in files:
-        failures = check_text(path.name, path.read_text(encoding="utf-8"))
+        failures = check_text(path.name, path.read_text(encoding="utf-8"), bake_outputs)
         for failure in failures:
             print(f"release-dry-run-default: {path.name}: {failure}", file=sys.stderr)
         if failures:
@@ -324,7 +436,39 @@ def _extra_job(text, step):
     )
 
 
-RYEOSD_ONLY = {"secret in the rehearsal job", "rehearsal job permissions widened", "publish job if changed",
+# Rehearsal bake overrides that would push: the inserted text and the
+# placement. `set` lines go after the last existing override (and so after the
+# cacheonly lines, where a later line wins); `with` lines go before `set:`.
+_SET_AT = "            *.args.PUBLISHER_OWNER=RyeOS Development\n"
+_WITH_AT = "          set: |\n"
+_PUSH_PLANTS = {
+    "rehearsal bake push true": (_WITH_AT, "          push: true\n", True),
+    "rehearsal bake push quoted true": (_WITH_AT, "          push: \"true\"\n", True),
+    "rehearsal bake push True": (_WITH_AT, "          push: True\n", True),
+    "rehearsal bake push expression": (_WITH_AT, "          push: ${{ true }}\n", True),
+    "rehearsal bake wildcard registry output": (_SET_AT, "            *.output=type=registry,ref=x/y\n", False),
+    "rehearsal bake target registry output": (_SET_AT, "            standard.output=type=registry\n", False),
+    "rehearsal bake wildcard push": (_SET_AT, "            *.push=true\n", False),
+    "rehearsal bake target push": (_SET_AT, "            central-host.push=true\n", False),
+    "rehearsal bake image output pushes": (_SET_AT, "            hosted-workflow.output=type=image,name=x/y,push=true\n", False),
+    "rehearsal bake unparsable set entry": (_SET_AT, "            standard output type registry\n", False),
+}
+# Plants a rehearsal must still pass: a false push input and a later cacheonly
+# override.
+_PUSH_TWINS = {
+    "rehearsal bake push false": (_WITH_AT, "          push: false\n"),
+    "rehearsal bake later cacheonly": (_SET_AT, "            *.output=type=cacheonly\n"),
+    "rehearsal bake push off in set": (_SET_AT, "            *.push=false\n"),
+}
+
+
+def _plant(text, at, new, before):
+    if text.count(at) != 1:
+        return text
+    return text.replace(at, new + at, 1) if before else text.replace(at, at + new, 1)
+
+
+RYEOSD_ONLY = set(_PUSH_PLANTS) | {"secret in the rehearsal job", "rehearsal job permissions widened", "publish job if changed",
                "rehearse job if changed"}
 
 
@@ -350,6 +494,10 @@ def _alterations(text):
     out["ungated image push"] = (_extra_job(text, "      - name: Push\n        run: docker buildx imagetools create -t a b\n"), "ungated publishing step (image push)")
     out["ungated registry login"] = (_extra_job(text, "      - uses: docker/login-action@abc # v3\n"), "ungated publishing step (registry login)")
     out["bake not cacheonly"] = (text.replace("cacheonly", "registry"), "ungated publishing step (bake)")
+    out["rehearsal bake names a pushing target"] = (
+        text.replace("          targets: standard,", "          targets: contained-workflow-qualification,standard,", 1),
+        "ungated publishing step (bake)",
+    )
     out["ungated official key read"] = (_extra_job(text, "      - name: Key\n        env:\n          K: ${{ secrets.RYEOS_PUBLISHER_KEY }}\n        run: true\n"), "ungated read of secrets.RYEOS_PUBLISHER_KEY")
     out["secret in the rehearsal job"] = (text.replace("RYEOS_PUBLISHER_KEY: ${{ steps.rehearsal.outputs.pem }}", "RYEOS_PUBLISHER_KEY: ${{ secrets.RYEOS_PUBLISHER_KEY }}"), "names a secrets context")
     out["rehearsal job permissions widened"] = (re.sub(r"(\n  rehearse:\n(?:.*\n)*?    permissions:\n      contents: read\n)", r"\1      packages: write\n", text, count=1), "exactly `contents: read`")
@@ -373,6 +521,8 @@ def _alterations(text):
         if "\n  rehearse:" in text and "merge-base --is-ancestor" in text else text,
         "same is-on-main check",
     )
+    for plant, (at, new, before) in _PUSH_PLANTS.items():
+        out[plant] = (_plant(text, at, new, before), "a rehearsal bake must stay local")
     out["job without needs"] = (text.rstrip("\n") + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n", "has no `needs`")
     return out
 
@@ -384,9 +534,10 @@ def self_test(project):
         return 1
     bad = 0
     applied = set()
+    bake_outputs = bake_target_outputs(project)
     for path in files:
         text = path.read_text(encoding="utf-8")
-        if check_text(path.name, text):
+        if check_text(path.name, text, bake_outputs):
             print(f"release-dry-run-default self-test: {path.name} itself fails", file=sys.stderr)
             bad += 1
             continue
@@ -396,12 +547,26 @@ def self_test(project):
             if altered == text:
                 continue  # this file has nothing of that shape
             applied.add(name)
-            failures = check_text(path.name, altered)
+            failures = check_text(path.name, altered, bake_outputs)
             if not any(expect in f for f in failures):
                 print(f"release-dry-run-default self-test: {path.name}: {name}: expected a failure containing {expect!r}, got {failures}", file=sys.stderr)
                 bad += 1
             else:
                 print(f"release-dry-run-default self-test: {path.name}: {name}: fails as it must")
+    for path in files:
+        if path.name != "publish-ryeosd.yml":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for name, (at, new) in _PUSH_TWINS.items():
+            twin = _plant(text, at, new, at == _WITH_AT)
+            if twin == text:
+                print(f"release-dry-run-default self-test: {path.name}: {name}: twin did not apply", file=sys.stderr)
+                bad += 1
+            elif check_text(path.name, twin, bake_outputs):
+                print(f"release-dry-run-default self-test: {path.name}: {name}: a harmless twin was refused", file=sys.stderr)
+                bad += 1
+            else:
+                print(f"release-dry-run-default self-test: {path.name}: {name}: still passes")
     # every kind of alteration must have been exercised on at least one file
     for n in _alterations("x"):
         if n not in applied:

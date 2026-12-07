@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T01:38:27Z:00517e11e51593a6f47ba481627b5ab53cf29f5d0cc55f5c8499c50a97411a5c:4bpYOx8J0U+zgIHSfBTJvbR5xFldx9y0fSCtuuCvirDnkKTtgfAWGoSMiOQyLcGuuBVlawWgC4Y5rtjG3+x5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:21:46Z:235581d65cfb75eb924f196ea45b1329dc89e248b2d938e215c07be1c34be27e:F6cQy6EEJyPyVBJ8ipDMPS6xrPVLyw8Fi6UWO0Qd6xlL7LyfutzA0ssAaZKj2AmYJQLFKiUmAG8bJdbt4PZUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -7,6 +7,7 @@
 
     release-cuts.py report --to REF [--version X.Y.Z[-rc.N]]
     release-cuts.py check  --to REF  --version X.Y.Z[-rc.N]
+    release-cuts.py notes-body --to REF --version X.Y.Z[-rc.N]
 
 A cut is read from `git diff <start> <REF>`, where start is the last release
 tag reachable from REF: for a stable vX.Y.Z the previous stable tag (so the
@@ -39,10 +40,15 @@ Each cut id needs an entry in the notes at REF: `release-notes/pending.md`,
 `release-notes/v<version>.md` (pending's content moves there at release), and
 for a stable version also every `release-notes/v<version>-rc.<n>.md`. Entries
 live under the `## Cuts` heading of those files (other sections, such as known
-issues, are free text and never read as entries). An entry is a heading `### <id>` with an
-`Operator steps:` line followed by at least one step (`- ...` or `1. ...`, or
-text on the same line). "None: <reason>" is a valid step. `check` exits 1
-naming each cut with no entry or no steps; `report` lists the same and exits 0.
+issues, are free text and never read as entries). An entry is a heading `### <id>` with a
+`Detector:` line and an `Operator steps:` line followed by at least one step
+(`- ...` or `1. ...`, or text on the same line). "None: <reason>" is a valid
+step. The `Detector:` line names how `ryeos node upgrade` detects the cut on an
+existing node: one or more of D2, D3, D3b, D4, D4b, D5, D6, D7, D8 separated by ", ",
+or `fresh-install-only`, or `none: <reason>` (the cut needs nothing on an
+existing node; the reason is free text and not empty). `check` exits 1 naming
+each cut with no entry, no steps or no valid detector; `report` lists the same
+and exits 0.
 Entries naming no current cut are listed as stale (never refused).
 
 A clean-cut release (every node reinstalls fresh; no upgrade path) may carry
@@ -51,6 +57,18 @@ and only for a stable version whose major or minor differs from the start
 tag's (0.5.19 to 0.6.0). For an rc or a patch range the clean-cut entry is
 reported as not applicable to this range and never refused; every cut there
 needs its own entry.
+
+`notes-body` prints the release page body for the version, read from REF: the
+file `release-notes/v<version>.md` when REF has it, otherwise
+`release-notes/pending.md` with its header (the title and explanatory
+paragraphs before the first `## ` heading) dropped. The body is the title line
+`# ryeos <version>` followed by everything from the first `## ` heading on. It
+exits 1 naming the file when there is no such file or the body has no `## `
+section, so a release never falls back to generated notes. A stable version whose rc
+notes files exist at REF folds them in, oldest first, each under a
+`## <version>-rc.N` heading, then the entries added since the last rc (its own
+file, else pending) under `## Since <version>-rc.N`, every folded file's
+headings one level deeper.
 """
 
 from __future__ import annotations
@@ -74,6 +92,9 @@ BUNDLE = re.compile(r"^bundles/([^/]+)/")
 PENDING = "release-notes/pending.md"
 CUTS_SECTION = "Cuts"
 CLEAN_CUT = "clean-cut"
+DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "D8", "fresh-install-only")
+DETECTOR_HELP = (", ".join(DETECTORS) + ", or `none: <reason>` (a non-empty reason); "
+                 "several may be joined with \", \" except `none:`")
 NOTES_DIR = "release-notes"
 
 
@@ -417,22 +438,104 @@ def notes_files(to: str, version: str | None) -> dict[str, str]:
     return {path: text for path, text in files.items() if text is not None}
 
 
-def entries(files: dict[str, str]) -> dict[str, bool]:
-    """Entry id -> whether it carries operator steps."""
+def detector_problem(value: str | None) -> str | None:
+    """Why a `Detector:` value is not acceptable, or None when it is."""
+    if value is None:
+        return "no `Detector:` line"
+    value = value.strip()
+    if not value:
+        return "the `Detector:` line is empty"
+    if value.lower().startswith("none:"):
+        return None if value[5:].strip() else "`Detector: none:` needs a reason"
+    for token in (t.strip() for t in value.split(",")):
+        if token not in DETECTORS:
+            return f"unknown detector `{token}`" if token else "empty detector token"
+    return None
+
+
+def _notes_sections(text: str) -> list[str] | None:
+    """The lines from a notes file's first `## ` heading on, or None when it has none."""
+    lines = text.splitlines()
+    first = next((i for i, line in enumerate(lines) if line.startswith("## ")), None)
+    return None if first is None else lines[first:]
+
+
+def _demoted(lines: list[str]) -> str:
+    """Markdown lines with every heading one level deeper, so they nest under a new `## `.
+
+    A `#`-led line inside a fenced code block is deepened too: release notes
+    keep code examples free of `#` comment lines that start a line."""
+    return "\n".join("#" + line if re.match(r"^#{1,5} ", line) else line for line in lines).rstrip("\n")
+
+
+def notes_body(to: str, version: str) -> str:
+    """The release page body for `version` as of `to`; SystemExit when empty.
+
+    An rc (or a version with no rc notes files) is its own notes file, or the
+    pending file's entries while that file does not exist yet. A stable version
+    with rc notes files folds in every rc's notes, oldest first, then the entries
+    added since the last rc (its own file, else pending), each under its own
+    `## ` heading with the file's headings one level deeper. For a stable version
+    with rc files, a post-rc file with no `## ` section adds nothing (the rc
+    notes still make a body) rather than being refused.
+    """
+    own = f"{NOTES_DIR}/v{version}.md"
+    post_path, post = own, show(to, own)
+    if post is None:
+        post_path, post = PENDING, show(to, PENDING)
+    rcs: list[tuple[int, str]] = []
+    if "-rc." not in version:
+        listing = subprocess.run(["git", "ls-tree", "--name-only", f"{to}:{NOTES_DIR}"], capture_output=True)
+        for name in listing.stdout.decode().split():
+            match = re.fullmatch(re.escape(f"v{version}-rc.") + r"(\d+)\.md", name)
+            if match:
+                rcs.append((int(match.group(1)), f"{NOTES_DIR}/{name}"))
+        rcs.sort()
+    if not rcs:
+        if post is None:
+            raise SystemExit(f"error: neither {own} nor {PENDING} exists at {to[:12]}; there is no release body to publish")
+        lines = _notes_sections(post)
+        if lines is None:
+            raise SystemExit(f"error: {post_path} at {to[:12]} has no `## ` section; there is no release body to publish")
+        return f"# ryeos {version}\n\n" + "\n".join(lines).rstrip("\n") + "\n"
+    parts = []
+    for n, path in rcs:
+        lines = _notes_sections(show(to, path) or "")
+        if lines is None:
+            raise SystemExit(f"error: {path} at {to[:12]} has no `## ` section; an rc's notes cannot be empty")
+        parts.append(f"## {version}-rc.{n}\n\n" + _demoted(lines))
+    since = _notes_sections(post) if post is not None else None
+    if since:
+        parts.append(f"## Since {version}-rc.{rcs[-1][0]}\n\n" + _demoted(since))
+    return f"# ryeos {version}\n\n" + "\n\n".join(parts) + "\n"
+
+
+def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | None]]:
+    """Entry id -> whether it carries operator steps, and entry id -> the problem
+    with its `Detector:` line (None when it has a valid one). An id written in
+    several notes files is valid when any of its entries is."""
     found: dict[str, bool] = {}
+    problems: dict[str, str | None] = {}
     for text in files.values():
-        current, steps, awaiting, in_cuts = None, False, False, False
+        current, steps, awaiting, in_cuts, detector = None, False, False, False, None
         for line in text.splitlines() + ["### "]:
             heading = re.match(r"^(#{1,3})\s+(.*?)\s*$", line)
             if heading:
                 if current is not None:
                     found[current] = found.get(current, False) or steps
+                    problem = detector_problem(detector)
+                    problems[current] = None if problems.get(current, "x") is None else problem
                 if heading.group(1) != "###":
                     in_cuts = heading.group(1) == "##" and heading.group(2) == CUTS_SECTION
                 current = heading.group(2) if heading.group(1) == "###" and heading.group(2) and in_cuts else None
                 steps = awaiting = False
+                detector = None
                 continue
             if current is None:
+                continue
+            labelled = re.match(r"^Detector:\s*(.*)$", line)
+            if labelled and detector is None:
+                detector = labelled.group(1)
                 continue
             label = re.match(r"^Operator steps:\s*(.*)$", line)
             if label:
@@ -440,7 +543,7 @@ def entries(files: dict[str, str]) -> dict[str, bool]:
                 steps = steps or bool(label.group(1).strip())
             elif awaiting and re.match(r"^\s*(?:-|\d+\.)\s+\S", line):
                 steps = True
-    return found
+    return found, problems
 
 
 def detail(cut: str) -> str:
@@ -449,17 +552,22 @@ def detail(cut: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("report", "check"))
+    parser.add_argument("command", choices=("report", "check", "notes-body"))
     parser.add_argument("--to", required=True)
     parser.add_argument("--version")
     args = parser.parse_args()
     if args.command == "check" and not args.version:
         parser.error("check needs --version")
+    if args.command == "notes-body" and not args.version:
+        parser.error("notes-body needs --version")
     to = git("rev-parse", "--verify", f"{args.to}^{{commit}}").strip()
+    if args.command == "notes-body":
+        sys.stdout.write(notes_body(to, args.version))
+        return 0
     start = start_tag(to, args.version)
     found = cuts(start, to)
     files = notes_files(to, args.version)
-    have = entries(files)
+    have, detector_problems = entries(files)
     print(f"cuts from {start} to {to[:12]} (notes read: {', '.join(files) or 'none'}):")
     clean_cut, refusals = False, []
     if CLEAN_CUT in have:
@@ -469,10 +577,13 @@ def main() -> int:
                   "applies only at a stable minor or major release, so every cut below needs its own entry")
         elif not have[CLEAN_CUT]:
             refusals.append(f"the `### {CLEAN_CUT}` entry has no operator steps")
+        elif detector_problems.get(CLEAN_CUT):
+            refusals.append(f"the `### {CLEAN_CUT}` entry: {detector_problems[CLEAN_CUT]}; "
+                            f"allowed: {DETECTOR_HELP}")
         else:
             clean_cut = True
             print(f"  {CLEAN_CUT}: entry covers every cut below (stable {args.version} after {start}, every node reinstalls)")
-    missing = []
+    missing, undetected = [], []
     for cut in sorted(found):
         if clean_cut and not have.get(cut):
             print(f"  {cut}: covered by {CLEAN_CUT}{detail(cut)}")
@@ -481,6 +592,9 @@ def main() -> int:
         print(f"  {cut}: {state}{detail(cut)}")
         if not have.get(cut):
             missing.append(cut)
+        elif detector_problems.get(cut):
+            print(f"    {detector_problems[cut]}")
+            undetected.append(cut)
     if not found:
         print("  none")
     for stale in sorted(set(have) - set(found) - {CLEAN_CUT}):
@@ -488,6 +602,9 @@ def main() -> int:
     if missing:
         refusals.append(f"{len(missing)} cut(s) since {start} lack a release-notes entry with operator steps; "
                         f"add a `### <id>` entry with `Operator steps:` under `## {CUTS_SECTION}` in {PENDING}")
+    for cut in undetected:
+        refusals.append(f"the entry for `{cut}`: {detector_problems[cut]}; the `Detector:` line names how "
+                        f"`ryeos node upgrade` detects this cut; allowed: {DETECTOR_HELP}")
     for refusal in refusals:
         print(f"{'REFUSE' if args.command == 'check' else 'would refuse'}: {refusal}")
     if refusals and args.command == "check":

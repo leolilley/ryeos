@@ -60,6 +60,11 @@ pub enum TrustChangeError {
     SuccessionFromPublicKey {
         fingerprint: String,
     },
+    /// The key's algorithm is not admitted for the signer role it would
+    /// take; the refusal carries `key_algorithm_not_admitted_for_role`.
+    KeyNotAdmitted {
+        refusal: lillux::crypto::RoleKeyRefusal,
+    },
     SuccessionOldKeyNotActive {
         fingerprint: String,
     },
@@ -155,6 +160,7 @@ impl std::fmt::Display for TrustChangeError {
                  `ryeos trust scope {fingerprint}` with no scope flags to restore the \
                  authoring scope"
             ),
+            TrustChangeError::KeyNotAdmitted { refusal } => write!(f, "{refusal}"),
             TrustChangeError::SuccessionFromPublicKey { fingerprint } => write!(
                 f,
                 "trust_succession_from_public_key: signer {fingerprint} is a key whose private \
@@ -205,6 +211,7 @@ impl TrustChangeError {
             TrustChangeError::NamespaceNotHeld { .. } => "trust_namespace_not_held",
             TrustChangeError::PinNarrowsInstalled { .. } => "trust_pin_narrows_installed",
             TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
+            TrustChangeError::KeyNotAdmitted { refusal } => refusal.code(),
             TrustChangeError::SuccessionOldKeyNotActive { .. } => {
                 "trust_succession_old_key_not_active"
             }
@@ -344,6 +351,7 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
 struct Step {
     kind: TrustEventKind,
     record: SignerRecord,
@@ -674,10 +682,16 @@ fn plan_claims(
                 }
                 .into());
             }
+            // The successor key enters the old key's signer role: judge its
+            // algorithm from the key-role table before anything else.
+            let named = SuccessionStatement::parse_unverified(statement)
+                .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
+            lillux::crypto::admit_tagged(&named.new_public_key, old.role.as_str())
+                .map_err(|refusal| TrustChangeError::KeyNotAdmitted { refusal })?;
             let parsed = SuccessionStatement::parse_and_verify(statement, old)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_key = parsed
-                .new_verifying_key()
+                .new_verifying_key(old.role)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_record = SignerRecord::new(
                 &new_key,
@@ -2079,6 +2093,8 @@ composed_value_contract:
             spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
             kinds: vec!["tool".into(), "knowledge".into()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         apply_change(
             root.path(),

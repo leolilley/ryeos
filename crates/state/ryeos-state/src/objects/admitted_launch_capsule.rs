@@ -89,8 +89,11 @@ impl std::error::Error for ProductBuildReuseRefused {}
 // Operational dispatch-effect replay-index epoch bump, which retires effects
 // sealed under predecessor capsule contracts. V43: the direct closure retains
 // the executor's `recording_depths` so recovery and session restore can
-// re-judge the recording depth without any registry.
-pub const ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION: u32 = 43;
+// re-judge the recording depth without any registry. V44: the sealed
+// financial authority names the unit of its spend bound (`unit` on the
+// certificate and on the embedded tariff, in place of `currency`), so a
+// capsule sealed under V43 no longer decodes.
+pub const ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION: u32 = 44;
 pub const MAX_ADMITTED_LAUNCH_CAPSULE_BYTES: usize = 16 * 1024 * 1024;
 pub const ADMITTED_DIRECT_COMMAND_ROOT: &str = "/ryeos/admitted-direct-command";
 pub const ADMITTED_DIRECT_PROJECT_ROOT: &str = "/ryeos/admitted-project";

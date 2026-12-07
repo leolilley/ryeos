@@ -84,6 +84,22 @@ impl PresentationLimits {
     }
 }
 
+/// Whether a browser session is the configured local operator's own seat.
+///
+/// Set once, at `ui.launch.mint`, only for a launch that names no
+/// `user_principal_id` and whose verified caller passed the configured local
+/// operator check on the mint's own context; a hosted-lane launch and a launch
+/// signed by any other key (a linked device's included) never get it. It is
+/// never derived later. It is a claim, not authority: every dispatch carries
+/// it as the local operator key class and the operator is judged again, live,
+/// by `require_admitted_operator`, after every other bound of the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OperatorSeat {
+    #[default]
+    NotOperatorSeat,
+    LocalOperatorSeat,
+}
+
 /// Context provided by a client launcher when minting a browser session.
 #[derive(Debug, Clone)]
 pub struct LaunchContext {
@@ -95,6 +111,8 @@ pub struct LaunchContext {
     pub granted_caps: Vec<String>,
     pub timing: SessionTiming,
     pub user_principal_id: Option<String>,
+    /// Set only by `ui.launch.mint`; see [`OperatorSeat`].
+    pub operator_seat: OperatorSeat,
     /// Exact live project directory selected while the signed caller's
     /// project authority was checked. The browser retains no filesystem
     /// coordinate capable of replacing this descriptor authority.
@@ -741,6 +759,8 @@ pub struct BrowserSession {
     pub principal_id: String,
     pub granted_caps: Vec<String>,
     pub user_principal_id: Option<String>,
+    /// The configured local operator's own seat; see [`OperatorSeat`].
+    pub operator_seat: OperatorSeat,
     /// Original authored launch composition. It is immutable provenance, not
     /// a mutable current/default project authority.
     pub root_attachment_id: String,
@@ -881,6 +901,7 @@ impl BrowserSessionStore {
             principal_id,
             granted_caps: ctx.granted_caps,
             user_principal_id: ctx.user_principal_id,
+            operator_seat: ctx.operator_seat,
             root_attachment_id: attachment_id.clone(),
             attachments: HashMap::from([(attachment_id, attachment.clone())]),
             pending_transfer_attachments: HashMap::new(),
@@ -4122,6 +4143,7 @@ pub(crate) mod tests {
             granted_caps: vec!["ui.read".into()],
             timing: test_timing(),
             user_principal_id: None,
+            operator_seat: Default::default(),
             project_authority: None,
             registered_project_id: None,
             seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
@@ -5322,6 +5344,7 @@ pub(crate) mod tests {
             granted_caps: vec![],
             timing: test_timing(),
             user_principal_id: Some(format!("fp:{}", "ab".repeat(32))),
+            operator_seat: Default::default(),
             project_authority: None,
             registered_project_id: None,
             seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,

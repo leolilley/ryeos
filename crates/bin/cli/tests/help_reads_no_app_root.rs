@@ -18,6 +18,9 @@ fn run_help(binary: &Path, home: &Path, app_root: Option<&Path>, args: &[&str]) 
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)
         .env("RYEOS_TTY", "never")
+        // A test build accepts RYEOS_APP_ROOT only inside its temporary
+        // directory; the cleared environment keeps this process's TMPDIR.
+        .env("TMPDIR", std::env::temp_dir())
         .current_dir(home);
     if let Some(app_root) = app_root {
         command.env("RYEOS_APP_ROOT", app_root);
@@ -128,6 +131,8 @@ fn trust_text(key: &SigningKey) -> String {
         ),
         fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
         owner: "test-publisher".to_string(),
+        namespaces: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml()
 }

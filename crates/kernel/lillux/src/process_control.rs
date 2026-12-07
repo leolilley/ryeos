@@ -260,6 +260,8 @@ pub use pid_namespace::{
     PidNamespaceIdentity, PinnedPidNamespace, cached_pid_namespace_containment_probe,
     pid_namespace_proof_source, probe_pid_namespace_containment,
 };
+mod dumpable;
+pub use dumpable::{current_process_dumpable, make_current_process_non_dumpable};
 mod scope;
 pub use host_capability::{
     ACCOUNTING, CapabilityEvidence, CapabilityRequirement, CapabilityRequirementSpec, CgroupFacts,
@@ -272,10 +274,11 @@ pub use host_capability::{
     RECOVERY_PID_NAMESPACE, RESIDENCY_CAPABILITIES, RESIDENCY_LOCKED, RESIDENCY_SWAP_ABSENT,
     RESIDENCY_SWAP_LIMIT, ResidencyProof, RootStorageFacts, SCOPE_LIMITS, STORAGE_DURABLE_ROOT,
     STORAGE_IMMUTABLE_ROOT, TERMINATION_ENCLOSURE_TRUSTED_INIT, TERMINATION_PID_NAMESPACE,
-    admit_enclosure_inits, admit_immutable_root_proof, ascending_refusal, current_host_generation,
-    decide_durable_root, decide_durable_state, decide_immutable_root, decide_private_directory,
-    floor_entry_refusal, host_kernel_is_gvisor, immutable_root_requirement, is_scope_capability,
-    is_weaker_grade, kernel_version_is_gvisor, met_by_strongest, satisfies,
+    TrustedEnclosureInit, admit_enclosure_inits, admit_immutable_root_proof, ascending_refusal,
+    current_host_generation, decide_durable_root, decide_durable_state, decide_immutable_root,
+    decide_private_directory, enclosing_memory_protection, floor_entry_refusal,
+    host_kernel_is_gvisor, immutable_root_requirement, is_scope_capability, is_weaker_grade,
+    kernel_version_is_gvisor, met_by_strongest, satisfies,
 };
 pub use oci_lifecycle::{
     OciHookState, OciLifecycleGeneration, OciLifecycleIntent, OciPreparationPhase,
@@ -286,7 +289,8 @@ pub use scope::{
     ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
     ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
+    StrandedLeafFacts, require_administrator,
 };
 
 #[cfg(target_os = "linux")]
@@ -941,6 +945,55 @@ pub(crate) fn capture_exact_process_identity_from_pidfd(
     target_pidfd: std::os::fd::BorrowedFd<'_>,
 ) -> Result<ExactProcessIdentity, String> {
     linux::capture_from_pidfd(target_pid, expected_group_leader, target_pidfd)
+}
+
+/// Whether the live process the pidfd names is exactly the incarnation
+/// `recorded` describes: same boot, pid namespace, pid and start time. The
+/// start time is read between two probes of the descriptor. Only the target's
+/// coordinates are compared; its process group is not consulted.
+#[cfg(target_os = "linux")]
+pub(crate) fn pidfd_matches_recorded_incarnation(
+    pid: u32,
+    pidfd: std::os::fd::BorrowedFd<'_>,
+    recorded: &ExactProcessIdentity,
+) -> Result<bool, String> {
+    if pid <= 1 {
+        return Err("peer PID is unsafe".to_owned());
+    }
+    linux::pidfd_signal(pidfd.as_raw_fd(), 0, 0)
+        .map_err(|error| format!("probe peer pidfd: {error}"))?;
+    let stat = linux::read_process_stat(pid)
+        .map_err(|error| format!("read peer process stat: {error}"))?;
+    let boot_id = linux::read_boot_id()?;
+    let pid_namespace = linux::read_self_pid_namespace()?;
+    linux::pidfd_signal(pidfd.as_raw_fd(), 0, 0)
+        .map_err(|error| format!("reprobe peer pidfd: {error}"))?;
+    Ok(!matches!(stat.state, 'Z' | 'X')
+        && recorded.target_pid == pid
+        && recorded.target_start_time_ticks == stat.start_time_ticks
+        && recorded.boot_id == boot_id
+        && recorded.pid_namespace == pid_namespace)
+}
+
+/// Open a pidfd for `pid` on a kernel that cannot hand over a peer pidfd. The
+/// process's start time is read before and after the open: a pid reused
+/// between the two reads shows a different start time and is refused.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_pidfd_fenced_by_start_time(pid: u32) -> Result<std::os::fd::OwnedFd, String> {
+    if pid <= 1 {
+        return Err("peer PID is unsafe".to_owned());
+    }
+    let before = linux::read_process_stat(pid)
+        .map_err(|error| format!("read peer process stat: {error}"))?;
+    let pidfd = linux::open_pidfd(pid)?;
+    let after = linux::read_process_stat(pid)
+        .map_err(|error| format!("read peer process stat: {error}"))?;
+    if before.start_time_ticks != after.start_time_ticks || matches!(after.state, 'Z' | 'X') {
+        return Err("peer process changed while its pidfd was opened".to_owned());
+    }
+    linux::pidfd_signal(pidfd.as_raw_fd(), 0, 0)
+        .map_err(|error| format!("probe peer pidfd: {error}"))?;
+    Ok(pidfd)
 }
 
 /// Identity of a process whose authority is membership in a retained

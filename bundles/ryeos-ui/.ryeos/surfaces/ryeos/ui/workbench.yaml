@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:22:50Z:ad0a5bd0bd98a136d2ceb61b31856f40583ba9a7ecd919dde377ab29fca40890:oNFvWxyhV/DARR3W+qLi3Jlj3S8ERIYtACdpDiZuMDxQKxO8mXAApLkiUaknQfawA67NmODPhpqr3SFMwoAFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:471efc483bff7d7311952c68933260600b2d4d22d4e81db0f18b8a7581af98d1:6po3Jm0Zgk1pfKLfirm163+iPuNyMqrAvcQvUNpnZSMcedwg7zU5N2PtQy+BKuCnJMUZ+14Ouwu5ZuwD9UpXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-workbench
 title: Workbench
 version: "1.0.0"
@@ -9,6 +9,7 @@ capabilities:
     - ryeos.execute.service.bundle/list
     - ryeos.execute.service.commands/list
     - ryeos.execute.service.items/effective
+    - ryeos.execute.service.items/list
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
     - ryeos.execute.service.threads/list
@@ -17,7 +18,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/files/tree
     - ryeos.execute.service.ui/ryeos-ui/gc/status
     - ryeos.execute.service.ui/ryeos-ui/item/inspect
-    - ryeos.execute.service.ui/ryeos-ui/items/list
     - ryeos.execute.service.ui/ryeos-ui/node/activity
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
@@ -25,6 +25,7 @@ capabilities:
     - ryeos.execute.service.commands/dispatch
     - ryeos.execute.service.commands/submit
     - ryeos.execute.service.projects/add
+    - ryeos.write.project.live
     - ryeos.execute.service.projects/open
     - ryeos.execute.service.threads/input
 
