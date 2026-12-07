@@ -152,6 +152,14 @@ const OWNERSHIP_SITES: &[(&str, &str)] = &[
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "post_execution_foldback",
     ),
+    // Whose principal a subject is, for the node's own keys only: while the
+    // node trusts a publicly known key it admits no principal but the one its
+    // configured operator key and its node key own. It decides whom the node
+    // may admit, never operator standing, which stays `is_operator_key`'s.
+    (
+        "crates/engine/ryeos-node-runtime/src/known_public_admission.rs",
+        "is_exempt",
+    ),
 ];
 
 /// Production source files: every `.rs` file outside test, bench and example
