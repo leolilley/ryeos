@@ -785,6 +785,10 @@ pub struct NodeUnderRequest<'a> {
 }
 
 impl<'a> NodeUnderRequest<'a> {
+    #[allow(
+        dead_code,
+        reason = "the offline apply handler is its only caller and lands next"
+    )]
     pub(crate) fn new(
         node: &'a ryeos_node_runtime::identity::NodeIdentity,
         operator_fingerprint: &'a str,
