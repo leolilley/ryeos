@@ -38,6 +38,15 @@ pub struct ExactCoordinate {
     pub set_hash: String,
 }
 
+/// Whether a signed update may roll the catalog back. The two values are the
+/// strings a grant can bind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogRollback {
+    Refused,
+    Allowed,
+}
+
 /// The arguments of `node.bundle-set.update`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,11 +58,12 @@ pub struct BundleSetUpdateArguments {
     /// The digest of the `ryeos.bundle-set/v1` document the node would hold
     /// after the apply, compared before any copy.
     pub expected_bundle_set: String,
-    /// Lets the coordinate sit below the node's catalog high-water. The head
-    /// rolled back to is exactly `coordinate.catalog_publication_attestation_hash`;
-    /// applying never lowers the stored high-water.
-    #[serde(default)]
-    pub allow_catalog_rollback: bool,
+    /// Whether the coordinate may sit below the node's catalog high-water. The
+    /// head rolled back to is exactly
+    /// `coordinate.catalog_publication_attestation_hash`; applying never lowers
+    /// the stored high-water. A string, not a boolean, because a grant binds an
+    /// argument by string equality; always stated, never defaulted.
+    pub catalog_rollback: CatalogRollback,
     /// The digest of the node-signed staged record, one per request digest.
     pub staged_record: String,
 }
@@ -226,7 +236,7 @@ mod tests {
                 set_hash: h('5'),
             },
             expected_bundle_set: h('6'),
-            allow_catalog_rollback: false,
+            catalog_rollback: CatalogRollback::Refused,
             staged_record: h('7'),
         }
     }
@@ -360,6 +370,21 @@ mod tests {
             operator_key: &keys.operator.verifying_key(),
         }
         .confirm(digest, selection)
+    }
+
+    #[test]
+    fn the_rollback_is_a_string_a_grant_can_bind_and_is_never_defaulted() {
+        let value = serde_json::to_value(arguments()).unwrap();
+        assert_eq!(value["catalog_rollback"], "refused");
+        let mut allowed = arguments();
+        allowed.catalog_rollback = CatalogRollback::Allowed;
+        assert_eq!(
+            serde_json::to_value(&allowed).unwrap()["catalog_rollback"],
+            "allowed"
+        );
+        let mut without = value;
+        without.as_object_mut().unwrap().remove("catalog_rollback");
+        assert!(serde_json::from_value::<BundleSetUpdateArguments>(without).is_err());
     }
 
     #[test]
