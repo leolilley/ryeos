@@ -26,6 +26,8 @@ use ryeos_state::objects::ExternalContentManifestObject;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_EVIDENCE_HASHES: usize = 64;
 
+pub type ProducerFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send + 'a>>;
+
 /// Largest answer read from the publisher authority: 256 KiB, the same bound
 /// as a request to it. The answer is one signed publisher result; a publisher
 /// that sends more is refused while it is read, before anything is parsed.
