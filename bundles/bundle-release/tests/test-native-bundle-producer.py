@@ -83,7 +83,9 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         upload = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_catalog.rs").read_text()
         release = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_release.rs").read_text()
         self.assertIn("pub authorized_uploaders: Vec<String>", policy)
-        self.assertIn("catalog.require_uploader(&ctx.fingerprint)?", upload)
+        # The upload authenticates its caller (the request context's key) as an uploader.
+        self.assertIn("let uploader = caller_key_hex(&ctx)?;", upload)
+        self.assertIn(".require_uploader(&uploader)", upload)
         self.assertIn("catalog.require_uploader(state.identity.fingerprint())?", release)
         self.assertIn("catalog_policy.require_uploader(&request.authenticated_principal)?", catalog)
         self.assertIn("authenticated_principal: Some(request.authenticated_principal.clone())", catalog)
