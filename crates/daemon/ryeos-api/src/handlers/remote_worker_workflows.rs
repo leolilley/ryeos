@@ -935,9 +935,27 @@ async fn drive_operation(
         }
         Err(error) => {
             attempt.fail(&error)?;
-            Err(error)
+            Err(typed_remote_http_refusal(error))
         }
     }
+}
+
+/// A target node's HTTP refusal (no grant, a missing scope, a rejected
+/// launch) reaches the delegator's caller as the structured
+/// `remote_http_error` with the target's status and its own body under
+/// `remote.body`, never only as message text. Failures that carry no remote
+/// HTTP decision are returned unchanged. The outermost context names the
+/// contact that failed. The retained attempt is settled from the untyped
+/// error before this runs, so recovery classification is unaffected.
+fn typed_remote_http_refusal(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<crate::remote::client::RemoteHttpError>()
+        .is_none()
+    {
+        return error;
+    }
+    let context = error.to_string();
+    anyhow::Error::new(crate::remote::client::map_remote_call_error(error, context))
 }
 
 pub async fn query(req: QueryRequest, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
@@ -3110,6 +3128,44 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
+        let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {
+            method: "POST",
+            url: "https://target.invalid/execute".to_owned(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            body: serde_json::json!({
+                "code":"insufficient_scope",
+                "error":"missing ryeos.execute.service.node/status",
+            })
+            .to_string(),
+        })
+        .context("inspect target runtime readiness");
+        let typed = typed_remote_http_refusal(error);
+        match crate::handler_error::extract_handler_error(&typed) {
+            Some(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "remote_http_error");
+                assert_eq!(status, 403);
+                assert_eq!(body["remote"]["status"], 403);
+                assert_eq!(body["remote"]["body"]["code"], "insufficient_scope");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("inspect target runtime readiness")
+                );
+            }
+            other => panic!("unexpected extraction: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_http_failure_is_left_untyped_by_the_remote_refusal_mapping() {
+        let error = anyhow::anyhow!("target launch omitted thread_id");
+        let unchanged = typed_remote_http_refusal(error);
+        assert!(crate::handler_error::extract_handler_error(&unchanged).is_none());
+        assert_eq!(unchanged.to_string(), "target launch omitted thread_id");
+    }
 
     #[test]
     fn recorded_invocation_admits_roots_and_proven_inline_children_only() {
