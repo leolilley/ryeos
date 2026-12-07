@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T02:02:16Z:be7fecc647f4959d5facc1b9c8b35ae0d50f1245218d5f0734d6b8f0c6d576e0:sj5B2mSui5+JR172+HR2m5xnrqFDpdfcy+FsDmJH3SsS6Ze95bYIYMmRESdjOmSwQkE11EUah0l1SLK+pgcnCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:04:06Z:8f0a1702e17c624867c093a219374010aa54645d9cb63b18f04b4133968f0573:fT9bvrexfuxKNE7cmz5YVAfjrHkiCTYoFttLg6ahVen7T6Xioece5VGunV6iqFMsohIsxYmvdqajmEN9uJeWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -122,8 +122,11 @@ def official_signed_item(tree: Path, official: set[str]) -> Path | None:
                     continue
                 with open(path, "rb") as handle:
                     head = [handle.readline(4096) for _ in range(ENVELOPE_HEAD_LINES)]
-            except OSError:
+            except FileNotFoundError:
                 continue
+            except OSError as err:
+                # A file that cannot be read might carry an official envelope.
+                raise Refusal(f"{path}: cannot read to look for an official signature ({err})")
             for line in head:
                 match = ANY_ENVELOPE.match(line)
                 if match and match.group(1).decode("ascii") in official:
@@ -170,7 +173,7 @@ def check(root: Path, tree: Path) -> str:
     except OSError as err:
         raise Refusal(f"{directory}: cannot list ({err})")
     if entries is None or not entries:
-        item = official_signed_item(tree, official_fingerprints(root))
+        item = official_signed_item(tree, official_fingerprints(root) | {fingerprint})
         if item is not None:
             raise Refusal(
                 f"{directory}/official.yaml: absent, but {item} is signed by an official publisher key"

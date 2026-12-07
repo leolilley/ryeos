@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T02:02:16Z:499e5994d69e8750d461f84a52402c996b7e1310810885847ef6166379856d3e:DHkS9/CR3lXgtBIr6ncfkgFPBKY/aQcCtZDfTiwEgRr0jBKGkl27rSdYAWF/a+I1izDPVxMcx7RjblDo3n2YBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:04:06Z:878b1b2785b1dc5a94f52582c4aecfc499e6df7aa915745beccd127598be6186:b9vqPwFARM7AnliF11jZGb7kgEsF0RF38Olc8WiNLA8ZYzcSLzl5nxl0+B68J4Q+3rQGfoC7Zu+MhuQB9VCnBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -201,6 +202,21 @@ class Planted(unittest.TestCase):
         self.not_required()
         item = self.plant_item("core/.ryeos/tools/old.py", key=self.retired, fp=self.retired_fp)
         self.refused(f"{item} is signed by an official publisher key")
+
+    def test_an_item_signed_by_the_compiled_key_counts_even_if_the_list_omits_it(self):
+        self.not_required()
+        self.write_known_public([self.retired_fp])
+        item = self.plant_item("core/.ryeos/tools/new.py", key=self.key, fp=self.fp)
+        self.refused(f"{item} is signed by an official publisher key")
+
+    def test_an_unreadable_file_is_refused_rather_than_skipped(self):
+        self.not_required()
+        item = self.plant_item("core/.ryeos/tools/locked.py", key=self.key, fp=self.fp)
+        item.chmod(0)
+        self.addCleanup(item.chmod, 0o644)
+        if os.access(item, os.R_OK):
+            self.skipTest("running with privileges that read a mode-0 file")
+        self.refused("cannot read to look for an official signature")
 
     def test_the_official_fingerprint_list_missing_is_refused(self):
         self.not_required()
