@@ -723,43 +723,41 @@ fn verified_source_recipe_body(source: &str, state: &AppState) -> anyhow::Result
 }
 
 /// Verifies a release source template against `trust` and returns its body.
-/// The signer must be trusted and the signature valid, and the signer's
-/// standing is judged on the signed body's digest exactly as for any signed
-/// item: a revoked key, or a key its principal limited, refuses unless the
-/// record vouches that digest, and a retired signer refuses content the node
-/// did not hold when it retired it.
+/// The template is a bundle-space Config item, so it is judged exactly as any
+/// signed item is: the signer must be trusted with a valid signature, its
+/// standing is judged on the signed body's digest (a revoked key, or a key
+/// its principal limited, refuses unless the record vouches that digest; a
+/// retired signer refuses content the node did not hold when it retired it),
+/// and its scope must cover a `config` item in bundle space.
 fn verified_source_recipe_body_with(
     source: &str,
     trust: &ryeos_engine::trust::TrustStore,
 ) -> anyhow::Result<String> {
-    let (signature_line, source_body) = source
+    let envelope = ryeos_engine::contracts::SignatureEnvelope {
+        prefix: "#".to_owned(),
+        suffix: None,
+        after_shebang: false,
+    };
+    let (_, source_body) = source
         .split_once('\n')
         .context("release source template has no signature envelope")?;
-    let signature = lillux::signature::parse_signature_line(signature_line, "#", None)
+    let header = ryeos_engine::item_resolution::parse_signature_header(source, &envelope)
         .context("invalid release source template signature envelope")?;
-    let body_digest = lillux::signature::content_hash(source_body);
     anyhow::ensure!(
-        body_digest == signature.content_hash,
+        lillux::signature::content_hash(source_body) == header.content_hash,
         "release source template signature is invalid"
     );
-    trust
-        .signer_standing(&signature.signer_fingerprint, &body_digest)
-        .map_err(ryeos_engine::trust::TrustError::from)?;
-    let signer = trust
-        .get(&signature.signer_fingerprint)
-        .context("release source template signer is not trusted")?;
+    let (trust_class, _) = ryeos_engine::trust::verify_item_signature(
+        source,
+        &header,
+        &envelope,
+        trust,
+        &ryeos_engine::trust::SignerContext::bundle("config"),
+    )?;
     anyhow::ensure!(
-        lillux::signature::is_valid_signature_for(
-            &signature.content_hash,
-            &signature.signature_b64,
-            &signature.signer_fingerprint,
-            source_body,
-            &signer.verifying_key,
-            &signer.fingerprint,
-        ),
-        "release source template signature is invalid"
+        trust_class == ryeos_engine::contracts::TrustClass::Trusted,
+        "release source template signer is not trusted"
     );
-    trust.refuse_retired_unheld(&signature.signer_fingerprint, &body_digest, "")?;
     Ok(source_body.to_owned())
 }
 
@@ -5744,13 +5742,37 @@ mod tests {
         );
         record.event = "e".repeat(64);
         let active =
-            ryeos_engine::trust::TrustStore::from_registry(node.verifying_key(), vec![record]);
+            ryeos_engine::trust::TrustStore::from_registry(node.verifying_key(), vec![record])
+                .expect("a test registry builds");
         verified_source_recipe_body_with(&signed[2], &active)
             .expect("active publisher: template verifies");
         let tampered = signed[2].replace("recipe: 3", "recipe: 4");
         let error = verified_source_recipe_body_with(&tampered, &active).unwrap_err();
         assert!(
             format!("{error:#}").contains("signature is invalid"),
+            "{error:#}"
+        );
+
+        // (e) A signer whose scope does not cover a bundle-space `config`
+        // item is refused, even though its signature is valid and it is active.
+        let mut narrow = ryeos_engine::trust::SignerRecord::new(
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope {
+                spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+                kinds: vec!["directive".to_owned()],
+                projects: Vec::new(),
+            },
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        narrow.event = "e".repeat(64);
+        let narrow_store =
+            ryeos_engine::trust::TrustStore::from_registry(node.verifying_key(), vec![narrow])
+                .expect("a test registry builds");
+        let error = verified_source_recipe_body_with(&signed[2], &narrow_store).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("signer_out_of_scope"),
             "{error:#}"
         );
     }
