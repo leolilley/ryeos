@@ -464,10 +464,11 @@ pub fn serve(config: AgentConfig, console: &crate::tty::Console) -> Result<()> {
         match listener.accept_timeout(Duration::from_secs(1))? {
             Accepted::Idle => {}
             Accepted::Refused(peer) => {
-                console.log_line(&format!(
+                // A log line that cannot be written never stops the agent.
+                let _ = console.log_line(&format!(
                     "ryeos agent: refused a connection from uid {} (pid {}, {})",
                     peer.uid, peer.pid, peer.executable
-                ))?;
+                ));
             }
             Accepted::Connection(mut connection) => {
                 if serve_connection(&mut state, &mut connection, Instant::now()) == Outcome::Exit {
@@ -476,13 +477,13 @@ pub fn serve(config: AgentConfig, console: &crate::tty::Console) -> Result<()> {
             }
         }
         if let Some(reason) = state.tick(Instant::now()) {
-            console.log_line(&format!("ryeos agent: locked ({reason})"))?;
+            let _ = console.log_line(&format!("ryeos agent: locked ({reason})"));
         }
         if !listener.endpoint_present() {
             state.lock("session_ended");
-            console.log_line(
+            let _ = console.log_line(
                 "ryeos agent: the session's runtime directory is gone; locked and stopping",
-            )?;
+            );
             break;
         }
     }
