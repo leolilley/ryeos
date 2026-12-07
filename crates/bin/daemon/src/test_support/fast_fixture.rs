@@ -1163,6 +1163,17 @@ fn materialize_seed_node_policy_generation(
             selected_profile.name()
         )
     })?;
+    // The harness pins the repository's development publisher key, whose
+    // private half is public, and admits keys and principals besides its
+    // operator throughout. That makes every fixture node a rehearsal node: the
+    // operator's own declaration, which no shipped profile carries.
+    profile.policies.insert(
+        ryeos_node_runtime::node_policy::sections::known_public_trust::SECTION_NAME.to_owned(),
+        serde_json::json!({
+            "schema": ryeos_node_runtime::node_policy::sections::known_public_trust::CURRENT_SCHEMA,
+            "mode": "rehearsal",
+        }),
+    );
     profile
         .validate(
             &ryeos_node_runtime::node_policy::NodePolicyTable::new(),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T21:05:20Z:9d63bd9f268766192f36a4db5b30377e14cf3f837b16b0223dca23fa75146b7c:gwiafHl0EEKMosbpf625scOUDCrKm872t/IgV4w5qi7t1N6J4SWf+Jf1LWSie6Kl0+942Z5QgOl9j71cKfGsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:49:29Z:a497efc902081aa4e9ac1868791ab478ec5c30c695c512abcbc34535e025c953:s2O6XhfVuhKT542ZN6LzhgkQQYzpk2vrTFt7KfrycbyCpyrDIQK8t8l02FyKXb5Eu5q1TBLGU0w5wswT13A/Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -318,6 +318,22 @@ timeout 600 "${ryeos_cmd[@]}" "${init_args[@]}" >"$work/init.log" 2>&1 || {
 }
 identity_sha256="$(sudo -n sha256sum -- "$app_root/.ryeos/node/identity/public-identity.json" | awk '{print $1}')"
 save_state
+
+# A dev-signed tree is trusted through the development publisher key, whose
+# private half is public, so the node would admit no key or principal but its
+# operator's. A proof node is run for rehearsal and admits members, so its
+# operator declares it one, the way any operator does: `node policy-apply` of
+# the `known_public_trust` section on the stopped node. No shipped profile
+# carries it.
+if [[ -n "$trust_file" ]]; then
+    printf 'schema: 1\nmode: rehearsal\n' >"$work/known_public_trust.yaml"
+    timeout 120 "${ryeos_cmd[@]}" node policy-apply known_public_trust "$work/known_public_trust.yaml" \
+        --app-root "$app_root" --json >"$work/known-public-trust.log" 2>&1 || {
+        sed 's/^/    /' "$work/known-public-trust.log" >&2
+        fail "declaring the rehearsal node (known_public_trust) was refused"
+    }
+    printf 'node-up: %s declared a rehearsal node (known_public_trust: rehearsal)\n' "$name" >&2
+fi
 
 if [[ "$mode" == hosted ]]; then
     # The node's administrator needs an identity id map for the namespace, and

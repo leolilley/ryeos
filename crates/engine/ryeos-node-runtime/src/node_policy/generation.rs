@@ -705,7 +705,15 @@ pub fn prepare_policy_member_replacement(
         mut policies,
         operator_sections,
     } = read_signed_policy_bodies(&directory, trust_store)?;
-    if !policies.contains_key(section) {
+    // A section whose absence has a stated meaning (`when_absent`) is added by
+    // the operator the same way it is replaced; every other section is in
+    // every generation, and one missing is not added here.
+    if !policies.contains_key(section)
+        && policy_table
+            .get(section)
+            .and_then(|compiler| compiler.when_absent())
+            .is_none()
+    {
         bail!("node policy generation has no `{section}` member to replace");
     }
     let expected = ExpectedPolicyGeneration::ExactDigest(generation_digest(
