@@ -5663,6 +5663,9 @@ type HostAccessInspection = (
 );
 
 fn inspect_host_access(app_root: &std::path::Path) -> Result<HostAccessInspection> {
+    // A stopped-node report grants nothing: the unopened read cross-checked
+    // with the node's verified public identity, refused on disagreement.
+    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint_unopened(app_root)?;
     let snapshot = crate::node_descriptors::load_verified_policy_snapshot(app_root)?;
     let policy = snapshot
         .require::<ryeos_node_runtime::node_policy::sections::host_access::NodeHostAccessPolicy>()?
@@ -5671,7 +5674,6 @@ fn inspect_host_access(app_root: &std::path::Path) -> Result<HostAccessInspectio
         .require::<ryeos_engine::isolation::IsolationPolicy>()?
         .clone();
     let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
-    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint(app_root)?;
     Ok((policy, lane, trust_store, node_key))
 }
 
@@ -8689,6 +8691,43 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// A node root holding a key file and its self-signed public identity,
+    /// whose key file header has then been swapped to name another key.
+    fn node_with_a_swapped_key_file_header() -> tempfile::TempDir {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let key_path = ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
+            .node_signing_key_path();
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(root.path()))
+            .unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[47u8; 32]);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+        document["public"] = serde_json::Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        root
+    }
+
+    /// The doctor's host_access row fails, naming the typed refusal, for a
+    /// node whose key file header disagrees with its public identity: it
+    /// never judges "the node's own key" from the header alone.
+    #[test]
+    fn doctor_host_access_refuses_a_swapped_key_file_header_typed() {
+        let root = node_with_a_swapped_key_file_header();
+        let row = super::host_access_check(root.path());
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        let error = row.detail["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{error}"
+        );
+    }
 
     #[test]
     fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {

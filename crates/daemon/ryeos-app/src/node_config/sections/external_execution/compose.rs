@@ -1096,7 +1096,7 @@ pub(crate) mod tests {
             &root.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        ryeos_engine::test_support::write_node_public_identity(root, identity.verifying_key());
+        ryeos_engine::test_support::write_node_public_identity(root, identity.signing_key());
         identity
     }
 

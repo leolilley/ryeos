@@ -4335,6 +4335,16 @@ async fn run(
         }
     }
 
+    // The node key now opens (it was not locked, or an unlock completed the
+    // start). Before any recovery, check or serving, the opened key, the key
+    // file's header and the public identity must agree, and every later
+    // trust decision in this process uses the opened key's fingerprint.
+    if let Err(error) = bootstrap::establish_node_identity(&config) {
+        let detail = format!("node identity: {error:#}");
+        composition.record_exit("startup_failed", Some(&detail), Some(&error));
+        return Err(error);
+    }
+
     // Bundle-set recovery must observe the old/new completion fence before
     // ordinary completion verification. The journal records both signed
     // completions and the exact backup and staging coordinates in the
@@ -9336,6 +9346,8 @@ async fn run_service_standalone(
     bootstrap::verify_initialized(config)?;
 
     let identity = NodeIdentity::load(&config.node_signing_key_path)?;
+    ryeos_node_runtime::identity::establish_opened_node_identity(&config.app_root, &identity)
+        .context("the node identity sources disagree; standalone execution does not start")?;
     let repaired_bundles = ryeos_app::bundle_transaction::reconcile_all_bundle_transactions(
         &config.app_root,
         identity.signing_key(),

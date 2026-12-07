@@ -886,21 +886,11 @@ mod tests {
     use super::*;
 
     fn node_setup() -> (tempfile::TempDir, SigningKey) {
-        use base64::Engine as _;
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
-        let node_vk = node.verifying_key();
-        let doc = serde_json::json!({
-            "kind": "identity/v1",
-            "principal_id": format!("fp:{}", ryeos_engine::trust::compute_fingerprint(&node_vk)),
-            "signing_key": format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
-            ),
-        });
-        std::fs::write(dir.join("public-identity.json"), doc.to_string()).unwrap();
+        ryeos_engine::test_support::write_node_public_identity(root.path(), &node);
         (root, node)
     }
 

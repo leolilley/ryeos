@@ -6568,7 +6568,7 @@ mod tests {
         operator_applies_native_capacity(state, lock, operator_body.clone());
         let in_force = crate::native_capacity::load_existing_capacity_binding(
             state,
-            &ryeos_node_runtime::identity::node_identity_fingerprint(state).unwrap(),
+            &ryeos_node_runtime::identity::node_identity_fingerprint_unopened(state).unwrap(),
             &as_capacity_policy(&operator_body),
         )
         .expect("the binding in force");

@@ -336,7 +336,7 @@ fn load_registered_generation_under_lock(
         app_root,
         &policy_table,
         &policy_generation,
-        &crate::identity::node_identity_fingerprint(app_root)?,
+        &crate::identity::node_fingerprint_for_trust(app_root)?,
     )?;
     let policy = policy_snapshot
         .require::<ryeos_engine::isolation::IsolationPolicy>()?
