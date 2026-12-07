@@ -705,6 +705,11 @@ mod tests {
         let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
         let staging = root.path().join(".ryeos/bundles/.demo.staging");
         std::fs::create_dir_all(staging.join(".ryeos")).unwrap();
+        std::fs::write(
+            staging.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content("name: demo\n", &key, "#", None),
+        )
+        .unwrap();
         let registration = serde_json::json!({ "kind": "node", "path": tx.target() });
         tx.begin_present(BundleOperation::Install, &staging, registration)
             .unwrap();
@@ -750,9 +755,20 @@ mod tests {
         );
         for (name, lane) in [("base", None), ("pulled", Some(lane))] {
             let dir = root.join(".ryeos/bundles").join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            let mut body = serde_json::json!({ "kind": "node", "path": dir });
+            std::fs::create_dir_all(dir.join(".ryeos")).unwrap();
+            std::fs::write(
+                dir.join(".ryeos/manifest.yaml"),
+                lillux::signature::sign_content(
+                    &format!("name: {name}\n"),
+                    identity.signing_key(),
+                    "#",
+                    None,
+                ),
+            )
+            .unwrap();
+            let mut body = ryeos_node_runtime::bundle_tree::registration_body(&dir).unwrap();
             if let Some(lane) = lane {
+                body["publisher_fingerprint"] = lane.publisher_fingerprint.clone().into();
                 body["lane"] = serde_json::to_value(lane).unwrap();
             }
             let yaml = serde_yaml::to_string(&body).unwrap();
