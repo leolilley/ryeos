@@ -1051,7 +1051,7 @@ fn refusal_text(error: anyhow::Error) -> String {
     error
         .downcast_ref::<NodeRequirementRefused>()
         .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-        .0
+        .message
         .clone()
 }
 
