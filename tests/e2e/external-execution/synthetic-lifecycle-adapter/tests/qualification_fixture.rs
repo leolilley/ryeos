@@ -22,7 +22,7 @@ mod runtime_qualification;
 mod runtime_qualification_fixture;
 
 use qualification_fixture_node::{
-    RuntimeBinaries, install_large_runtime_content, install_runtime_files, link_remote_operator,
+    RuntimeBinaries, admit_remote_operator, install_large_runtime_content, install_runtime_files,
     private_directory, run_on_test_node,
 };
 use qualification_node::{
@@ -507,7 +507,7 @@ fn run_receiver(
             // The receiver's operator trusts the origin's operator as a remote
             // operator of its site, and the origin's node as a remote node of it.
             let now = lillux::time::iso8601_now();
-            link_remote_operator(&mut state, &origin.operator_signing_key);
+            admit_remote_operator(&mut state, &origin.operator_signing_key);
             let operator_fingerprint = origin.operator_principal.strip_prefix("fp:").unwrap();
             ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
                 &state.config.authorized_keys_dir,
