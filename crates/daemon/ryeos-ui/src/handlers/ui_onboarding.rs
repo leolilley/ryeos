@@ -11,9 +11,11 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use ryeos_api::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::{HandlerError, parse_request};
 use ryeos_app::state::AppState;
+use ryeos_executor::executor::ServiceAvailability;
 
 const ONBOARDING_SURFACE_REF: &str = "surface:ryeos/ui/onboarding";
 const SURFACE_KIND: &str = "surface";
@@ -173,6 +175,16 @@ pub async fn handle_onboarding_advance(
     .await?;
     Ok(json!({ "onboarding": marker }))
 }
+
+pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:ui/ryeos-ui/onboarding/advance",
+    endpoint: "ui.ryeos.onboarding.advance",
+    availability: ServiceAvailability::DaemonOnly,
+    required_caps: &["ryeos.execute.service.ui/ryeos-ui/onboarding/advance"],
+    handler: |params, ctx, state| {
+        Box::pin(async move { handle_onboarding_advance(params, ctx, state).await })
+    },
+};
 
 #[cfg(test)]
 mod tests {

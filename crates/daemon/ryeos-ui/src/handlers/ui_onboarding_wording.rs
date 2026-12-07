@@ -42,15 +42,20 @@ pub fn wording_from_config(mut value: Value) -> Result<Wording, String> {
     for envelope in ["category", "version", "description"] {
         object.remove(envelope);
     }
-    let wording: Wording = serde_json::from_value(value)
-        .map_err(|error| format!("onboarding wording: {error}"))?;
+    let wording: Wording =
+        serde_json::from_value(value).map_err(|error| format!("onboarding wording: {error}"))?;
     for (id, step) in &wording.steps {
         let empty = step.title.trim().is_empty()
             || step.continue_label.trim().is_empty()
             || step.paragraphs.is_empty()
-            || step.paragraphs.iter().any(|paragraph| paragraph.trim().is_empty());
+            || step
+                .paragraphs
+                .iter()
+                .any(|paragraph| paragraph.trim().is_empty());
         if empty {
-            return Err(format!("onboarding wording step `{id}` has an empty sentence"));
+            return Err(format!(
+                "onboarding wording step `{id}` has an empty sentence"
+            ));
         }
     }
     Ok(wording)

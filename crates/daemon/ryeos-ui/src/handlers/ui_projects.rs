@@ -29,7 +29,7 @@ use crate::browser_session::admission::{
 use crate::seat_auth::require_seat_caller;
 use crate::state::get_ui_state;
 
-use super::ui_onboarding::{OnboardingMarker, handle_onboarding_advance};
+use super::ui_onboarding::OnboardingMarker;
 
 const PROJECTS_VERSION: u32 = 1;
 const RYEOS_UI_CONFIG_VERSION: u32 = 6;
@@ -2261,13 +2261,6 @@ descriptor!(
     &["ryeos.execute.service.ui/ryeos-ui/config/update"]
 );
 descriptor!(
-    ONBOARDING_ADVANCE_DESCRIPTOR,
-    "service:ui/ryeos-ui/onboarding/advance",
-    "ui.ryeos.onboarding.advance",
-    handle_onboarding_advance,
-    &["ryeos.execute.service.ui/ryeos-ui/onboarding/advance"]
-);
-descriptor!(
     PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/view-sets/resume",
     "ui.ryeos.view-sets.resume",
@@ -2336,7 +2329,7 @@ mod tests {
             (&PROJECTS_OPEN_DESCRIPTOR, "projects/open"),
             (&CONFIG_UPDATE_DESCRIPTOR, "ui/ryeos-ui/config/update"),
             (
-                &ONBOARDING_ADVANCE_DESCRIPTOR,
+                &super::ui_onboarding::DESCRIPTOR,
                 "ui/ryeos-ui/onboarding/advance",
             ),
             (

@@ -93,6 +93,10 @@ const ACTS: &[(&str, Class)] = &[
         Class::Not("per-principal UI configuration"),
     ),
     (
+        "ui/ryeos-ui/onboarding/advance",
+        Class::Not("the caller's own onboarding step in their principal UI config; names no project"),
+    ),
+    (
         "ui/ryeos-ui/work/acknowledge",
         Class::Not("a triage record keyed by the caller on the item's chain"),
     ),
