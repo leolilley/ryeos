@@ -1749,15 +1749,19 @@ pub async fn handle_config_update(
     if let Some(theme) = req.theme.as_deref() {
         let installed = crate::themes::load_installed(&state)?;
         if !installed.allows(theme) {
-            return Err(HandlerError::BadRequest(format!(
-                "invalid theme value '{theme}'; expected `system` or an installed theme: {}",
-                installed
-                    .themes
-                    .iter()
-                    .map(|theme| theme.theme_ref.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
+            let allowed: Vec<String> =
+                std::iter::once(ryeos_client_base::theme_preference::SYSTEM.to_owned())
+                    .chain(installed.themes.iter().map(|theme| theme.theme_ref.clone()))
+                    .collect();
+            return Err(config_value_invalid(
+                "theme",
+                theme,
+                &allowed,
+                format!(
+                    "invalid theme value '{theme}'; expected `system` or an installed theme: {}",
+                    allowed[1..].join(", ")
+                ),
+            )
             .into());
         }
     }
@@ -2069,10 +2073,15 @@ fn ensure_version(label: &str, found: u32, expected: u32) -> Result<()> {
 fn validate_ui_config(config: &RyeosConfigFile) -> Result<()> {
     ensure_version("ryeos-ui.yaml", config.version, RYEOS_UI_CONFIG_VERSION)?;
     if !ryeos_client_base::theme_preference::is_preference_shape(&config.theme) {
-        return Err(HandlerError::BadRequest(format!(
-            "invalid theme value '{}'; expected `system` or a theme ref",
-            config.theme
-        ))
+        return Err(config_value_invalid(
+            "theme",
+            &config.theme,
+            &[ryeos_client_base::theme_preference::SYSTEM.to_owned()],
+            format!(
+                "invalid theme value '{}'; expected `system` or a theme ref",
+                config.theme
+            ),
+        )
         .into());
     }
     validate_choice("landing_view", &config.landing_view, &["projects"])?;
@@ -2125,11 +2134,42 @@ fn validate_choice(field: &str, value: &str, allowed: &[&str]) -> Result<()> {
     if allowed.contains(&value) {
         return Ok(());
     }
-    Err(HandlerError::BadRequest(format!(
-        "invalid {field} value '{value}'; expected one of: {}",
-        allowed.join(", ")
-    ))
+    let allowed: Vec<String> = allowed.iter().map(|word| (*word).to_owned()).collect();
+    Err(config_value_invalid(
+        field,
+        value,
+        &allowed,
+        format!(
+            "invalid {field} value '{value}'; expected one of: {}",
+            allowed.join(", ")
+        ),
+    )
     .into())
+}
+
+/// The refusal code of a config value outside its closed set.
+const CONFIG_VALUE_INVALID: &str = "ui_config_value_invalid";
+
+/// A config value outside its allowed set: a structured refusal naming the
+/// field, the value sent and the words allowed, so a client can branch on the
+/// code and show the choices. Nothing is written.
+fn config_value_invalid(
+    field: &str,
+    value: &str,
+    allowed: &[String],
+    sentence: String,
+) -> HandlerError {
+    HandlerError::Structured {
+        code: CONFIG_VALUE_INVALID.to_owned(),
+        status: 400,
+        body: json!({
+            "code": CONFIG_VALUE_INVALID,
+            "field": field,
+            "value": value,
+            "allowed": allowed,
+            "error": sentence,
+        }),
+    }
 }
 
 fn inferred_project_name(root: &Path) -> String {
@@ -2972,6 +3012,16 @@ mod tests {
             err.to_string()
                 .contains("invalid landing_view value 'neon'")
         );
+        // The refusal is typed: a code and the field, value and allowed words.
+        let Some(HandlerError::Structured { code, status, body }) =
+            ryeos_app::handler_error::extract_handler_error(&err)
+        else {
+            panic!("expected the typed refusal, got {err:#}")
+        };
+        assert_eq!((code.as_str(), status), ("ui_config_value_invalid", 400));
+        assert_eq!(body["field"], "landing_view");
+        assert_eq!(body["value"], "neon");
+        assert_eq!(body["allowed"], json!(["projects"]));
         // The earlier palette ids and light/dark values are not theme refs.
         for old in ["light", "dark", "night", "paper", "gruvbox", "neon"] {
             assert!(!is_preference_shape(old), "{old}");

@@ -9,6 +9,23 @@ use ryeos_ui::state::get_ui_state;
 use serde_json::json;
 use std::sync::Arc;
 
+/// Whether `error` is the typed refusal of a config value outside its closed
+/// set: status 400, the code `ui_config_value_invalid`, and a body naming the
+/// field, the value sent and the words allowed.
+fn config_refusal(error: &anyhow::Error, field: &str, value: &str) -> bool {
+    let Some(HandlerError::Structured { code, status, body }) = extract_handler_error(error) else {
+        return false;
+    };
+    code == "ui_config_value_invalid"
+        && status == 400
+        && body["code"] == "ui_config_value_invalid"
+        && body["field"] == field
+        && body["value"] == value
+        && body["allowed"]
+            .as_array()
+            .is_some_and(|allowed| !allowed.is_empty())
+}
+
 /// Where a key's per-person UI config lives: under the owner principal the
 /// node resolves for the key, never under the key's own fingerprint.
 fn principal_config_file(
@@ -200,7 +217,7 @@ async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_syst
     for refused in ["gruvbox", "night", "theme:ryeos/neon", "neon"] {
         let error = update(refused).await.expect_err(refused);
         assert!(
-            format!("{error:#}").contains("invalid theme value"),
+            config_refusal(&error, "theme", refused),
             "{refused}: {error:#}"
         );
     }
@@ -313,10 +330,7 @@ async fn density_and_text_size_are_each_principals_own_and_closed() {
         let error = call(&principal_a, json!({ key: word }), true)
             .await
             .expect_err(word);
-        assert!(
-            format!("{error:#}").contains(&format!("invalid {key} value")),
-            "{key}={word}: {error:#}"
-        );
+        assert!(config_refusal(&error, key, word), "{key}={word}: {error:#}");
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 
