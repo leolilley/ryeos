@@ -2837,6 +2837,13 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
                 ),
             ));
         }
+        status.rows.push(crate::tty::Row::key_value(
+            "approval lifetime",
+            format!(
+                "{} ms ({})",
+                report.approval_request_ttl.request_ttl_ms, report.approval_request_ttl.source
+            ),
+        ));
         if let Some(amendment) = &report.capacity_amendment {
             status.rows.push(crate::tty::Row::key_value(
                 "capacity issuance",
@@ -7686,19 +7693,58 @@ fn unreapplied_sections_check_from(
 
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
-    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    use ryeos_core_tools::actions::doctor::FAIL;
     match crate::node_descriptors::load_verified_policy_snapshot(app_root) {
-        Ok(snapshot) => check(
-            "node_policy",
-            OK,
-            serde_json::json!({ "generation_digest": snapshot.generation_digest() }),
-        ),
+        Ok(snapshot) => {
+            let mut detail =
+                serde_json::json!({ "generation_digest": snapshot.generation_digest() });
+            let status = match snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::approval_ceiling::ApprovalCeilingPolicy>()
+            {
+                Ok(policy) => {
+                    let (ttl_status, ttl_detail) =
+                        approval_request_ttl_finding(policy.request_ttl_ms);
+                    detail["approval_request_ttl"] = ttl_detail;
+                    ttl_status
+                }
+                Err(error) => {
+                    detail["approval_request_ttl"] = serde_json::json!({
+                        "code": "approval_ttl_undeclared",
+                        "error": format!("{error:#}"),
+                    });
+                    FAIL
+                }
+            };
+            check("node_policy", status, detail)
+        }
         Err(error) => check(
             "node_policy",
             FAIL,
             node_policy_failure_detail(app_root, error),
         ),
     }
+}
+
+/// The declared pending-approval lifetime as a doctor finding. A declared `0`
+/// is legal but means every request expires on acceptance, so approvals are
+/// effectively refused; it is named as a warning.
+fn approval_request_ttl_finding(request_ttl_ms: i64) -> (&'static str, serde_json::Value) {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let mut detail = serde_json::json!({
+        "request_ttl_ms": request_ttl_ms,
+        "source": "the node's signed approval_ceiling policy (declared by its init profile)",
+    });
+    if request_ttl_ms == 0 {
+        detail["code"] = serde_json::json!("approval_request_ttl_zero");
+        detail["note"] = serde_json::json!(
+            "request_ttl_ms is 0: every worker approval request expires on acceptance, so approvals are effectively refused on this node"
+        );
+        detail["fix"] = serde_json::json!(
+            "declare a positive request_ttl_ms in the approval_ceiling policy if approvals should be answerable"
+        );
+        return (WARN, detail);
+    }
+    (OK, detail)
 }
 
 /// The finding for a section stored at a schema this release no longer reads:
@@ -9987,6 +10033,25 @@ mod tests {
             entry.shipped_digest,
             Some(section_value_digest(&shipped_now["ui_browser_sessions"]).unwrap())
         );
+    }
+
+    #[test]
+    fn doctor_names_a_declared_zero_approval_lifetime_and_lists_a_positive_one() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let (status, detail) = approval_request_ttl_finding(0);
+        assert_eq!(status, WARN);
+        assert_eq!(detail["code"], "approval_request_ttl_zero");
+        assert_eq!(detail["request_ttl_ms"], 0);
+        assert!(
+            detail["note"]
+                .as_str()
+                .unwrap()
+                .contains("effectively refused")
+        );
+        let (status, detail) = approval_request_ttl_finding(900_000);
+        assert_eq!(status, OK);
+        assert_eq!(detail["request_ttl_ms"], 900_000);
+        assert!(detail.get("code").is_none());
     }
 
     #[test]

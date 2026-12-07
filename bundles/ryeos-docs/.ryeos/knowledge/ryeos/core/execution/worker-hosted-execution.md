@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:07:05Z:318aa90b8518edf4d101460bb8a9c3b18953fbb7cb10e142fb802cb5e5683377:aSOOLtQwUf54y5FprKo5r2uJj7/uJHF0GD0+TOReabfhtJfhv/zweU0BBBZ7CmurBJyyM6OiCWoklOhRXzbmAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T11:22:41Z:cd8471cfece5d3a132b97923e1b13a6ffc4c5ca72934f8caff062bf865e8e91a:wxlmDMvbJs3kqDPTsUg1ArRJTEyhXRxgw1uPa+Y1zew4LZixrzy/+PgcJObkv9hBfHQi/V2u7HHPuBEGpazKCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
@@ -929,6 +929,15 @@ class the policy does not list is refused: shipped profiles list none, so no
 accept is taken until the operator lists a class `allow`. The policy is read when
 the owner accepts, so tightening it applies to approvals already pending, and the
 approval lists and attention items offer accept only where all three allow it.
+
+The same `approval_ceiling` policy declares `request_ttl_ms`, how long a pending
+approval request stays open from the moment the daemon accepts it. It is required
+and has no daemon default: a policy without it (absent or null) is refused with
+the structured code `approval_ttl_undeclared`. The value is at most seven days. A
+declared `0` is allowed and means every request expires on acceptance, so
+approvals are effectively refused on that node; `ryeos node doctor` names that
+case, and `ryeos init` prints the value with its source, the init profile. Shipped
+profiles declare 900000 (fifteen minutes).
 
 Worker facts are `worker_asserted` or `upstream_reported`, not proof of success.
 Reserved I/O boundaries are `daemon_reserved_io`; observed responses are

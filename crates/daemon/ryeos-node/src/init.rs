@@ -279,6 +279,9 @@ pub struct InitReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_class: Option<String>,
     pub substrate_identity: SubstrateIdentity,
+    /// The pending-approval lifetime the installed policy declares, and where
+    /// the declaration came from.
+    pub approval_request_ttl: ApprovalRequestTtlReport,
     /// The image digests this initialization moved the substrate identity
     /// between; present only when a confirmed replacement happened.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -293,6 +296,15 @@ pub struct InitReport {
     pub invalidated_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
+}
+
+/// The `approval_ceiling.request_ttl_ms` an initialization installed, with its
+/// source: the init profile that declared it (`none` when no profile selected
+/// the policy, so the value came from the policy generation as supplied).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApprovalRequestTtlReport {
+    pub request_ttl_ms: i64,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1986,6 +1998,15 @@ fn run_init_under_lock_on_storage(
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
     let next_steps = Vec::new();
+    let approval_request_ttl = ApprovalRequestTtlReport {
+        request_ttl_ms: prospective_policy
+            .require::<ryeos_node_runtime::node_policy::sections::approval_ceiling::ApprovalCeilingPolicy>()?
+            .request_ttl_ms,
+        source: match opts.node_profile.as_deref() {
+            Some(profile) => format!("init profile `{profile}`"),
+            None => "none".to_owned(),
+        },
+    };
 
     Ok(InitReport {
         app_root: opts.app_root.clone(),
@@ -2003,6 +2024,7 @@ fn run_init_under_lock_on_storage(
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
         substrate_identity: load_substrate_identity_record(&opts.app_root)?,
+        approval_request_ttl,
         substrate_image_replacement,
         capacity_amendment,
         invalidated_bindings,
