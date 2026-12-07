@@ -3599,8 +3599,11 @@ mod group_presence_tests {
         reap(helper);
     }
 
-    #[test]
-    fn a_real_zombie_leader_with_a_live_child_is_not_alone() {
+    /// Fork a group leader that forks a grandchild into its group, then exits
+    /// without being reaped. With `reap_grandchild` the leader kills and reaps
+    /// the grandchild itself first; otherwise the grandchild keeps pausing and
+    /// its pid is returned. Nothing here depends on init reaping anything.
+    fn fork_zombie_leader(reap_grandchild: bool) -> (libc::pid_t, libc::pid_t) {
         let (reader, writer) = {
             let mut fds = [0; 2];
             assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
@@ -3616,6 +3619,13 @@ mod group_presence_tests {
                     unsafe { libc::pause() };
                 }
             }
+            if reap_grandchild {
+                let mut status = 0;
+                unsafe {
+                    libc::kill(child, libc::SIGKILL);
+                    libc::waitpid(child, &mut status, 0);
+                }
+            }
             let bytes = child.to_ne_bytes();
             unsafe { libc::write(writer, bytes.as_ptr().cast(), bytes.len()) };
             unsafe { libc::_exit(0) };
@@ -3628,9 +3638,14 @@ mod group_presence_tests {
             4
         );
         unsafe { libc::close(reader) };
-        let child = libc::pid_t::from_ne_bytes(bytes);
-        // The leader exits and is deliberately not reaped.
+        // The leader exits and is deliberately not reaped here.
         wait_for_state(leader, leader, 'Z');
+        (leader, libc::pid_t::from_ne_bytes(bytes))
+    }
+
+    #[test]
+    fn a_real_zombie_leader_with_a_live_child_is_not_alone() {
+        let (leader, child) = fork_zombie_leader(false);
         let ticks = linux::read_process_stat(leader as u32)
             .expect("leader stat")
             .start_time_ticks;
@@ -3639,14 +3654,19 @@ mod group_presence_tests {
             Ok(false)
         );
         unsafe { libc::kill(child, libc::SIGKILL) };
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            match group_holds_only_zombie_leader(leader as u32, ticks) {
-                Ok(true) => break,
-                other => assert!(Instant::now() < deadline, "never settled: {other:?}"),
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        reap(leader);
+    }
+
+    #[test]
+    fn a_real_zombie_leader_whose_child_it_reaped_is_alone() {
+        let (leader, _child) = fork_zombie_leader(true);
+        let ticks = linux::read_process_stat(leader as u32)
+            .expect("leader stat")
+            .start_time_ticks;
+        assert_eq!(
+            group_holds_only_zombie_leader(leader as u32, ticks),
+            Ok(true)
+        );
         reap(leader);
     }
 
