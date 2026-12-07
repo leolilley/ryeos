@@ -8,8 +8,9 @@
 //! The root is resolved once, where the process starts: node-runtime's
 //! `Config` (from `--app-root`, then the variable, then the default), and the
 //! resolver functions' own definitions in `roots.rs`. This guard fails on any
-//! other path-qualified call of those resolvers, or any read of the variable,
-//! in the production text of the daemon-side crates.
+//! other call of those resolvers, path-qualified or imported, any read of the
+//! variable, and any lookup of the user's own directories, in the production
+//! text of the daemon-side crates.
 
 use std::path::{Path, PathBuf};
 
@@ -25,9 +26,10 @@ const SWEPT: &[&str] = &[
     "crates/state",
 ];
 
-/// What resolves a root from the environment or the user's data directory.
-/// The resolver names are split so this file is not itself a caller to other
-/// guards that search the workspace.
+/// What resolves a root from the environment or the user's own directories.
+/// A lookup that starts with a name matches only where no longer name ends in
+/// it (`home_dir(` but not `node_home_dir(`). The names are split so this file
+/// is not itself a caller to other guards that search the workspace.
 const LOOKUPS: &[&str] = &[
     concat!("roots::", "app_root("),
     concat!("roots::", "install_root("),
@@ -37,6 +39,21 @@ const LOOKUPS: &[&str] = &[
     concat!("var(\"RYEOS_", "APP_ROOT\")"),
     concat!("var_os(\"RYEOS_", "APP_ROOT\")"),
     concat!(".data_", "dir()"),
+    concat!("data_local_", "dir("),
+    concat!("home_", "dir("),
+    concat!("config_", "dir("),
+    concat!("BaseDirs::", "new("),
+    concat!("ProjectDirs::", "from("),
+];
+
+/// The resolvers in `roots`, which a `use` may import by name so that a call
+/// reads `app_root()` with no path in front of it.
+const RESOLVERS: &[&str] = &[
+    concat!("app_", "root"),
+    concat!("install_", "root"),
+    concat!("runtime_", "root"),
+    concat!("bundle_", "roots"),
+    concat!("platform_default_", "app_root"),
 ];
 
 /// The process-start sites: the resolvers themselves, and the daemon's config
@@ -79,14 +96,105 @@ fn production_sources(directory: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Whether `lookup` occurs in `text`; one that starts with a name must not
+/// follow a name byte.
+fn has_lookup(text: &str, lookup: &str) -> bool {
+    let bounded = lookup.as_bytes().first().copied().is_some_and(is_name_byte);
+    text.match_indices(lookup)
+        .any(|(at, _)| !bounded || at == 0 || !is_name_byte(text.as_bytes()[at - 1]))
+}
+
+/// The `use` statements of `text`, each from `use` to its `;`.
+fn use_statements(text: &str) -> Vec<&str> {
+    let mut statements = Vec::new();
+    for (at, _) in text.match_indices("use ") {
+        let before = &text[..at];
+        let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+        let prefix = before[line_start..].trim();
+        let item_start = prefix.is_empty()
+            || prefix == "pub"
+            || (prefix.starts_with("pub(") && prefix.ends_with(')'));
+        if !item_start {
+            continue;
+        }
+        let end = text[at..].find(';').map_or(text.len(), |semi| at + semi);
+        statements.push(&text[at..end]);
+    }
+    statements
+}
+
+/// What a `use` imports from `roots` that lets a resolver be called without
+/// its path: a resolver by name (`roots::app_root`, or inside
+/// `roots::{..}`), every item (`roots::*`), or the module under another name
+/// (`roots as r`, after which `r::app_root()` has no `roots::` in front).
+fn roots_imports(statement: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in statement.match_indices("roots") {
+        if at > 0 && is_name_byte(statement.as_bytes()[at - 1]) {
+            continue;
+        }
+        let rest = &statement[at + "roots".len()..];
+        if rest.trim_start().starts_with("as ") {
+            found.push("roots as".to_owned());
+            continue;
+        }
+        let Some(rest) = rest.strip_prefix("::") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let imported = if let Some(group) = rest.strip_prefix('{') {
+            let mut depth = 1usize;
+            let end = group
+                .char_indices()
+                .find(|&(_, c)| {
+                    match c {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .map_or(group.len(), |(close, _)| close);
+            &group[..end]
+        } else {
+            rest
+        };
+        let mut names = imported
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '*'))
+            .filter(|name| !name.is_empty());
+        if rest.starts_with('{') {
+            for name in names {
+                if name == "*" || RESOLVERS.contains(&name) {
+                    found.push(format!("roots::{{{name}}}"));
+                }
+            }
+        } else if let Some(name) = names.next()
+            && (name == "*" || RESOLVERS.contains(&name))
+        {
+            found.push(format!("roots::{name}"));
+        }
+    }
+    found
+}
+
 /// Each (file, lookup) the production `text` of `relative` makes.
 fn lookups_in(relative: &str, text: &str) -> Vec<String> {
     let production = rust_source_text::production_text(relative, text);
-    LOOKUPS
+    let mut found: Vec<String> = LOOKUPS
         .iter()
-        .filter(|lookup| production.contains(**lookup))
+        .filter(|lookup| has_lookup(&production, lookup))
         .map(|lookup| format!("{relative}: {lookup}"))
-        .collect()
+        .collect();
+    for statement in use_statements(&production) {
+        for import in roots_imports(statement) {
+            found.push(format!("{relative}: use .. {import}"));
+        }
+    }
+    found
 }
 
 #[test]
@@ -146,6 +254,44 @@ fn the_guard_turns_red_on_a_planted_lookup() {
         "fn projects(state: &AppState) -> PathBuf { state.config.app_root.clone() }\n",
         "#[cfg(test)]\nmod tests {\n    fn t() { ryeos_engine::roots::",
         "app_root(); }\n}\n"
+    );
+    assert!(lookups_in("fine.rs", fine).is_empty());
+}
+
+#[test]
+fn the_guard_turns_red_on_an_imported_resolver_or_a_user_directory() {
+    let planted = concat!(
+        "use ryeos_engine::roots::",
+        "app_root;\n",
+        "pub(crate) use ryeos_engine::roots::{InstallRoot, ",
+        "bundle_roots as listed};\n",
+        "use crate::roots::*;\n",
+        "use ryeos_engine::roots as r;\n",
+        "fn home() { let _ = dirs::home_",
+        "dir(); let _ = directories::BaseDirs::",
+        "new(); }\n",
+    );
+    let mut found = lookups_in("planted.rs", planted);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "planted.rs: BaseDirs::new(",
+            "planted.rs: home_dir(",
+            "planted.rs: use .. roots as",
+            "planted.rs: use .. roots::*",
+            "planted.rs: use .. roots::app_root",
+            "planted.rs: use .. roots::{bundle_roots}",
+        ]
+    );
+    // A type imported from `roots`, the module itself, a longer name ending
+    // in a lookup, and a sentence that only says "use", find nothing.
+    let fine = concat!(
+        "use ryeos_engine::roots::{InstallRoot, RuntimeRoot};\n",
+        "use ryeos_engine::roots;\n",
+        "fn node_home_",
+        "dir(state: &AppState) -> PathBuf { state.config.app_root.clone() }\n",
+        "/// Callers use roots only at start.\n",
     );
     assert!(lookups_in("fine.rs", fine).is_empty());
 }
