@@ -717,13 +717,34 @@ fn calibration_invocation_recipe(
 }
 
 fn verified_source_recipe_body(source: &str, state: &AppState) -> anyhow::Result<String> {
+    let trust =
+        ryeos_engine::trust::TrustStore::load_node_registry(state.config.runtime_root().as_path())?;
+    verified_source_recipe_body_with(source, &trust)
+}
+
+/// Verifies a release source template against `trust` and returns its body.
+/// The signer must be trusted and the signature valid, and the signer's
+/// standing is judged on the signed body's digest exactly as for any signed
+/// item: a revoked key, or a key its principal limited, refuses unless the
+/// record vouches that digest, and a retired signer refuses content the node
+/// did not hold when it retired it.
+fn verified_source_recipe_body_with(
+    source: &str,
+    trust: &ryeos_engine::trust::TrustStore,
+) -> anyhow::Result<String> {
     let (signature_line, source_body) = source
         .split_once('\n')
         .context("release source template has no signature envelope")?;
     let signature = lillux::signature::parse_signature_line(signature_line, "#", None)
         .context("invalid release source template signature envelope")?;
-    let trust =
-        ryeos_engine::trust::TrustStore::load_node_registry(state.config.runtime_root().as_path())?;
+    let body_digest = lillux::signature::content_hash(source_body);
+    anyhow::ensure!(
+        body_digest == signature.content_hash,
+        "release source template signature is invalid"
+    );
+    trust
+        .signer_standing(&signature.signer_fingerprint, &body_digest)
+        .map_err(ryeos_engine::trust::TrustError::from)?;
     let signer = trust
         .get(&signature.signer_fingerprint)
         .context("release source template signer is not trusted")?;
@@ -738,6 +759,7 @@ fn verified_source_recipe_body(source: &str, state: &AppState) -> anyhow::Result
         ),
         "release source template signature is invalid"
     );
+    trust.refuse_retired_unheld(&signature.signer_fingerprint, &body_digest, "")?;
     Ok(source_body.to_owned())
 }
 
@@ -5625,6 +5647,111 @@ mod tests {
         refused(
             loads(PrincipalEventKind::RevokeKey, &signed[2]),
             "revoked: neither is refused",
+        );
+    }
+
+    /// A release source template is judged on the signer's standing like any
+    /// signed item: a registry-retired or principal-retired key refuses
+    /// unheld content, a principal-revoked key refuses unvouched content,
+    /// and an active publisher's template verifies.
+    #[test]
+    fn a_release_source_template_is_judged_on_its_signers_standing() {
+        use lillux::crypto::SigningKey;
+        use ryeos_engine::trust::{
+            PrincipalEventKind, principal_limited_publisher_store_for_tests,
+        };
+
+        let node = SigningKey::from_bytes(&[41u8; 32]);
+        let publisher = SigningKey::from_bytes(&[42u8; 32]);
+        let root = SigningKey::from_bytes(&[43u8; 32]);
+        let bodies = ["recipe: 1\n", "recipe: 2\n", "recipe: 3\n"];
+        let signed =
+            bodies.map(|body| lillux::signature::sign_content(body, &publisher, "#", None));
+        let digest = |signed: &str| {
+            lillux::sha256_hex(lillux::signature::strip_signature_lines(signed).as_bytes())
+        };
+        let (held, vouched) = (digest(&signed[0]), digest(&signed[1]));
+        let verify = |limit: PrincipalEventKind,
+                      vouches: &[String],
+                      registry_held: Option<std::collections::BTreeSet<String>>,
+                      document: &str| {
+            let trust = principal_limited_publisher_store_for_tests(
+                &node.verifying_key(),
+                &publisher,
+                &root,
+                limit,
+                vouches,
+                [held.clone()].into(),
+                registry_held,
+            );
+            verified_source_recipe_body_with(document, &trust).map_err(|e| format!("{e:#}"))
+        };
+        let refused = |result: Result<String, String>, code: &str, case: &str| {
+            let message = result.expect_err(case);
+            assert!(message.contains(code), "{case}: {message}");
+        };
+        let none: &[String] = &[];
+        let one = std::slice::from_ref(&vouched);
+
+        // (a) Registry-retired publisher: only held content verifies.
+        let registry_held: std::collections::BTreeSet<String> = [held.clone()].into();
+        verify(
+            PrincipalEventKind::RetireKey,
+            one,
+            Some(registry_held.clone()),
+            &signed[0],
+        )
+        .expect("registry-retired: held template verifies");
+        refused(
+            verify(
+                PrincipalEventKind::RetireKey,
+                none,
+                Some(registry_held),
+                &signed[2],
+            ),
+            "retired_unheld",
+            "registry-retired: unheld template is refused",
+        );
+
+        // (b) Principal-retired key: held or vouched verifies, other refused.
+        verify(PrincipalEventKind::RetireKey, one, None, &signed[0])
+            .expect("principal-retired: held template verifies");
+        verify(PrincipalEventKind::RetireKey, one, None, &signed[1])
+            .expect("principal-retired: vouched template verifies");
+        refused(
+            verify(PrincipalEventKind::RetireKey, one, None, &signed[2]),
+            "retired_unheld",
+            "principal-retired: neither held nor vouched is refused",
+        );
+
+        // (c) Principal-revoked key: only vouched content verifies.
+        verify(PrincipalEventKind::RevokeKey, one, None, &signed[1])
+            .expect("principal-revoked: vouched template verifies");
+        refused(
+            verify(PrincipalEventKind::RevokeKey, one, None, &signed[0]),
+            "revoked",
+            "principal-revoked: held but unvouched is refused",
+        );
+
+        // (d) An active publisher's template verifies, and a tampered body
+        // is still refused as an invalid signature.
+        let mut record = ryeos_engine::trust::SignerRecord::new(
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        let active =
+            ryeos_engine::trust::TrustStore::from_registry(node.verifying_key(), vec![record]);
+        verified_source_recipe_body_with(&signed[2], &active)
+            .expect("active publisher: template verifies");
+        let tampered = signed[2].replace("recipe: 3", "recipe: 4");
+        let error = verified_source_recipe_body_with(&tampered, &active).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("signature is invalid"),
+            "{error:#}"
         );
     }
 }
