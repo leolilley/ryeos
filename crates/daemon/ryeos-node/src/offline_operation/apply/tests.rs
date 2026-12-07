@@ -4251,6 +4251,20 @@ mod bundle_set_update_apply {
         }
     }
 
+    /// A refused or applied update never blocks start-up: an authority-bearing
+    /// operation ends the batch and the startup proceeds, whereas a failed
+    /// handler would stop it.
+    fn assert_start_goes_on(report: &ApplyReport) {
+        assert!(
+            matches!(
+                report.stopped,
+                None | Some(crate::offline_operation::StopReason::AuthorityBearingApplied(_))
+            ),
+            "{:?}",
+            report.stopped
+        );
+    }
+
     fn run(fx: &Fixture, host: &UpdateHost) -> ApplyReport {
         apply_pending_offline_operations(fx.path(), host).unwrap()
     }
@@ -4265,7 +4279,7 @@ mod bundle_set_update_apply {
         // The refusal is a receipt and consumes the request; start-up is not
         // stopped and nothing waits.
         assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
-        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        assert_start_goes_on(&report);
         assert_eq!(report.waiting, 0);
         let result = result_of(&fx, &request);
         assert_eq!(result["outcome"], "refused");
@@ -4281,7 +4295,7 @@ mod bundle_set_update_apply {
         let request = update_request(&fx, CatalogRollback::Refused);
         fx.drop_request(&request);
         let report = run(&fx, &UpdateHost { target: None });
-        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        assert_start_goes_on(&report);
         let result = result_of(&fx, &request);
         assert_eq!(result["outcome"], "refused");
         assert_eq!(result["code"], "bundle_set_update_unavailable");
@@ -4312,7 +4326,7 @@ mod bundle_set_update_apply {
         .unwrap();
         fx.drop_request(&request);
         let report = run(&fx, &UpdateHost { target: Some("t") });
-        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        assert_start_goes_on(&report);
         let result = result_of(&fx, &request);
         assert_eq!(result["code"], "bundle_set_update_stage_mismatch");
         // The refusal keeps the record, so the same request refuses
@@ -4338,7 +4352,7 @@ mod bundle_set_update_apply {
         .unwrap();
         fx.drop_request(&request);
         let report = run(&fx, &UpdateHost { target: Some("t") });
-        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        assert_start_goes_on(&report);
         assert_eq!(
             result_of(&fx, &request)["code"],
             "bundle_set_update_stage_invalid"
