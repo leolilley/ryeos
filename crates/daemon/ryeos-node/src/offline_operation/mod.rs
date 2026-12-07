@@ -22,6 +22,7 @@
 
 pub mod apply;
 pub mod bundle_apply;
+pub mod bundle_set_update;
 pub mod contract;
 pub mod deliver;
 mod envelope;
