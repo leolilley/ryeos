@@ -2667,6 +2667,7 @@ mod tests {
                 lane: None,
                 path: core,
                 source_file: root.path().join("core-registration.yaml"),
+                ..Default::default()
             }],
             routes: Vec::new(),
             commands: Vec::new(),

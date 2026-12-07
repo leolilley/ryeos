@@ -37,10 +37,13 @@ pub enum BundlePhase {
 /// The registration written here carries no lane marker, so it is refused for
 /// a name whose current registration has one: a laned bundle is never
 /// re-registered through this path.
+/// `bound_tree` is the complete tree that will sit at `installed_target`: its
+/// files and manifest signer go into the registration.
 pub fn prepare_signed_bundle_registration(
     app_root: &Path,
     trust_store: &ryeos_engine::trust::TrustStore,
     installed_target: &Path,
+    bound_tree: &Path,
     node_signing_key: &Path,
 ) -> Result<Vec<u8>> {
     if let Some(name) = installed_target.file_name().and_then(|name| name.to_str()) {
@@ -61,10 +64,12 @@ pub fn prepare_signed_bundle_registration(
     let pem = lillux::read_regular_file_bounded_no_follow(node_signing_key, 64 * 1024)?;
     let pem = std::str::from_utf8(&pem).context("node registration key is not UTF-8 PEM")?;
     let key = SigningKey::from_pkcs8_pem(pem).context("decode explicit node registration key")?;
-    let yaml = serde_yaml::to_string(&serde_json::json!({
+    let mut body = serde_json::json!({
         "kind": "node",
         "path": target,
-    }))?;
+    });
+    ryeos_node_runtime::bundle_tree::bind_tree(bound_tree)?.add_to(&mut body)?;
+    let yaml = serde_yaml::to_string(&body)?;
     Ok(lillux::signature::sign_content(&yaml, &key, "#", None).into_bytes())
 }
 
@@ -214,7 +219,7 @@ impl BundleTransaction {
         &self,
         operation: BundleOperation,
         staging: &Path,
-        registration: serde_json::Value,
+        mut registration: serde_json::Value,
     ) -> Result<()> {
         if !matches!(
             operation,
@@ -231,6 +236,10 @@ impl BundleTransaction {
             );
         }
         let generation_digest = tree_digest(staging)?;
+        // The registration names every file of the tree it registers, as the
+        // staging tree holds them: the same bytes the digest above covers and
+        // the rename puts in place.
+        ryeos_node_runtime::bundle_tree::bind_tree(staging)?.add_to(&mut registration)?;
         let registration_digest = registration_digest(&registration)?;
         self.write_journal(&Journal {
             bundle_name: self.name.clone(),

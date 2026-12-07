@@ -2679,6 +2679,9 @@ fn prospective_bundle_records(
                     .map(|(_, path)| path.to_path_buf())
                     .unwrap_or_else(|| bundle.source.root_path().clone()),
                 source_file: PathBuf::from(format!("prospective/{name}.yaml")),
+                // A prospective record has no registration yet, so no tree
+                // binding: nothing reads its files.
+                ..Default::default()
             },
         )
         .collect()

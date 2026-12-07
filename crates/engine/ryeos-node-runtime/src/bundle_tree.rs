@@ -16,6 +16,8 @@ pub const BUNDLE_TREE_FILE_UNREGISTERED: &str = "bundle_tree_file_unregistered";
 pub const BUNDLE_TREE_FILE_MISSING: &str = "bundle_tree_file_missing";
 /// A file under the bundle root whose bytes differ from its registered digest.
 pub const BUNDLE_TREE_FILE_CHANGED: &str = "bundle_tree_file_changed";
+/// A registered bundle root that cannot be walked.
+pub const BUNDLE_TREE_UNREADABLE: &str = "bundle_tree_unreadable";
 /// A bundle tree with more files than a registration may name.
 pub const BUNDLE_TREE_TOO_LARGE: &str = "bundle_tree_too_large";
 
@@ -27,6 +29,82 @@ const MAX_DEPTH: usize = 64;
 
 /// The registered path of the bundle manifest.
 pub const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
+
+/// What a registration records about an installed tree: who signed the
+/// bundle's manifest, the manifest's own digest, and every file's digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeBinding {
+    pub publisher_fingerprint: String,
+    pub manifest_digest: String,
+    pub files: BTreeMap<String, String>,
+}
+
+/// The binding of the installed tree at `root`: the manifest's verified-header
+/// signer, its digest, and the digest of every file. The tree must be the
+/// final one: install paths call this on the tree they are about to register.
+pub fn bind_tree(root: &Path) -> Result<TreeBinding> {
+    let files = tree_file_digests(root)?;
+    let manifest_digest = files
+        .get(MANIFEST_PATH)
+        .cloned()
+        .with_context(|| format!("bundle tree {} has no {MANIFEST_PATH}", root.display()))?;
+    let raw = std::fs::read_to_string(root.join(MANIFEST_PATH))
+        .with_context(|| format!("read the manifest of bundle tree {}", root.display()))?;
+    let envelope = ryeos_engine::contracts::SignatureEnvelope {
+        prefix: "#".into(),
+        suffix: None,
+        after_shebang: false,
+    };
+    let header = ryeos_engine::item_resolution::parse_signature_header(&raw, &envelope)
+        .with_context(|| {
+            format!(
+                "the manifest of bundle tree {} has no signature header",
+                root.display()
+            )
+        })?;
+    Ok(TreeBinding {
+        publisher_fingerprint: header.signer_fingerprint,
+        manifest_digest,
+        files,
+    })
+}
+
+impl TreeBinding {
+    /// Put the binding into a registration body (`kind`, `path`, optional
+    /// `lane`). A laned registration's publisher must be the manifest's
+    /// signer.
+    pub fn add_to(&self, registration: &mut serde_json::Value) -> Result<()> {
+        let object = registration
+            .as_object_mut()
+            .context("a bundle registration is a JSON object")?;
+        if let Some(lane) = object.get("lane") {
+            let lane_publisher = lane.get("publisher_fingerprint").and_then(|v| v.as_str());
+            anyhow::ensure!(
+                lane_publisher == Some(self.publisher_fingerprint.as_str()),
+                "bundle_registration_publisher_mismatch: the lane names publisher {lane_publisher:?} but the manifest is signed by {}",
+                self.publisher_fingerprint
+            );
+        }
+        object.insert(
+            "publisher_fingerprint".into(),
+            self.publisher_fingerprint.clone().into(),
+        );
+        object.insert(
+            "manifest_digest".into(),
+            self.manifest_digest.clone().into(),
+        );
+        object.insert("files".into(), serde_json::to_value(&self.files)?);
+        Ok(())
+    }
+}
+
+/// A complete registration body for the bundle at `root`: `kind`, `path` and
+/// the binding of its tree.
+pub fn registration_body(root: &Path) -> Result<serde_json::Value> {
+    let mut body = serde_json::json!({ "kind": "node", "path": root });
+    bind_tree(root)?.add_to(&mut body)?;
+    Ok(body)
+}
 
 /// A disagreement between a registration's digests and the tree on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +120,15 @@ impl std::fmt::Display for TreeMismatch {
 }
 
 impl std::error::Error for TreeMismatch {}
+
+impl TreeMismatch {
+    /// The mismatch in an error's chain, if there is one.
+    pub fn find(error: &anyhow::Error) -> Option<Self> {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<Self>().cloned())
+    }
+}
 
 /// Path (relative to `root`, `/`-separated) to SHA-256 of every regular file
 /// under `root`, in path order.

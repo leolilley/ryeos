@@ -1199,6 +1199,12 @@ struct PreflightNodeBundleRecord {
     path: PathBuf,
     #[serde(default)]
     lane: Option<ryeos_engine::trust::BundleLane>,
+    #[serde(rename = "publisher_fingerprint")]
+    _publisher_fingerprint: String,
+    #[serde(rename = "manifest_digest")]
+    _manifest_digest: String,
+    #[serde(rename = "files")]
+    _files: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]

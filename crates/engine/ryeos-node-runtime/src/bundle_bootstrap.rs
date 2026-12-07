@@ -165,6 +165,9 @@ struct RawBundleRecord {
     path: std::path::PathBuf,
     #[serde(default)]
     lane: Option<ryeos_engine::trust::BundleLane>,
+    publisher_fingerprint: String,
+    manifest_digest: String,
+    files: std::collections::BTreeMap<String, String>,
 }
 
 pub fn parse_bundle(ctx: &NodeItemContext, body: &Value) -> Result<BundleRecord> {
@@ -191,10 +194,30 @@ pub fn parse_bundle(ctx: &NodeItemContext, body: &Value) -> Result<BundleRecord>
             .map_err(|error| anyhow::anyhow!("bundle '{}' has an invalid lane: {error}", ctx.id))?;
     }
 
+    if raw.files.get(crate::bundle_tree::MANIFEST_PATH) != Some(&raw.manifest_digest) {
+        bail!(
+            "bundle '{}' registers a manifest digest that is not its manifest file's entry",
+            ctx.id
+        );
+    }
+    if let Some(lane) = &raw.lane
+        && lane.publisher_fingerprint != raw.publisher_fingerprint
+    {
+        bail!(
+            "bundle_registration_publisher_mismatch: bundle '{}' names publisher {} in its lane and {} as its manifest signer",
+            ctx.id,
+            lane.publisher_fingerprint,
+            raw.publisher_fingerprint
+        );
+    }
+
     Ok(BundleRecord {
         name: ctx.id.clone(),
         lane: raw.lane,
         path: raw.path,
+        publisher_fingerprint: raw.publisher_fingerprint,
+        manifest_digest: raw.manifest_digest,
+        files: raw.files,
         source_file: std::path::PathBuf::new(),
     })
 }
@@ -237,7 +260,9 @@ impl<'a> BundleBootstrapLoader<'a> {
         &self,
     ) -> Result<(Vec<BundleRecord>, Vec<SkippedLaneBundle>)> {
         let records = self.load_registrations()?;
-        let (records, skipped) = self.audit_installed_bundles(records);
+        let (records, mut skipped) = self.audit_tree_binding(records)?;
+        let (records, audit_skipped) = self.audit_installed_bundles(records);
+        skipped.extend(audit_skipped);
         if records.is_empty() {
             return Err(BundleRegistrationRefusal::error(
                 BUNDLE_REGISTRATIONS_EMPTY,
@@ -349,6 +374,54 @@ impl<'a> BundleBootstrapLoader<'a> {
             BundleRegistrationRefusal::error(BUNDLE_REGISTRATION_COLLISION, format!("{error:#}"))
         })?;
         Ok(records)
+    }
+
+    /// Hold every registered tree to its registration: the files under the
+    /// bundle root are exactly the registered ones, byte for byte, whoever
+    /// signed them. A native bundle that fails refuses the start; a laned one
+    /// is left out and reported.
+    fn audit_tree_binding(
+        &self,
+        records: Vec<BundleRecord>,
+    ) -> Result<(Vec<BundleRecord>, Vec<SkippedLaneBundle>)> {
+        let mut kept = Vec::with_capacity(records.len());
+        let mut skipped = Vec::new();
+        for record in records {
+            let outcome = crate::bundle_tree::tree_file_digests(&record.path)
+                .map_err(|error| {
+                    crate::bundle_tree::TreeMismatch::find(&error).unwrap_or(
+                        crate::bundle_tree::TreeMismatch {
+                            code: crate::bundle_tree::BUNDLE_TREE_UNREADABLE,
+                            path: format!("{error:#}"),
+                        },
+                    )
+                })
+                .and_then(|walked| crate::bundle_tree::compare_tree(&record.files, &walked));
+            let Err(mismatch) = outcome else {
+                kept.push(record);
+                continue;
+            };
+            let message = format!(
+                "bundle '{}' does not match its registration at {}: {}; reinstall the bundle",
+                record.name, mismatch.path, mismatch.code
+            );
+            if record.lane.is_none() {
+                return Err(BundleRegistrationRefusal::error(mismatch.code, message));
+            }
+            tracing::error!(
+                bundle = %record.name,
+                code = mismatch.code,
+                error = %message,
+                "a publication-lane bundle's tree does not match its registration; it is not loaded"
+            );
+            skipped.push(SkippedLaneBundle {
+                name: record.name.clone(),
+                code: mismatch.code,
+                message,
+                signer: None,
+            });
+        }
+        Ok((kept, skipped))
     }
 
     /// Leave out every bundle with a signer that has lost standing, then

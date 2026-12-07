@@ -1385,6 +1385,8 @@ pub(crate) fn admit_completed_staging(
                         .join(ryeos_engine::AI_DIR)
                         .join("node/bundles")
                         .join(format!("{name}.yaml")),
+                    // Prospective: not registered yet, so no tree binding.
+                    ..Default::default()
                 })
             } else {
                 current_records.remove(name).with_context(|| {

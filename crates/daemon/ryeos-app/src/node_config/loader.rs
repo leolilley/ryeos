@@ -851,6 +851,7 @@ mod tests {
             lane: None,
             path: bundle.path().into(),
             source_file: path.clone(),
+            ..Default::default()
         };
         assert!(
             loader
@@ -1062,6 +1063,7 @@ mod tests {
             lane: None,
             path: std::path::PathBuf::from(path),
             source_file: std::path::PathBuf::from(source),
+            ..Default::default()
         }
     }
 
@@ -1341,6 +1343,7 @@ mod tests {
             lane: None,
             path: ryeos_ui.path().to_path_buf(),
             source_file: workspace.join("bundles/core/.ryeos/node/bundles/ryeos-ui.yaml"),
+            ..Default::default()
         }];
         let command_policy = command_policy([("ryeos-ui", Vec::new())]);
 
@@ -1645,6 +1648,7 @@ mod tests {
             source_file: system
                 .path()
                 .join(format!(".ryeos/node/bundles/{bundle_name}.yaml")),
+            ..Default::default()
         }];
         NodeConfigLoader {
             app_root: system.path(),
@@ -1708,12 +1712,14 @@ mod tests {
             lane: None,
             path: std::path::PathBuf::from("/system/.ryeos/bundles/core"),
             source_file: std::path::PathBuf::from("/system/.ryeos/node/bundles/core.yaml"),
+            ..Default::default()
         };
         let knowledge = BundleRecord {
             name: "knowledge".into(),
             lane: None,
             path: std::path::PathBuf::from("/system/.ryeos/bundles/knowledge"),
             source_file: std::path::PathBuf::from("/system/.ryeos/node/bundles/knowledge.yaml"),
+            ..Default::default()
         };
 
         assert_eq!(

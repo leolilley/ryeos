@@ -26,7 +26,7 @@ pub struct NodeItemContext {
     pub signer_fingerprint: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleRecord {
     /// Bundle name (filename without extension).
@@ -37,6 +37,13 @@ pub struct BundleRecord {
     pub lane: Option<ryeos_engine::trust::BundleLane>,
     /// Absolute, canonicalized path to the bundle root directory.
     pub path: PathBuf,
+    /// Fingerprint of the key that signed the bundle's manifest at install.
+    pub publisher_fingerprint: String,
+    /// SHA-256 of the bundle's manifest file at install.
+    pub manifest_digest: String,
+    /// SHA-256 of every regular file under the bundle root at install, by
+    /// root-relative path.
+    pub files: std::collections::BTreeMap<String, String>,
     /// Path to the `.yaml` file that declared this record.
     pub source_file: PathBuf,
 }

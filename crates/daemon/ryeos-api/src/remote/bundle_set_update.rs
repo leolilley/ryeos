@@ -448,6 +448,7 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
                     app_root,
                     &lane_trust,
                     &live_target,
+                    &tree,
                     &config.node_signing_key_path,
                 )?;
                 lillux::atomic_write_private(&registration_path, &bytes)?;

@@ -46,6 +46,7 @@ fn add_bundles(state: &mut AppState, names: &[&str]) {
             lane: None,
             path: format!("/srv/private/{name}").into(),
             source_file: format!("/srv/private/{name}.yaml").into(),
+            ..Default::default()
         });
     }
     state.node_config = Arc::new(snapshot);

@@ -680,7 +680,10 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
 /// Render the exact current bundle-registration shape. Command-registration
 /// authority belongs only to the node policy generation.
 fn node_bundle_record_body(_bundle_name: &str, path: &Path) -> Result<String> {
-    Ok(format!("kind: node\npath: {}\n", path.display()))
+    // The registration binds the tree as it stands: every file's digest and
+    // the manifest's signer, so a fixture registers a finished tree.
+    let body = ryeos_node_runtime::bundle_tree::registration_body(path)?;
+    Ok(serde_yaml::to_string(&body)?)
 }
 
 /// Register a synthetic bundle root using the exact current signed node-bundle

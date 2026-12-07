@@ -1101,6 +1101,7 @@ fn a_pull_of_a_natively_held_name_is_refused_before_any_blob_moves() {
             lane,
             path: std::path::PathBuf::from(format!("/node/.ryeos/bundles/{name}")),
             source_file: std::path::PathBuf::from(format!("/node/.ryeos/node/bundles/{name}.yaml")),
+            ..Default::default()
         }
     }
     let laned = ryeos_engine::trust::BundleLane {

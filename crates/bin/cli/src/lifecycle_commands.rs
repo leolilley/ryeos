@@ -8723,6 +8723,7 @@ mod tests {
             lane,
             path: std::path::PathBuf::from("/b"),
             source_file: std::path::PathBuf::new(),
+            ..Default::default()
         };
         let row = lane_marker_check(&record(Some(lane))).expect("a laned bundle has a row");
         assert_eq!(row.name, "bundle_lane:pulled");
