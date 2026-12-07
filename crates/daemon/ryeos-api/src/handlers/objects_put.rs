@@ -540,6 +540,67 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 mod raw_ingress_controls {
     use super::*;
 
+    /// The field names a `deny_unknown_fields` struct declares, read from the
+    /// refusal serde gives for an unknown key: "unknown field `x`, expected
+    /// one of `a`, `b`". Reading them from the struct itself keeps the parity
+    /// check below from going stale when a field is added.
+    fn declared_fields<T: serde::de::DeserializeOwned>() -> Vec<String> {
+        let message = match serde_json::from_str::<T>(r#"{"unknown_field_probe":1}"#) {
+            Ok(_) => panic!("a struct that denies unknown fields accepted an unknown key"),
+            Err(error) => error.to_string(),
+        };
+        let listed = message
+            .split_once("expected ")
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        listed
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Fields `request` declares that `envelope` does not.
+    fn parity_gap(request: &[String], envelope: &[String]) -> Vec<String> {
+        request
+            .iter()
+            .filter(|field| !envelope.contains(field))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn the_raw_envelope_accepts_every_field_the_handler_request_declares() {
+        let request = declared_fields::<Request>();
+        let envelope = declared_fields::<RawPutEnvelope>();
+        assert!(
+            request.len() >= 5,
+            "the request's declared fields were not read: {request:?}"
+        );
+        assert_eq!(
+            parity_gap(&request, &envelope),
+            Vec::<String>::new(),
+            "the route's raw pre-check refuses a field the handler accepts"
+        );
+        assert_eq!(
+            parity_gap(&envelope, &request),
+            Vec::<String>::new(),
+            "the route's raw pre-check accepts a field the handler refuses"
+        );
+    }
+
+    #[test]
+    fn a_planted_gap_in_the_envelope_is_caught_by_the_parity_check() {
+        let request = declared_fields::<Request>();
+        let mut envelope = declared_fields::<RawPutEnvelope>();
+        envelope.retain(|field| field != "expected_owner");
+        assert_eq!(
+            parity_gap(&request, &envelope),
+            vec!["expected_owner".to_owned()]
+        );
+    }
+
     #[test]
     fn raw_preflight_accepts_empty_upload_and_rejects_ambiguous_envelopes() {
         assert!(
