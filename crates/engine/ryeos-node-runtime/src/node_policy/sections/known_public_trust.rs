@@ -207,4 +207,58 @@ mod tests {
             &serde_json::json!({ "schema": 1, "mode": "rehearsal" })
         ));
     }
+
+    /// Each shipped profile that declares the section, by file name.
+    fn profiles_declaring_it(directory: &std::path::Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut seen = 0;
+        for entry in std::fs::read_dir(directory).expect("the shipped profile directory") {
+            let path = entry.expect("a profile entry").path();
+            if path.extension().is_none_or(|ext| ext != "yaml") {
+                continue;
+            }
+            seen += 1;
+            let text = std::fs::read_to_string(&path).expect("a readable profile");
+            let profile: serde_yaml::Value = serde_yaml::from_str(&text)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            if profile
+                .get("policies")
+                .and_then(|policies| policies.get(SECTION_NAME))
+                .is_some()
+            {
+                found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        assert!(seen > 0, "no profile under {}", directory.display());
+        found.sort();
+        found
+    }
+
+    /// The rehearsal declaration is the operator's own, on a node they run:
+    /// no profile the release ships carries the section at all.
+    #[test]
+    fn no_shipped_profile_declares_the_section() {
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("workspace root above crates/engine/ryeos-node-runtime")
+            .join("bundles/.ryeos/node/init/profiles");
+        assert_eq!(profiles_declaring_it(&shipped), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_shipped_profile_check_turns_red_on_a_planted_declaration() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("plain.yaml"),
+            "schema: 1\npolicies:\n  membership: {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("planted.yaml"),
+            "# a signature line\nschema: 1\npolicies:\n  known_public_trust:\n    schema: 1\n    mode: rehearsal\n",
+        )
+        .unwrap();
+        assert_eq!(profiles_declaring_it(directory.path()), ["planted.yaml"]);
+    }
 }

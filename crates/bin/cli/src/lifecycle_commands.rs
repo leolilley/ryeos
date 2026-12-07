@@ -6472,6 +6472,96 @@ fn operator_signers_check(
 /// third-party keys is a warning: anything signed with the public key loads
 /// beside them. A retired known-public key a build admits is a warning until it
 /// is revoked.
+/// Doctor row for admitting principals while the node trusts a key whose
+/// private half is public:
+/// - OK when no Active known-public key is trusted, or when one is and the
+///   node holds no grant or pinned record of anyone but its configured
+///   operator and itself;
+/// - FAIL when one is trusted, the node is no rehearsal node, and such grants
+///   or records are present (listed, at most 50);
+/// - WARN on a rehearsal node, which admits them and tells every principal;
+/// - WARN when the rehearsal declaration is left behind after the key went.
+fn known_public_admission_check(app_root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    const NAME: &str = "known_public_admission";
+    const LISTED: usize = 50;
+    let read = || -> Result<ryeos_node_runtime::known_public_admission::KnownPublicStanding> {
+        let root = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf());
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
+        let policy =
+            ryeos_node_runtime::known_public_admission::installed_policy(app_root, &trust)?;
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(&root.node_signing_key_path())?;
+        ryeos_node_runtime::known_public_admission::standing(
+            app_root,
+            &trust,
+            policy,
+            &node,
+            &root.authorized_keys_dir(),
+        )
+    };
+    let standing = match read() {
+        Ok(standing) => standing,
+        Err(error) => {
+            return check(
+                NAME,
+                FAIL,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    };
+    match (&standing.known_public, standing.rehearsal) {
+        (None, false) => check(NAME, OK, serde_json::json!({ "known_public": null })),
+        (None, true) => check(
+            NAME,
+            WARN,
+            serde_json::json!({
+                "rehearsal": true,
+                "note": ryeos_node_runtime::known_public_admission::REHEARSAL_LEFT_BEHIND,
+            }),
+        ),
+        (Some(known_public), true) => check(
+            NAME,
+            WARN,
+            serde_json::json!({
+                "known_public": known_public,
+                "rehearsal": true,
+                "note": format!(
+                    "rehearsal node: principals other than the operator are admitted while this \
+                     node runs code signed by the publicly known key {known_public}; every \
+                     principal is told so at sign-in and sign-up. A node that serves anyone else \
+                     moves off the development key instead"
+                ),
+            }),
+        ),
+        (Some(known_public), false) if standing.others_present() => check(
+            NAME,
+            FAIL,
+            serde_json::json!({
+                "code": ryeos_node_runtime::known_public_admission::KNOWN_PUBLIC_ADMISSION_REFUSED_CODE,
+                "known_public": known_public,
+                "grants": standing.other_grants.iter().take(LISTED).collect::<Vec<_>>(),
+                "grants_total": standing.other_grants.len(),
+                "pinned_records": standing.other_pins.iter().take(LISTED).collect::<Vec<_>>(),
+                "pinned_records_total": standing.other_pins.len(),
+                "fix": format!(
+                    "this node trusts the publicly known key {known_public} and holds grants or \
+                     pinned records of principals other than its operator. Revoke those grants \
+                     and unpin those records, or move the node off the development key; only a \
+                     node run for rehearsal applies `known_public_trust` with `mode: rehearsal`"
+                ),
+            }),
+        ),
+        (Some(known_public), false) => check(
+            NAME,
+            OK,
+            serde_json::json!({
+                "known_public": known_public,
+                "note": "a principal other than the operator cannot be admitted while the publicly known key is trusted",
+            }),
+        ),
+    }
+}
+
 fn known_public_trust_check(
     app_root: &Path,
     records: &[ryeos_engine::trust::SignerRecord],
@@ -6617,6 +6707,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         }
     };
     rows.push(known_public_trust_check(app_root, &records));
+    rows.push(known_public_admission_check(app_root));
     rows.push(operator_signers_check(&records));
     let unscoped: Vec<serde_json::Value> = records
         .iter()

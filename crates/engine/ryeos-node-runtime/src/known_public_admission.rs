@@ -161,6 +161,72 @@ pub fn rehearsal_left_behind(app_root: &Path) -> anyhow::Result<Option<&'static 
     )
 }
 
+/// Where a node stands on the rule, for doctor and the daemon's start log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownPublicStanding {
+    /// The Active known-public key the node trusts, if any.
+    pub known_public: Option<String>,
+    /// Whether the policy declares a rehearsal node.
+    pub rehearsal: bool,
+    /// Grants (by fingerprint) of keys other than the configured operator's
+    /// and the node's own. Read only on a guarded node: one that trusts an
+    /// Active known-public key and is no rehearsal node.
+    pub other_grants: Vec<String>,
+    /// Pinned principal records (by principal id) other than the configured
+    /// operator's and the node's own. Read only on a guarded node.
+    pub other_pins: Vec<String>,
+}
+
+impl KnownPublicStanding {
+    /// A guarded node that already holds grants or pins of others: admitted
+    /// before the rule, or by hand.
+    pub fn others_present(&self) -> bool {
+        self.known_public.is_some()
+            && !self.rehearsal
+            && !(self.other_grants.is_empty() && self.other_pins.is_empty())
+    }
+}
+
+/// Read the standing of the node at `app_root`: its trust, its policy and,
+/// on a guarded node, the grants in `auth_dir` (verified under `node`) and
+/// the pinned records of anyone but the node's own.
+pub fn standing(
+    app_root: &Path,
+    trust: &TrustStore,
+    policy: KnownPublicTrust,
+    node: &crate::identity::NodeIdentity,
+    auth_dir: &Path,
+) -> anyhow::Result<KnownPublicStanding> {
+    let known_public = active_known_public(trust);
+    let rehearsal = policy.is_rehearsal();
+    let mut standing = KnownPublicStanding {
+        known_public,
+        rehearsal,
+        other_grants: Vec::new(),
+        other_pins: Vec::new(),
+    };
+    if standing.known_public.is_none() || rehearsal {
+        return Ok(standing);
+    }
+    for inspection in crate::identity::inspect_authorized_keys(auth_dir, node)? {
+        let crate::identity::GrantFileState::Current(grant) = &inspection.state else {
+            continue;
+        };
+        if !is_exempt(app_root, trust, AdmissionSubject::Key(&grant.fingerprint)) {
+            standing.other_grants.push(grant.fingerprint.clone());
+        }
+    }
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)?;
+    for pin in ryeos_engine::trust::load_principal_pins(app_root, &node_key)
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+    {
+        if !is_exempt(app_root, trust, AdmissionSubject::Principal(&pin.principal)) {
+            standing.other_pins.push(pin.principal.to_string());
+        }
+    }
+    Ok(standing)
+}
+
 /// The configured operator's key or principal record, or this node's own key.
 /// An operator identity that cannot be read exempts nothing.
 fn is_exempt(app_root: &Path, trust: &TrustStore, subject: AdmissionSubject<'_>) -> bool {
