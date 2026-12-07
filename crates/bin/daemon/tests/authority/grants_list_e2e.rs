@@ -181,7 +181,6 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
         common::fast_fixture::FAST_FIXTURE_TIME,
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
-            offline_constraints: Vec::new(),
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &node, None,
             ),

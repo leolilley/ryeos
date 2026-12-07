@@ -1,8 +1,8 @@
 //! End to end: `service:threads/list` on the shared read envelope, judged row
 //! by row by the caller's thread reader.
 //!
-//! The node runs three keys: P1 (the operator), P2 (a second key linked to
-//! P1's owner, so it speaks for the same principal) and Q (a key of another
+//! The node runs three keys: P1 (the operator), P2 (a second key that P1's pinned
+//! principal record adds, so it speaks for the same principal) and Q (a key of another
 //! principal). P1 registers a checkout as a stated project and launches
 //! threads in it and outside any project. These tests prove, on a real
 //! daemon, that:
@@ -87,7 +87,7 @@ config:
   args: [\"threads-list\"]
 ";
 
-/// P2: a second key of the operator's principal, joined to it by a key link.
+/// P2: a second key of the operator's principal, added by its pinned record.
 fn second_key_of_p() -> SigningKey {
     SigningKey::from_bytes(&[0x61_u8; 32])
 }
@@ -149,29 +149,20 @@ fn plant_bundle(state_path: &Path, fixture: &FastFixture, probe: bool) -> anyhow
     register_fixture_bundle(state_path, BUNDLE, &root, fixture)
 }
 
-/// Pin a link that joins `added` to the owner the operator key acts for,
+/// Pin the operator's principal record adding `added`,
 /// before the daemon loads its registry.
-fn link_to_operator_owner(
+fn add_to_operator_record(
     state_path: &Path,
     fixture: &FastFixture,
     added: &SigningKey,
 ) -> anyhow::Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let owner = trust
-        .owner_for(&principal_of(&fixture.user))
-        .map_err(|error| anyhow::anyhow!("operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the second key's link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
@@ -209,11 +200,11 @@ async fn start_with(probe: bool) -> World {
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            link_to_operator_owner(state_path, fixture, &p2_plant)
+            add_to_operator_record(state_path, fixture, &p2_plant)
         };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start a daemon with a linked second key and another principal");
+        .expect("start a daemon with a second key of the operator's record and another principal");
     let p1 = h.user_key.clone().expect("fast fixture operator key");
 
     let project = tempfile::tempdir().expect("project tempdir");
