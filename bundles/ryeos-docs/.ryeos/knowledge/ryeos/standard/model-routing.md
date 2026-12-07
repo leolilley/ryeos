@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T03:02:22Z:c14497852fc0e3677456bcbb5541996a70a7a62a7f5f2d882fcb31fa592939f4:9EcMiQU0SUoRm3OEqcOaz7wj0SapVV1UUOXf79qxBv0dCb0XRr3h16p9P7m5jv1/TAltpVLswewl8DtElqFWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T15:57:09Z:ea1a82151038421b9bb746b6b633fa7ceec344aa134fb8cacc90d5c0676df065:41mIlPWSwyIYp8sIAjBxA10n/Ok1xdVOicQ4cutA4qXyrZwcZJ3uH3pvad90c2gSk/hXl2sgUkMamiAJH3h8DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -149,6 +149,11 @@ reference is refused with `model_options_item_ref_invalid`. It needs the capabil
   `model`, `context_window` and `enabled`. A disabled row carries a `reason`:
   `rebind_operator_only` (every row, for a caller who is not the operator),
   `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable`,
+  `model_target_invalid` or `model_context_window_invalid` (the binding's
+  `model` block carries a value the launch refuses: a `reasoning` block with an
+  unknown key, a blank or over-long provider or model name, a model name with
+  a control character, or a context window of zero; the code is the launch's
+  own, for explicit and routed-tier blocks alike),
   `binding_untrusted` (the binding is installed but the launch would refuse it
   at the model binding: its kind, source space or trust class is not one the
   runtime's contract admits, judged by the launch's own function) or `context_window_below_carry_minimum` (the window is under `carry_minimum`,
@@ -190,7 +195,9 @@ checked before any successor thread exists, and refused with a typed code:
   `continuation_rebind_never` when the runtime lets no one replace the model.
 
 A retry of a rebind that already produced its successor is answered from that
-successor and is not judged again.
+successor. It is still judged by name first (the operator and `never` checks
+above apply to the retry too); only the membership check, that the model named
+is an enabled choice in the list, is skipped.
 
 ## API Keys
 

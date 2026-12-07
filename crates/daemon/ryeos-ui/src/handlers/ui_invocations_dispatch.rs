@@ -1967,6 +1967,15 @@ fn recorded_act_authority(
     }
 }
 
+/// Whether a re-verified item is the one the dispatch verified: the same
+/// canonical ref and the same content hash.
+fn same_verified_item(
+    dispatched: (&CanonicalRef, &str),
+    reverified: (&CanonicalRef, &str),
+) -> bool {
+    dispatched == reverified
+}
+
 /// A recorded service act from a seat with no project binding. Signed
 /// required_caps against the seat's scopes, the service class, availability,
 /// disclosure, audit and recording all apply in the shared verified service
@@ -2022,15 +2031,32 @@ async fn execute_projectless_service_act(
     );
     exec_ctx.plan_ctx.subject_resolution_authority =
         ryeos_engine::contracts::SubjectResolutionAuthority::Projectless;
-    let verified = ryeos_executor::executor::resolve_and_verify(
+    let reverified = ryeos_executor::executor::resolve_and_verify(
         &exec_ctx.engine,
         &exec_ctx.plan_ctx,
         item_ref,
         None,
     )
     .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    // The projectless re-resolution must land on the item the dispatch
+    // verified and compared with its compiled target; any other ref or
+    // content is a retarget, refused as stale.
+    if !same_verified_item(
+        (
+            &verified.resolved.canonical_ref,
+            &verified.resolved.content_hash,
+        ),
+        (
+            &reverified.resolved.canonical_ref,
+            &reverified.resolved.content_hash,
+        ),
+    ) {
+        return Err(binding_stale(
+            "the projectless re-resolution names a different item than the dispatch verified",
+        ));
+    }
     let result = ryeos_executor::executor::execute_service_verified(
-        verified,
+        reverified,
         item_ref,
         params,
         ryeos_executor::executor::ExecutionMode::Live,
@@ -2289,6 +2315,17 @@ mod tests {
                 "bound {bound}, resolved {resolved}, service {service}"
             );
         }
+    }
+
+    #[test]
+    fn a_projectless_re_resolution_must_name_the_dispatched_item() {
+        let service = CanonicalRef::parse("service:worker-executions/resolve-approval").unwrap();
+        let other = CanonicalRef::parse("service:worker-executions/approvals").unwrap();
+        assert!(same_verified_item((&service, "aa"), (&service, "aa")));
+        // Another ref with the same bytes, or the same ref with other bytes,
+        // is a retarget.
+        assert!(!same_verified_item((&service, "aa"), (&other, "aa")));
+        assert!(!same_verified_item((&service, "aa"), (&service, "bb")));
     }
 
     fn attach_fixture_manifest(transition: &mut Value) {
