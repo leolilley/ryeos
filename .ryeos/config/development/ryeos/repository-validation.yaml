@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:28Z:121db80486a68541ee99259953523c06447279262f6e129fa8455893410fd184:i4wJqm0QG6JZ0JLEPWsfqOKykk5Vcmn8i1umdljUq0J8kU9AXcvP/T98mx+4chDCU9+vc7KdRyGbM33dSaSsAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T01:46:06Z:8a1a04783306cf381f08dd21b465dc640316e3f041fff8523d95dbc7fbcad3da:76EiA82zgqrmOUpGBZ0yszbMyF+jCOZcV5vo36oKigpZgxDM/3WT/EasI3HcUkAgkqGIZuBOqKcAy3nV3qewAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -406,6 +406,47 @@
         "regex": true,
         "ignore_case": false
       }
+    ],
+    "os-calls-outside-lillux": [
+    {
+      "roots": [
+        "crates"
+      ],
+      "exclude": [
+        "crates/kernel/lillux*",
+        "*/tests",
+        "*/benches",
+        "*/tests.rs",
+        "*_tests.rs",
+        "crates/bin/cli/src/tty/capabilities.rs",
+        "crates/daemon/ryeos-app/src/accounting_anchor.rs",
+        "crates/daemon/ryeos-app/src/process.rs",
+        "crates/daemon/ryeos-app/src/standalone_audit.rs",
+        "crates/daemon/ryeos-app/src/vault.rs",
+        "crates/engine/ryeos-engine/src/authority/isolation.rs",
+        "crates/engine/ryeos-engine/src/registry/binary_resolver.rs",
+        "crates/engine/ryeos-executor/src/augmentations/compose_context_positions.rs",
+        "crates/engine/ryeos-executor/src/execution/cache.rs",
+        "crates/engine/ryeos-executor/src/execution/launch.rs",
+        "crates/engine/ryeos-external-execution/src/launcher_protocol.rs",
+        "crates/engine/ryeos-external-execution/src/qualification_fixture.rs",
+        "crates/engine/ryeos-runtime/src/daemon_rpc.rs",
+        "crates/host-adapters/lillux-oci-hook/src/main.rs",
+        "crates/state/ryeos-state/src/refs.rs",
+        "crates/state/ryeos-state/src/state_db.rs",
+        "crates/tools/browser-tools/src/browser.rs",
+        "crates/tools/structured-session/src/configuration_absence.rs",
+        "crates/tools/structured-session/src/main.rs"
+      ],
+      "suffixes": [
+        ".rs"
+      ],
+      "patterns": [
+        "\\blibc::|\\bnix::|extern\\s+\"C\""
+      ],
+      "regex": true,
+      "ignore_case": false
+    }
     ],
     "host-capability-ownership": [
       {

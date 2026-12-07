@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-22T06:28:31Z:1988e46f35e6d6426dae3be9b89262e8ff8d9cf242b6c35a18f32b19b3ed5c5e:i3BDCsqUFymoMo/Khss/lwE5noVfi9rd3lWKkI7pr4nZO5V3IG2lHCo/61nQUPJC4cKgVI0f3do+n4U7QAI2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T01:46:06Z:505e6df70ec309ebd06d913fd0106c3d5f813c6e40739f9232b20005f852a0f1:EzsMnctRwXa3T4qr7TT9VZ0hQUeJIxQBznh/7EVUIu4rtwhvpRZ3kzuGjGBqb/q9vo+hnDYytib0q2Qr+XziDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: execution
 version: "1.0.0"
 schema_version: "2.1.0"
@@ -49,6 +49,8 @@ items:
     ryeos/development/repository-validation/no-content-wrap:
       timeout: 30
     ryeos/development/repository-validation/cli-presentation:
+      timeout: 30
+    ryeos/development/repository-validation/os-calls-outside-lillux:
       timeout: 30
     ryeos/development/authoring-environment-production/prepare:
       timeout: 300
