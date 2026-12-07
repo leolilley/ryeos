@@ -120,6 +120,13 @@ pub fn judge(
 /// disk.
 pub fn judge_stopped_node(app_root: &Path, subject: AdmissionSubject<'_>) -> anyhow::Result<()> {
     let trust = TrustStore::load_node_registry(app_root)?;
+    // The rule binds only a node that trusts an Active known-public key. A
+    // node that does not is never asked for its policy generation, so a
+    // generation another section leaves incomplete cannot fail an admission
+    // this rule has nothing to say about.
+    if active_known_public(&trust).is_none() {
+        return Ok(());
+    }
     let policy = installed_policy(app_root, &trust)?;
     judge(app_root, &trust, policy, subject).map_err(anyhow::Error::new)
 }
@@ -419,5 +426,16 @@ mod tests {
             AdmissionSubject::Key(&own),
         )
         .expect("the node key stays its own");
+    }
+
+    #[test]
+    fn a_node_without_an_active_known_public_key_is_not_asked_for_its_policy() {
+        let node = node();
+        // A generation that holds nothing the node-policy table requires.
+        let policies = crate::node_policy::generation::policy_directory(node.root.path());
+        std::fs::create_dir_all(&policies).unwrap();
+        std::fs::write(policies.join("isolation.yaml"), "not a signed policy\n").unwrap();
+        judge_stopped_node(node.root.path(), AdmissionSubject::Key(PERSON))
+            .expect("no known-public key, so the policy generation is never read");
     }
 }
