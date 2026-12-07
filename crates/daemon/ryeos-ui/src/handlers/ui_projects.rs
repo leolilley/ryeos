@@ -2329,7 +2329,7 @@ mod tests {
             (&PROJECTS_OPEN_DESCRIPTOR, "projects/open"),
             (&CONFIG_UPDATE_DESCRIPTOR, "ui/ryeos-ui/config/update"),
             (
-                &super::ui_onboarding::DESCRIPTOR,
+                &crate::handlers::ui_onboarding::DESCRIPTOR,
                 "ui/ryeos-ui/onboarding/advance",
             ),
             (
