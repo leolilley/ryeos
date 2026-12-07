@@ -463,7 +463,7 @@ fn effort_provider_json(effort_keys: Value) -> Value {
                 "effort": effort
             }
         },
-        "pricing": {"explicitly_free": true},
+        "pricing": {"unit": "usd", "explicitly_free": true},
         "body_template": {"model": "{model}", "messages": "{messages}", "stream": "{stream}"}
     })
 }
