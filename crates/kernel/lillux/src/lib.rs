@@ -110,11 +110,16 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
+    HostServiceLogDirectoryRefused, IsolationAdapterCopyInstall, IsolationAdapterCopyState,
+    IsolationAdapterDigestMismatch, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
-    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
-    provision_host_service, retire_host_service, run_as_administrator,
-    validate_install_transaction,
+    UsernsProfileOutcome, UsernsProfileRefusal, UsernsProfileState, apparmor_present,
+    discover_host_service, exec_install_transaction, host_log_root_admission,
+    install_isolation_adapter_copy, install_userns_profile, isolation_adapter_copy_path,
+    isolation_adapter_copy_state, list_host_services, provision_host_service,
+    remove_isolation_adapter_copy, render_userns_profile, require_isolation_adapter_digest,
+    retire_host_service, retire_userns_profile, run_as_administrator, userns_profile_names,
+    validate_install_transaction, verify_userns_profile,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{

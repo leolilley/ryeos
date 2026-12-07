@@ -31,6 +31,10 @@ const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
 /// Suffix of the association that supervises a node's constrained bundle
 /// publisher, appended to the node's own association name.
 const PUBLISHER_SERVICE_SUFFIX: &str = "-publisher";
+/// The registered bundle that carries the isolation adapter, and the adapter's
+/// executable reference inside it.
+const ISOLATION_ADAPTER_BUNDLE: &str = "core";
+const ISOLATION_ADAPTER_REF: &str = "bin:ryeos-lillux-isolation-adapter";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -525,6 +529,7 @@ pub fn provision_host_service(
         bundle_publisher_process_scopes,
     };
     let node_existed = lillux::discover_host_service(&association_name)?.is_some();
+    let publisher_existed = lillux::discover_host_service(&publisher_name)?.is_some();
     let launch = expected_native_launch(&binding);
     lillux::provision_host_service(&association_name, &launch)?;
     let installation = lillux::discover_host_service(&association_name)?
@@ -551,7 +556,139 @@ pub fn provision_host_service(
         }
         return Err(error.context("bundle publisher host service setup failed"));
     }
+    // The userns grant follows the services and is removed with them if it
+    // cannot be installed: the host keeps what it had before this setup.
+    match install_userns_grant(&association_name, app_root.path(), daemon.path()) {
+        Ok(UsernsGrant::AppArmorNotPresent) => {}
+        Ok(UsernsGrant::Installed { profile_file }) => {
+            println!(
+                "AppArmor user-namespace profile installed and loaded: {}",
+                profile_file.display()
+            );
+        }
+        Err(error) => {
+            let mut leftovers = Vec::new();
+            if !publisher_existed
+                && binding.bundle_publisher.is_some()
+                && let Err(cleanup) = retire_recorded_association(&publisher_name)
+            {
+                leftovers.push(format!("{publisher_name}: {cleanup:#}"));
+            }
+            if !node_existed
+                && let Err(cleanup) = lillux::retire_host_service(&association_name, &launch)
+            {
+                leftovers.push(format!("{association_name}: {cleanup:#}"));
+            }
+            if !leftovers.is_empty() {
+                return Err(error.context(format!(
+                    "AppArmor user-namespace profile setup failed, and the host services it \
+                     followed could not be removed: {}",
+                    leftovers.join("; ")
+                )));
+            }
+            return Err(error.context("AppArmor user-namespace profile setup failed"));
+        }
+    }
     InstalledService::from_installation(installation, app_root.path())?.desired_state()
+}
+
+/// What the userns grant step did on this host.
+enum UsernsGrant {
+    AppArmorNotPresent,
+    Installed { profile_file: PathBuf },
+}
+
+/// The isolation adapter as the installed core bundle carries it: its path
+/// and the sha256 the signed bundle manifest records for its bytes.
+struct InstalledIsolationAdapter {
+    path: PathBuf,
+    sha256: String,
+}
+
+/// Read the adapter's path and signed digest from the installed core bundle,
+/// verifying it under the node's pinned trust.
+fn installed_isolation_adapter(app_root: &Path) -> Result<InstalledIsolationAdapter> {
+    let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .context("load the node's pinned trust for the isolation adapter")?;
+    let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store: &trust_store,
+    }
+    .load_registrations()
+    .context("load the node's bundle registrations for the isolation adapter")?;
+    let core = records
+        .iter()
+        .find(|record| record.name == ISOLATION_ADAPTER_BUNDLE)
+        .with_context(|| {
+            format!("the {ISOLATION_ADAPTER_BUNDLE} bundle is not registered on this node")
+        })?;
+    let captured = ryeos_engine::binary_resolver::capture_bundle_binary_ref(
+        ISOLATION_ADAPTER_REF,
+        &core.path,
+        &trust_store,
+    )
+    .context("verify the installed isolation adapter against its signed manifest")?;
+    Ok(InstalledIsolationAdapter {
+        path: captured.identity.absolute_path,
+        sha256: captured.identity.content_hash,
+    })
+}
+
+/// Install the root-owned adapter copy beside the daemon image, then the
+/// AppArmor profile that names the daemon and that copy. On a host without
+/// AppArmor nothing is written. A failure after the copy was created removes
+/// the copy again; the profile step removes its own writes.
+fn install_userns_grant(
+    association: &str,
+    app_root: &Path,
+    daemon_executable: &Path,
+) -> Result<UsernsGrant> {
+    if !lillux::apparmor_present() {
+        return Ok(UsernsGrant::AppArmorNotPresent);
+    }
+    let adapter = installed_isolation_adapter(app_root)?;
+    let copy_path = lillux::isolation_adapter_copy_path(daemon_executable)?;
+    let copied = lillux::install_isolation_adapter_copy(&adapter.path, &copy_path, &adapter.sha256)
+        .context("install the root-owned isolation adapter copy")?;
+    match lillux::install_userns_profile(association, daemon_executable, &copy_path) {
+        Ok(lillux::UsernsProfileOutcome::AppArmorNotPresent) => Ok(UsernsGrant::AppArmorNotPresent),
+        Ok(lillux::UsernsProfileOutcome::Present(state)) => Ok(UsernsGrant::Installed {
+            profile_file: state.file,
+        }),
+        Err(error) => {
+            if copied == lillux::IsolationAdapterCopyInstall::Created
+                && let Err(cleanup) = lillux::remove_isolation_adapter_copy(&copy_path)
+            {
+                return Err(error.context(format!(
+                    "the isolation adapter copy it created could not be removed: {cleanup:#}"
+                )));
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Remove the association's AppArmor profile and, unless another remaining
+/// host service of this host runs the same daemon image, the adapter copy
+/// beside it. Absent pieces are not errors.
+fn retire_userns_grant(association: &str, daemon_executable: &Path) -> Result<()> {
+    lillux::retire_userns_profile(association)
+        .with_context(|| format!("retire the AppArmor profile of {association}"))?;
+    let copy_path = lillux::isolation_adapter_copy_path(daemon_executable)?;
+    let shared = host_services()?.is_some_and(|services| {
+        services.iter().any(|service| {
+            service
+                .launch
+                .as_ref()
+                .and_then(|launch| lillux::isolation_adapter_copy_path(&launch.executable).ok())
+                .is_some_and(|other| other == copy_path)
+        })
+    });
+    if !shared {
+        lillux::remove_isolation_adapter_copy(&copy_path)
+            .context("remove the root-owned isolation adapter copy")?;
+    }
+    Ok(())
 }
 
 /// Retire the association `name` exactly as its recorded launch reads, when
@@ -1143,6 +1280,9 @@ pub fn retire_host_service(app_root: &Path) -> Result<bool> {
     if let Some(launch) = node_launch {
         lillux::retire_host_service(&name, launch)?;
     }
+    if let Some(launch) = node_launch.or(publisher_launch) {
+        retire_userns_grant(&name, &launch.executable)?;
+    }
     Ok(true)
 }
 
@@ -1167,6 +1307,11 @@ pub fn retire_orphaned_host_services() -> Result<Vec<NodeHostService>> {
                 retired.len()
             )
         })?;
+        let association = service
+            .name
+            .strip_suffix(PUBLISHER_SERVICE_SUFFIX)
+            .unwrap_or(&service.name);
+        retire_userns_grant(association, &launch.executable)?;
         retired.push(service);
     }
     Ok(retired)
