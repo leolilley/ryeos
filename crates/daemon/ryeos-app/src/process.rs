@@ -2063,6 +2063,20 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_group_still_present_after_sigkill_without_proof_is_unsettled() {
+        let delivered = || SignalResult::Delivered;
+        let no = || Ok(false);
+        let unreadable = || Err("denied".to_owned());
+        let no_ref: &dyn Fn() -> std::result::Result<bool, String> = &no;
+        let unreadable_ref: &dyn Fn() -> std::result::Result<bool, String> = &unreadable;
+        for check in [Some(no_ref), Some(unreadable_ref), None] {
+            let outcome = group_probe_outcome(SignalResult::Delivered, check, &delivered);
+            assert_eq!(outcome, Ok(GroupExit::Present));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_stat_read_reaped_mid_read_is_already_dead() {
         let reaped =
             std::io::Error::from_raw_os_error(lillux::process_control::PROC_READ_TASK_EXITED_ERRNO);

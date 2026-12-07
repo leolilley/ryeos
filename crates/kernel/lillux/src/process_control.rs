@@ -1390,16 +1390,19 @@ pub(crate) type ScannedProcess = (u32, i64, i64);
 /// observed. `leader` is `None` when the leader's stat is gone. True only when
 /// the leader is a zombie of the recorded birth leading its own group, has no
 /// other thread, no other process is in its group, and (if it leads a
-/// session) no other process is in its session. An unreadable task list or
-/// scan is an error, never a "no".
+/// session) no other process is in its session. A procfs view that hides
+/// processes, an unreadable task list or an unreadable scan is an error, never
+/// a "no": a process the scan cannot see would otherwise count as absent.
 #[cfg(target_os = "linux")]
 pub(crate) fn zombie_leader_only_verdict(
     leader_pid: u32,
     recorded_start_time_ticks: u64,
+    procfs_view: Result<(), String>,
     leader: Option<LeaderObservation>,
     tasks: Result<Vec<u32>, String>,
     others: Result<Vec<ScannedProcess>, String>,
 ) -> Result<bool, String> {
+    procfs_view?;
     let Some(leader) = leader else {
         return Ok(false);
     };
@@ -1435,13 +1438,24 @@ pub(crate) fn zombie_leader_only_verdict(
 /// for a session leader, in its session). Reads only world-readable procfs
 /// state and sends no signal. An entry that vanishes during the scan is
 /// skipped; any other unreadable entry is an error, which callers treat as
-/// unproved. Only meaningful after a group SIGKILL was delivered: a process
-/// with SIGKILL pending cannot fork, so the scan cannot miss a new member.
+/// unproved, and so is a `/proc` mount that hides other processes (see
+/// [`procfs_shows_every_process`]). Only meaningful after a group SIGKILL was
+/// delivered: a process with SIGKILL pending cannot fork, so the scan cannot
+/// miss a new member. A member that left the group by `setpgid` or `setsid`
+/// before the kill is outside this proof; the process scope (the cgroup leaf)
+/// is the containment for that case.
 #[cfg(target_os = "linux")]
 pub fn group_holds_only_zombie_leader(
     leader_pid: u32,
     recorded_leader_start_time_ticks: u64,
 ) -> Result<bool, String> {
+    let procfs_view = std::fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|error| format!("read /proc/self/mountinfo: {error}"))
+        .and_then(|mountinfo| match proc_mount_super_options(&mountinfo) {
+            Some(options) => procfs_shows_every_process(&options),
+            None => Err("no /proc mount is visible in mountinfo".to_owned()),
+        });
+    procfs_view.clone()?;
     let leader = match read_leader_observation(leader_pid)? {
         Some(leader) => leader,
         None => return Ok(false),
@@ -1460,10 +1474,51 @@ pub fn group_holds_only_zombie_leader(
     zombie_leader_only_verdict(
         leader_pid,
         recorded_leader_start_time_ticks,
+        procfs_view,
         Some(leader),
         tasks,
         others,
     )
+}
+
+/// The super-block options of the topmost procfs mounted at `/proc`, from the
+/// text of `/proc/self/mountinfo`; `None` when there is no such mount.
+#[cfg(target_os = "linux")]
+pub(crate) fn proc_mount_super_options(mountinfo: &str) -> Option<String> {
+    mountinfo
+        .lines()
+        .filter_map(|line| {
+            let (before, after) = line.split_once(" - ")?;
+            let mount_point = before.split_whitespace().nth(4)?;
+            let mut tail = after.split_whitespace();
+            let fs_type = tail.next()?;
+            let _source = tail.next()?;
+            let options = tail.next().unwrap_or("");
+            (mount_point == "/proc" && fs_type == "proc").then(|| options.to_owned())
+        })
+        .last()
+}
+
+/// Whether a procfs with these super-block options shows every process to this
+/// observer. `hidepid=` with any value but 0/off hides (or makes unreadable)
+/// other users' processes, and `subset=` hides all but the pid entries; a
+/// scan over either view would count a process it cannot see as absent.
+#[cfg(target_os = "linux")]
+pub(crate) fn procfs_shows_every_process(super_options: &str) -> Result<(), String> {
+    for option in super_options.split(',') {
+        if let Some(value) = option.strip_prefix("hidepid=") {
+            if value != "0" && value != "off" {
+                return Err(format!(
+                    "/proc is mounted with hidepid={value}: other processes may be hidden"
+                ));
+            }
+        } else if option.starts_with("subset=") {
+            return Err(format!(
+                "/proc is mounted with {option}: other processes may be hidden"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -3108,7 +3163,53 @@ mod tests {
             tasks: Result<Vec<u32>, String>,
             others: Result<Vec<ScannedProcess>, String>,
         ) -> Result<bool, String> {
-            zombie_leader_only_verdict(7, 100, leader, tasks, others)
+            zombie_leader_only_verdict(7, 100, Ok(()), leader, tasks, others)
+        }
+
+        #[test]
+        fn a_procfs_view_that_hides_processes_is_refused() {
+            for hidden in [
+                "rw,relatime,hidepid=2",
+                "rw,hidepid=invisible",
+                "hidepid=1",
+                "rw,subset=pid",
+            ] {
+                assert!(procfs_shows_every_process(hidden).is_err(), "{hidden}");
+            }
+            for shown in ["rw,relatime", "rw,hidepid=0", "hidepid=off,rw", ""] {
+                assert_eq!(procfs_shows_every_process(shown), Ok(()), "{shown}");
+            }
+        }
+
+        #[test]
+        fn the_proc_mount_options_are_read_from_mountinfo() {
+            let mountinfo = "22 1 0:21 / / rw - ext4 /dev/sda rw\n\
+                 30 22 0:25 / /proc rw,nosuid shared:5 - proc proc rw,hidepid=2\n\
+                 31 22 0:26 / /proc/sys ro - proc proc rw\n";
+            assert_eq!(
+                proc_mount_super_options(mountinfo).as_deref(),
+                Some("rw,hidepid=2")
+            );
+            assert_eq!(
+                proc_mount_super_options("22 1 0:21 / / rw - ext4 /dev/sda rw\n"),
+                None
+            );
+        }
+
+        #[test]
+        fn a_refused_procfs_view_makes_the_verdict_unproved() {
+            let refused = procfs_shows_every_process("hidepid=2");
+            assert!(
+                zombie_leader_only_verdict(
+                    7,
+                    100,
+                    refused,
+                    zombie_leader(),
+                    Ok(vec![7]),
+                    Ok(vec![])
+                )
+                .is_err()
+            );
         }
 
         #[test]
