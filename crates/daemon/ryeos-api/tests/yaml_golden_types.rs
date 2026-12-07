@@ -79,11 +79,19 @@ fn the_bundle_registration_body_is_pinned() {
     let registrations = app_root.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations).expect("registrations dir");
     let base = app_root.join(".ryeos/bundles/base");
-    std::fs::create_dir_all(&base).expect("base bundle dir");
+    std::fs::create_dir_all(base.join(".ryeos")).expect("base bundle dir");
+    std::fs::write(
+        base.join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content("name: base\n", &key, "#", None),
+    )
+    .expect("base manifest");
     std::fs::write(
         registrations.join("base.yaml"),
         lillux::signature::sign_content(
-            &format!("kind: node\npath: {}\n", base.display()),
+            &serde_yaml::to_string(
+                &ryeos_node_runtime::bundle_tree::registration_body(&base).expect("base binding"),
+            )
+            .expect("yaml"),
             &key,
             "#",
             None,
@@ -94,14 +102,21 @@ fn the_bundle_registration_body_is_pinned() {
         &app_root,
         &trust,
         Path::new("/var/lib/node/.ryeos/bundles/core"),
+        &base,
         &key_path,
     )
     .expect("registration");
     let signed = String::from_utf8(signed).expect("utf-8");
     let body = lillux::signature::strip_signature_lines(&signed);
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
     assert_eq!(
         body,
-        "kind: node\npath: /var/lib/node/.ryeos/bundles/core\n"
+        format!(
+            "files:\n  .ryeos/manifest.yaml: {manifest}\nkind: node\nmanifest_digest: {manifest}\npath: /var/lib/node/.ryeos/bundles/core\npublisher_fingerprint: {fingerprint}\n",
+            manifest = lillux::sha256_hex(
+                &std::fs::read(base.join(".ryeos/manifest.yaml")).expect("manifest")
+            ),
+        )
     );
 }
 

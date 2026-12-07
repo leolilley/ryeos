@@ -1577,7 +1577,10 @@ mod tests {
                 .join("node")
                 .join("bundles")
                 .join(format!("{id}.yaml"));
-            let body = format!("kind: node\npath: {}\n", bundle_root.display());
+            let body = serde_yaml::to_string(
+                &ryeos_node_runtime::bundle_tree::registration_body(bundle_root).unwrap(),
+            )
+            .unwrap();
             self.write_signed(&path, &body);
         }
 
@@ -2131,7 +2134,10 @@ else:
                 .join("node")
                 .join("bundles")
                 .join("second.yaml"),
-            &format!("kind: node\npath: {}\n", second_bundle.display()),
+            &serde_yaml::to_string(
+                &ryeos_node_runtime::bundle_tree::registration_body(&second_bundle).unwrap(),
+            )
+            .unwrap(),
         );
         fixture.write_signed(
             &second_bundle

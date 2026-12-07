@@ -986,7 +986,7 @@ mod tests {
         .unwrap();
         let registrations = root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
-        let body = serde_json::json!({ "kind": "node", "path": bundle });
+        let body = ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap();
         std::fs::write(
             registrations.join(format!("{name}.yaml")),
             lillux::signature::sign_content(
@@ -1468,8 +1468,10 @@ composed_value_contract:
 
     /// Register `bundle` as `name` with a node-signed registration.
     fn register(root: &Path, node: &SigningKey, name: &str, bundle: &Path) {
-        let body =
-            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
+        let body = serde_yaml::to_string(
+            &ryeos_node_runtime::bundle_tree::registration_body(bundle).unwrap(),
+        )
+        .unwrap();
         write_fixture(
             &root
                 .join(".ryeos/node/bundles")

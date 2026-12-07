@@ -590,9 +590,11 @@ fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &SigningKey) 
     std::fs::write(&manifest_path, &manifest).unwrap();
     let registrations = node.path().join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations).unwrap();
-    let body =
-        serde_yaml::to_string(&json!({ "kind": "node", "path": bundle.canonicalize().unwrap() }))
-            .unwrap();
+    let body = serde_yaml::to_string(
+        &ryeos_node_runtime::bundle_tree::registration_body(&bundle.canonicalize().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
     std::fs::write(
         registrations.join(format!("{name}.yaml")),
         lillux::signature::sign_content(&body, node.identity.signing_key(), "#", None),

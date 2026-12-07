@@ -8412,7 +8412,7 @@ mod tests {
         .unwrap();
         let registrations = root.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
-        let body = serde_json::json!({ "kind": "node", "path": bundle });
+        let body = ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap();
         std::fs::write(
             registrations.join("core.yaml"),
             lillux::signature::sign_content(

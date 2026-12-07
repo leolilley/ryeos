@@ -169,10 +169,21 @@ mod tests {
         // One registration, then two, each accepted by the validator.
         for name in ["core", "extra"] {
             let bundle = root.join(".ryeos/bundles").join(name);
-            std::fs::create_dir_all(&bundle).unwrap();
-            let body =
-                serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle }))
-                    .unwrap();
+            std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+            std::fs::write(
+                bundle.join(".ryeos/manifest.yaml"),
+                lillux::signature::sign_content(
+                    &format!("name: {name}\n"),
+                    identity.signing_key(),
+                    "#",
+                    None,
+                ),
+            )
+            .unwrap();
+            let body = serde_yaml::to_string(
+                &ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap(),
+            )
+            .unwrap();
             std::fs::write(
                 registrations.join(format!("{name}.yaml")),
                 lillux::signature::sign_content(&body, identity.signing_key(), "#", None),

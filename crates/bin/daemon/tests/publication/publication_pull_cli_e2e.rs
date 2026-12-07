@@ -476,7 +476,9 @@ fn plant_bundle(
     std::fs::write(
         registrations.join(format!("{name}.yaml")),
         lillux::signature::sign_content_at(
-            &format!("kind: node\npath: {}\n", root.canonicalize()?.display()),
+            &serde_yaml::to_string(&ryeos_node_runtime::bundle_tree::registration_body(
+                &root.canonicalize()?,
+            )?)?,
             &fixture.node,
             "#",
             None,
