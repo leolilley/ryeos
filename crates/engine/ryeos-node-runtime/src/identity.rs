@@ -9,20 +9,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::grant_revocation::MAX_REVOCATION_REASON_BYTES;
 
-/// Load the current node fingerprint through its single canonical key owner.
+/// The current node fingerprint, read from the clear header of the node's
+/// identity key file. The private key is never opened, so a node whose key
+/// unlock material is withheld (a locked node) still names its fingerprint.
+/// The value is the one [`NodeIdentity::fingerprint`] gives for the same key.
 pub fn node_identity_fingerprint(app_root: &Path) -> Result<String> {
     let key_path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node")
         .join("identity")
         .join("private_key.pem");
-    let identity = NodeIdentity::load(&key_path).with_context(|| {
+    lillux::crypto::signing_key_file_fingerprint(&key_path).with_context(|| {
         format!(
-            "load node identity for node-owned command registration policy from {}",
+            "read node identity fingerprint for node-owned command registration policy from {}",
             key_path.display()
         )
-    })?;
-    Ok(identity.fingerprint().to_string())
+    })
 }
 
 #[derive(Clone)]
@@ -2040,6 +2042,55 @@ pub fn inspect_authorized_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_identity_fingerprint_reads_a_locked_key_without_opening_it() {
+        let app_root = tempfile::tempdir().unwrap();
+        let identity_dir = app_root
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join("node")
+            .join("identity");
+        std::fs::create_dir_all(&identity_dir).unwrap();
+        let key_path = identity_dir.join("private_key.pem");
+        let key = SigningKey::from_bytes(&[31u8; 32]);
+        // Sealed under a fresh supplied secret that no process unlock holds.
+        let unlock = lillux::crypto::write_test_key_file(&key_path, &key, "node").unwrap();
+        let locked = NodeIdentity::load(&key_path).unwrap_err();
+        assert_eq!(
+            lillux::crypto::key_file::refusal_code(&locked),
+            Some("key_file_locked")
+        );
+        let opened = NodeIdentity::from_signing_key(
+            lillux::crypto::load_signing_key_with(&key_path, &unlock).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            node_identity_fingerprint(app_root.path()).unwrap(),
+            opened.fingerprint().to_string()
+        );
+    }
+
+    #[test]
+    fn node_identity_fingerprint_refuses_a_file_that_is_not_a_key_file() {
+        let app_root = tempfile::tempdir().unwrap();
+        let identity_dir = app_root
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join("node")
+            .join("identity");
+        std::fs::create_dir_all(&identity_dir).unwrap();
+        std::fs::write(
+            identity_dir.join("private_key.pem"),
+            b"{\"not\": \"a key file\"}",
+        )
+        .unwrap();
+        let refused = node_identity_fingerprint(app_root.path()).unwrap_err();
+        assert_eq!(
+            lillux::crypto::key_file::refusal_code(&refused),
+            Some("key_file_malformed")
+        );
+    }
 
     #[test]
     fn offline_scope_wildcards_are_recognised_and_refused() {
