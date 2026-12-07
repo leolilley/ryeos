@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:32:07Z:07db9ffb736cf8e3f5dbec49d6af06cd87f5332bd43891eb6d6a5f08ee07049c:Z2iaO48blypVTDKsegsE8o+CS0kxd+gVQvw7dc3GAan/HQO4QCint7YKnVDSeHdMQe1kgWov6R68X54r9JqJDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T19:03:16Z:39f5264710c8f68001a5f8277ac21f24c87c7e621d9b93c02ee95765b779d6c5:58k5SYqrBV4YVV42HzyRgfq6PdOE0+Ixep6qvF6K6hgG8nTDkCaSqu/+MNpeHt980S2OH3KA5GBmmNSWMCEPCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, maintenance, reset, capacity]
@@ -258,6 +258,8 @@ existed cannot say which sections were chosen: the cut lists every section
 that differs from the profile and needs each named with `--keep-section` or
 `--reset-section`. Nothing is reset silently. The pinned request digest
 covers the carried result, so a rerun after a crash reproduces it exactly.
+
+`ryeos init` and `ryeos node reset policy-generation` print one line for each publisher pin they widened, naming the namespaces it now also claims and the runtime authority it gained; read them before the node starts, and narrow a pin you did not intend with `ryeos trust scope`.
 
 When `ryeos node upgrade --confirm` or `ryeos node reset policy-generation`
 replaces the generation and `--reset-section` takes the profile's body for a section you had applied, the
