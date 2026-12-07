@@ -3,6 +3,9 @@
 //! type is refused with the schema's typed enum refusal, and the listed set
 //! is exactly the set the shipped views use, so a widget added to the schema
 //! arrives with a view that draws it.
+//!
+//! The same schema lists the step operations: an authored step affordance
+//! reads under it and resolves to the client's step.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -135,5 +138,46 @@ fn the_listed_widgets_are_exactly_the_widgets_the_shipped_views_use() {
     assert_eq!(
         listed, used,
         "the schema lists exactly the widgets the shipped views draw"
+    );
+}
+
+#[test]
+fn an_authored_step_affordance_reads_under_the_schema_and_resolves_to_a_step() {
+    use ryeos_client_base::ui::content::{
+        AffordanceInvoke, Payload, Producer, resolve_affordance_invoke,
+    };
+    let registry = registry();
+    let base = read_yaml(&ui_root().join("views/ryeos/node/bundles.yaml"));
+    for (operation, forward) in [("step_forward", true), ("step_back", false)] {
+        let affordance = json!({
+            "id": operation,
+            "label": operation,
+            "invoke": {"plane": "ui", "operation": operation},
+        });
+        let mut item = base.clone();
+        item["affordances"] = json!([affordance.clone()]);
+        assert!(
+            widget_violations(&registry, &item).is_empty(),
+            "a view naming `{operation}` reads under the schema: {:?}",
+            widget_violations(&registry, &item)
+        );
+        assert_eq!(
+            resolve_affordance_invoke(
+                &affordance,
+                Producer::Selection,
+                &Payload::Selection(&json!({}))
+            ),
+            Some(AffordanceInvoke::Step { forward }),
+            "`{operation}` resolves to the step"
+        );
+    }
+    let mut item = base.clone();
+    item["affordances"] =
+        json!([{"id": "x", "invoke": {"plane": "ui", "operation": "step_sideways"}}]);
+    assert!(
+        widget_violations(&registry, &item)
+            .iter()
+            .any(|(code, _)| *code == InstanceViolationCode::EnumMismatch),
+        "an unlisted operation is refused"
     );
 }

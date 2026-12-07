@@ -1598,28 +1598,66 @@ impl DelegatedCgroup {
         identity: &CgroupIdentity,
         timeout: Duration,
     ) -> Result<Arc<ProcessCgroup>, String> {
+        match self.reopen_or_retired(identity, timeout)? {
+            ReopenOutcome::Present(cgroup) => Ok(cgroup),
+            ReopenOutcome::RetiredAbsent => Err(RETAINED_CGROUP_ABSENT.to_owned()),
+        }
+    }
+
+    /// Like `reopen`, but reports one absence as a typed outcome: the parent
+    /// is the recorded delegation and the kernel answers ENOENT for the leaf.
+    /// Every other failure, including a leaf that exists with another
+    /// identity, stays an error.
+    pub fn reopen_or_retired(
+        &self,
+        identity: &CgroupIdentity,
+        timeout: Duration,
+    ) -> Result<ReopenOutcome, String> {
         let deadline = control_deadline(timeout)?;
-        child_name(&identity.name)?;
+        let name = child_name(&identity.name)?;
         if self.directory.identity().map_err(display)? != identity.parent {
             return Err("execution cgroup names another delegation".to_owned());
         }
-        let directory = self
+        let Some(directory) = self
             .directory
             .open_child_directory(identity.name.as_ref())
             .map_err(display)?
-            .ok_or_else(|| "retained execution cgroup is absent; cleanup is unproved".to_owned())?;
+        else {
+            // `None` also covers a non-directory entry, so absence is proved
+            // only by the kernel answering ENOENT for the name itself.
+            let parent = self.directory.try_clone_descriptor().map_err(display)?;
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            let probe = if unsafe {
+                libc::fstatat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    &mut stat,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } == 0
+            {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            };
+            classify_absence_probe(probe)?;
+            return Ok(ReopenOutcome::RetiredAbsent);
+        };
         if directory.identity().map_err(display)? != identity.directory {
             return Err("retained execution cgroup directory was replaced".to_owned());
         }
-        Ok(Arc::new(ProcessCgroup::from_directory(
-            directory,
-            identity.clone(),
-            deadline,
-        )?))
+        Ok(ReopenOutcome::Present(Arc::new(
+            ProcessCgroup::from_directory(directory, identity.clone(), deadline)?,
+        )))
     }
 
     /// The higher owner must first settle attachment/workspace authority and
     /// exclude further placement. No Drop automatically destroys replay proof.
+    /// A retired leaf's absence under the identical, identity-checked parent
+    /// is itself the replay proof that it was empty: the kernel refuses to
+    /// remove a populated cgroup and a removed one can never hold a process
+    /// again. Only `wait_empty` and `terminate_and_wait` on the retained
+    /// recovery read absence that way; every other reopen still refuses it.
     pub fn retire_empty(&self, identity: &CgroupIdentity, timeout: Duration) -> Result<(), String> {
         let retained = self.reopen(identity, timeout)?;
         if retained.events()?.populated {
@@ -1763,6 +1801,27 @@ impl DelegatedCgroup {
             return Err(format!("retire exact empty cgroup: {}", error));
         }
         Ok(())
+    }
+}
+
+const RETAINED_CGROUP_ABSENT: &str = "retained execution cgroup is absent; cleanup is unproved";
+
+/// What reopening a retained execution cgroup found.
+#[derive(Debug)]
+pub enum ReopenOutcome {
+    /// The leaf is present with the recorded identity.
+    Present(Arc<ProcessCgroup>),
+    /// The recorded parent is intact and the leaf name is absent (ENOENT).
+    RetiredAbsent,
+}
+
+/// Absence is proved only by ENOENT; any other probe result, including the
+/// name still existing, is an error and the scope stays unproved.
+fn classify_absence_probe(probe: io::Result<()>) -> Result<(), String> {
+    match probe {
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+        Ok(()) => Err(RETAINED_CGROUP_ABSENT.to_owned()),
+        Err(error) => Err(format!("{RETAINED_CGROUP_ABSENT}: {error}")),
     }
 }
 
@@ -2871,6 +2930,21 @@ pub(super) mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_enoent_proves_a_retired_leaf_absent() {
+        classify_absence_probe(Err(io::Error::from_raw_os_error(libc::ENOENT))).unwrap();
+        for errno in [libc::EACCES, libc::ENOTDIR, libc::EIO, libc::ELOOP] {
+            let error = classify_absence_probe(Err(io::Error::from_raw_os_error(errno)))
+                .expect_err("only ENOENT proves absence");
+            assert!(error.starts_with(RETAINED_CGROUP_ABSENT), "{error}");
+        }
+        // The name still existing proves nothing.
+        assert_eq!(
+            classify_absence_probe(Ok(())).unwrap_err(),
+            RETAINED_CGROUP_ABSENT
+        );
+    }
 
     #[test]
     fn memory_events_read_the_kill_counters_and_pass_other_fields() {

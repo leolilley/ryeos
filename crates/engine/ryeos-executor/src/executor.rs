@@ -946,6 +946,20 @@ pub async fn execute_service(
     .await
 }
 
+/// Whether a service run leaves a thread row. The service's own
+/// `record_thread` decides, except that a caller which pre-minted an
+/// externally subscribed id has promised a durable stream. A callback child
+/// is the exception to that promise: its id is reserved only so the action
+/// can be retried, so `record_thread: false` still means no thread row.
+fn service_records_thread(
+    authored_record_thread: bool,
+    inline_callback_child: bool,
+    pre_minted_thread_id: Option<&str>,
+) -> bool {
+    let promised_durable = pre_minted_thread_id.is_some() && !inline_callback_child;
+    authored_record_thread || promised_durable
+}
+
 /// Execute a service given an already-verified item.
 ///
 /// This is the post-resolve/verify portion of `execute_service`: availability
@@ -1045,7 +1059,14 @@ pub async fn execute_service_verified(
     // A caller that pre-minted an externally subscribed ID has promised a
     // durable stream. Preserve that promise regardless of the service's normal
     // high-frequency read policy.
-    let record_thread = authored_record_thread || pre_minted_thread_id.is_some();
+    let record_thread = service_records_thread(
+        authored_record_thread,
+        matches!(
+            recording.authority_source,
+            ServiceRecordingAuthoritySource::InlineCallbackChild { .. }
+        ),
+        pre_minted_thread_id,
+    );
 
     // 4. Availability check
     let avail = availability_for_endpoint(state.service_descriptors, &endpoint)
@@ -1564,6 +1585,23 @@ fn service_handler_dispatch_error(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_graph_called_service_with_record_thread_false_leaves_no_thread() {
+        // A callback child's reserved id is for retry, not a durable promise.
+        assert!(!service_records_thread(false, true, Some("T-child")));
+    }
+
+    #[test]
+    fn a_recorded_service_is_still_recorded_from_a_callback() {
+        assert!(service_records_thread(true, true, Some("T-child")));
+    }
+
+    #[test]
+    fn an_externally_subscribed_pre_minted_id_still_forces_a_thread() {
+        assert!(service_records_thread(false, false, Some("T-route")));
+        assert!(!service_records_thread(false, false, None));
+    }
 
     /// The route a service handler's stale-plan refusal takes to the caller:
     /// the handler's error becomes the dispatch error the response is built

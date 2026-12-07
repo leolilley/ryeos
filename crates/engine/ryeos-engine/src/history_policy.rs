@@ -447,11 +447,10 @@ fn resolve_launch_policy_with_schema(
                 canonical_ref: canonical_item_ref.clone(),
                 reason: "signed item has no signer fingerprint".to_string(),
             })?;
-            if !lillux::valid_hash(&signer) || signer.bytes().any(|byte| byte.is_ascii_uppercase())
-            {
+            if let Err(error) = lillux::crypto::Fingerprint::parse(&signer) {
                 return Err(EngineError::InvalidMetadata {
                     canonical_ref: canonical_item_ref.clone(),
-                    reason: "signed item has a non-canonical signer fingerprint".to_string(),
+                    reason: format!("signed item has a non-canonical signer fingerprint: {error}"),
                 });
             }
             Some(signer)
@@ -881,6 +880,25 @@ mod tests {
         let mut noncanonical = verified_item(TrustClass::Trusted);
         noncanonical.signer = Some(SignerFingerprint("AA".repeat(32)));
         assert!(resolve(&noncanonical, &json!({}), &kind_schema(true), &node).is_err());
+    }
+
+    #[test]
+    fn uppercase_signer_fingerprint_is_refused_with_its_reason() {
+        let node = node_policy(
+            ItemAuthoredRetentionMode::Allow,
+            ThreadHistoryRetention::Durable,
+            None,
+        );
+        let mut uppercase = verified_item(TrustClass::Trusted);
+        uppercase.signer = Some(SignerFingerprint("AA".repeat(32)));
+        let error = resolve(&uppercase, &json!({}), &kind_schema(true), &node)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("signed item has a non-canonical signer fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 
     #[test]

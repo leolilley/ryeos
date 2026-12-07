@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T21:40:50Z:03a1a539b9868e9352ce9443bd377603817da97f0903b93bf9cce532a14f613d:jOvsdhnIBReqp6E+mwsD/jk7Mx8Vfc18Ag2clLthAZPazfEJdBb6qOYShp6QYqBwXE8Bys7T8k6zV7QF/I1yBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T23:30:52Z:c5c567a81ff612c6b931af465741e6e59b6759507eec3ec3eb13ddb31a94e6d2:lP6vjMvBXmBC6J+1FQ6GKzRrmpRc6PiuT3jm0N1uWdpnBDOtBlFST/UTUrF2aiOIFVCmEXKwVjMFtb8WjCWECA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -90,7 +90,7 @@ the same persisted configuration.
 ### `ryeos stop`
 
 ```bash
-ryeos stop [--force] [--app-root <dir>]
+ryeos stop [--force] [--timeout-secs <n>] [--app-root <dir>]
 ```
 
 Connects to a configured live UDS and captures the kernel-authenticated peer
@@ -105,7 +105,7 @@ the pinned one, then sends `SIGTERM` through the pidfd. A daemon that holds no
 usable node key answers unsigned (`unproven-locked`); stop accepts that only
 when the pinned process's boot, pid and start time equal those the daemon
 recorded in its lifecycle marker, and reports `identity=unproven-locked`.
-The default graceful wait is 10 seconds.
+The default graceful wait is 10 seconds; `--timeout-secs <n>` sets it (1 to 600).
 `--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
 waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
 RPC response.
