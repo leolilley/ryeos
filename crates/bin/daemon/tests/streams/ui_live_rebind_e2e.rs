@@ -201,12 +201,25 @@ async fn mint_session(
     harness: &DaemonHarness,
     project: Option<&std::path::Path>,
 ) -> anyhow::Result<(String, Value)> {
+    mint_session_as(harness, project, None).await
+}
+
+/// Mint the shared presentation; `hosted` names a hosted principal (the
+/// hosted lane), none is the operator's own seat.
+async fn mint_session_as(
+    harness: &DaemonHarness,
+    project: Option<&std::path::Path>,
+    hosted: Option<&str>,
+) -> anyhow::Result<(String, Value)> {
     let mut request = json!({
         "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
         "root_ref": "config:ryeos/ui/presentation",
     });
     if let Some(project) = project {
         request["project_path"] = json!(project.to_str().expect("utf-8 project path"));
+    }
+    if let Some(principal) = hosted {
+        request["user_principal_id"] = json!(principal);
     }
     let (status, minted) = harness.post_json("/ui/api/launch/mint", request).await?;
     anyhow::ensure!(status == StatusCode::OK, "mint: {minted}");
@@ -863,7 +876,14 @@ async fn a_live_seat_picks_up_a_revised_project_view_through_hint_revise_and_reb
 
 /// A seat on a session minted without a project, ready to prepare operations.
 async fn projectless_seat(harness: &DaemonHarness) -> anyhow::Result<Seat> {
-    let (session_id, root) = mint_session(harness, None).await?;
+    projectless_seat_as(harness, None).await
+}
+
+async fn projectless_seat_as(
+    harness: &DaemonHarness,
+    hosted: Option<&str>,
+) -> anyhow::Result<Seat> {
+    let (session_id, root) = mint_session_as(harness, None, hosted).await?;
     let producer = claim_producer(harness, &session_id, &root).await?;
     let current = session_current(harness, &session_id).await?;
     let bounds = descriptor_of(&current, root["binding_attachment_id"].as_str().unwrap())
@@ -895,14 +915,17 @@ fn affordance_request(seat: &Seat, view_ref: &str, affordance: &str, record: Val
 }
 
 /// A service that declares no session transition keeps the recorded lane, so
-/// a standard browser session, which holds no live-project write capability,
-/// is still refused: the transition lane did not widen it. `projects/add`
-/// is such a service and registers any directory the node can read.
+/// a session its class does not admit is still refused: the transition lane
+/// did not widen it. `projects/add` is such a service and registers any
+/// directory the node can read; it is operator-only (decision 158), so the
+/// operator key's hosted-lane seat, which never carries the operator seat, is
+/// refused before it runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_declaring_service_stays_refused_on_a_session_without_write_authority()
 -> anyhow::Result<()> {
-    let (harness, _fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
-    let seat = projectless_seat(&harness).await?;
+    let (harness, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
+    let operator = format!("fp:{}", fixture.user_fp());
+    let seat = projectless_seat_as(&harness, Some(&operator)).await?;
     let directory = tempfile::tempdir()?;
     let (status, refused) = cookie_post(
         &harness,
@@ -921,8 +944,15 @@ async fn a_non_declaring_service_stays_refused_on_a_session_without_write_author
     .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "register-project: {refused}");
     assert!(
-        refused.to_string().contains("write.project.live"),
-        "the refusal names the missing live-project write capability: {refused}"
+        refused.to_string().contains("service_refused")
+            || refused
+                .to_string()
+                .contains("absent from the compiled binding"),
+        "the operator-only class refuses the hosted-lane seat: {refused}"
+    );
+    assert!(
+        !refused.to_string().contains("\"created\""),
+        "nothing was registered: {refused}"
     );
     Ok(())
 }
