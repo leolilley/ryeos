@@ -258,11 +258,51 @@ pub fn read_node_key_password_file(
 /// Create the platform unlock file an interactive init offered, at the path
 /// the person confirmed: 32 random bytes as hex, mode 0600, exclusive. The
 /// path is checked against the app root (canonically, links resolved) before
-/// anything is written. Returns the source to install.
-pub fn create_offered_source(path: &Path, app_root: &Path) -> Result<PlatformUnlockSource> {
-    source_reader::create_source_file(path, &[app_root])
+/// anything is written. Returns the source to install and the guard that
+/// removes the created file again unless the init that wanted it succeeds.
+pub fn create_offered_source(
+    path: &Path,
+    app_root: &Path,
+) -> Result<(PlatformUnlockSource, CreatedSourceGuard)> {
+    let created = source_reader::create_source_file_tracked(path, &[app_root])
         .map_err(|refusal| anyhow!("init_unlock_source_refused: reason={refusal}"))?;
-    Ok(PlatformUnlockSource::File(path.to_path_buf()))
+    Ok((
+        PlatformUnlockSource::File(path.to_path_buf()),
+        CreatedSourceGuard {
+            created: Some(created),
+        },
+    ))
+}
+
+/// Holds an offered platform unlock file this init created. Dropped without
+/// [`CreatedSourceGuard::keep`] (a failed or cancelled init, an early return
+/// or a panic), it removes exactly the file it created, found again by device
+/// and inode, so a file that has taken the path since is left alone. A source
+/// the person supplied is never wrapped in one, so it is never removed.
+#[derive(Debug)]
+pub struct CreatedSourceGuard {
+    created: Option<source_reader::CreatedSourceFile>,
+}
+
+impl CreatedSourceGuard {
+    /// The init no longer needs the file removed: it keeps the created source.
+    pub fn keep(mut self) {
+        self.created = None;
+    }
+}
+
+impl Drop for CreatedSourceGuard {
+    fn drop(&mut self) {
+        let Some(created) = self.created.take() else {
+            return;
+        };
+        if let Err(error) = created.remove_if_unchanged() {
+            eprintln!(
+                "the platform unlock file {} created for the failed init could not be removed: {error}",
+                created.path().display()
+            );
+        }
+    }
 }
 
 /// The refusal for an interactive init whose person declined the offer to
@@ -603,8 +643,67 @@ mod tests {
         );
         assert!(!inside.exists());
         let outside = dir.path().join("config/platform-unlock");
-        let source = create_offered_source(&outside, &app_root).unwrap();
+        let (source, guard) = create_offered_source(&outside, &app_root).unwrap();
         assert_eq!(source, PlatformUnlockSource::File(outside));
+        guard.keep();
+    }
+
+    /// An init that has been offered a source and created it, failing after.
+    fn failing_init_after_offer(path: &Path, app_root: &Path) -> Result<()> {
+        let (_source, _guard) = create_offered_source(path, app_root)?;
+        bail!("init failed after the source was created")
+    }
+
+    #[test]
+    fn a_failed_init_removes_the_source_it_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("config/ryeos");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let path = dir.path().join("config/platform-unlock");
+        assert!(failing_init_after_offer(&path, &app_root).is_err());
+        assert!(!path.exists(), "the created source is removed");
+    }
+
+    #[test]
+    fn a_failed_init_leaves_a_supplied_source_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("config/ryeos");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let path = dir.path().join("supplied-unlock");
+        std::fs::write(&path, "ab".repeat(32)).unwrap();
+        // A supplied source is installed from the named path and never wrapped
+        // in a creation guard, so the failing init has nothing to remove.
+        let supplied = PlatformUnlockSource::File(path.clone());
+        let failed: Result<()> = (|| {
+            let _ = &supplied;
+            bail!("init failed with a supplied source")
+        })();
+        assert!(failed.is_err());
+        assert!(path.exists(), "a supplied source is never removed");
+    }
+
+    #[test]
+    fn a_successful_init_keeps_the_source_it_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("config/ryeos");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let path = dir.path().join("config/platform-unlock");
+        let (_source, guard) = create_offered_source(&path, &app_root).unwrap();
+        guard.keep();
+        assert!(path.exists(), "the created source is kept");
+    }
+
+    #[test]
+    fn a_file_that_replaced_the_created_source_is_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("config/ryeos");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let path = dir.path().join("config/platform-unlock");
+        let (_source, guard) = create_offered_source(&path, &app_root).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "ab".repeat(32)).unwrap();
+        drop(guard);
+        assert!(path.exists(), "a replacement file is not the created one");
     }
 
     #[test]

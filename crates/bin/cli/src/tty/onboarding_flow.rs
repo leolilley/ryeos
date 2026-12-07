@@ -99,7 +99,7 @@ pub(crate) async fn run(console: &Console, mut options: OnboardingOptions) -> Re
         // Every key init creates but the operator's is sealed under a platform
         // unlock source: the one named with flags, or one the person agrees to
         // have created. Declining refuses, with nothing written.
-        let (source, kind) = obtain_platform_unlock(
+        let (source, kind, created_source) = obtain_platform_unlock(
             &mut ui,
             &options.init.app_root,
             options.platform_unlock.clone(),
@@ -138,6 +138,10 @@ pub(crate) async fn run(console: &Console, mut options: OnboardingOptions) -> Re
             },
         };
         let sealed_with_password = node_key_password.is_some();
+        // A source this init created is removed again on every way out before
+        // here (a refusal, a cancel, a failed initialization); once the
+        // initialization returns, the node's keys may be sealed under it and
+        // it stays.
         let report = run_core_initialization(
             &mut ui,
             &options.init,
@@ -146,6 +150,9 @@ pub(crate) async fn run(console: &Console, mut options: OnboardingOptions) -> Re
             node_key_password,
         )
         .await?;
+        if let Some(created_source) = created_source {
+            created_source.keep();
+        }
         let Some(report) = report else {
             journal.reconcile(&options.init.app_root)?;
             journal.save(&options.init.app_root)?;
@@ -299,10 +306,14 @@ async fn obtain_platform_unlock(
     ui: &mut FlowUi,
     app_root: &Path,
     named: Option<(PlatformUnlockSource, SourceKind)>,
-) -> Result<(PlatformUnlockSource, SourceKind)> {
+) -> Result<(
+    PlatformUnlockSource,
+    SourceKind,
+    Option<ryeos_node::platform_unlock::CreatedSourceGuard>,
+)> {
     if let Some((source, kind)) = named {
         ryeos_node::platform_unlock::install_init_source(app_root, &source)?;
-        return Ok((source, kind));
+        return Ok((source, kind, None));
     }
     let default = default_platform_unlock_path()?;
     let offer = format!(
@@ -326,7 +337,7 @@ async fn obtain_platform_unlock(
         Some(text) => PathBuf::from(text),
         None => default,
     };
-    let source = ryeos_node::platform_unlock::create_offered_source(&path, app_root)?;
+    let (source, guard) = ryeos_node::platform_unlock::create_offered_source(&path, app_root)?;
     ryeos_node::platform_unlock::install_init_source(app_root, &source)?;
     ui.confirm(
         "Keep the platform unlock file",
@@ -336,7 +347,7 @@ async fn obtain_platform_unlock(
         ),
     )
     .await?;
-    Ok((source, SourceKind::LocalFile))
+    Ok((source, SourceKind::LocalFile, Some(guard)))
 }
 
 /// Offer a node key password: an explicit yes or no (no default), then the

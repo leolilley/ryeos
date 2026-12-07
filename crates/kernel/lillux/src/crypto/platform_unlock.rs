@@ -312,6 +312,58 @@ pub fn create_source_file(
     path: &Path,
     excluded_roots: &[&Path],
 ) -> Result<(), PlatformUnlockRefusal> {
+    create_source_file_tracked(path, excluded_roots).map(|_| ())
+}
+
+/// A platform unlock file this process created, with the identity (device and
+/// inode) the file had when it was created. It lets the creator remove exactly
+/// that file later and never a file that has since taken its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedSourceFile {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+impl CreatedSourceFile {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Remove the file when the path still names the file that was created
+    /// (checked on a descriptor opened without following a link). Returns
+    /// `true` when it was removed, `false` when the path is gone or names
+    /// another file, which is left alone.
+    pub fn remove_if_unchanged(&self) -> std::io::Result<bool> {
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&self.path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            // A link or special file at the path is not what was created.
+            Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let metadata = file.metadata()?;
+        if !metadata.file_type().is_file()
+            || metadata.dev() != self.device
+            || metadata.ino() != self.inode
+        {
+            return Ok(false);
+        }
+        crate::atomic_fs::remove_file_durable(&self.path)
+            .map_err(|error| std::io::Error::other(format!("{error:#}")))?;
+        Ok(true)
+    }
+}
+
+/// [`create_source_file`], returning the identity of the file it created.
+pub fn create_source_file_tracked(
+    path: &Path,
+    excluded_roots: &[&Path],
+) -> Result<CreatedSourceFile, PlatformUnlockRefusal> {
     if !path.is_absolute() {
         return Err(PlatformUnlockRefusal::new(
             "not_absolute",
@@ -327,6 +379,23 @@ pub fn create_source_file(
             "create_failed",
             format!("create {}: {error:#}", path.display()),
         )
+    })?;
+    let identify = |error: std::io::Error| {
+        PlatformUnlockRefusal::new(
+            "create_failed",
+            format!("identify the created {}: {error}", path.display()),
+        )
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(identify)?;
+    let metadata = file.metadata().map_err(identify)?;
+    Ok(CreatedSourceFile {
+        path: path.to_path_buf(),
+        device: metadata.dev(),
+        inode: metadata.ino(),
     })
 }
 
