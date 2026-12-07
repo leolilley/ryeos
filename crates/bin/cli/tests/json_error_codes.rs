@@ -16,6 +16,10 @@ fn run(home: &Path, args: &[&str]) -> Output {
         // `--app-root`, so nothing falls back to a default one.
         .env("RYEOS_APP_ROOT", home.join("app"))
         .env("PATH", "/usr/bin:/bin")
+        // A test build of the binary honours the app root only inside its
+        // temporary directory, so the child keeps this test's temporary
+        // directory instead of the default one.
+        .env("TMPDIR", std::env::temp_dir())
         .env("HOME", home)
         .env("RYEOS_TTY", "never")
         .current_dir(home)
