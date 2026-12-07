@@ -500,6 +500,8 @@ struct GcRunInput<'a> {
     state_store: &'a ryeos_app::state_store::StateStore,
     /// Manifest hashes of live publications: roots for the sweep.
     publication_manifest_roots: Vec<String>,
+    /// Closure ids of every queued bundle-set update: roots for the sweep.
+    staged_update_roots: ryeos_node::offline_operation::bundle_set_stage::StageRoots,
     /// Reader of this node's bundle-release operation records.
     release_records: ryeos_app::bundle_publication::release_records::ReleaseRecordStore,
     accounting: Option<&'a ryeos_app::accounting_db::AccountingDb>,
@@ -742,6 +744,7 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
                     external_content_limits,
                     state_store: &state_store,
                     publication_manifest_roots,
+                    staged_update_roots,
                     release_records,
                     accounting: accounting.as_deref(),
                     scheduler: match scheduler_guard.as_mut() {
@@ -845,6 +848,7 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
         external_content_limits,
         state_store,
         publication_manifest_roots,
+        staged_update_roots,
         release_records,
         accounting,
         mut scheduler,
