@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:22:28Z:af8f4d989e5eb2eeefda8b1173eea16e20f4a35584ea2bf7ee8887dd2b35699a:95mNQfzYl0y7X+7NVcmG7sTEzYN64RpjnHGLRwDhB9eCnHY7R9YVT3A0CBcw7eQCkcbIzdUr0w0n9g5OaJ2GBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T07:12:40Z:9d80a3b0d59e38b01f5a1126d44dc30a4e0822412a7b797fe7640a17d37cc245:Aq629diPBuT/2ceVQ7iwgJ0UHXW/CM1o1XnZZoEy4EOut6McLYrkA+EIQpMiPOcii5lMbsfwKq6xgRRe5hXTDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -30,9 +30,12 @@ Options:
   --project PATH    Project path to pass when minting --open launch URLs
   --pid-file PATH   PID file for --background (default: .tmp/ryeos-ui-assets.pid)
   --stop            Stop the background proxy from --pid-file
-  --print-env       Print the daemon-side RYEOS_UI_ASSET_DIR env var and exit
+  --print-env       Print the daemon-side RYEOS_UI_ASSET_DIR env var and exit.
+                    Only a daemon built with the `dev-ui-assets` feature
+                    honours it; any other build ignores it.
   --direct-start    Start ryeos with RYEOS_UI_ASSET_DIR directly. This is not
-                    the default because it touches the daemon lifecycle.
+                    the default because it touches the daemon lifecycle, and it
+                    needs a daemon built with the `dev-ui-assets` feature.
   --restart         With --direct-start only: stop current daemon before start
   -h, --help        Show this help
 

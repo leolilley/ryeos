@@ -81,6 +81,7 @@ mod tests {
             let error = CliError::NodeState {
                 state,
                 detail: String::new(),
+                fix: String::new(),
             };
             assert_eq!(error.exit_code(), code, "{state:?}");
         }

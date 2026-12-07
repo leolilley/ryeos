@@ -41,10 +41,10 @@ pub(crate) struct RunRequest {
 impl RunRequest {
     pub(crate) fn parse(parameters: &Value) -> Result<Self, CliError> {
         let request: Self = serde_json::from_value(parameters.clone())
-            .map_err(|error| local(format!("runtime-snapshot run input: {error}")))?;
+            .map_err(|error| usage(format!("runtime-snapshot run input: {error}")))?;
         match request.source.get("kind").and_then(Value::as_str) {
             Some("captured_product" | "bundle_materialization") => Ok(request),
-            _ => Err(local(
+            _ => Err(usage(
                 "runtime-snapshot run source.kind is `captured_product` or `bundle_materialization`",
             )),
         }
@@ -360,7 +360,12 @@ fn operation_id(record: &Value, what: &str) -> Result<String, CliError> {
     record["intent"]["operation_id"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| local(format!("{what} record names no operation id")))
+        .ok_or_else(|| {
+            refused(
+                format!("{what} record names no operation id"),
+                crate::error::fix::BUG,
+            )
+        })
 }
 
 /// Refuse before any provider spend when either binding fails doctor's pin
@@ -370,12 +375,13 @@ fn preflight_bindings(
     snapshot: &ryeos_app::node_config::NodeConfigSnapshot,
     request: &RunRequest,
 ) -> Result<(), CliError> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-        .map_err(|error| local(format!("load node trust for the binding check: {error:#}")))?;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root).map_err(|error| {
+        node_failed(format!("load node trust for the binding check: {error:#}"))
+    })?;
     let report = ryeos_app::node_config::coherence::inspect_installed_binding_coherence(
         app_root, &trust, snapshot,
     )
-    .map_err(|error| local(format!("binding coherence check: {error:#}")))?;
+    .map_err(|error| node_failed(format!("binding coherence check: {error:#}")))?;
     let failing: Vec<_> = report
         .findings
         .iter()
@@ -400,10 +406,13 @@ fn preflight_bindings(
     if failing.is_empty() {
         Ok(())
     } else {
-        Err(local(format!(
-            "runtime-snapshot run refused before any provider contact: {}",
-            failing.join("; ")
-        )))
+        Err(refused(
+            format!(
+                "runtime-snapshot run refused before any provider contact: {}",
+                failing.join("; ")
+            ),
+            "correct each binding as its finding says, then retry",
+        ))
     }
 }
 
@@ -422,10 +431,21 @@ pub(crate) async fn run(
     .await
 }
 
-fn local(detail: impl Into<String>) -> CliError {
+fn refused(detail: impl Into<String>, fix: impl Into<String>) -> CliError {
     CliError::Local {
         detail: detail.into(),
+        fix: fix.into(),
     }
+}
+
+/// The arguments did not fit the command.
+fn usage(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::USAGE)
+}
+
+/// Loading or checking the node's own state failed.
+fn node_failed(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::NODE)
 }
 
 #[cfg(test)]
