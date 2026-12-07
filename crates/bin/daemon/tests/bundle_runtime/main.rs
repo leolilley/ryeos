@@ -10,6 +10,7 @@ mod bundle_registration_validator_e2e;
 mod bundle_staging_apply_e2e;
 mod bundle_staging_lane_e2e;
 mod bundle_state_home_e2e;
+mod bundle_tree_binding_e2e;
 mod completion_chain_e2e;
 mod hello_world_python;
 mod python_runtime_contract;

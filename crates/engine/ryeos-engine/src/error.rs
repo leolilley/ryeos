@@ -176,6 +176,17 @@ pub enum EngineError {
         actual: String,
     },
 
+    /// An item inside a registered bundle is not the file the node bound at
+    /// registration. `code` is `bundle_item_unregistered` (the registration
+    /// lists no such file) or `bundle_item_digest_mismatch` (it lists a
+    /// different digest). Checked before any signature, so no signer admits it.
+    #[error("{code}: `{canonical_ref}` in bundle `{bundle}` is not the file the node registered")]
+    BundleItemNotRegistered {
+        code: &'static str,
+        canonical_ref: String,
+        bundle: String,
+    },
+
     // ── Planning ─────────────────────────────────────────────────────
     #[error("executor not found: `{executor_id}`")]
     ExecutorNotFound { executor_id: String },

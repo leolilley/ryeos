@@ -5930,6 +5930,7 @@ fn map_engine_root_resolution_error(
         | EngineError::SignatureVerificationFailed { .. }
         | EngineError::UntrustedSigner { .. }
         | EngineError::ContentHashMismatch { .. }
+        | EngineError::BundleItemNotRegistered { .. }
         | EngineError::InvalidMetadata { .. }
         | EngineError::EffectiveItemNotFound { .. }
         | EngineError::EffectiveItemWrongKind { .. }

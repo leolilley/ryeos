@@ -129,6 +129,17 @@ impl VerifiedBundleGeneration {
             .collect()
     }
 
+    /// The file digests each registered bundle root was bound to at
+    /// registration, by canonical root.
+    pub fn tree_digests(
+        &self,
+    ) -> std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, String>> {
+        self.records
+            .iter()
+            .map(|record| (record.path.clone(), record.files.clone()))
+            .collect()
+    }
+
     pub fn ensure_current(&self, node_trust_store: &TrustStore) -> Result<()> {
         if self.records.len() != self.bundles.len() {
             anyhow::bail!("verified bundle generation has inconsistent record counts");
@@ -828,6 +839,12 @@ pub fn build_engine(
             Some(node_trust_store),
             execution_policy,
         )
+        .map(|(engine, isolation)| {
+            (
+                engine.with_bundle_tree_digests(generation.tree_digests()),
+                isolation,
+            )
+        })
     })
 }
 

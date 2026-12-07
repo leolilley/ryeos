@@ -132,6 +132,10 @@ covers = ["ryeos-bundle", "ryeos-directive-definition", "ryeos-engine", "ryeos-g
 covers = ["ryeos-bundle", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-bundle/src/installed.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
 
+[tests.bundle_tree_binding_e2e]
+covers = ["ryeos-node-runtime", "ryeos-app", "ryeos-engine"]
+paths = ["crates/engine/ryeos-node-runtime/src/bundle_tree.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs", "crates/daemon/ryeos-app/src/bundle_transaction.rs"]
+
 [tests.completion_chain_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init/completion_chain.rs", "crates/daemon/ryeos-node/src/init.rs"]

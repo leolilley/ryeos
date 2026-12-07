@@ -945,6 +945,12 @@ pub struct Engine {
     /// generation; directory basenames are never treated as bundle identity.
     registered_bundle_roots: Vec<crate::item_resolution::RegisteredBundleRoot>,
 
+    /// SHA-256 of every file the node bound at registration, by canonical
+    /// bundle root and root-relative path. A registered root without an entry
+    /// here is not tree-checked at resolution.
+    bundle_tree_digests:
+        std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, String>>,
+
     /// Operator-owned `.ryeos/` root. This is intentionally excluded from
     /// ordinary item resolution and is admitted only for signed launch-config
     /// inputs, between an active project and installed bundles.
@@ -1598,6 +1604,7 @@ impl Engine {
             execution_resource_policy: None,
             bundle_roots,
             registered_bundle_roots: Vec::new(),
+            bundle_tree_digests: std::collections::BTreeMap::new(),
             node_config_root: None,
             isolation_generation: std::sync::Arc::new(
                 crate::isolation::IsolationRuntime::disabled_for_authoring(),
@@ -1617,6 +1624,50 @@ impl Engine {
     ) -> Self {
         self.isolation_generation = isolation;
         self
+    }
+
+    /// Bind each registered bundle root to the file digests its signed
+    /// registration recorded. Resolution refuses an item whose file is not
+    /// listed, or is listed with another digest, before checking signatures.
+    pub fn with_bundle_tree_digests(
+        mut self,
+        digests: std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, String>>,
+    ) -> Self {
+        self.bundle_tree_digests = digests;
+        self
+    }
+
+    fn check_bundle_tree_binding(
+        &self,
+        item: &ResolvedItem,
+        content_hash: &str,
+    ) -> Result<(), EngineError> {
+        let crate::contracts::ItemSourceRoot::Bundle { name } = &item.source_root else {
+            return Ok(());
+        };
+        let Some(root) = self.registered_bundle_root(name) else {
+            return Ok(());
+        };
+        let Some(digests) = self.bundle_tree_digests.get(root) else {
+            return Ok(());
+        };
+        let refuse = |code: &'static str| EngineError::BundleItemNotRegistered {
+            code,
+            canonical_ref: item.canonical_ref.to_string(),
+            bundle: name.clone(),
+        };
+        let relative = item
+            .source_path
+            .strip_prefix(root)
+            .ok()
+            .and_then(|rel| rel.to_str())
+            .map(|rel| rel.replace(std::path::MAIN_SEPARATOR, "/"))
+            .ok_or_else(|| refuse("bundle_item_unregistered"))?;
+        match digests.get(&relative) {
+            None => Err(refuse("bundle_item_unregistered")),
+            Some(digest) if digest != content_hash => Err(refuse("bundle_item_digest_mismatch")),
+            Some(_) => Ok(()),
+        }
     }
 
     pub fn with_registered_bundle_roots(
@@ -3487,6 +3538,7 @@ impl Engine {
                 actual: current_content_hash,
             });
         }
+        self.check_bundle_tree_binding(&item, &current_content_hash)?;
         let subject_digest = self.resolved_subject_digest(&item, project_root)?;
         let key_material = serde_json::json!({
             "schema_version": 2,
