@@ -3,7 +3,7 @@
 //!
 //! The principal id is the id of the root key's solo inception, so a record
 //! needs no inception kind of its own. Events add keys, retire them, revoke
-//! them, and vouch for statements a revoked key made. Every event names the
+//! them, and vouch for statements a retired or revoked key made. Every event names the
 //! digest of the one before it (the first names the inception digest, the
 //! hex inside the principal id), so a record is one line of history and two
 //! different events at one sequence number are a fork. Event digests are
@@ -21,7 +21,8 @@
 //! * an added key signs its own addition too, and was never in the record in
 //!   any state; a retired key must have been active, and a revoked key active
 //!   or retired (a revoked key is never retired or revoked again);
-//! * a vouch names a revoked key.
+//! * a vouch names a retired or revoked key; a `retire_key` or `revoke_key`
+//!   event may carry a vouched list too.
 //!
 //! The third-party reading of a key is [`VerifiedPrincipalRecord::statement_standing`].
 
@@ -87,9 +88,10 @@ pub enum PrincipalRecordRefusal {
     #[error("principal_record_subject_not_eligible: event {seq} names a key that cannot take it")]
     SubjectNotEligible { seq: u64 },
     #[error(
-        "principal_record_vouch_subject_not_revoked: event {seq} vouches for a key that is not revoked"
+        "principal_record_vouch_subject_not_stopped: event {seq} vouches for a key that is not \
+         retired or revoked"
     )]
-    VouchSubjectNotRevoked { seq: u64 },
+    VouchSubjectNotStopped { seq: u64 },
     #[error(
         "principal_record_key_untagged: {field} is not a tagged <algorithm>:<base64> key; the \
          record was written before keys were tagged and must be issued again on this release"
@@ -139,7 +141,7 @@ impl PrincipalRecordRefusal {
             Self::SelfEvent { .. } => "principal_record_self_event",
             Self::KeyAlreadyPresent { .. } => "principal_record_key_already_present",
             Self::SubjectNotEligible { .. } => "principal_record_subject_not_eligible",
-            Self::VouchSubjectNotRevoked { .. } => "principal_record_vouch_subject_not_revoked",
+            Self::VouchSubjectNotStopped { .. } => "principal_record_vouch_subject_not_stopped",
             Self::KeyUntagged { .. } => "principal_record_key_untagged",
             Self::DigestUntagged { .. } => "principal_record_digest_untagged",
             Self::DigestRefused { error, .. } => error.code(),
@@ -158,11 +160,13 @@ impl PrincipalRecordRefusal {
 pub enum PrincipalEventKind {
     /// The subject joins the principal; it signs its own addition.
     AddKey,
-    /// The subject stops signing but its past statements stand.
+    /// The subject stops signing; its statements stand only if vouched,
+    /// by this event's own vouched list or by a later `vouch`.
     RetireKey,
     /// The subject is compromised; its statements stand only if vouched.
     RevokeKey,
-    /// Statements by a revoked subject are vouched for after the fact.
+    /// Statements by a retired or revoked subject are vouched for after the
+    /// fact.
     Vouch,
     /// Any kind this build does not know. It is read so the record can be
     /// refused typed (`principal_record_event_kind_unknown`), never applied.
@@ -191,8 +195,9 @@ pub struct PrincipalEventBody {
     /// `add_key`, forbidden otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_public: Option<String>,
-    /// Tagged `sha256:<hex>` statement digests, sorted and unique. Allowed on `revoke_key`,
-    /// required non-empty on `vouch`, forbidden otherwise.
+    /// Tagged `sha256:<hex>` statement digests, sorted and unique. Allowed on
+    /// `retire_key` and `revoke_key`, required non-empty on `vouch`, forbidden
+    /// on `add_key`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vouched: Vec<String>,
     /// `fp:<hex>` of the principal key that signs the event.
@@ -285,9 +290,6 @@ impl PrincipalEventBody {
             PrincipalEventKind::RetireKey => {
                 if self.subject_public.is_some() {
                     return malformed("retire_key takes no subject_public");
-                }
-                if !self.vouched.is_empty() {
-                    return malformed("retire_key takes no vouched list");
                 }
             }
             PrincipalEventKind::RevokeKey => {
@@ -540,7 +542,7 @@ impl VerifiedPrincipalRecord {
     }
 
     /// True only if `statement_digest` is in the vouched list of a
-    /// `revoke_key` or `vouch` event whose subject is `fp`. The record stores
+    /// `retire_key`, `revoke_key` or `vouch` event whose subject is `fp`. The record stores
     /// tagged digests; callers hold bare content digests, so the comparison is
     /// by value and `statement_digest` may be bare or `sha256:`-tagged.
     pub fn is_vouched(&self, fp: &str, statement_digest: &str) -> bool {
@@ -556,13 +558,21 @@ impl VerifiedPrincipalRecord {
     }
 
     /// How a third party treats a statement `fp` made, identified by its
-    /// digest. Active and retired keys stand; a revoked key stands only for
-    /// vouched statements; a key the record never names does not stand.
+    /// digest. An active key stands. A retired key stands only for a
+    /// statement the record vouches for `fp` (in the vouched list of the
+    /// `retire_key` event that retired it or of a later `vouch` event), so a
+    /// statement made with the key after it left the principal's hands does
+    /// not stand. A revoked key stands only for vouched statements. A key the
+    /// record never names does not stand.
     pub fn statement_standing(&self, fp: &str, statement_digest: &str) -> PrincipalStanding {
         match self.key_state(fp) {
-            Some(PrincipalKeyState::Active | PrincipalKeyState::Retired) => {
+            Some(PrincipalKeyState::Active) => PrincipalStanding::Accepted,
+            Some(PrincipalKeyState::Retired) if self.is_vouched(fp, statement_digest) => {
                 PrincipalStanding::Accepted
             }
+            Some(PrincipalKeyState::Retired) => PrincipalStanding::Refused {
+                code: "principal_key_retired_unvouched",
+            },
             Some(PrincipalKeyState::Revoked) if self.is_vouched(fp, statement_digest) => {
                 PrincipalStanding::Accepted
             }
@@ -813,8 +823,11 @@ impl PrincipalRecord {
                     }
                 }
                 PrincipalEventKind::Vouch => {
-                    if subject_state != Some(PrincipalKeyState::Revoked) {
-                        return Err(R::VouchSubjectNotRevoked { seq });
+                    if !matches!(
+                        subject_state,
+                        Some(PrincipalKeyState::Retired | PrincipalKeyState::Revoked)
+                    ) {
+                        return Err(R::VouchSubjectNotStopped { seq });
                     }
                 }
                 // Refused by the shape check above; kept so the match stays
@@ -1451,8 +1464,9 @@ mod tests {
     }
 
     #[test]
-    fn vouch_subject_not_revoked() {
+    fn vouch_subject_not_stopped() {
         let a = key(2);
+        // An active subject.
         let mut fx = Fx::new();
         fx.add(&fx.root.clone(), &a);
         fx.push(
@@ -1463,8 +1477,9 @@ mod tests {
         );
         assert_eq!(
             code(&fx.record()),
-            "principal_record_vouch_subject_not_revoked"
+            "principal_record_vouch_subject_not_stopped"
         );
+        // A subject the record never names.
         let mut fx = Fx::new();
         fx.push(
             PrincipalEventKind::Vouch,
@@ -1474,8 +1489,21 @@ mod tests {
         );
         assert_eq!(
             code(&fx.record()),
-            "principal_record_vouch_subject_not_revoked"
+            "principal_record_vouch_subject_not_stopped"
         );
+        // A retired subject and a revoked one may both be vouched for.
+        for stop in [PrincipalEventKind::RetireKey, PrincipalEventKind::RevokeKey] {
+            let mut fx = Fx::new();
+            fx.add(&fx.root.clone(), &a);
+            fx.push(stop, &fx.root.clone(), &a, Vec::new());
+            fx.push(
+                PrincipalEventKind::Vouch,
+                &fx.root.clone(),
+                &a,
+                vec![statement(1)],
+            );
+            assert!(fx.record().verify().is_ok(), "{stop:?}");
+        }
     }
 
     #[test]
@@ -1528,16 +1556,7 @@ mod tests {
         body.subject_public = Some(public(&a));
         fx.push_body(body, &fx.root.clone(), &a);
         assert_eq!(code(&fx.record()), malformed);
-        // retire_key and add_key with a vouched list.
-        let mut fx = Fx::new();
-        fx.add(&fx.root.clone(), &a);
-        fx.push(
-            PrincipalEventKind::RetireKey,
-            &fx.root.clone(),
-            &a,
-            vec![statement(1)],
-        );
-        assert_eq!(code(&fx.record()), malformed);
+        // add_key with a vouched list.
         let mut fx = Fx::new();
         fx.push(
             PrincipalEventKind::AddKey,
@@ -1658,7 +1677,9 @@ mod tests {
         );
         assert_eq!(
             verified.statement_standing(&fp(&b), &statement(9)),
-            accepted
+            PrincipalStanding::Refused {
+                code: "principal_key_retired_unvouched"
+            }
         );
         assert_eq!(
             verified.statement_standing(&fp(&c), &statement(1)),
@@ -1685,6 +1706,178 @@ mod tests {
         assert!(!verified.is_vouched(&fp(&c), &statement(3)));
         // A vouch for another key's subject does not carry over.
         assert!(!verified.is_vouched(&fp(&a), &statement(1)));
+    }
+
+    const RETIRED_UNVOUCHED: PrincipalStanding = PrincipalStanding::Refused {
+        code: "principal_key_retired_unvouched",
+    };
+
+    #[test]
+    fn a_retired_keys_unvouched_statement_is_refused() {
+        // The key is retired with nothing vouched; a statement made with it
+        // afterwards (a leaked key) does not stand, nor does any other.
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &a,
+            Vec::new(),
+        );
+        let verified = fx.verified();
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(1)),
+            RETIRED_UNVOUCHED
+        );
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &bare_statement(1)),
+            RETIRED_UNVOUCHED
+        );
+    }
+
+    #[test]
+    fn a_retired_keys_statement_vouched_by_its_retire_event_stands() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &a,
+            sorted(vec![statement(1), statement(2)]),
+        );
+        let verified = fx.verified();
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(1)),
+            PrincipalStanding::Accepted
+        );
+        // Compared by value: the bare digest of the same statement stands.
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &bare_statement(2)),
+            PrincipalStanding::Accepted
+        );
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(3)),
+            RETIRED_UNVOUCHED
+        );
+    }
+
+    #[test]
+    fn a_retired_keys_statement_vouched_by_a_later_vouch_stands() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &a,
+            vec![statement(1)],
+        );
+        fx.push(
+            PrincipalEventKind::Vouch,
+            &fx.root.clone(),
+            &a,
+            vec![statement(2)],
+        );
+        let verified = fx.verified();
+        for vouched in [statement(1), statement(2)] {
+            assert_eq!(
+                verified.statement_standing(&fp(&a), &vouched),
+                PrincipalStanding::Accepted
+            );
+        }
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(3)),
+            RETIRED_UNVOUCHED
+        );
+    }
+
+    #[test]
+    fn a_vouch_counts_only_for_its_own_subjects_named_statement() {
+        // `a` is retired with statement 1 vouched; `b` is revoked with
+        // statement 2 vouched. Neither vouch makes another statement of `a`
+        // stand, and `b`'s vouch does not stand for `a`.
+        let (a, b) = (key(2), key(3));
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.add(&fx.root.clone(), &b);
+        fx.push(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &a,
+            vec![statement(1)],
+        );
+        fx.push(
+            PrincipalEventKind::RevokeKey,
+            &fx.root.clone(),
+            &b,
+            vec![statement(2)],
+        );
+        let verified = fx.verified();
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(1)),
+            PrincipalStanding::Accepted
+        );
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(2)),
+            RETIRED_UNVOUCHED
+        );
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &statement(3)),
+            RETIRED_UNVOUCHED
+        );
+        assert_eq!(
+            verified.statement_standing(&fp(&b), &statement(1)),
+            PrincipalStanding::Refused {
+                code: "principal_key_revoked"
+            }
+        );
+    }
+
+    #[test]
+    fn retire_key_may_carry_vouched_and_add_key_may_not() {
+        let fx = Fx::new();
+        let mut retire = fx.body(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &key(2),
+            vec![statement(1)],
+        );
+        assert!(retire.shape_check().is_ok());
+        retire.vouched = sorted(vec![statement(1), statement(2)]);
+        retire.vouched.reverse();
+        assert_eq!(
+            retire.shape_check().unwrap_err().code(),
+            "principal_record_malformed"
+        );
+        let revoke = fx.body(
+            PrincipalEventKind::RevokeKey,
+            &fx.root.clone(),
+            &key(2),
+            vec![statement(1)],
+        );
+        assert!(revoke.shape_check().is_ok());
+        let add = fx.body(
+            PrincipalEventKind::AddKey,
+            &fx.root.clone(),
+            &key(2),
+            vec![statement(1)],
+        );
+        assert_eq!(
+            add.shape_check().unwrap_err().code(),
+            "principal_record_malformed"
+        );
+        let vouch = fx.body(
+            PrincipalEventKind::Vouch,
+            &fx.root.clone(),
+            &key(2),
+            Vec::new(),
+        );
+        assert_eq!(
+            vouch.shape_check().unwrap_err().code(),
+            "principal_record_malformed"
+        );
     }
 
     #[test]
