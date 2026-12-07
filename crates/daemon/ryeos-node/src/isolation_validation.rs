@@ -195,7 +195,8 @@ impl SignedIsolationValidation {
 /// The record file as a start finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordState {
-    /// No record: no start or init ever deferred the validators on this node.
+    /// No record: deleted, or written before this release. Read as
+    /// unvalidated.
     Absent,
     /// A record that is unreadable, oversized, unsigned, wrongly signed,
     /// hand-edited or of another schema. It is never believed.
@@ -206,7 +207,7 @@ pub enum RecordState {
 /// What a start did about the enforced validators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartValidation {
-    /// Isolation is not enforced, or nothing was ever deferred on this node.
+    /// Isolation is not enforced.
     NotNeeded,
     /// The backend refuses launches: recorded unvalidated, no validator ran.
     RecordedUnvalidated,
@@ -225,10 +226,11 @@ pub enum StartValidation {
 /// - A refusing backend records unvalidated and runs nothing: a start that
 ///   comes up refusing resets the record, so an unloaded profile that is
 ///   loaded again validates anew.
-/// - An enforced backend with no record has had nothing deferred.
-/// - An untrusted record, an unvalidated one, or one bound to another adapter
-///   or profile file runs the validators, and records validated only after
-///   they pass.
+/// - Only a trusted validated record bound to exactly this adapter and
+///   profile file skips the validators. An absent record, an untrusted one,
+///   an unvalidated one, or one bound to other digests runs them, and records
+///   validated only after they pass. Every init writes a record, so an absent
+///   one is a deleted or pre-existing one, never a skip.
 pub fn settle_at_start(
     refusing: bool,
     enforced: bool,
@@ -244,12 +246,10 @@ pub fn settle_at_start(
     if !enforced {
         return Ok(StartValidation::NotNeeded);
     }
-    match &state {
-        RecordState::Absent => return Ok(StartValidation::NotNeeded),
-        RecordState::Trusted(trusted) if validators_may_be_skipped(Some(trusted), current) => {
-            return Ok(StartValidation::Skipped);
-        }
-        RecordState::Trusted(_) | RecordState::Untrusted => {}
+    if let RecordState::Trusted(trusted) = &state
+        && validators_may_be_skipped(Some(trusted), current)
+    {
+        return Ok(StartValidation::Skipped);
     }
     run_validators().context(
         "the enforced isolation validators failed, so this start is refused; the node stays \
@@ -608,16 +608,45 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_deferred_when_isolation_is_off_or_no_record_exists() {
+    fn nothing_runs_when_isolation_is_off() {
         let bound = binding("aa", Some("pp"));
         let log = Log::default();
         assert_eq!(
             run_start(false, false, RecordState::Untrusted, &bound, true, &log).unwrap(),
             StartValidation::NotNeeded
         );
+        assert!(log.lines().is_empty());
+    }
+
+    #[test]
+    fn a_deleted_record_after_a_deferring_init_runs_the_validators() {
+        // The deferring init wrote a trusted unvalidated record; the node
+        // account deletes it. The next resolving start finds none and must
+        // validate, never skip.
+        let bound = binding("aa", Some("pp"));
+        let log = Log::default();
         assert_eq!(
             run_start(false, true, RecordState::Absent, &bound, true, &log).unwrap(),
-            StartValidation::NotNeeded
+            StartValidation::Validated
+        );
+        assert_eq!(log.lines(), ["validators", "record Validated"]);
+    }
+
+    #[test]
+    fn a_normal_inits_validated_record_lets_the_next_start_skip() {
+        let bound = binding("aa", Some("pp"));
+        let log = Log::default();
+        assert_eq!(
+            run_start(
+                false,
+                true,
+                trusted(ValidationStatus::Validated, &bound),
+                &bound,
+                true,
+                &log
+            )
+            .unwrap(),
+            StartValidation::Skipped
         );
         assert!(log.lines().is_empty());
     }

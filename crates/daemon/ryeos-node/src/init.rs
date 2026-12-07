@@ -1952,17 +1952,24 @@ fn run_init_under_lock_on_storage(
         write_policy_profile_identity(&opts.app_root, &node_key, name, digest)
             .context("record the node profile the policy generation follows")?;
     }
-    // A deferred validation is recorded as unvalidated, signed by the node
-    // and bound to what is in place now. It is node state, never a pass.
-    if validators_deferred {
+    // Every init records, signed by the node and bound to what is in place
+    // now, whether the enforced validators passed: validated only when they
+    // ran, unvalidated when they were deferred or skipped. An absent record
+    // is read as unvalidated at every start, so deleting it gains nothing.
+    {
+        let status = if validators_deferred || opts.skip_preflight {
+            crate::isolation_validation::ValidationStatus::Unvalidated
+        } else {
+            crate::isolation_validation::ValidationStatus::Validated
+        };
         crate::isolation_validation::IsolationValidationRecord::new(
             &node_fp,
-            crate::isolation_validation::ValidationStatus::Unvalidated,
+            status,
             crate::isolation_validation::current_binding(&opts.app_root),
         )
         .sign(&node_key)?
         .write(&opts.app_root)
-        .context("record that the enforced isolation validators have not run")?;
+        .context("record whether the enforced isolation validators have run")?;
     }
 
     // ── 9. Post-init trust verification ──

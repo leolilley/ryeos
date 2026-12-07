@@ -1086,9 +1086,11 @@ Operator steps:
 
 ### version crates/daemon/ryeos-node/src/isolation_validation.rs::ISOLATION_VALIDATION_SCHEMA
 
-A node whose enforced isolation cannot start because the host restricts unprivileged user namespaces through AppArmor now records, signed by the node key, whether its enforced validators have run: `<app>/.ryeos/state/isolation-validation.json`, schema `ryeos.node.isolation-validation/v1`, binding the status and the digests of the isolation adapter and of the AppArmor profile file. An absent record means nothing was deferred; a record that is unsigned, edited or bound to other digests is never believed, and the next start runs the validators before it is ready.
+Every init now records, signed by the node key, whether the enforced validators ran: `<app>/.ryeos/state/isolation-validation.json`, schema `ryeos.node.isolation-validation/v1`, binding the status and the digests of the isolation adapter and of the AppArmor profile file. A start skips the validators only for a signed `validated` record bound to exactly the adapter and profile file now in place; an absent, unsigned, edited or differently bound record runs them before the node is ready, and a failure refuses that start. A node initialized before this release therefore validates once, at its first start, and then records itself validated.
 
-Detector: none: a new record; an absent record means nothing was deferred, and one that is present but not trusted runs the validators
+On an enforcing host class under the AppArmor restriction on unprivileged user namespaces (stock Ubuntu 24.04), init now admits the class and the node starts, but it refuses every enforced workload, including bundle-item parsing, until `ryeos node host setup --confirm` installs the profile. Init records itself unvalidated, and the first start after the profile is loaded runs the validators before it is ready.
+
+Detector: none: a new record; an absent record means unvalidated and the validators run
 
 Operator steps:
 - None.
