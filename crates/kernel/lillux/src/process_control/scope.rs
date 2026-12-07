@@ -772,6 +772,60 @@ pub struct ScopeMemoryEvents {
     pub oom_group_kill: u64,
 }
 
+/// What one immediate child directory of the delegation looks like, read
+/// without following links or entering the child's own children. A sweep
+/// decides from these facts plus its own record of who owns which name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrandedLeafFacts {
+    /// The child's directory name.
+    pub name: String,
+    /// `cgroup.events` reports a live member somewhere in the leaf.
+    pub populated: bool,
+    /// The leaf has a subdirectory of its own (a child cgroup).
+    pub has_child_cgroups: bool,
+}
+
+/// What the kernel recorded about one ended scope's memory: its events and
+/// the `memory.max` it ran under (None where it was unbounded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScopeMemoryOutcome {
+    pub events: ScopeMemoryEvents,
+    pub limit_bytes: Option<u64>,
+}
+
+/// How the kernel's memory record of one ended scope reads against the limit
+/// the scope itself ran under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeMemoryVerdict {
+    /// The kernel killed nothing in the scope for memory.
+    NotKilled,
+    /// The scope reached its own `memory.max` and the kernel killed for it.
+    KilledAtOwnLimit { limit_bytes: u64 },
+    /// The kernel killed in the scope but the scope never reached its own
+    /// limit: an enclosing cgroup's limit or a global out-of-memory raised it.
+    KilledByEnclosingOom,
+    /// The scope reached its own limit but recorded none (`memory.max` read
+    /// as unbounded), so the kill cannot be attributed to a ceiling.
+    KilledWithoutOwnLimit,
+}
+
+impl ScopeMemoryOutcome {
+    /// Classify the record: a kill counts as the scope's own only when the
+    /// scope itself ran out of memory (`events.oom`) under a recorded limit.
+    pub fn verdict(&self) -> ScopeMemoryVerdict {
+        if !self.events.killed_for_memory() {
+            return ScopeMemoryVerdict::NotKilled;
+        }
+        if self.events.oom == 0 {
+            return ScopeMemoryVerdict::KilledByEnclosingOom;
+        }
+        match self.limit_bytes {
+            Some(limit_bytes) => ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes },
+            None => ScopeMemoryVerdict::KilledWithoutOwnLimit,
+        }
+    }
+}
+
 impl ScopeMemoryEvents {
     /// Whether the kernel killed anything in the scope for its memory limit.
     pub fn killed_for_memory(&self) -> bool {
@@ -876,6 +930,12 @@ pub struct ProcessScopeProvider {
     configuration: ProcessScopeConfiguration,
     configuration_digest: String,
     backend: ProviderBackend,
+}
+
+/// A recovered scope, or the typed fact that its leaf was retired.
+enum RecoveredScope {
+    Present(ProcessScope),
+    RetiredAbsent,
 }
 
 #[derive(Debug)]
@@ -1217,6 +1277,33 @@ impl ProcessScopeConfiguration {
             environment,
             None,
             None,
+            None,
+        )
+    }
+
+    /// Host-service entry: as [`Self::exec_controller`], and also protects the
+    /// daemon's own leaf with `memory.min` = `controller_reserve_bytes` on the
+    /// delegation and its controller leaf, each read back.
+    pub fn exec_controller_with_reserve(
+        &self,
+        account: &ControllerAccount,
+        node_resources: ProcessScopeResourceLimits,
+        controller_reserve_bytes: u64,
+        executable: &crate::PinnedRegularFile,
+        arguments: &[String],
+        cwd: &crate::PinnedDirectory,
+        environment: &[(String, String)],
+    ) -> Result<std::convert::Infallible, String> {
+        self.exec_controller_inner(
+            account,
+            node_resources,
+            executable,
+            arguments,
+            cwd,
+            environment,
+            None,
+            None,
+            Some(controller_reserve_bytes),
         )
     }
 
@@ -1242,6 +1329,7 @@ impl ProcessScopeConfiguration {
             cwd,
             environment,
             Some((document, descriptor_env_name)),
+            None,
             None,
         )
     }
@@ -1270,6 +1358,7 @@ impl ProcessScopeConfiguration {
             environment,
             Some((document, descriptor_env_name)),
             Some(lifecycle),
+            None,
         )
     }
 
@@ -1283,6 +1372,7 @@ impl ProcessScopeConfiguration {
         environment: &[(String, String)],
         inherited_document: Option<(crate::InheritedReadonlyDocument, &str)>,
         oci_lifecycle: Option<&super::OciLifecycleGeneration>,
+        controller_reserve_bytes: Option<u64>,
     ) -> Result<std::process::Command, String> {
         self.validate()?;
         account.validate()?;
@@ -1348,6 +1438,12 @@ impl ProcessScopeConfiguration {
             // including authorized intra-node placement changes. Install them
             // before controller placement, privilege drop and daemon exec.
             bootstrap.install_resource_limits(node_resources)?;
+            // The daemon's own memory, protected where this delegation allows:
+            // the kernel honours it only as far as every ancestor does too,
+            // which capability discovery reports.
+            if let Some(reserve) = controller_reserve_bytes {
+                bootstrap.install_controller_reserve(reserve)?;
+            }
             // Per-process ceilings survive credential drop and exec. Raise them
             // while still administrator: the daemon locks its resident region
             // at startup, and host supervisors commonly inherit a small
@@ -1385,6 +1481,7 @@ impl ProcessScopeConfiguration {
         environment: &[(String, String)],
         inherited_document: Option<(crate::InheritedReadonlyDocument, &str)>,
         oci_lifecycle: Option<&super::OciLifecycleGeneration>,
+        controller_reserve_bytes: Option<u64>,
     ) -> Result<std::convert::Infallible, String> {
         #[cfg(target_os = "linux")]
         {
@@ -1398,6 +1495,7 @@ impl ProcessScopeConfiguration {
                 environment,
                 inherited_document,
                 oci_lifecycle,
+                controller_reserve_bytes,
             )?;
             // A host supervisor commonly runs this entry inside its own
             // administrator-owned session and process group. The controller
@@ -1454,6 +1552,7 @@ impl ProcessScopeConfiguration {
             cwd,
             &[],
             Some((document, descriptor_env_name)),
+            None,
             None,
         )
     }
@@ -1521,6 +1620,53 @@ impl ProcessScopeProvider {
                     Err("process scope backend is unavailable on this OS".to_owned())
                 }
             }
+        }
+    }
+
+    /// How many job scopes and tasks the delegation can hold
+    /// (`cgroup.max.descendants`, `pids.max`), each None when unbounded.
+    pub fn delegation_scope_budgets(&self) -> Result<(Option<u64>, Option<u64>), String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.scope_budgets(),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
+    /// The memory ceiling in force on the delegation every scope is created
+    /// under: None when it reads `max`. The node compares it with the envelope
+    /// its binding names before giving any job a ceiling of its own.
+    pub fn delegation_memory_max(&self) -> Result<Option<u64>, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.memory_max(),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
+    /// The immediate child directories of the delegation, with the facts a
+    /// sweep needs to judge each. Links and non-directories are skipped.
+    pub fn child_leaves(&self) -> Result<Vec<StrandedLeafFacts>, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.child_leaves(),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
+        }
+    }
+
+    /// Remove one empty leaf nothing owns any more. The caller must already
+    /// have proved that no live owner names this leaf and have read any
+    /// evidence it needs from it. This is a kernel leaf removal: a populated
+    /// leaf or one with child cgroups is refused, and nothing is recursed into.
+    pub fn retire_stranded_leaf(&self, name: &str) -> Result<(), String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ProviderBackend::LinuxCgroupV2(delegation) => delegation.retire_stranded_leaf(name),
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("no process scope provider is implemented on this OS"),
         }
     }
 
@@ -1675,6 +1821,22 @@ impl ProcessScopeProvider {
         recovery: &ProcessScopeRecovery,
         timeout: Duration,
     ) -> Result<ProcessScope, String> {
+        match self.recover_or_retired(recovery, timeout)? {
+            RecoveredScope::Present(scope) => Ok(scope),
+            RecoveredScope::RetiredAbsent => {
+                Err("retained execution cgroup is absent; cleanup is unproved".to_owned())
+            }
+        }
+    }
+
+    /// `recover`, with the one typed absence reported instead of refused: the
+    /// recorded parent is intact and the leaf is gone (see
+    /// `DelegatedCgroup::reopen_or_retired`).
+    fn recover_or_retired(
+        &self,
+        recovery: &ProcessScopeRecovery,
+        timeout: Duration,
+    ) -> Result<RecoveredScope, String> {
         self.validate_recovery(recovery)?;
         let timeout = timeout.min(recovery.control_timeout);
         match (&self.backend, &recovery.backend) {
@@ -1696,19 +1858,24 @@ impl ProcessScopeProvider {
                 {
                     return Err("process scope recovery belongs to another boot".to_owned());
                 }
-                let scope = parent.reopen(
+                let scope = match parent.reopen_or_retired(
                     &super::cgroup::CgroupIdentity {
                         parent: *owner,
                         directory: *directory,
                         name: name.clone(),
                     },
                     timeout,
-                )?;
-                Ok(ProcessScope {
+                )? {
+                    super::cgroup::ReopenOutcome::Present(scope) => scope,
+                    super::cgroup::ReopenOutcome::RetiredAbsent => {
+                        return Ok(RecoveredScope::RetiredAbsent);
+                    }
+                };
+                Ok(RecoveredScope::Present(ProcessScope {
                     recovery: recovery.clone(),
                     backend: ScopeBackend::LinuxCgroupV2(scope),
                     launch_available: false,
-                })
+                }))
             }
             #[cfg(target_os = "linux")]
             _ => Err("retained scope names another provider backend".to_owned()),
@@ -1773,6 +1940,13 @@ impl ProcessScopeProvider {
 }
 
 impl ProcessScopeAllocation {
+    /// The leaf name reserved for this allocation.
+    pub fn leaf_name(&self) -> Option<&str> {
+        match &self.backend {
+            BackendAllocation::LinuxCgroupV2 { name, .. } => Some(name),
+        }
+    }
+
     pub fn host_lifetime(&self) -> Result<ProcessHostLifetime, String> {
         self.validate()?;
         match &self.backend {
@@ -1852,6 +2026,15 @@ impl ProcessScopeAllocation {
 }
 
 impl ProcessScopeRecovery {
+    /// The leaf name this recovery evidence names, when the backend is a
+    /// cgroup leaf; None for a PID-namespace init.
+    pub fn leaf_name(&self) -> Option<&str> {
+        match &self.backend {
+            BackendRecovery::LinuxCgroupV2 { name, .. } => Some(name),
+            BackendRecovery::PidNamespaceInit { .. } => None,
+        }
+    }
+
     /// Exact binding of a completed allocation. The concrete resource identity
     /// is new evidence, but provider, lifetime, slot and budget cannot change.
     pub fn matches_allocation(&self, allocation: &ProcessScopeAllocation) -> bool {
@@ -2098,6 +2281,17 @@ impl ProcessScopeRecovery {
     /// This opens the original pinned generation, not current policy or a
     /// same-named replacement, and cannot be used to launch another process.
     pub fn recover(&self, timeout: Duration) -> Result<ProcessScope, String> {
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => Ok(scope),
+            RecoveredScope::RetiredAbsent => {
+                Err("retained execution cgroup is absent; cleanup is unproved".to_owned())
+            }
+        }
+    }
+
+    /// `recover`, reporting a retired leaf as a typed outcome. Only the two
+    /// settle-by-replay methods below accept it; `recover` itself refuses.
+    fn recover_or_retired(&self, timeout: Duration) -> Result<RecoveredScope, String> {
         self.validate()?;
         #[cfg(target_os = "linux")]
         if let BackendRecovery::PidNamespaceInit {
@@ -2122,26 +2316,32 @@ impl ProcessScopeRecovery {
                 init,
                 recovery: self.clone(),
             });
-            return Ok(ProcessScope {
+            return Ok(RecoveredScope::Present(ProcessScope {
                 recovery: self.clone(),
                 backend: ScopeBackend::PidNamespaceInit(std::sync::Arc::new(slot)),
                 launch_available: false,
-            });
+            }));
         }
-        ProcessScopeProvider::open(&self.configuration)?.recover(self, timeout)
+        ProcessScopeProvider::open(&self.configuration)?.recover_or_retired(self, timeout)
     }
 
     /// Prove that the retained execution scope is empty. An ended host boot is
     /// a kernel lifetime proof, not a missing-path fallback. On the same boot,
-    /// absent/replaced resources and unavailable control remain hard errors.
+    /// a replaced resource and unavailable control remain hard errors. A leaf
+    /// that is absent under its identical recorded parent was removed empty
+    /// (the kernel refuses to remove a populated cgroup), so it is empty.
     pub fn wait_empty(&self, timeout: Duration) -> Result<(), String> {
         let timeout = timeout.min(self.control_timeout);
         if self.host_lifetime_ended()? {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        self.recover(timeout)?
-            .wait_empty(timeout.saturating_sub(started.elapsed()))
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => {
+                scope.wait_empty(timeout.saturating_sub(started.elapsed()))
+            }
+            RecoveredScope::RetiredAbsent => Ok(()),
+        }
     }
 
     /// Settle this retained scope without consulting newly selected node
@@ -2152,8 +2352,13 @@ impl ProcessScopeRecovery {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        self.recover(timeout)?
-            .terminate_and_wait(timeout.saturating_sub(started.elapsed()))
+        match self.recover_or_retired(timeout)? {
+            RecoveredScope::Present(scope) => {
+                scope.terminate_and_wait(timeout.saturating_sub(started.elapsed()))
+            }
+            // Already removed empty: nothing is left to signal.
+            RecoveredScope::RetiredAbsent => Ok(()),
+        }
     }
 
     fn host_lifetime_ended(&self) -> Result<bool, String> {
@@ -2428,6 +2633,24 @@ impl ProcessScope {
                 self.launch_available = false;
                 Err((self.recovery.clone(), error))
             }
+        }
+    }
+
+    /// The scope's memory events with the limit it ran under, read together
+    /// while its cgroup still exists.
+    pub fn memory_outcome(&self) -> Result<ScopeMemoryOutcome, String> {
+        match &self.backend {
+            #[cfg(target_os = "linux")]
+            ScopeBackend::LinuxCgroupV2(scope) => Ok(ScopeMemoryOutcome {
+                events: scope.memory_events()?,
+                limit_bytes: scope.memory_max()?,
+            }),
+            #[cfg(target_os = "linux")]
+            ScopeBackend::PidNamespaceInit(_) => {
+                Err("PID-namespace containment carries no memory events".to_owned())
+            }
+            #[cfg(not(target_os = "linux"))]
+            _ => Err("process scope memory events are unavailable on this OS".to_owned()),
         }
     }
 
@@ -3160,6 +3383,91 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let root = std::path::Path::new(&root);
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": root}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let name = format!("retired-{:032x}", rand::random::<u128>());
+        let sibling_name = format!("{name}-sibling");
+        let scope = provider.reserve(&name, Duration::from_secs(5)).unwrap();
+        let sibling = provider
+            .reserve(&sibling_name, Duration::from_secs(5))
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let sibling_recovery = sibling.recovery().clone();
+        drop(scope);
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        assert!(!root.join(&name).exists());
+
+        // Absence under the identical parent is the proof of emptiness for
+        // exactly the two settle-by-replay calls.
+        recovery.wait_empty(Duration::from_secs(5)).unwrap();
+        recovery.terminate_and_wait(Duration::from_secs(5)).unwrap();
+        // Every other reader keeps refusing it.
+        let absent = "retained execution cgroup is absent; cleanup is unproved";
+        assert_eq!(
+            recovery.recover(Duration::from_secs(5)).unwrap_err(),
+            absent
+        );
+        assert_eq!(
+            provider
+                .recover(&recovery, Duration::from_secs(5))
+                .unwrap_err(),
+            absent
+        );
+        assert_eq!(
+            provider
+                .retire(&recovery, Duration::from_secs(5))
+                .unwrap_err(),
+            absent
+        );
+
+        // A recovery naming another parent identity still refuses.
+        let mut other_parent = recovery.clone();
+        let BackendRecovery::LinuxCgroupV2 {
+            parent, directory, ..
+        } = &mut other_parent.backend
+        else {
+            panic!("a cgroup scope records a cgroup backend");
+        };
+        *parent = *directory;
+        assert!(other_parent.wait_empty(Duration::from_secs(5)).is_err());
+        assert!(
+            other_parent
+                .terminate_and_wait(Duration::from_secs(5))
+                .is_err()
+        );
+
+        // A same-name leaf created after the retire is another incarnation.
+        std::fs::create_dir(root.join(&name)).unwrap();
+        let replaced = recovery.wait_empty(Duration::from_secs(5)).unwrap_err();
+        assert!(replaced.contains("was replaced"), "{replaced}");
+        let replaced = recovery
+            .terminate_and_wait(Duration::from_secs(5))
+            .unwrap_err();
+        assert!(replaced.contains("was replaced"), "{replaced}");
+        std::fs::remove_dir(root.join(&name)).unwrap();
+
+        drop(sibling);
+        provider
+            .retire(&sibling_recovery, Duration::from_secs(5))
+            .unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
     fn scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence() {
         if super::super::cgroup::tests::run_in_disposable_delegation(
             "process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence",
@@ -3471,6 +3779,285 @@ mod tests {
             .unwrap()
             .wait_empty(Duration::ZERO)
             .unwrap();
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+    }
+
+    /// A held-launch request for `/bin/sh -c SCRIPT` with the extra
+    /// positional arguments, for the native fixtures below.
+    #[cfg(target_os = "linux")]
+    fn native_shell_request(script: &str, positional: &[String]) -> crate::SubprocessRequest {
+        let mut args = vec!["-c".to_owned(), script.to_owned(), "fixture".to_owned()];
+        args.extend(positional.iter().cloned());
+        crate::SubprocessRequest {
+            cmd: "/bin/sh".to_owned(),
+            argv0: None,
+            args,
+            cwd: None,
+            envs: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
+            stdin_data: None,
+            timeout: 30.0,
+            limits: None,
+            inherited_fds: Vec::new(),
+            inherited_fd_mappings: Vec::new(),
+            supervised_status: None,
+        }
+    }
+
+    fn memory_record(oom: u64, oom_kill: u64, limit_bytes: Option<u64>) -> ScopeMemoryOutcome {
+        ScopeMemoryOutcome {
+            events: ScopeMemoryEvents {
+                max: oom,
+                oom,
+                oom_kill,
+                oom_group_kill: 0,
+            },
+            limit_bytes,
+        }
+    }
+
+    #[test]
+    fn memory_verdict_separates_own_limit_enclosing_and_unbounded_kills() {
+        assert_eq!(
+            memory_record(0, 0, Some(64)).verdict(),
+            ScopeMemoryVerdict::NotKilled
+        );
+        assert_eq!(
+            memory_record(1, 1, Some(64)).verdict(),
+            ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes: 64 }
+        );
+        assert_eq!(
+            memory_record(1, 1, None).verdict(),
+            ScopeMemoryVerdict::KilledWithoutOwnLimit
+        );
+        assert_eq!(
+            memory_record(0, 1, Some(64)).verdict(),
+            ScopeMemoryVerdict::KilledByEnclosingOom
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_parent_limit_kill_is_not_the_jobs_own_limit() {
+        // A low limit sits on an enclosing cgroup this test creates inside the
+        // delegation it was given (its owner may create one and write its
+        // limits); the job's own limit is high, so the kernel kills for the
+        // enclosing limit. Whoever runs the test, a disposable delegation or
+        // an outer one, the enclosing limit is the test's own.
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit",
+        ) {
+            return;
+        }
+        let root = std::path::PathBuf::from(
+            std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+                .expect("set explicit disposable delegation"),
+        );
+        let enclosing = root.join(format!("enclosing-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&enclosing).expect("create the enclosing cgroup");
+        std::fs::write(enclosing.join("cgroup.subtree_control"), "+memory +pids")
+            .expect("enable memory and pids below the enclosing cgroup");
+        std::fs::write(
+            enclosing.join("memory.max"),
+            (64_u64 * 1024 * 1024).to_string(),
+        )
+        .expect("set the enclosing cgroup's memory.max");
+        std::fs::write(enclosing.join("memory.swap.max"), "0")
+            .expect("set the enclosing cgroup's memory.swap.max");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": &enclosing}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let limit: u64 = 1024 * 1024 * 1024;
+        let scope = provider
+            .reserve(
+                &format!("oom-{:032x}", rand::random::<u128>()),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(ProcessScopeResourceLimits {
+                maximum_memory_bytes: limit,
+                maximum_processes: 16,
+            })
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let request = native_shell_request(
+            "exec /usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"",
+            &[],
+        );
+        let completed = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap()
+            .wait();
+        // What the enclosing cgroup holds, so a failure says whether its
+        // limit was in force at all.
+        let parent_path = enclosing.clone();
+        let parent_control = |name: &str| {
+            std::fs::read_to_string(parent_path.join(name))
+                .unwrap_or_else(|error| format!("<{name}: {error}>"))
+        };
+        assert!(
+            !completed.success,
+            "the allocating job must not finish normally under the parent's limit: \
+             parent {} memory.max={} memory.events={:?} subtree_control={:?}; job stdout={} stderr={}",
+            parent_path.display(),
+            parent_control("memory.max").trim(),
+            parent_control("memory.events"),
+            parent_control("cgroup.subtree_control").trim(),
+            completed.stdout.trim(),
+            completed.stderr
+        );
+
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.events.oom, 0, "{outcome:?}");
+        assert_eq!(outcome.limit_bytes, Some(limit));
+        assert_eq!(outcome.verdict(), ScopeMemoryVerdict::KilledByEnclosingOom);
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        std::fs::remove_dir(&enclosing).expect("remove the emptied enclosing cgroup");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        // A process outside the limited scope, in the controller's own leaf.
+        let mut sibling = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+
+        let limit: u64 = 64 * 1024 * 1024;
+        let scope = provider
+            .reserve(
+                &format!("oom-{:032x}", rand::random::<u128>()),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(ProcessScopeResourceLimits {
+                maximum_memory_bytes: limit,
+                maximum_processes: 16,
+            })
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        // Touch every page of a buffer four times the limit. Swap is zero, so
+        // the kernel can only kill.
+        let request = native_shell_request(
+            "exec /usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"",
+            &[],
+        );
+        let running = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap();
+        let completed = running.wait();
+        assert!(
+            !completed.success,
+            "the allocating job must not finish normally: {}",
+            completed.stderr
+        );
+
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.limit_bytes, Some(limit));
+        assert_eq!(
+            outcome.verdict(),
+            ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes: limit }
+        );
+
+        assert!(
+            sibling.try_wait().unwrap().is_none(),
+            "a process outside the limited scope must survive its kill"
+        );
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        assert!(provider.recover(&recovery, Duration::from_secs(5)).is_err());
+        sibling.kill().unwrap();
+        sibling.wait().unwrap();
+    }
+
+    /// Where the job sees the host cgroup tree as its own uid, it can write
+    /// its leaf's own limit file: the kernel gives it no protection from
+    /// itself. This is why a node that cannot isolate the job's view of the
+    /// tree reports its job controls as not isolated.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_job_with_the_host_view_can_lift_its_own_memory_limit() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let scope = provider
+            .reserve(
+                &format!("lift-{:032x}", rand::random::<u128>()),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let BackendRecovery::LinuxCgroupV2 { name, .. } = &recovery.backend else {
+            panic!("cgroup fixture");
+        };
+        let limit_file = std::path::Path::new(&root).join(name).join("memory.max");
+        let limited = scope
+            .into_resource_limited(ProcessScopeResourceLimits {
+                maximum_memory_bytes: 64 * 1024 * 1024,
+                maximum_processes: 16,
+            })
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let request = native_shell_request(
+            "printf max > \"$1\"",
+            &[limit_file.to_string_lossy().into_owned()],
+        );
+        let completed = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap()
+            .wait();
+        assert!(
+            completed.success,
+            "the job could not write its own memory.max: {}",
+            completed.stderr
+        );
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        assert_eq!(ended.memory_outcome().unwrap().limit_bytes, None);
         provider.retire(&recovery, Duration::from_secs(5)).unwrap();
     }
 }

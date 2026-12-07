@@ -66,8 +66,13 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
 mod bundle_install;
+mod completion_chain;
 mod derived_views;
 mod policy_profile_identity;
+mod rollback;
+
+#[cfg(feature = "test-support")]
+pub use completion_chain::write_test_fixture_successor;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -296,7 +301,7 @@ pub struct SubstrateImageReplacement {
     pub new_image_digest: String,
 }
 
-const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v5";
+const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
 /// the completion.
 const COMPLETION_OPERATIONS: &[&str] = &[
@@ -322,6 +327,10 @@ struct InitCompletionBody {
     capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
+    /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
+    /// `null` on a root completion. Present on the wire either way: the
+    /// signature covers it, so a document that omits it does not verify.
+    previous_completion_digest: Option<String>,
 }
 
 /// Immutable deployment identity used when admitting independently published
@@ -810,7 +819,7 @@ fn run_init_on_storage(
         &ryeos_node_runtime::state_lock::default_lock_path(&opts.app_root),
     )
     .context("acquire stopped-node authority for initialization")?;
-    run_init_under_lock_on_storage(
+    run_init_journaled(
         opts,
         InitAuthority::OperatorProcess,
         ceremony,
@@ -860,7 +869,7 @@ pub fn run_init_under_lock(
     expected_policy_generation: Option<&str>,
     authority: InitAuthority<'_>,
 ) -> Result<InitReport> {
-    run_init_under_lock_on_storage(
+    run_init_journaled(
         opts,
         authority,
         None,
@@ -869,6 +878,151 @@ pub fn run_init_under_lock(
         lillux::process_control::RootStorageFacts::observe,
         |_| Ok(()),
     )
+}
+
+/// What an app root holds that a resume must not touch: a completion record,
+/// the accounting ledger or its anchor, the capacity issuance, or an installed
+/// bundle registration. The substrate identity, the keys and the signer
+/// registry are not here: a first initialization writes them before its
+/// sandbox admission, and a resume reuses them.
+fn root_holds_resume_blockers(
+    app_root: &Path,
+    prior: &PriorNodeState,
+) -> Result<Vec<&'static str>> {
+    let mut held = Vec::new();
+    if prior.completion_present {
+        held.push("an init completion record");
+    }
+    let ai = app_root.join(ryeos_engine::AI_DIR);
+    for (name, what) in [
+        (
+            ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME,
+            "the accounting ledger",
+        ),
+        (
+            ryeos_app::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME,
+            "the accounting anchor",
+        ),
+    ] {
+        if fs::symlink_metadata(ai.join("state").join(name)).is_ok() {
+            held.push(what);
+        }
+    }
+    if fs::symlink_metadata(ai.join("node/native-capacity")).is_ok() {
+        held.push("the capacity ledger");
+    }
+    if fs::symlink_metadata(ai.join("config/onboarding/native-capacity-issuance.json")).is_ok() {
+        held.push("the capacity issuance");
+    }
+    if let Some(dir) = lillux::PinnedDirectory::open(&ai.join("node/bundles"))?
+        && !dir.entries_no_follow()?.is_empty()
+    {
+        held.push("a bundle registration");
+    }
+    Ok(held)
+}
+
+/// What kind of start this initialization is, judged from the app root before
+/// anything is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartKind {
+    /// No operator key yet: a first initialization.
+    First,
+    /// A root a failed first initialization left with an operator key and
+    /// none of the things a resume must not touch. Its keys are reused and
+    /// its capacity issuance, which was never written, is minted as for a
+    /// first initialization.
+    Resume,
+    /// A finished node, or one whose own replacement transaction is open.
+    Existing,
+}
+
+impl StartKind {
+    /// A failure of this run may roll back what it creates.
+    fn rolls_back(self) -> bool {
+        self != StartKind::Existing
+    }
+}
+
+/// A root that holds a key and more, without a completion record or an open
+/// transaction of the node's own, is refused by name.
+fn classify_start(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<StartKind> {
+    if !matches!(authority, InitAuthority::OperatorProcess) {
+        return Ok(StartKind::Existing);
+    }
+    let key_path =
+        ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).operator_signing_key_path();
+    match fs::symlink_metadata(&key_path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(StartKind::First),
+        Err(error) => {
+            return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
+        }
+    }
+    let prior = PriorNodeState::observe(&opts.app_root)?;
+    if prior.completion_present
+        || init_transaction_marker_path(&opts.app_root)
+            .try_exists()
+            .context("inspect the init transaction record")?
+    {
+        return Ok(StartKind::Existing);
+    }
+    let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
+    if held.is_empty() {
+        return Ok(StartKind::Resume);
+    }
+    bail!(
+        "init_incomplete_root: {} holds an operator key and {}, but no init completion record; \
+         it is neither a root a failed first initialization left nor a finished node, so init \
+         will not continue it. Restore the node's state, or move the app root aside to start over.",
+        opts.app_root.display(),
+        held.join(" and ")
+    )
+}
+
+/// Initialization with the first-run guarantee: a first initialization that
+/// fails after its first write leaves the app root as it found it. A run on an existing node never
+/// rolls anything back.
+fn run_init_journaled(
+    opts: &InitOptions,
+    authority: InitAuthority<'_>,
+    ceremony: Option<InitOperatorCeremony>,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    expected_policy_generation: Option<&str>,
+    observe_storage: impl FnOnce(&Path) -> lillux::process_control::RootStorageFacts,
+    observe: impl FnMut(&InitProgress) -> Result<()>,
+) -> Result<InitReport> {
+    let journal = if classify_start(opts, authority)?.rolls_back() {
+        Some(rollback::FirstInitJournal::begin(
+            &opts.app_root.join(ryeos_engine::AI_DIR),
+        )?)
+    } else {
+        None
+    };
+    let result = run_init_under_lock_on_storage(
+        opts,
+        authority,
+        ceremony,
+        state_lock,
+        expected_policy_generation,
+        observe_storage,
+        observe,
+    );
+    match (result, journal) {
+        (Err(error), Some(journal)) => match journal.roll_back() {
+            Ok(removed) => {
+                tracing::warn!(
+                    removed = removed.len(),
+                    "first initialization failed; removed what it created"
+                );
+                Err(error)
+            }
+            Err(rollback) => Err(error.context(format!(
+                "first initialization also failed to roll back: {rollback:#}"
+            ))),
+        },
+        (result, _) => result,
+    }
 }
 
 fn run_init_under_lock_on_storage(
@@ -903,6 +1057,8 @@ fn run_init_under_lock_on_storage(
     // What exists before this ceremony writes anything decides whether it may
     // mint a node's first capacity issuance.
     let prior = PriorNodeState::observe(&opts.app_root)?;
+    let start = classify_start(opts, authority)?;
+    let resuming = start == StartKind::Resume;
 
     // ── 1. Layout ──
     create_layout(&opts.app_root)?;
@@ -998,6 +1154,12 @@ fn run_init_under_lock_on_storage(
         let profile = load_trusted_init_node_profile(&opts.source_dir, name, &bootstrap_trust)?;
         let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
         require_profile_storage(name, &profile, &opts.app_root, observe_storage)?;
+        // Only where this run mints the node's first keys: a re-init or a
+        // request the daemon applies runs where no probe can say anything new
+        // (the daemon is not dumpable, and its forked probe could not map ids).
+        if start != StartKind::Existing {
+            require_profile_host_check(name, &profile)?;
+        }
     }
 
     // ── 4. User key ──
@@ -1791,9 +1953,12 @@ fn run_init_under_lock_on_storage(
         state_lock,
         user_key.as_ref(),
         crate::native_capacity::FreshNodeIdentity {
-            node_key_created,
+            // A resume reuses the keys the failed first run made and finds the
+            // state it wrote; no issuance was ever written, which the resume
+            // test proved before anything was changed.
+            node_key_created: node_key_created || resuming,
             completion_absent: !prior.completion_present,
-            prior_state_absent: !prior.identity_state_present,
+            prior_state_absent: !prior.identity_state_present || resuming,
         },
         &node_fp,
         prospective_capacity_policy,
@@ -1909,7 +2074,24 @@ fn init_completion_path(app_root: &Path) -> PathBuf {
         .join("config/onboarding/init-completion.json")
 }
 
+/// The record that this node's own initialization transaction is open: it is
+/// written before the completion record is removed and removed once the new
+/// completion is published. A node that holds it is mid-replacement, not a
+/// root a failed first initialization left, so a re-run continues it.
+fn init_transaction_marker_path(app_root: &Path) -> PathBuf {
+    app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node/init-transaction-open")
+}
+
 fn invalidate_init_completion(app_root: &Path) -> Result<()> {
+    let marker = init_transaction_marker_path(app_root);
+    lillux::atomic_write(&marker, b"open\n").map_err(|error| {
+        anyhow!(
+            "record the open init transaction {}: {error}",
+            marker.display()
+        )
+    })?;
     let path = init_completion_path(app_root);
     lillux::remove_file_durable(&path).map_err(|error| {
         anyhow!(
@@ -2050,6 +2232,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         authority: signer.authority()?,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let document = InitCompletionDocument {
@@ -2063,9 +2246,17 @@ fn write_init_completion(
     }
     let path = init_completion_path(app_root);
     lillux::with_exclusive_file_lock(&path, || {
+        // A root completion ends the successor chain before it.
+        if let Some(onboarding) = path.parent() {
+            completion_chain::end_chain(onboarding)?;
+        }
         lillux::atomic_write(&path, &bytes)
             .map_err(|error| anyhow!("write init completion {}: {error}", path.display()))
-    })
+    })?;
+    // The transaction the completion closes is no longer open.
+    let marker = init_transaction_marker_path(app_root);
+    lillux::remove_file_durable(&marker)
+        .map_err(|error| anyhow!("close the init transaction {}: {error}", marker.display()))
 }
 
 /// Construct, but do not publish, the exact signed completion bytes for a
@@ -2105,6 +2296,7 @@ pub fn prepare_prospective_init_completion(
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
         authority: crate::apply_authority::Authority::Operator,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
@@ -2468,20 +2660,31 @@ fn verify_init_completion_checking_capacity(
             .resolve(fingerprint)
             .copied()
     };
-    crate::apply_authority::verify(
-        canonical.as_bytes(),
-        &document.signature,
-        &document.body.authority,
-        document.request.as_ref(),
-        &crate::apply_authority::Acceptance {
-            node_key: &node_key,
-            operator_key: &lineage_lookup,
-            operations: COMPLETION_OPERATIONS,
-            allow_node_alone: true,
-            claimed_operator: &document.body.operator_fingerprint,
-        },
-    )
-    .context("verify init completion signature")?;
+    if document.body.previous_completion_digest.is_none() {
+        crate::apply_authority::verify(
+            canonical.as_bytes(),
+            &document.signature,
+            &document.body.authority,
+            document.request.as_ref(),
+            &crate::apply_authority::Acceptance {
+                node_key: &node_key,
+                operator_key: &lineage_lookup,
+                operations: COMPLETION_OPERATIONS,
+                allow_node_alone: true,
+                claimed_operator: &document.body.operator_fingerprint,
+            },
+        )
+        .context("verify init completion signature")?;
+    } else {
+        completion_chain::verify_head_chain(
+            app_root,
+            &path,
+            &bytes,
+            &node_key,
+            &lineage_lookup,
+            COMPLETION_OPERATIONS,
+        )?;
+    }
 
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
@@ -2855,6 +3058,64 @@ fn require_profile_storage(
         "profile {name} requires {STORAGE_DURABLE_ROOT}; {refusal}. Attach a persistent volume \
          and place the app root on it. No identity or key was created."
     )
+}
+
+/// Probe, with no key or identity yet minted, the one host fact an enforced
+/// lane cannot do without: an unprivileged user namespace. A host that
+/// refuses it fails here, naming the cause and the cure, instead of at the
+/// late admission after keys exist.
+fn require_profile_host_check(
+    name: &str,
+    profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+) -> Result<()> {
+    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        Path::new("selected-node-profile"),
+    )?;
+    if isolation.mode != ryeos_engine::isolation::IsolationMode::Enforce {
+        return Ok(());
+    }
+    let Err(refusal) = host_userns_probe() else {
+        return Ok(());
+    };
+    let cure = if refusal.apparmor_restricted {
+        "This host restricts unprivileged user namespaces through AppArmor \
+         (kernel.apparmor_restrict_unprivileged_userns=1). Install the AppArmor profile that \
+         lets the ryeos sandbox helper create them (a per-binary profile; do not lift the \
+         sysctl machine-wide), then run `ryeos init` again."
+    } else {
+        "Enable unprivileged user namespaces for this host (the kernel refused the request), \
+         or choose a host class that does not enforce execution isolation, then run \
+         `ryeos init` again."
+    };
+    bail!(
+        "init_host_check_refused: profile {name} enforces execution isolation, and this host \
+         refused an unprivileged user namespace ({} failed: errno {}). {cure} No identity or key \
+         was created.",
+        refusal.stage,
+        refusal.errno
+    )
+}
+
+#[cfg(not(test))]
+fn host_userns_probe() -> Result<(), lillux::userns_probe::UsernsRefusal> {
+    lillux::userns_probe::probe_unprivileged_user_namespace()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the host probe reports in a test: the refusal to simulate, or
+    /// nothing for a host that passes.
+    pub(crate) static HOST_USERNS_PROBE: std::cell::RefCell<Option<lillux::userns_probe::UsernsRefusal>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn host_userns_probe() -> Result<(), lillux::userns_probe::UsernsRefusal> {
+    HOST_USERNS_PROBE.with(|probe| match probe.borrow().clone() {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    })
 }
 
 /// A node that pins a known-public key while its profile or any bundle it will
@@ -4260,6 +4521,331 @@ mod tests {
         assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
     }
 
+    /// What taking the state lock itself creates before any run writes.
+    fn lock_scaffold(path: &Path) -> bool {
+        [".ryeos", ".ryeos/state", ".ryeos/state/operator.lock"]
+            .iter()
+            .any(|scaffold| path == Path::new(scaffold))
+    }
+
+    fn tree_of(root: &Path) -> std::collections::BTreeSet<PathBuf> {
+        rollback::tree_paths(root)
+    }
+
+    fn member_opts(state: &Path, tmp: &Path) -> InitOptions {
+        let mut opts = make_opts(state, tmp);
+        opts.node_profile = Some("member".to_owned());
+        opts.host_class = Some("hosted".to_owned());
+        opts.substrate_identity = Some(
+            SubstrateIdentity::new(
+                format!("sha256:{}", "1".repeat(64)),
+                1,
+                Some("member".to_owned()),
+                Some("hosted".to_owned()),
+            )
+            .unwrap(),
+        );
+        opts
+    }
+
+    fn refuse_userns() {
+        HOST_USERNS_PROBE.with(|probe| {
+            *probe.borrow_mut() = Some(lillux::userns_probe::UsernsRefusal {
+                stage: "unshare",
+                errno: 13,
+                apparmor_restricted: true,
+            });
+        });
+    }
+
+    fn allow_userns() {
+        HOST_USERNS_PROBE.with(|probe| *probe.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_refused_host_check_names_cause_and_cure_and_leaves_the_root_as_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        let before = tree_of(&state);
+        refuse_userns();
+        let error = run_init_on_storage(&make_opts(&state, tmp.path()), None, durable_root, |_| {
+            Ok(())
+        })
+        .expect_err("a host that refuses user namespaces must refuse init");
+        allow_userns();
+        let text = format!("{error:#}");
+        assert!(text.starts_with("init_host_check_refused:"), "{text}");
+        assert!(text.contains("AppArmor"), "{text}");
+        assert!(
+            text.contains("do not lift the sysctl machine-wide"),
+            "{text}"
+        );
+        assert!(text.contains("No identity or key was created"), "{text}");
+        let after: Vec<_> = tree_of(&state)
+            .into_iter()
+            .filter(|path| !lock_scaffold(path))
+            .collect();
+        let before: Vec<_> = before
+            .into_iter()
+            .filter(|path| !lock_scaffold(path))
+            .collect();
+        assert_eq!(after, before, "the refused run left paths behind");
+    }
+
+    #[test]
+    fn a_late_failure_of_a_first_init_leaves_no_created_file_and_a_retry_succeeds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        let error = run_init_on_storage(&opts, None, durable_root, |progress| {
+            if progress.phase == InitPhase::Finalizing {
+                bail!("simulated late failure");
+            }
+            Ok(())
+        })
+        .expect_err("the injected failure must surface");
+        assert!(
+            format!("{error:#}").contains("simulated late failure"),
+            "the run failed somewhere other than the injected point: {error:#}"
+        );
+        let leftover: Vec<_> = tree_of(&state)
+            .into_iter()
+            .filter(|path| !lock_scaffold(path))
+            .collect();
+        assert!(leftover.is_empty(), "left behind: {leftover:?}");
+        assert!(
+            !tree_of(&state)
+                .iter()
+                .any(|path| path.extension().is_some_and(|ext| ext == "pem")),
+            "a key file survived the rollback"
+        );
+        run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect("a retry after the failure must succeed");
+        assert!(
+            state
+                .join(".ryeos/node/operator/signing/private_key.pem")
+                .exists()
+        );
+    }
+
+    fn key_fingerprints(state: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        tree_of(state)
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "pem"))
+            .map(|path| {
+                let bytes = fs::read(state.join(&path)).unwrap();
+                (path, bytes)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_root_left_by_a_failed_first_init_resumes_with_the_same_keys_and_a_ledger_blocks_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        // The real failure: the first run stops late with its journal off, as
+        // a run from before the journal did, leaving the identity, keys and
+        // registry on disk.
+        {
+            let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+                &ryeos_node_runtime::state_lock::default_lock_path(&state),
+            )
+            .unwrap();
+            run_init_under_lock_on_storage(
+                &opts,
+                InitAuthority::OperatorProcess,
+                None,
+                &lock,
+                None,
+                durable_root,
+                |progress| {
+                    if progress.phase == InitPhase::DiscoveringBundles {
+                        bail!("simulated failure before the bundles install");
+                    }
+                    Ok(())
+                },
+            )
+            .expect_err("the first run fails before its bundles install");
+        }
+        let keys = key_fingerprints(&state);
+        assert!(!keys.is_empty(), "the failed first run left no keys");
+        // Plain init resumes: it is not refused as incomplete, and its keys
+        // are the ones already on disk, whether it finishes or fails again.
+        let mut finalized = false;
+        run_init_on_storage(&opts, None, durable_root, |progress| {
+            finalized |= progress.phase == InitPhase::Finalizing;
+            Ok(())
+        })
+        .expect("a plain re-run resumes the root the failed first run left");
+        assert!(finalized, "the resume never reached Finalizing");
+        // Every key the failed run made is still there, byte for byte; the
+        // resume may add the keys the failed run never reached.
+        let after = key_fingerprints(&state);
+        for kept in &keys {
+            assert!(
+                after.contains(kept),
+                "a resume replaced {}",
+                kept.0.display()
+            );
+        }
+        // The same root with an accounting anchor is not resumed.
+        let anchor = state
+            .join(".ryeos/state")
+            .join(ryeos_app::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME);
+        if !anchor.exists() {
+            fs::write(&anchor, b"anchor").unwrap();
+        }
+        let completion = init_completion_path(&state);
+        if completion.exists() {
+            fs::remove_file(&completion).unwrap();
+        }
+        let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect_err("a root holding an accounting anchor is not resumed");
+        let text = format!("{error:#}");
+        assert!(text.starts_with("init_incomplete_root:"), "{text}");
+        assert!(text.contains("the accounting anchor"), "{text}");
+    }
+
+    #[test]
+    fn a_resumed_init_that_fails_again_leaves_no_new_key_or_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        // A real first run, journal off, leaves its real operator and node
+        // keys behind; the resume then fails late again.
+        {
+            let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+                &ryeos_node_runtime::state_lock::default_lock_path(&state),
+            )
+            .unwrap();
+            run_init_under_lock_on_storage(
+                &opts,
+                InitAuthority::OperatorProcess,
+                None,
+                &lock,
+                None,
+                durable_root,
+                |progress| {
+                    if progress.phase == InitPhase::DiscoveringBundles {
+                        bail!("simulated failure before the bundles install");
+                    }
+                    Ok(())
+                },
+            )
+            .expect_err("the first run fails before its bundles install");
+        }
+        let operator_key =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        lillux::crypto::load_signing_key(&operator_key).expect("the operator key is a real key");
+        let before = tree_of(&state);
+        let keys = key_fingerprints(&state);
+        let mut finalized = false;
+        let error = run_init_on_storage(&opts, None, durable_root, |progress| {
+            if progress.phase == InitPhase::Finalizing {
+                finalized = true;
+                bail!("simulated late failure");
+            }
+            Ok(())
+        })
+        .expect_err("the resume fails again");
+        assert!(finalized, "the resume stopped before Finalizing: {error:#}");
+        let after = tree_of(&state);
+        let new_pems: Vec<_> = after
+            .difference(&before)
+            .filter(|path| path.extension().is_some_and(|ext| ext == "pem"))
+            .collect();
+        assert!(new_pems.is_empty(), "new key files: {new_pems:?}");
+        assert_eq!(key_fingerprints(&state), keys);
+        let created: Vec<_> = after
+            .difference(&before)
+            .filter(|path| !lock_scaffold(path))
+            .collect();
+        assert!(created.is_empty(), "left behind: {created:?}");
+    }
+
+    #[test]
+    fn a_run_on_an_existing_node_never_runs_the_host_probe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, tmp.path());
+        let key_path =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        fs::write(&key_path, b"key").unwrap();
+        // A node whose own init transaction is open is an existing node.
+        let marker = init_transaction_marker_path(&state);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, b"open\n").unwrap();
+        refuse_userns();
+        let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect_err("the fixture is not a whole node");
+        allow_userns();
+        assert!(
+            !format!("{error:#}").starts_with("init_host_check_refused"),
+            "an existing node was probed: {error:#}"
+        );
+    }
+
+    #[test]
+    fn a_planted_capacity_issuance_or_ledger_blocks_a_resume_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        let key_path =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        fs::write(&key_path, b"key").unwrap();
+        for (relative, named) in [
+            (
+                ".ryeos/config/onboarding/native-capacity-issuance.json",
+                "the capacity issuance",
+            ),
+            (".ryeos/node/native-capacity/account", "the capacity ledger"),
+            (
+                &format!(
+                    ".ryeos/state/{}",
+                    ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME
+                ),
+                "the accounting ledger",
+            ),
+        ] {
+            let path = state.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"x").unwrap();
+            let error = run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+                .expect_err("a root holding it is not resumed");
+            let text = format!("{error:#}");
+            assert!(text.starts_with("init_incomplete_root:"), "{text}");
+            assert!(text.contains(named), "{text}");
+            fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_run_on_a_root_with_an_operator_key_never_rolls_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = member_opts(&state, tmp.path());
+        let key_path =
+            ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+        fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        fs::write(&key_path, b"not a key").unwrap();
+        let marker = state.join(".ryeos/node/identity/kept.txt");
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, b"kept").unwrap();
+        run_init_on_storage(&opts, None, durable_root, |progress| {
+            if progress.phase == InitPhase::Finalizing {
+                bail!("simulated late failure");
+            }
+            Ok(())
+        })
+        .expect_err("a root with an unreadable operator key cannot initialise");
+        assert!(key_path.exists(), "an existing operator key was removed");
+        assert!(marker.exists(), "an existing node file was removed");
+    }
+
     fn authored_profile(
         name: &str,
     ) -> ryeos_node_runtime::node_policy::generation::NodeInitProfile {
@@ -5533,6 +6119,78 @@ mod tests {
         .expect("rerun");
         let second = verify_init_completion(&state).unwrap().unwrap();
         assert_eq!(second.policy_generation_digest, pinned);
+    }
+
+    /// A policy replacement and its init re-run write the signed policy
+    /// generation and the onboarding records, and nothing else under the node
+    /// config directory: a node's own directive `limits` caps, set there by the
+    /// operator, are byte-identical afterwards.
+    #[test]
+    fn a_policy_replacement_leaves_the_node_config_limits_caps_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        run_init(&make_opts(&state, &user)).expect("initial standard generation");
+
+        let limits_dir = state.join(".ryeos/config/directive-runtime");
+        fs::create_dir_all(&limits_dir).unwrap();
+        let limits = limits_dir.join("limits.yaml");
+        let planted: &[u8] = b"limits:\n  turns: 7\n  tokens: 12345\n  spend_usd: 0.5\n";
+        fs::write(&limits, planted).unwrap();
+
+        let source = workspace_root().join("bundles");
+        let pinned = prospective_replacement_policy_digest(
+            &state,
+            &source,
+            "standard-central-auth",
+            "local",
+            &[dev_trust_file()],
+            &Default::default(),
+        )
+        .expect("the generation the seed would install");
+        let replacement = InitOptions {
+            app_root: state.clone(),
+            bind: None,
+            uds_path: None,
+            source_dir: source,
+            trust_files: vec![dev_trust_file()],
+            node_profile: Some("standard-central-auth".to_owned()),
+            host_class: Some("local".to_owned()),
+            substrate_identity: None,
+            replace_node_policy_generation: true,
+            policy_carry: Default::default(),
+            replace_substrate_identity: false,
+            confirm_substrate_identity_replacement: false,
+            invalidate_bindings: Vec::new(),
+            skip_preflight: true,
+        };
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        run_init_under_lock(
+            &replacement,
+            &lock,
+            Some(&pinned),
+            InitAuthority::OperatorProcess,
+        )
+        .expect("replacement");
+        // The init re-run of the same request, as after an interrupted apply.
+        invalidate_init_completion(&state).unwrap();
+        run_init_under_lock(
+            &replacement,
+            &lock,
+            Some(&pinned),
+            InitAuthority::OperatorProcess,
+        )
+        .expect("init re-run");
+
+        assert_eq!(fs::read(&limits).unwrap(), planted);
+        let entries = fs::read_dir(&limits_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, [std::ffi::OsString::from("limits.yaml")]);
     }
 
     /// The `native_capacity` member of the node's installed policy generation.

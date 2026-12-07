@@ -27,6 +27,17 @@ pub mod surface_opening;
 pub mod transfer_reservation;
 pub use transfer_reservation::HiddenTransferReservationOutcome;
 
+/// What a session's standing is at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStanding {
+    /// The session is live.
+    Live,
+    /// An operator revoked it.
+    Revoked,
+    /// It ended on its own request, expired, or is unknown.
+    Ended,
+}
+
 /// Lifetimes of one minted session, read from the node's signed UI
 /// browser-session policy at mint time. There is no compiled-in default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -819,6 +830,9 @@ pub struct BrowserSessionStore {
     /// Sessions an operator revoked, kept until their absolute lifetime ends so
     /// the next request carrying the cookie is told it was revoked.
     revoked: Mutex<HashMap<String, Instant>>,
+    /// Time added to the store's reading of the clock. Zero everywhere but a
+    /// test that expires a session without waiting for it.
+    clock_skew: Mutex<Duration>,
 }
 
 /// One live session as an operator sees it. It never carries a cookie value
@@ -851,7 +865,20 @@ impl BrowserSessionStore {
             sessions: Mutex::new(HashMap::new()),
             launch_tokens: Mutex::new(HashMap::new()),
             revoked: Mutex::new(HashMap::new()),
+            clock_skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// The store's reading of the clock.
+    fn now(&self) -> Instant {
+        Instant::now() + *self.clock_skew.lock().unwrap()
+    }
+
+    /// Move the store's clock forward, so a test can run a session past its
+    /// idle or absolute lifetime. The store reads time through `now` in
+    /// `standing`, `get_session` and `is_revoked`; never wire this to a request.
+    pub fn advance_clock_for_test(&self, by: Duration) {
+        *self.clock_skew.lock().unwrap() += by;
     }
 
     /// Mint a launch token bound to a new session with full context.
@@ -1006,7 +1033,7 @@ impl BrowserSessionStore {
 
     pub fn get_session(&self, session_id: &str) -> Option<BrowserSession> {
         let mut sessions = self.sessions.lock().unwrap();
-        let now = Instant::now();
+        let now = self.now();
         let session = sessions.get_mut(session_id)?;
         if session.expires_at < now {
             sessions.remove(session_id);
@@ -1014,6 +1041,26 @@ impl BrowserSessionStore {
         } else {
             session.touch(now);
             Some(session.clone())
+        }
+    }
+
+    /// Whether a session still stands, read without touching it: asking never
+    /// extends its idle lifetime, so an open stream that polls cannot keep a
+    /// session alive. A session an operator revoked is told apart from one
+    /// that ended, expired or never was.
+    pub fn standing(&self, session_id: &str) -> SessionStanding {
+        let live = {
+            let sessions = self.sessions.lock().unwrap();
+            sessions
+                .get(session_id)
+                .is_some_and(|session| session.expires_at >= self.now())
+        };
+        if live {
+            SessionStanding::Live
+        } else if self.is_revoked(session_id) {
+            SessionStanding::Revoked
+        } else {
+            SessionStanding::Ended
         }
     }
 
@@ -1090,7 +1137,7 @@ impl BrowserSessionStore {
     /// run out.
     pub fn is_revoked(&self, session_id: &str) -> bool {
         let mut revoked = self.revoked.lock().unwrap();
-        let now = Instant::now();
+        let now = self.now();
         revoked.retain(|_, until| *until > now);
         revoked.contains_key(session_id)
     }

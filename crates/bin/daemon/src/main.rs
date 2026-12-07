@@ -4069,6 +4069,15 @@ async fn run(
         return Ok(());
     }
 
+    // The daemon holds unlocked node keys in memory. Clear dumpability before
+    // any key is read or unlocked so no other process of this account can read
+    // its memory or attach to it. A child forked from here stays
+    // non-dumpable until it execs.
+    lillux::process_control::make_current_process_non_dumpable()
+        .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
+    // Digest the running image once, now, so no identity proof has to.
+    uds::server::prime_own_executable_sha256();
+
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
     // A node whose app root holds only the superseded control directory is
@@ -5804,6 +5813,26 @@ async fn run(
             // retry state. This turns task-side logging into an observable startup
             // classification boundary.
             ensure_recovery_targets_classified(&app_state, &recovery_thread_targets)?;
+
+            // Remove empty job scope leaves nothing owns. Best effort: a failed
+            // sweep is logged and never stops startup.
+            {
+                let sweep_state = app_state.clone();
+                let unsettled = active_reconcile.unsettled_thread_ids.len();
+                match tokio::task::spawn_blocking(move || {
+                    ryeosd::stranded_scopes::sweep(&sweep_state, unsettled)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = %format!("{error:#}"), "stranded job scope sweep failed")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "stranded job scope sweep task failed")
+                    }
+                }
+            }
 
             // Scheduler recovery can itself create/project thread state. Take the
             // readiness snapshot only after every recovered fire has crossed its durable
@@ -11205,7 +11234,7 @@ mod node_capability_report_reader_tests {
         let text = error
             .downcast_ref::<NodeRequirementRefused>()
             .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-            .0
+            .message
             .clone();
         assert!(
             text.contains(&format!(
@@ -11227,18 +11256,27 @@ mod node_capability_report_reader_tests {
             && !ryeos_app::node_requirement_admission::is_report_unreadable(error)
     }
 
+    fn refusal_code(error: &anyhow::Error) -> &'static str {
+        error
+            .downcast_ref::<NodeRequirementRefused>()
+            .map(|refused| refused.code.as_str())
+            .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
+    }
+
     #[test]
     fn a_report_that_cannot_stand_is_refused_and_only_unreadable_io_is_retryable() {
         // No report recorded: a refusal, not a transient read failure.
         let empty = tempfile::tempdir().unwrap();
         let error = admit_login(&node_reading(empty.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_absent");
 
         // A report from another policy generation: a refusal.
         let overwritten = tempfile::tempdir().unwrap();
         record_report(overwritten.path(), "sha256:another-daemon-generation");
         let error = admit_login(&node_reading(overwritten.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
 
         // A report whose content no longer matches its digest: a refusal.
         let tampered = tempfile::tempdir().unwrap();
@@ -11250,6 +11288,7 @@ mod node_capability_report_reader_tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let error = admit_login(&node_reading(tampered.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
         assert!(
             format!("{error:#}").contains("digest does not match"),
             "{error:#}"

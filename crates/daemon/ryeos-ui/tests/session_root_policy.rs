@@ -62,6 +62,7 @@ async fn mint(
 
 #[tokio::test]
 async fn a_member_mint_is_refused_for_a_root_wider_than_its_class_and_the_operator_is_not() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state, member) = guest_state();
     test_state::write_fixture_bundle_item(
         &state,
@@ -115,6 +116,7 @@ async fn a_member_mint_is_refused_for_a_root_wider_than_its_class_and_the_operat
 
 #[test]
 fn a_dispatch_on_the_root_is_held_to_the_class_lane_by_lane() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store, state, member) = guest_state();
     let ctx =
         ryeos_app::handler_context::HandlerContext::new(member.clone(), vec!["*".into()], true);
@@ -148,9 +150,9 @@ fn a_dispatch_on_the_root_is_held_to_the_class_lane_by_lane() {
 #[test]
 fn a_key_of_the_operators_owner_is_held_to_its_class_and_an_operator_signer_is_not() {
     let (_tmp, _store, mut state, _member) = guest_state();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
-    let device = ryeos_api::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
-    let admitted = ryeos_api::test_support::admit_key_into_class(&state, &linked, "guest", &[]);
+    let added = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
+    let device = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
+    let admitted = ryeos_api::test_support::admit_key_into_class(&state, &added, "guest", &[]);
     assert_eq!(admitted, device);
     let signer = lillux::crypto::SigningKey::from_bytes(&[0x63; 32]);
     let signer_key = ryeos_api::test_support::add_operator_role_signer(

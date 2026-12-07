@@ -13,6 +13,7 @@ pub mod host_access;
 pub mod hosted;
 pub mod ingest_ignore;
 pub mod isolation;
+pub mod key_custody;
 pub mod launch_trust;
 pub mod maintenance;
 pub mod membership;
@@ -64,6 +65,31 @@ pub fn section_judge(section: &str) -> Option<SectionJudge> {
             widens: command_registration::widens,
             parses: command_registration::parses,
             grants_nothing: command_registration::grants_nothing,
+        }),
+        membership::SECTION_NAME => Some(SectionJudge {
+            widens: membership::widens,
+            parses: membership::parses,
+            grants_nothing: membership::grants_nothing,
+        }),
+        self_enrolment::SECTION_NAME => Some(SectionJudge {
+            widens: self_enrolment::widens,
+            parses: self_enrolment::parses,
+            grants_nothing: self_enrolment::grants_nothing,
+        }),
+        public_routes::SECTION_NAME => Some(SectionJudge {
+            widens: public_routes::widens,
+            parses: public_routes::parses,
+            grants_nothing: public_routes::grants_nothing,
+        }),
+        ui_browser_sessions::SECTION_NAME => Some(SectionJudge {
+            widens: ui_browser_sessions::widens,
+            parses: ui_browser_sessions::parses,
+            grants_nothing: ui_browser_sessions::grants_nothing,
+        }),
+        native_capacity::SECTION_NAME => Some(SectionJudge {
+            widens: native_capacity::widens,
+            parses: native_capacity::parses,
+            grants_nothing: native_capacity::grants_nothing,
         }),
         _ => None,
     }

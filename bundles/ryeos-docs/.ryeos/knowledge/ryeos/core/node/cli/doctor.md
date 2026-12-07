@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T23:58:09Z:9afb81d0cc2d6b993e7a06599ec5a4819a8bb0380501824b89c971872f1a1b68:ZMyNkEB2027KfgRJbEu0m2fuzigPXEBRu/h4tJLZTr1iD2qtqb6dg2NJkqXWT2NYrrHNhhhbW9EuR9QW/bgqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T23:26:25Z:104a688f425d16ba0cb0020c5ca4173488f8983ee4ddf3d280246c6aca32246b:ClFW/bT+HdGJWIGYjhLzUp9MgXcpL2utzRRy2rMDDEemNExDYgyPj+UoFYcQM5pGdxGqfOXcUpHYO45r+fmFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -37,6 +37,22 @@ The `upgrade` row runs the check `ryeos node upgrade --dry-run` makes: `ok` when
 no step would change the node and nothing blocks it, `warn` with the first
 finding and the fix `ryeos node upgrade --app-root <app> --dry-run` otherwise,
 and `n/a` when the node is not initialized. Unlike the start check, it also reports installed bundles that differ from the new bundle tree and a policy generation built from a node profile whose shipped content has changed; a node that recorded no profile digest is listed as not checked, and one whose record does not verify is refused with `node_upgrade_check_failed`.
+
+The `operator_sections_not_reapplied` row lists each operator-applied policy
+section that an upgrade reset to the shipped value (`ryeos node upgrade
+--reset-section`) and that you have neither applied again nor accepted. It is
+`n/a` when the node is not initialized or no upgrade has reset such a section,
+`ok` when every recorded section is settled, and `warn` while any is listed,
+with each section's name, the digest of your value that was replaced, the
+digest of the shipped value it was replaced with and the digest of the shipped
+value now. A section leaves the list when you apply your own value again with
+`ryeos node policy-apply <section> <source.yaml>` (the generation holds it as
+operator-applied with a body other than the shipped one), or when you accept
+the shipped value with `ryeos node policy-apply --accept-shipped <section>`.
+An acceptance names the digest of the value accepted, so a later, different
+shipped value lists the section again. The records behind the row are
+`policy-sections-not-reapplied.json` and `policy-shipped-acceptances.json`,
+both signed by the node key, beside the policy generation.
 
 The `accounting_ledger` row reads the ledger file's header (it does not open
 the database): `current`, `absent`, an open write-ahead log (a warning, never a failure: a
@@ -158,6 +174,10 @@ Operator note for the turn metrics cut, epoch 155.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` on its next upgrade (a node at epoch 154 uses `--schema-cut-from 154`). The thread snapshot is now schema 16: a terminal snapshot records the run's turn metrics, the daemon's own elapsed time, paused time, step count and compaction count. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
 
+Operator note for the spend unit cut, epoch 156.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` on its next upgrade; the reset accepts any earlier epoch in one step. The admitted launch capsule is now schema 44: the sealed financial authority names the unit of its spend bound, where schema 43 named a currency. Capsules sealed earlier are refused rather than read, so the reset clears them.
+
 Operator note for the settled recording depth cut, epoch 154.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 153 --schema-cut-to 154` on its next upgrade. The thread snapshot is now schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
@@ -206,22 +226,31 @@ Rotation and keys:
 - A key rotated with `ryeos node operator rotate` keeps its projects on the node where the rotation was recorded. Remotes see it only once they record it.
 - Retired and revoked keys own nothing. Revocation is per key.
 - Per-key state (principal space, schedules, the UI project list) does not move on rotation.
-- A second key acts for the same owner only through a key link; without one it
-  is a second owner. Build the link with `ryeos key link-body`, sign it with
-  `ryeos key link-sign` twice (once by the owner's active key, once by the added
-  key, each where its private half is), and apply it on a stopped node with
-  `ryeos key link`. A link carries ownership only: the linked key still needs
-  its own grant, which is what carries scope. Every link expires (`not_after`,
-  at most 365 days; a link into the operator's owner defaults to 90), an
-  expired link owns nothing, and `ryeos node doctor` warns 30 days before.
-  To renew a link, make a new one before the old one ends: the same
-  `link-body` (its `--days` counted from now), `link-sign` twice and
-  `key link`, with the owner's own active key as the linking key. While both
-  are live the key keeps the same owner; the old link then lapses at its
-  `not_after`, or `ryeos key unlink --link-id <old id>` withdraws it at once.
-  A key whose link has already lapsed is its own owner until a new link is
-  applied.
-  `ryeos key unlink` withdraws a link by id, or every link one key signed.
+- A second key acts for the same owner only when the owner's principal record
+  lists it: an `add_key` event signed by one of the owner's existing keys and
+  by the new key. The node reads the record once it is pinned with
+  `ryeos trust principal pin` on a stopped node. This release has no command
+  that writes the event; a later release before 0.6.0 adds one. A record carries ownership
+  only: the added key still needs its own grant, which carries its scope, and
+  the grant's expiry is the time limit on what it may do. Retire or revoke a
+  key on the record and pin it again to take its owner away.
+- `ryeos node doctor` row `principal_keys_without_grant` names each key a
+  pinned record lists as active that holds no live grant here (at most 50, with
+  the total). If the key should act on this node, give it a grant with
+  `ryeos authorize-client`; if it is no longer used, retire it on the record and
+  pin the record again. The row is information only. A key that is the
+  operator is never listed.
+- Key links are gone. A node that still holds files under
+  `.ryeos/node/trust/links/` does not start: `ryeos start` refuses
+  `node_upgrade_required`, naming the first link file as a stored-record
+  finding of `ryeos node upgrade --dry-run`, and the daemon itself refuses
+  `key_links_retired`. Doctor's `key_links_retired` row lists the same files:
+  each link's key, the principal it joined and its expiry. Note the keys, then, with the node
+  stopped, add each key that should keep its owner to the owner's principal
+  record and pin it; remove `.ryeos/node/trust/links/`; start the node. Until
+  the release that writes record events, you may give the key its own grant
+  instead: a grant gives it scopes but not its owner, so the owner's threads and project heads do not show under the grant. If the directory is already gone, start the node and pin the record or
+  grant the key then.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
 

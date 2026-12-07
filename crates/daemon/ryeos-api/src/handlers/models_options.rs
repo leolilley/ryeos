@@ -23,15 +23,23 @@ use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::model_target::{
+    EffortCeilingRefusal, EffortSchemaFacts, ModelTargetRefusal, ProviderEffortInputs,
+    ReasoningConfig, SamplingConfig, judge_binding_effort, parse_reasoning,
+    validate_context_window, validate_model_name, validate_nonempty, validate_provider_id,
+};
 use ryeos_state::objects::ThreadStatus;
 
 /// The ref binding a model choice replaces.
-const MODEL_BINDING: &str = "model";
+pub const MODEL_BINDING: &str = "model";
 /// Kind and id prefix of the signed model binding items.
 const BINDING_KIND: &str = "directive";
 const BINDING_PREFIX: &str = "ryeos/models/";
 /// The routing config a launch reads its tier table from.
 const ROUTING_PATH: &str = "ryeos-runtime/model_routing.yaml";
+/// Where a provider's signed config lives, under the config root; the id is
+/// appended with `.yaml`.
+const PROVIDER_CONFIG_DIR: &str = "ryeos-runtime/model-providers";
 /// The runtime fact whose signed `rebind_minimum` floors a rebind.
 const MINIMUM_FACT: &str = "context_window";
 
@@ -57,7 +65,10 @@ pub struct Tier {
     pub context_window: u64,
 }
 
+/// Accepts exactly the keys the launch's `ModelSpec` accepts, with the same
+/// types; an unknown key or a malformed sampling block is refused.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ModelBlock {
     #[serde(default)]
     tier: Option<String>,
@@ -69,6 +80,10 @@ struct ModelBlock {
     context_window: Option<u64>,
     #[serde(default)]
     reasoning: Option<Value>,
+    /// Validated by the parse only; options do not show sampling.
+    #[serde(default)]
+    #[allow(dead_code)]
+    sampling: Option<SamplingConfig>,
 }
 
 /// A model as a launch resolves it.
@@ -79,6 +94,9 @@ pub struct Target {
     pub model: String,
     pub context_window: u64,
     pub reasoning: Value,
+    /// The block's parsed reasoning policy, with its `max_effort` ceiling. The
+    /// `reasoning` form above never carries the ceiling.
+    pub policy: Option<ReasoningConfig>,
 }
 
 /// Why a choice is not enabled. Each is a fixed code.
@@ -90,6 +108,16 @@ pub enum Reason {
     ModelTierNotFound,
     ContextWindowBelowCarryMinimum,
     ContinuationRebindNever,
+    BindingUntrusted,
+    /// The block carries a value the launch refuses; the code is the launch's
+    /// own (`model_target_invalid` or `model_context_window_invalid`).
+    Invalid(&'static str),
+    /// The binding sets a `max_effort` ceiling against a provider that declares
+    /// no effort `order`. The refusal's facts ride beside the reason.
+    EffortOrderAbsent,
+    /// The binding's effective effort (its own, else the provider's default) is
+    /// above its `max_effort` ceiling.
+    EffortAboveCeiling,
 }
 
 impl Reason {
@@ -101,6 +129,10 @@ impl Reason {
             Reason::ModelTierNotFound => "model_tier_not_found",
             Reason::ContextWindowBelowCarryMinimum => "context_window_below_carry_minimum",
             Reason::ContinuationRebindNever => "continuation_rebind_never",
+            Reason::BindingUntrusted => "binding_untrusted",
+            Reason::Invalid(code) => code,
+            Reason::EffortOrderAbsent => "effort_order_absent",
+            Reason::EffortAboveCeiling => "effort_above_ceiling",
         }
     }
 }
@@ -135,6 +167,14 @@ pub struct Sealed {
     pub rule: RebindRule,
 }
 
+/// Which runtime contract declares the model binding a choice is judged
+/// against: the one sealed with a thread, or the one that serves an item kind.
+#[derive(Debug, Clone, Copy)]
+pub enum BindingScope<'a> {
+    Thread(&'a str),
+    Kind(&'a str),
+}
+
 /// Where the answer's data comes from. The daemon's source reads the engine
 /// and the state store; a test supplies fixed data.
 pub trait OptionsSource {
@@ -144,10 +184,25 @@ pub trait OptionsSource {
     /// The `model` block of an item: `Ok(None)` when it has none and
     /// `Err(NotFound)` when the item does not resolve.
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError>;
+    /// Whether a launch under the contract of `scope` admits the item at the
+    /// model binding. The daemon's source answers by the launch's own
+    /// admission function (`binding_item_admitted`), so this read and the
+    /// launch cannot disagree. Listing verifies nothing, so an installed
+    /// binding the launch would refuse is listed but must not be offered.
+    fn is_trusted(&self, item_ref: &str, scope: BindingScope<'_>) -> Result<bool, HandlerError>;
     /// The rule of the runtime that serves `kind` now.
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError>;
     /// The sealed launch of a thread; `None` when it has no managed launch.
     fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError>;
+    /// The effort schema a request for `model` on `provider_id` runs under,
+    /// resolved from the provider's signed config the way the launch resolves
+    /// it (`ProviderEffortInputs::effective_effort_schema`). `Ok(None)` when
+    /// the provider declares none or has no config.
+    fn effort_schema(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> Result<Option<EffortSchemaFacts>, HandlerError>;
 }
 
 fn internal(error: impl std::fmt::Display) -> HandlerError {
@@ -161,7 +216,22 @@ pub fn option_id(reference: &str) -> String {
     format!("opt_{}", &digest[..16])
 }
 
-/// `mode` and `effort` of a reasoning value, or null.
+impl From<ModelTargetRefusal> for Reason {
+    fn from(refusal: ModelTargetRefusal) -> Self {
+        Reason::Invalid(refusal.code)
+    }
+}
+
+/// The `{mode, effort}` normal form of a parsed reasoning policy.
+fn reasoning_normal_form(config: &ReasoningConfig) -> Value {
+    json!({
+        "mode": serde_json::to_value(config.mode).unwrap_or(Value::Null),
+        "effort": config.effort,
+    })
+}
+
+/// `mode` and `effort` of a sealed reasoning fact, or null. Sealed facts were
+/// validated by the launch; a block is parsed strictly by `resolve_block`.
 fn normalise_reasoning(value: Option<&Value>) -> Value {
     let Some(object) = value.and_then(Value::as_object) else {
         return Value::Null;
@@ -174,36 +244,59 @@ fn normalise_reasoning(value: Option<&Value>) -> Value {
 
 /// Resolve a `model` block against the routing, as a launch does.
 pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason> {
-    let block: ModelBlock =
-        serde_json::from_value(block.clone()).map_err(|_| Reason::BindingUnresolvable)?;
+    // A block the launch's model-spec parse refuses (not a mapping, a field of
+    // the wrong type) is `model_target_invalid` there, so it is here.
+    let block: ModelBlock = serde_json::from_value(block.clone())
+        .map_err(|_| Reason::Invalid("model_target_invalid"))?;
     let explicit = [
         block.provider.is_some(),
         block.name.is_some(),
         block.context_window.is_some(),
     ];
-    let reasoning = normalise_reasoning(block.reasoning.as_ref());
+    // The launch parses the whole model spec first, so a malformed reasoning
+    // value is refused before any shape check.
+    let policy = match block.reasoning.as_ref() {
+        Some(value) => Some(parse_reasoning(value)?),
+        None => None,
+    };
+    let reasoning = policy
+        .as_ref()
+        .map(reasoning_normal_form)
+        .unwrap_or(Value::Null);
     match block.tier {
         Some(tier) => {
             if explicit.iter().any(|present| *present) {
                 return Err(Reason::BindingUnresolvable);
             }
             let routed = routing.tiers.get(&tier).ok_or(Reason::ModelTierNotFound)?;
+            validate_nonempty("tier provider", &routed.provider)?;
+            validate_model_name("tier model", &routed.model)?;
+            validate_context_window(routed.context_window)?;
+            validate_provider_id(&routed.provider)?;
             Ok(Target {
                 tier: Some(tier),
                 provider: routed.provider.clone(),
                 model: routed.model.clone(),
                 context_window: routed.context_window,
                 reasoning,
+                policy,
             })
         }
         None => match (block.provider, block.name, block.context_window) {
-            (Some(provider), Some(model), Some(context_window)) => Ok(Target {
-                tier: None,
-                provider,
-                model,
-                context_window,
-                reasoning,
-            }),
+            (Some(provider), Some(model), Some(context_window)) => {
+                validate_nonempty("model.provider", &provider)?;
+                validate_model_name("model.name", &model)?;
+                validate_context_window(context_window)?;
+                validate_provider_id(&provider)?;
+                Ok(Target {
+                    tier: None,
+                    provider,
+                    model,
+                    context_window,
+                    reasoning,
+                    policy,
+                })
+            }
             _ => Err(Reason::BindingUnresolvable),
         },
     }
@@ -259,6 +352,46 @@ struct Row {
     reference: String,
     target: Result<Target, Reason>,
     reason: Option<Reason>,
+    /// The facts of an effort refusal, when `reason` is one.
+    effort: Option<EffortCeilingRefusal>,
+}
+
+/// Judge a resolved target's effort ceiling over the provider's effort schema,
+/// with the function the launch calls. `Ok(None)` when it is admissible or sets
+/// no ceiling (nothing is read then).
+pub fn judge_target_effort(
+    source: &dyn OptionsSource,
+    target: &Target,
+) -> Result<Option<EffortCeilingRefusal>, HandlerError> {
+    let Some(policy) = target.policy.as_ref() else {
+        return Ok(None);
+    };
+    if policy.max_effort.is_none() {
+        return Ok(None);
+    }
+    let facts = source.effort_schema(&target.provider, &target.model)?;
+    Ok(judge_binding_effort(&target.provider, Some(policy), facts.as_ref()).err())
+}
+
+/// The reason a refused effort ceiling is listed under: the two typed codes,
+/// and the launch's own code for any other refusal the shared judgement gives.
+pub fn effort_reason(refusal: &EffortCeilingRefusal) -> Reason {
+    match refusal.code {
+        "effort_order_absent" => Reason::EffortOrderAbsent,
+        "effort_above_ceiling" => Reason::EffortAboveCeiling,
+        other => Reason::Invalid(other),
+    }
+}
+
+/// The structured facts of an effort refusal: the same fields the launch
+/// carries as its refusal details.
+pub fn effort_refusal_json(refusal: &EffortCeilingRefusal) -> Value {
+    json!({
+        "provider_id": refusal.provider_id,
+        "requested": refusal.requested,
+        "ceiling": refusal.ceiling,
+        "order": refusal.order,
+    })
 }
 
 fn row_json(row: &Row) -> Value {
@@ -278,6 +411,9 @@ fn row_json(row: &Row) -> Value {
     }
     if let Some(reason) = row.reason {
         entry["reason"] = json!(reason.code());
+        if let Some(refusal) = &row.effort {
+            entry["reason_detail"] = effort_refusal_json(refusal);
+        }
     }
     entry
 }
@@ -312,6 +448,7 @@ fn choice_rows(
     source: &dyn OptionsSource,
     routing: &Routing,
     rule: RebindRule,
+    scope: BindingScope<'_>,
     operator: bool,
     ctx: &HandlerContext,
     state: &AppState,
@@ -322,16 +459,34 @@ fn choice_rows(
     let mut rows = Vec::new();
     for reference in source.binding_refs()? {
         let target = match source.model_block(&reference) {
-            Ok(Some(block)) => resolve_block(&block, routing),
+            Ok(Some(block)) => {
+                if source.is_trusted(&reference, scope)? {
+                    resolve_block(&block, routing)
+                } else {
+                    Err(Reason::BindingUntrusted)
+                }
+            }
             Ok(None) | Err(HandlerError::NotFound) => Err(Reason::BindingUnresolvable),
             Err(error) => return Err(error),
         };
         let executable = can_execute(&reference, ctx, state);
-        let reason = reason_for(operator, executable, &target, rule);
+        let mut reason = reason_for(operator, executable, &target, rule);
+        // An effort the launch would refuse is listed disabled with the
+        // launch's code and facts. Only a choice that is otherwise enabled is
+        // judged, so a caller shown another reason learns nothing of a provider.
+        let mut effort = None;
+        if reason.is_none()
+            && let Ok(resolved) = &target
+            && let Some(refusal) = judge_target_effort(source, resolved)?
+        {
+            reason = Some(effort_reason(&refusal));
+            effort = Some(refusal);
+        }
         rows.push(Row {
             reference,
             target,
             reason,
+            effort,
         });
     }
     Ok(rows)
@@ -393,7 +548,15 @@ pub fn answer(
         let sealed_ref = sealed.model_ref.clone().ok_or_else(no_binding)?;
         let rows = if sealed.rule.rebindable() {
             let routing = source.routing()?;
-            choice_rows(source, &routing, sealed.rule, operator, ctx, state)?
+            choice_rows(
+                source,
+                &routing,
+                sealed.rule,
+                BindingScope::Thread(thread_id),
+                operator,
+                ctx,
+                state,
+            )?
         } else {
             Vec::new()
         };
@@ -434,7 +597,15 @@ pub fn answer(
         ),
         None => (None, Some("model_comes_from_the_binding")),
     };
-    let rows = choice_rows(source, &routing, rule, operator, ctx, state)?;
+    let rows = choice_rows(
+        source,
+        &routing,
+        rule,
+        BindingScope::Kind(&canonical.kind),
+        operator,
+        ctx,
+        state,
+    )?;
     let mut response = json!({
         "target": "item",
         "rebindable": rule.rebindable(),
@@ -448,6 +619,75 @@ pub fn answer(
         response["current_unavailable"] = json!(reason);
     }
     Ok(response)
+}
+
+/// The refusal of a rebind by a caller who is not the operator. The caller
+/// passes the operator judgement it already made; the refusal carries no
+/// detail of the thread or of any choice.
+pub fn require_operator_rebind(operator: bool) -> Result<(), HandlerError> {
+    if operator {
+        return Ok(());
+    }
+    Err(typed_refusal(
+        Reason::RebindOperatorOnly.code(),
+        403,
+        "only the operator may rebind a model binding",
+    ))
+}
+
+/// Whether the operator's rebind of `thread_id` to `new_ref` at the model
+/// binding names a choice the options read lists as enabled for that thread.
+/// It judges with the same rows and the same reasons the read answers with,
+/// for an operator caller. A thread with no sealed model binding, or whose
+/// runtime does not let the binding be replaced, offers nothing.
+///
+/// The refusal is `model_choice_not_offered` (409). It names the opaque option
+/// id of the refused ref, never the ref, and a `reason` when the ref is listed
+/// but disabled.
+pub fn model_choice_offered(
+    source: &dyn OptionsSource,
+    thread_id: &str,
+    new_ref: &str,
+    ctx: &HandlerContext,
+    state: &AppState,
+) -> Result<(), HandlerError> {
+    let refuse = |reason: &str| {
+        let code = "model_choice_not_offered";
+        HandlerError::Structured {
+            code: code.to_owned(),
+            status: 409,
+            body: json!({
+                "code": code,
+                "error": "the model is not one of the choices offered for this thread",
+                "retryable": false,
+                "option_id": option_id(new_ref),
+                "reason": reason,
+            }),
+        }
+    };
+    let Some(sealed) = source.sealed(thread_id)? else {
+        return Err(refuse("not_listed"));
+    };
+    if !sealed.rule.rebindable() {
+        return Err(refuse(Reason::ContinuationRebindNever.code()));
+    }
+    let routing = source.routing()?;
+    let rows = choice_rows(
+        source,
+        &routing,
+        sealed.rule,
+        BindingScope::Thread(thread_id),
+        true,
+        ctx,
+        state,
+    )?;
+    match rows.iter().find(|row| row.reference == new_ref) {
+        Some(row) => match row.reason {
+            None => Ok(()),
+            Some(reason) => Err(refuse(reason.code())),
+        },
+        None => Err(refuse("not_listed")),
+    }
 }
 
 /// The daemon's source: the engine for routing, items and runtimes, the state
@@ -468,6 +708,31 @@ fn rule_of(runtime: &ryeos_engine::runtime_registry::RuntimeYaml) -> RebindRule 
             .runtime_facts
             .get(MINIMUM_FACT)
             .and_then(|fact| fact.rebind_minimum),
+    }
+}
+
+impl EngineSource<'_> {
+    /// The effective item of a ref, read projectless. An item that does not
+    /// resolve is not found.
+    fn effective(
+        &self,
+        item_ref: &str,
+    ) -> Result<ryeos_engine::engine::EffectiveItem, HandlerError> {
+        let item_ref =
+            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
+        self.state
+            .engine
+            .effective_item(ryeos_engine::engine::EffectiveItemRequest {
+                logical_project: ryeos_engine::contracts::LogicalProject::Absent(
+                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                ),
+                item_ref,
+                expected_kind: None,
+                project_root: None,
+                subject_resolution_authority:
+                    ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+            })
+            .map_err(|_| HandlerError::NotFound)
     }
 }
 
@@ -506,27 +771,57 @@ impl OptionsSource for EngineSource<'_> {
     }
 
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError> {
-        let item_ref =
-            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
-        let effective = self
-            .state
-            .engine
-            .effective_item(ryeos_engine::engine::EffectiveItemRequest {
-                logical_project: ryeos_engine::contracts::LogicalProject::Absent(
-                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
-                ),
-                item_ref,
-                expected_kind: None,
-                project_root: None,
-                subject_resolution_authority:
-                    ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
-            })
-            .map_err(|_| HandlerError::NotFound)?;
+        let effective = self.effective(item_ref)?;
         Ok(effective
             .composed_value
             .get(MODEL_BINDING)
             .filter(|value| value.is_object())
             .cloned())
+    }
+
+    fn is_trusted(&self, item_ref: &str, scope: BindingScope<'_>) -> Result<bool, HandlerError> {
+        let declaration = match scope {
+            BindingScope::Thread(thread_id) => {
+                sealed_launch(self.state, thread_id)?.and_then(|(_, runtime)| {
+                    runtime
+                        .launch_contract
+                        .ref_bindings
+                        .get(MODEL_BINDING)
+                        .cloned()
+                })
+            }
+            BindingScope::Kind(kind) => {
+                self.state
+                    .engine
+                    .runtimes
+                    .lookup_for(kind)
+                    .ok()
+                    .and_then(|runtime| {
+                        runtime
+                            .yaml
+                            .launch_contract
+                            .ref_bindings
+                            .get(MODEL_BINDING)
+                            .cloned()
+                    })
+            }
+        };
+        let Some(declaration) = declaration else {
+            return Ok(false);
+        };
+        let effective = self.effective(item_ref)?;
+        Ok(
+            ryeos_executor::execution::launch_preparation::binding_item_admitted(
+                &self.state.engine.kinds,
+                Some(&*self.state.node_policy),
+                MODEL_BINDING,
+                &effective.canonical_ref,
+                effective.provenance.root.source_space,
+                effective.trust_class,
+                &declaration,
+            )
+            .is_ok(),
+        )
     }
 
     fn runtime_rule(&self, kind: &str) -> Result<RebindRule, HandlerError> {
@@ -539,27 +834,41 @@ impl OptionsSource for EngineSource<'_> {
             .unwrap_or_default())
     }
 
-    fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {
-        let Some(capsule) = self
+    fn effort_schema(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> Result<Option<EffortSchemaFacts>, HandlerError> {
+        // The launch's own rule, shared: an id it refuses names no file. (The
+        // options read refuses such an id in `resolve_block` before this point.)
+        if validate_provider_id(provider_id).is_err() {
+            return Ok(None);
+        }
+        // The same trusted loader the routing read uses: every layer verified.
+        let Some(value) = self
             .state
-            .state_store
-            .admitted_launch_capsule(thread_id)
+            .engine
+            .load_trusted_node_over_bundle_config(&format!(
+                "{PROVIDER_CONFIG_DIR}/{provider_id}.yaml"
+            ))
             .map_err(internal)?
         else {
             return Ok(None);
         };
-        let ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
-            prepared_runtime_launch,
-            runtime_descriptor_document,
-            ..
-        } = &capsule.execution_closure
-        else {
+        let inputs: ProviderEffortInputs = serde_json::from_value(value).map_err(|_| {
+            typed_refusal(
+                "provider_config_invalid",
+                409,
+                "a provider configuration is invalid",
+            )
+        })?;
+        Ok(inputs.effective_effort_schema(model))
+    }
+
+    fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {
+        let Some((prepared_runtime_launch, runtime)) = sealed_launch(self.state, thread_id)? else {
             return Ok(None);
         };
-        let runtime: ryeos_engine::runtime_registry::RuntimeYaml = serde_yaml::from_str(
-            &lillux::signature::strip_signature_lines(runtime_descriptor_document),
-        )
-        .map_err(internal)?;
         Ok(Some(Sealed {
             facts: prepared_runtime_launch
                 .get("runtime_facts")
@@ -574,6 +883,83 @@ impl OptionsSource for EngineSource<'_> {
             rule: rule_of(&runtime),
         }))
     }
+}
+
+/// The sealed prepared launch and the runtime descriptor a thread was admitted
+/// with, or `None` when it was not admitted under a managed runtime.
+fn sealed_launch(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<Option<(Value, ryeos_engine::runtime_registry::RuntimeYaml)>, HandlerError> {
+    let Some(capsule) = state
+        .state_store
+        .admitted_launch_capsule(thread_id)
+        .map_err(internal)?
+    else {
+        return Ok(None);
+    };
+    let ryeos_state::objects::AdmittedExecutionClosure::ManagedRuntime {
+        prepared_runtime_launch,
+        runtime_descriptor_document,
+        ..
+    } = &capsule.execution_closure
+    else {
+        return Ok(None);
+    };
+    let runtime: ryeos_engine::runtime_registry::RuntimeYaml = serde_yaml::from_str(
+        &lillux::signature::strip_signature_lines(runtime_descriptor_document),
+    )
+    .map_err(internal)?;
+    Ok(Some((prepared_runtime_launch.clone(), runtime)))
+}
+
+/// What the runtime contract sealed with a thread declares as
+/// `continuation_rebind` for each ref binding name, or `None` when the thread
+/// has no sealed managed runtime. A name the contract does not declare is not
+/// in the map and is judged `never`.
+pub fn declared_continuation_rebinds(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<Option<BTreeMap<String, ContinuationRebind>>, HandlerError> {
+    Ok(sealed_launch(state, thread_id)?.map(|(_, runtime)| {
+        runtime
+            .launch_contract
+            .ref_bindings
+            .iter()
+            .map(|(name, binding)| (name.clone(), binding.continuation_rebind))
+            .collect()
+    }))
+}
+
+/// Judge a requested rebind by what the sealed contract declares for each
+/// requested name, before anything about the request's values is read. A name
+/// declared `never`, or not declared at all, is refused to everyone
+/// (`continuation_rebind_never`); a name declared `operator` is refused to a
+/// caller who is not the operator (`rebind_operator_only`). The judgement is
+/// of the names alone, so a malformed ref, the current binding and an offered
+/// choice all get the same answer.
+pub fn judge_requested_rebind<'a>(
+    declared: Option<&BTreeMap<String, ContinuationRebind>>,
+    requested_names: impl IntoIterator<Item = &'a str>,
+    operator: bool,
+) -> Result<(), HandlerError> {
+    for name in requested_names {
+        let value = declared
+            .and_then(|declared| declared.get(name))
+            .copied()
+            .unwrap_or_default();
+        match value {
+            ContinuationRebind::Never => {
+                return Err(typed_refusal(
+                    Reason::ContinuationRebindNever.code(),
+                    403,
+                    "this binding cannot be replaced on a continuation",
+                ));
+            }
+            ContinuationRebind::Operator => require_operator_rebind(operator)?,
+        }
+    }
+    Ok(())
 }
 
 pub async fn handle(
@@ -619,6 +1005,27 @@ mod tests {
     }
 
     #[test]
+    fn the_model_block_parse_is_strict_like_the_launch() {
+        for block in [
+            json!({"tier": "big", "extra": 1}),
+            json!({"tier": "big", "sampling": {"temp": 1}}),
+            json!({"tier": "big", "sampling": {"temperature": "hot"}}),
+        ] {
+            assert_eq!(
+                resolve_block(&block, &routing()),
+                Err(Reason::Invalid("model_target_invalid")),
+                "{block}"
+            );
+        }
+        let ok = resolve_block(
+            &json!({"tier": "big", "sampling": {"temperature": 0.2, "seed": 3}}),
+            &routing(),
+        )
+        .unwrap();
+        assert_eq!(ok.model, "m-big");
+    }
+
+    #[test]
     fn a_tier_block_resolves_against_the_routing() {
         let target = resolve_block(&json!({"tier": "big"}), &routing()).unwrap();
         assert_eq!(target.tier.as_deref(), Some("big"));
@@ -644,20 +1051,36 @@ mod tests {
         );
         assert_eq!(
             resolve_block(&json!("text"), &routing()),
-            Err(Reason::BindingUnresolvable)
+            Err(Reason::Invalid("model_target_invalid"))
         );
     }
 
     #[test]
-    fn reasoning_keeps_only_mode_and_effort() {
+    fn reasoning_with_an_unknown_key_is_refused_and_a_known_block_normalises() {
+        assert_eq!(
+            resolve_block(
+                &json!({"tier": "big", "reasoning": {"mode": "enabled", "effort": "high", "x": 1}}),
+                &routing(),
+            ),
+            Err(Reason::Invalid("model_target_invalid"))
+        );
         let target = resolve_block(
-            &json!({"tier": "big", "reasoning": {"mode": "enabled", "effort": "high", "x": 1}}),
+            &json!({"tier": "big", "reasoning": {"mode": "enabled", "effort": "high"}}),
             &routing(),
         )
         .unwrap();
         assert_eq!(
             target.reasoning,
             json!({"mode": "enabled", "effort": "high"})
+        );
+        let bare = resolve_block(
+            &json!({"tier": "big", "reasoning": {"mode": "provider_default"}}),
+            &routing(),
+        )
+        .unwrap();
+        assert_eq!(
+            bare.reasoning,
+            json!({"mode": "provider_default", "effort": null})
         );
     }
 

@@ -126,6 +126,10 @@ async fn the_owner_gets_the_body_and_its_digest_matches_the_thread_read() {
     .await
     .unwrap();
     assert_eq!(read["result_digest"], answer["result_digest"]);
+    // This pinned thread retained no result snapshot, so there is nothing to
+    // count; the key is present and null rather than absent.
+    assert!(read.get("edit_counts").is_some_and(Value::is_null));
+    assert_eq!(read["edit_counts_unavailable"], "no_result_snapshot");
     assert_eq!(
         answer["result_digest"],
         json!(ryeos_state::objects::canonical_value_digest(&json!({"answer": 42})).unwrap())

@@ -26,15 +26,6 @@ pub struct PrincipalPaths {
 }
 
 impl PrincipalPaths {
-    pub fn resolve() -> Result<Self> {
-        LocalPrincipalResolver.resolve(LOCAL_PRINCIPAL_ID)
-    }
-
-    fn resolve_local() -> Result<Self> {
-        let root = ryeos_engine::roots::app_root().context("failed to resolve app root")?;
-        Ok(Self { root })
-    }
-
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
@@ -77,15 +68,30 @@ pub trait PrincipalResolver {
     fn resolve(&self, principal_id: &str) -> Result<PrincipalPaths>;
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct LocalPrincipalResolver;
+/// Resolves the local single-user space: the node's own app root, the one
+/// the daemon was started on. It is never looked up from the process
+/// environment or the user's data directory, because a daemon started by the
+/// host service carries no app-root variable, and a daemon on one app root
+/// must never write another's files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPrincipalResolver {
+    app_root: PathBuf,
+}
+
+impl LocalPrincipalResolver {
+    pub fn for_app_root(app_root: impl Into<PathBuf>) -> Self {
+        Self {
+            app_root: app_root.into(),
+        }
+    }
+}
 
 impl PrincipalResolver for LocalPrincipalResolver {
     fn resolve(&self, principal_id: &str) -> Result<PrincipalPaths> {
         if principal_id.trim().is_empty() {
             anyhow::bail!("principal id is required to resolve principal space");
         }
-        PrincipalPaths::resolve_local()
+        Ok(PrincipalPaths::new(self.app_root.clone()))
     }
 }
 
@@ -102,17 +108,12 @@ pub struct PrincipalSpaceRefusal {
 pub enum PrincipalSpaceReason {
     /// The node's ownership resolver gave the key no owner.
     Owner(ryeos_engine::trust::OwnerRefusal),
-    /// The key was joined to a person by a key link that is no longer in
-    /// force. Its own solo space would be a stray copy that never rejoins the
-    /// person's, so the key reaches no space until it is linked again.
-    LinkNotLive { link: String },
 }
 
 impl PrincipalSpaceReason {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Owner(refusal) => refusal.code(),
-            Self::LinkNotLive { .. } => "principal_space_link_expired",
         }
     }
 }
@@ -121,11 +122,6 @@ impl std::fmt::Display for PrincipalSpaceReason {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Owner(refusal) => write!(formatter, "{refusal}"),
-            Self::LinkNotLive { link } => write!(
-                formatter,
-                "principal_space_link_expired: key link {link} that joined this key to a \
-                 person is no longer in force; link the key again"
-            ),
         }
     }
 }
@@ -173,26 +169,6 @@ impl PrincipalResolver for HostedPrincipalResolver<'_> {
                     key: principal_id.to_owned(),
                     refusal: PrincipalSpaceReason::Owner(refusal),
                 })?;
-        if owner.via == ryeos_engine::trust::OwnerVia::Solo {
-            // A key that resolves to itself while the ledger still holds a
-            // link for it had a person and lost the link to expiry; it gets no
-            // fresh space of its own. A key that never had a link keeps its
-            // solo space.
-            let bare = principal_id.strip_prefix("fp:").unwrap_or(principal_id);
-            if let Some(link) = self
-                .trust
-                .succession()
-                .and_then(|graph| graph.links().find(|link| link.key == bare))
-            {
-                return Err(PrincipalSpaceRefusal {
-                    key: principal_id.to_owned(),
-                    refusal: PrincipalSpaceReason::LinkNotLive {
-                        link: link.id.clone(),
-                    },
-                }
-                .into());
-            }
-        }
         Ok(PrincipalPaths::new(
             self.principal_root
                 .join(owner.principal.storage_component())
@@ -216,8 +192,13 @@ pub struct LockedPrincipalStore {
 }
 
 impl PrincipalStore {
-    pub fn resolve_principal(principal_id: &str) -> Result<Self> {
-        Self::resolve_with(&LocalPrincipalResolver, principal_id)
+    /// The local space of the node at `app_root` (the daemon's own
+    /// `config.app_root`).
+    pub fn resolve_principal(app_root: &Path, principal_id: &str) -> Result<Self> {
+        Self::resolve_with(
+            &LocalPrincipalResolver::for_app_root(app_root),
+            principal_id,
+        )
     }
 
     pub fn resolve_with<R>(resolver: &R, principal_id: &str) -> Result<Self>
@@ -229,8 +210,16 @@ impl PrincipalStore {
         })
     }
 
-    pub async fn locked_principal(principal_id: &str) -> Result<LockedPrincipalStore> {
-        Self::locked_with(&LocalPrincipalResolver, principal_id).await
+    /// [`Self::resolve_principal`] with the principal YAML gate held.
+    pub async fn locked_principal(
+        app_root: &Path,
+        principal_id: &str,
+    ) -> Result<LockedPrincipalStore> {
+        Self::locked_with(
+            &LocalPrincipalResolver::for_app_root(app_root),
+            principal_id,
+        )
+        .await
     }
 
     pub async fn locked_with<R>(resolver: &R, principal_id: &str) -> Result<LockedPrincipalStore>
@@ -405,13 +394,26 @@ mod tests {
 
     #[test]
     fn local_resolver_requires_a_principal_but_keeps_local_storage() {
-        let err = LocalPrincipalResolver.resolve("").unwrap_err();
+        let local = LocalPrincipalResolver::for_app_root("/srv/node-a");
+        let err = local.resolve("").unwrap_err();
         assert!(err.to_string().contains("principal id is required"));
 
-        let resolved = LocalPrincipalResolver
+        let resolved = local
             .resolve("fp:test")
             .expect("local resolver should ignore principal storage partitioning");
-        assert_eq!(resolved, PrincipalPaths::resolve().unwrap());
+        assert_eq!(resolved, PrincipalPaths::new(PathBuf::from("/srv/node-a")));
+    }
+
+    /// The local space is the node's own app root, the one the resolver is
+    /// given, whatever the process environment names.
+    #[test]
+    fn the_local_space_is_the_nodes_app_root() {
+        let resolved = PrincipalStore::resolve_principal(Path::new("/srv/node-a"), "local")
+            .expect("resolve the local space");
+        assert_eq!(
+            resolved.paths().projects_config(),
+            PathBuf::from("/srv/node-a/.ryeos/config/projects.yaml")
+        );
     }
 
     fn record(
@@ -544,73 +546,54 @@ mod tests {
         );
     }
 
-    fn link_entry(
-        id: &str,
-        key: &lillux::crypto::SigningKey,
-        to: &lillux::crypto::SigningKey,
-        not_after_secs: u64,
-    ) -> ryeos_engine::trust::KeyLinkEntry {
-        ryeos_engine::trust::KeyLinkEntry {
-            id: id.to_owned(),
-            principal: ryeos_engine::trust::SuccessionGraph::default()
-                .ownership_of(key_fp(to).strip_prefix("fp:").unwrap())
-                .unwrap()
-                .principal,
-            key: key_fp(key).strip_prefix("fp:").unwrap().to_owned(),
-            linked_by: key_fp(to).strip_prefix("fp:").unwrap().to_owned(),
-            created_at_secs: 0,
-            not_after_secs,
-        }
-    }
-
     #[test]
-    fn hosted_space_for_a_key_whose_link_expired_is_a_typed_refusal_not_a_solo_space() {
+    fn hosted_space_for_a_key_the_persons_record_adds_is_the_persons_and_a_retired_one_has_none() {
         let (trust, [_, _, person]) = rotated_registry();
         let added = lillux::crypto::SigningKey::from_bytes(&[5u8; 32]);
-        let live =
-            trust
-                .clone()
-                .with_key_links(vec![link_entry("link-live", &added, &person, u64::MAX)]);
-        let linked = HostedPrincipalResolver::for_app_root("/tmp/system", &live)
-            .resolve(&key_fp(&added))
-            .unwrap();
-        let person_space = HostedPrincipalResolver::for_app_root("/tmp/system", &live)
-            .resolve(&key_fp(&person))
-            .unwrap();
-        assert_eq!(linked, person_space);
+        let pinned = trust.clone().with_pinned_record_for_tests(
+            ryeos_engine::trust::principal_pin_for_tests(&person, &[&added]),
+        );
+        let resolver = HostedPrincipalResolver::for_app_root("/tmp/system", &pinned);
+        assert_eq!(
+            resolver.resolve(&key_fp(&added)).unwrap(),
+            resolver.resolve(&key_fp(&person)).unwrap()
+        );
 
-        // The same link, past its expiry.
-        let expired = trust.with_key_links(vec![link_entry("link-old", &added, &person, 1)]);
-        let refused = HostedPrincipalResolver::for_app_root("/tmp/system", &expired)
+        // The record retires the key: it reaches no space at all.
+        let retired = trust.with_pinned_record_for_tests(
+            ryeos_engine::trust::principal_pin_with_events_for_tests(
+                &person,
+                &[&added],
+                &[(ryeos_engine::trust::PrincipalEventKind::RetireKey, &added)],
+            ),
+        );
+        let refused = HostedPrincipalResolver::for_app_root("/tmp/system", &retired)
             .resolve(&key_fp(&added))
             .unwrap_err();
-        let typed = refused
-            .downcast_ref::<PrincipalSpaceRefusal>()
-            .expect("typed refusal");
-        assert_eq!(typed.refusal.code(), "principal_space_link_expired");
         assert_eq!(
-            typed.refusal,
-            PrincipalSpaceReason::LinkNotLive {
-                link: "link-old".to_owned()
-            }
-        );
-        // A key that never had a link still has its own space.
-        assert!(
-            HostedPrincipalResolver::for_app_root("/tmp/system", &expired)
-                .resolve(&key_fp(&person))
-                .is_ok()
+            refused
+                .downcast_ref::<PrincipalSpaceRefusal>()
+                .expect("typed refusal")
+                .refusal
+                .code(),
+            "owner_key_not_active"
         );
     }
 
     #[test]
-    fn hosted_space_for_a_key_linked_to_two_people_is_a_typed_conflict() {
+    fn hosted_space_for_a_key_two_people_s_records_name_is_a_typed_conflict() {
         let (trust, [_, _, solo]) = rotated_registry();
         let added = lillux::crypto::SigningKey::from_bytes(&[6u8; 32]);
         let other = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
-        let conflicted = trust.with_key_links(vec![
-            link_entry("link-a", &added, &solo, u64::MAX),
-            link_entry("link-b", &added, &other, u64::MAX),
-        ]);
+        let conflicted = trust
+            .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(
+                &solo,
+                &[&added],
+            ))
+            .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(
+                &other,
+                &[&added],
+            ));
         let refused = HostedPrincipalResolver::for_app_root("/tmp/system", &conflicted)
             .resolve(&key_fp(&added))
             .unwrap_err();
@@ -620,7 +603,7 @@ mod tests {
                 .expect("typed refusal")
                 .refusal
                 .code(),
-            "owner_link_conflict"
+            "owner_record_conflict"
         );
     }
 

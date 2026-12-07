@@ -1,5 +1,5 @@
 //! Retained items pinned by a key that is not the operator are listed before
-//! they are refused. A key linked into the operator's owner carries ownership,
+//! they are refused. A key the operator's principal record adds carries ownership,
 //! not authority, so an item it pinned fails the operator judgement when it is
 //! re-validated; the enumeration names it, with both cures, ahead of that
 //! refusal. An item pinned by an Active Operator-role signer is the operator's
@@ -41,9 +41,10 @@ fn grant_for(state: &AppState, key: &lillux::crypto::SigningKey) -> String {
     format!("fp:{fingerprint}")
 }
 
-/// A node with one Active Operator-role signer and one key merely linked into
-/// the operator's owner, both granted. Returns `(state, signer, linked)`.
-fn node_with_signer_and_linked_key() -> (
+/// A node with one Active Operator-role signer and one key the operator's
+/// principal record merely adds, both granted. Returns `(state, signer,
+/// added)`.
+fn node_with_signer_and_added_key() -> (
     tempfile::TempDir,
     ryeos_app::test_support::TestStateStore,
     AppState,
@@ -52,14 +53,13 @@ fn node_with_signer_and_linked_key() -> (
 ) {
     let (tmp, store_owner, mut state) = test_state::build_test_state();
     let signer_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
-    let linked_key = lillux::crypto::SigningKey::from_bytes(&[62u8; 32]);
-    // Signers first: a link is pinned onto the store as it then stands.
+    let added_key = lillux::crypto::SigningKey::from_bytes(&[62u8; 32]);
     let signer =
         test_state::add_operator_role_signer(&mut state, &signer_key, SignerStatus::Active);
-    let linked = test_state::link_key_into_operator_owner(&mut state, &linked_key, 3_600);
+    let added = test_state::add_key_to_operator_record(&mut state, &added_key);
     assert_eq!(grant_for(&state, &signer_key), signer);
-    assert_eq!(grant_for(&state, &linked_key), linked);
-    (tmp, store_owner, state, signer, linked)
+    assert_eq!(grant_for(&state, &added_key), added);
+    (tmp, store_owner, state, signer, added)
 }
 
 fn plant_session(state: &AppState, thread: &str, owner: &str) {
@@ -155,25 +155,25 @@ fn assert_refused_operator_key_required(error: anyhow::Error) {
 }
 
 #[test]
-fn a_session_pinned_by_a_linked_key_is_listed_with_both_cures_then_refused() {
-    let (_tmp, _owner, state, signer, linked) = node_with_signer_and_linked_key();
-    plant_session(&state, "T-linked", &linked);
+fn a_session_pinned_by_a_key_the_record_adds_is_listed_with_both_cures_then_refused() {
+    let (_tmp, _owner, state, signer, added) = node_with_signer_and_added_key();
+    plant_session(&state, "T-added", &added);
     plant_session(&state, "T-signer", &signer);
 
     let owners = retained_operator_owners(&state).unwrap();
     assert_eq!(owners.len(), 1, "{owners:?}");
     let listed = &owners[0];
     assert_eq!(listed.kind, RetainedOperatorOwnerKind::DedicatedSession);
-    assert_eq!(listed.item_id, "T-linked");
-    assert_eq!(listed.pinning_key, linked);
-    assert_eq!(listed.cure, cure_for(&linked));
+    assert_eq!(listed.item_id, "T-added");
+    assert_eq!(listed.pinning_key, added);
+    assert_eq!(listed.cure, cure_for(&added));
     let preferred = listed
         .cure
         .find("re-pin or re-issue this item under the operator key")
         .expect("names the preferred cure");
     let fallback = listed
         .cure
-        .find(&format!("ryeos trust pin --role operator {linked}"))
+        .find(&format!("ryeos trust pin --role operator {added}"))
         .expect("names the trust pin cure");
     assert!(preferred < fallback, "the preferred cure comes first");
     assert!(listed.cure.contains("full operator authority"));
@@ -189,49 +189,48 @@ fn a_session_pinned_by_a_linked_key_is_listed_with_both_cures_then_refused() {
     // and the Active Operator signer's session is not.
     let site = state.threads.site_id().to_owned();
     assert_refused_operator_key_required(
-        ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &linked, &site)
-            .expect_err("a linked key is not the operator"),
+        ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &added, &site)
+            .expect_err("a key the record adds is not the operator"),
     );
     // The refusal at the dedicated-session re-validation names the root
     // thread, and the typed code is unchanged.
     let refused = ryeos_app::operator_authority::retained_admitted_operator_authority_digest(
-        &state, &linked, &site, "T-linked",
+        &state, &added, &site, "T-added",
     )
-    .expect_err("a linked key is not the operator");
+    .expect_err("a key the record adds is not the operator");
     let message = format!("{refused:#}");
-    assert!(message.contains("T-linked"), "{message}");
+    assert!(message.contains("T-added"), "{message}");
     assert_refused_operator_key_required(refused);
     ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &signer, &site)
         .expect("an Active Operator signer is the operator");
 }
 
 #[test]
-fn a_binding_owner_pinned_by_a_linked_key_is_listed_and_refused() {
-    let (_tmp, _owner, state, signer, linked) = node_with_signer_and_linked_key();
-    let by_linked = plant_binding(&state, &linked, "tool:test/linked");
+fn a_binding_owner_pinned_by_a_key_the_record_adds_is_listed_and_refused() {
+    let (_tmp, _owner, state, signer, added) = node_with_signer_and_added_key();
+    let by_added = plant_binding(&state, &added, "tool:test/added");
     plant_binding(&state, &signer, "tool:test/signer");
 
     let owners = retained_operator_owners(&state).unwrap();
     assert_eq!(owners.len(), 1, "{owners:?}");
     assert_eq!(owners[0].kind, RetainedOperatorOwnerKind::BindingOwner);
-    assert_eq!(owners[0].item_id, by_linked.binding_subject_id);
-    assert_eq!(owners[0].pinning_key, linked);
-    assert_eq!(owners[0].cure, cure_for(&linked));
+    assert_eq!(owners[0].item_id, by_added.binding_subject_id);
+    assert_eq!(owners[0].pinning_key, added);
+    assert_eq!(owners[0].cure, cure_for(&added));
 
-    let refused = ryeos_app::operator_external_content::require_current_binding_authorizer(
-        &state, &by_linked,
-    )
-    .expect_err("a linked key no longer authorizes the binding");
+    let refused =
+        ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &by_added)
+            .expect_err("a key the record adds no longer authorizes the binding");
     // The refusal names the binding, and the typed code is unchanged.
     let message = format!("{refused:#}");
-    assert!(message.contains(&by_linked.binding_id), "{message}");
-    assert!(message.contains(&by_linked.binding_subject_id), "{message}");
+    assert!(message.contains(&by_added.binding_id), "{message}");
+    assert!(message.contains(&by_added.binding_subject_id), "{message}");
     assert_refused_operator_key_required(refused);
 }
 
 #[test]
 fn an_item_pinned_by_an_active_operator_signer_is_not_listed() {
-    let (_tmp, _owner, state, signer, _linked) = node_with_signer_and_linked_key();
+    let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
     plant_session(&state, "T-signer", &signer);
     plant_binding(&state, &signer, "tool:test/signer");
     assert_eq!(retained_operator_owners(&state).unwrap(), Vec::new());

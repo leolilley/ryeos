@@ -490,6 +490,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
                     &item_ref,
                     bound.params,
                     &state,
+                    attachment.project_authority.is_some(),
                     prepared,
                     verified,
                     &invocation_ctx.scopes,
@@ -1153,6 +1154,52 @@ fn dispatch_mode(class: crate::compiled_binding::CompiledUiDispatchClass) -> UiD
     }
 }
 
+/// The answer to a call naming a coordinate the binding does not hold. When
+/// the compile left it out because the session lacks a capability the
+/// target's signed item declares, the call is refused with that code and the
+/// capability named (a capability name is policy vocabulary, not a secret);
+/// any other absence keeps its plain refusal.
+fn absent_coordinate(
+    attachment: &AdmittedBindingAttachment,
+    coordinate: &str,
+    absent: &str,
+) -> HandlerError {
+    let attenuation = attachment
+        .compiled_binding
+        .binding
+        .attenuated
+        .iter()
+        .find(|entry| entry.coordinate == coordinate)
+        .filter(|entry| {
+            entry
+                .reason
+                .starts_with(crate::compiled_binding::REFUSAL_CAPABILITY_REQUIRED)
+        });
+    match attenuation {
+        Some(entry) => {
+            let missing = entry
+                .reason
+                .split_once("the session lacks ")
+                .map(|(_, caps)| caps)
+                .unwrap_or_default();
+            let mut body = json!({
+                "code": crate::compiled_binding::REFUSAL_CAPABILITY_REQUIRED,
+                "error": entry.reason,
+                "retryable": false,
+            });
+            if let Some(first) = missing.split(", ").next().filter(|cap| !cap.is_empty()) {
+                body["capability"] = json!(first);
+            }
+            HandlerError::Structured {
+                code: crate::compiled_binding::REFUSAL_CAPABILITY_REQUIRED.to_owned(),
+                status: 403,
+                body,
+            }
+        }
+        None => HandlerError::Forbidden(absent.into()),
+    }
+}
+
 fn binding_stale(message: &str) -> anyhow::Error {
     HandlerError::Structured {
         code: "ui_binding_stale".to_string(),
@@ -1263,8 +1310,10 @@ fn resolve_binding_request(
                 .get(view_ref)
                 .and_then(|entries| entries.get(channel))
                 .ok_or_else(|| {
-                    HandlerError::Forbidden(
-                        "source coordinate is absent from the compiled binding".into(),
+                    absent_coordinate(
+                        attachment,
+                        &format!("source:{view_ref}:{channel}"),
+                        "source coordinate is absent from the compiled binding",
                     )
                 })?;
             Ok(BoundInvocation {
@@ -1287,8 +1336,10 @@ fn resolve_binding_request(
                 .get(view_ref)
                 .and_then(|entries| entries.get(affordance_id))
                 .ok_or_else(|| {
-                    HandlerError::Forbidden(
-                        "affordance coordinate is absent from the compiled binding".into(),
+                    absent_coordinate(
+                        attachment,
+                        &format!("affordance:{view_ref}:{affordance_id}"),
+                        "affordance coordinate is absent from the compiled binding",
                     )
                 })?;
             let CompiledUiAffordance::Execution {
@@ -1368,6 +1419,7 @@ fn resolve_binding_request(
                     json!({"project_path": project_root, "tokens": tokens, "arguments": args})
                 }
                 ryeos_client_base::ui::content::AffordanceInvoke::Ui { .. }
+                | ryeos_client_base::ui::content::AffordanceInvoke::Step { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::OpenSavedViewSet { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveActiveViewSet { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveParticularViewSet {
@@ -1804,23 +1856,7 @@ async fn execute_unrecorded_service(
     verified: ryeos_engine::contracts::VerifiedItem,
     local_handler_context: HandlerContext,
 ) -> Result<Value> {
-    let schema_is_daemon_service = prepared
-        .exec_ctx
-        .engine
-        .kinds
-        .get(&verified.resolved.kind)
-        .and_then(|schema| schema.execution())
-        .and_then(|execution| execution.terminator.as_ref())
-        .is_some_and(|terminator| {
-            matches!(
-                terminator,
-                ryeos_engine::kind_registry::TerminatorDecl::InProcess {
-                    registry: ryeos_engine::kind_registry::InProcessRegistryKind::Services,
-                    ..
-                }
-            )
-        });
-    if !schema_is_daemon_service {
+    if !is_daemon_service(&prepared, &verified) {
         return Err(HandlerError::Forbidden(
             "source-safe dispatch is restricted to verified daemon services".into(),
         )
@@ -1882,10 +1918,182 @@ async fn execute_unrecorded_service(
     }))
 }
 
+/// Whether the verified item's kind terminates in the daemon's in-process
+/// service registry.
+fn is_daemon_service(
+    prepared: &PreparedInvocation,
+    verified: &ryeos_engine::contracts::VerifiedItem,
+) -> bool {
+    prepared
+        .exec_ctx
+        .engine
+        .kinds
+        .get(&verified.resolved.kind)
+        .and_then(|schema| schema.execution())
+        .and_then(|execution| execution.terminator.as_ref())
+        .is_some_and(|terminator| {
+            matches!(
+                terminator,
+                ryeos_engine::kind_registry::TerminatorDecl::InProcess {
+                    registry: ryeos_engine::kind_registry::InProcessRegistryKind::Services,
+                    ..
+                }
+            )
+        })
+}
+
+/// The authority a recorded act runs under, chosen from mechanical facts:
+/// whether the attachment has a project binding, whether that binding's
+/// retained project resolved for this dispatch, and whether the item is a
+/// daemon service. A service act from a projectless attachment writes no
+/// project, so it runs under explicit projectless authority, as the HTTP
+/// service route runs it; every other recorded act runs against the live
+/// project. A bound attachment whose project did not resolve is stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecordedActAuthority {
+    ExplicitProjectless,
+    LiveProject,
+    Stale,
+}
+
+fn recorded_act_authority(
+    attachment_project_bound: bool,
+    project_resolved: bool,
+    daemon_service: bool,
+) -> RecordedActAuthority {
+    match (attachment_project_bound, project_resolved, daemon_service) {
+        (true, false, _) => RecordedActAuthority::Stale,
+        (false, _, true) => RecordedActAuthority::ExplicitProjectless,
+        _ => RecordedActAuthority::LiveProject,
+    }
+}
+
+/// Whether a re-verified item is the one the dispatch verified: the same
+/// canonical ref and the same content hash.
+fn same_verified_item(
+    dispatched: (&CanonicalRef, &str),
+    reverified: (&CanonicalRef, &str),
+) -> bool {
+    dispatched == reverified
+}
+
+/// A recorded service act from a seat with no project binding. Signed
+/// required_caps against the seat's scopes, the service class, availability,
+/// disclosure, audit and recording all apply in the shared verified service
+/// executor; no live-project authority or project provenance is built.
+async fn execute_projectless_service_act(
+    item_ref: &str,
+    params: Value,
+    state: &AppState,
+    prepared: PreparedInvocation,
+    verified: ryeos_engine::contracts::VerifiedItem,
+    local_handler_context: HandlerContext,
+    usage_subject: ryeos_state::UsageSubject,
+    usage_asserted_by: &str,
+) -> Result<Value> {
+    let thread_profile = prepared
+        .exec_ctx
+        .engine
+        .kinds
+        .get(&verified.resolved.kind)
+        .and_then(|schema| schema.execution())
+        .and_then(|execution| execution.thread_profile.as_ref())
+        .map(|profile| profile.name.clone())
+        .ok_or_else(|| {
+            HandlerError::Internal(format!(
+                "verified executable kind '{}' has no execution.thread_profile",
+                verified.resolved.kind
+            ))
+        })?;
+    let record_thread =
+        ryeos_app::service_registry::extract_record_thread(&verified.resolved.metadata.extra)
+            .map_err(|error| {
+                HandlerError::Internal(format!(
+                    "service '{item_ref}' has invalid recording metadata: {error:#}"
+                ))
+            })?;
+    let recorded_invocation_id =
+        record_thread.then(ryeos_executor::executor::mint_service_invocation_id);
+    // The handler runs on a task the daemon owns, so the compiled dispatch
+    // authority this task holds is carried to it.
+    let local_handler_context = match crate::seat_auth::current_compiled_ui_task_scope() {
+        Some(scope) => local_handler_context.with_task_scope(scope),
+        None => local_handler_context,
+    };
+    // Explicit projectless authority is admitted only with no project
+    // context, and the subject is resolved and verified under that same
+    // context, as the HTTP service route runs it. The bound target was
+    // compared with a fresh compile before this point, and a service ref is
+    // never shadowed by a project file.
+    let mut exec_ctx = prepared.exec_ctx.clone();
+    exec_ctx.plan_ctx.project_context = ryeos_engine::contracts::ProjectContext::None;
+    exec_ctx.plan_ctx.logical_project = ryeos_engine::contracts::LogicalProject::Absent(
+        ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+    );
+    exec_ctx.plan_ctx.subject_resolution_authority =
+        ryeos_engine::contracts::SubjectResolutionAuthority::Projectless;
+    let reverified = ryeos_executor::executor::resolve_and_verify(
+        &exec_ctx.engine,
+        &exec_ctx.plan_ctx,
+        item_ref,
+        None,
+    )
+    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    // The projectless re-resolution must land on the item the dispatch
+    // verified and compared with its compiled target; any other ref or
+    // content is a retarget, refused as stale.
+    if !same_verified_item(
+        (
+            &verified.resolved.canonical_ref,
+            &verified.resolved.content_hash,
+        ),
+        (
+            &reverified.resolved.canonical_ref,
+            &reverified.resolved.content_hash,
+        ),
+    ) {
+        return Err(binding_stale(
+            "the projectless re-resolution names a different item than the dispatch verified",
+        ));
+    }
+    let result = ryeos_executor::executor::execute_service_verified(
+        reverified,
+        item_ref,
+        params,
+        ryeos_executor::executor::ExecutionMode::Live,
+        &exec_ctx,
+        state,
+        ryeos_executor::executor::ServiceRecordingContext {
+            authority_source:
+                ryeos_executor::executor::ServiceRecordingAuthoritySource::ExplicitProjectless,
+            usage_subject: record_thread.then_some(&usage_subject),
+            usage_subject_asserted_by: record_thread.then_some(usage_asserted_by),
+        },
+        None,
+        recorded_invocation_id.as_deref(),
+        Some(local_handler_context),
+    )
+    .await
+    .map_err(map_dispatch_error)?;
+    Ok(json!({
+        "thread": {
+            "thread_id": result.invocation_id,
+            "recorded": result.recorded,
+            "kind": thread_profile,
+            "item_ref": item_ref,
+            "status": "completed",
+            "trust_class": format!("{:?}", result.trust_class),
+            "effective_caps": result.effective_caps,
+        },
+        "result": result.value,
+    }))
+}
+
 async fn execute_prepared_item_ref(
     item_ref: &str,
     params: Value,
     state: &AppState,
+    attachment_project_bound: bool,
     prepared: PreparedInvocation,
     verified: ryeos_engine::contracts::VerifiedItem,
     authority_scopes: &[String],
@@ -1895,6 +2103,36 @@ async fn execute_prepared_item_ref(
 ) -> Result<Value> {
     let root_canonical = CanonicalRef::parse(item_ref)
         .map_err(|e| HandlerError::BadRequest(format!("invalid item ref: {e}")))?;
+
+    // The authority is keyed on the attachment's own project binding, never on
+    // whether project content happens to be present.
+    match recorded_act_authority(
+        attachment_project_bound,
+        prepared.project_content.is_some(),
+        is_daemon_service(&prepared, &verified),
+    ) {
+        RecordedActAuthority::Stale => {
+            return Err(binding_stale(
+                "the session's project binding did not resolve for this dispatch",
+            ));
+        }
+        RecordedActAuthority::ExplicitProjectless => {
+            // The service executor's future is large; it lives on the heap,
+            // as the unrecorded path's does.
+            return Box::pin(execute_projectless_service_act(
+                item_ref,
+                params,
+                state,
+                prepared,
+                verified,
+                local_handler_context,
+                usage_subject,
+                usage_asserted_by,
+            ))
+            .await;
+        }
+        RecordedActAuthority::LiveProject => {}
+    }
 
     // A recorded dispatch executes against the live project. When the session
     // is project-bound, the project is the retained pinned directory: its
@@ -2057,6 +2295,39 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_recorded_act_is_projectless_only_for_a_service_from_a_projectless_seat() {
+        use RecordedActAuthority::*;
+        // (attachment bound, project resolved, daemon service)
+        for (bound, resolved, service, expected) in [
+            (false, false, true, ExplicitProjectless),
+            (false, false, false, LiveProject),
+            (true, true, true, LiveProject),
+            (true, true, false, LiveProject),
+            // A bound attachment whose project did not resolve never drops to
+            // projectless, service or not.
+            (true, false, true, Stale),
+            (true, false, false, Stale),
+        ] {
+            assert_eq!(
+                recorded_act_authority(bound, resolved, service),
+                expected,
+                "bound {bound}, resolved {resolved}, service {service}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_projectless_re_resolution_must_name_the_dispatched_item() {
+        let service = CanonicalRef::parse("service:worker-executions/resolve-approval").unwrap();
+        let other = CanonicalRef::parse("service:worker-executions/approvals").unwrap();
+        assert!(same_verified_item((&service, "aa"), (&service, "aa")));
+        // Another ref with the same bytes, or the same ref with other bytes,
+        // is a retarget.
+        assert!(!same_verified_item((&service, "aa"), (&other, "aa")));
+        assert!(!same_verified_item((&service, "aa"), (&service, "bb")));
+    }
 
     fn attach_fixture_manifest(transition: &mut Value) {
         if transition["kind"] == "open_surface" {

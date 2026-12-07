@@ -377,13 +377,12 @@ pub fn delegator_fingerprint(
     context
         .require_verified()
         .map_err(|error| DelegationError::Malformed(error.to_string()))?;
-    let fingerprint = context
-        .fingerprint
-        .strip_prefix("fp:")
-        .filter(|value| lillux::valid_hash(value))
-        .ok_or_else(|| {
-            DelegationError::Malformed("the caller is not a fingerprinted principal".to_owned())
-        })?;
+    let fingerprint = context.fingerprint.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        DelegationError::Malformed(format!(
+            "the caller is not a fingerprinted principal: {error}"
+        ))
+    })?;
     Ok(fingerprint.to_owned())
 }
 
@@ -4703,6 +4702,31 @@ impl RawObjectUpload {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uppercase_delegator_fingerprint_is_malformed() {
+        let lower = crate::handler_context::HandlerContext::new(
+            format!("fp:{}", "ab".repeat(32)),
+            vec![],
+            true,
+        );
+        assert_eq!(delegator_fingerprint(&lower).unwrap(), "ab".repeat(32));
+        let upper = crate::handler_context::HandlerContext::new(
+            format!("fp:{}", "AB".repeat(32)),
+            vec![],
+            true,
+        );
+        match delegator_fingerprint(&upper).unwrap_err() {
+            DelegationError::Malformed(message) => {
+                assert!(
+                    message.contains("the caller is not a fingerprinted principal"),
+                    "{message}"
+                );
+                assert!(message.contains("64 lowercase hex"), "{message}");
+            }
+            other => panic!("expected a malformed delegation, got {other:?}"),
+        }
+    }
 
     fn chunk_response(
         kind: &str,

@@ -53,10 +53,11 @@ pub use generation_scope::VerifiedGeneration;
 pub use inspection::{
     CALLBACK_CAPTURED_COMPATIBLE, DescendantContainmentGuarantee, DescendantContainmentReadiness,
     FILESYSTEM_CAPTURED_EXECUTION, GuaranteeHost, ISOLATION_ENFORCED, ISOLATION_PROVIDER,
-    IsolationBackendInspection, IsolationBackendStatus, IsolationInspection, NODE_POLICY_PROVIDER,
-    PidNamespaceContainmentQualification, ProcessControlReadinessReason,
-    ProcessScopeAuthorityStatus, ProcessScopeReadiness, ProtocolProcessControlReadiness,
-    SESSIONS_TRUSTED_PROCESS_GROUP, add_pid_namespace_containment, provide_scope_guarantee,
+    IsolationBackendInspection, IsolationBackendStatus, IsolationInspection, JobMemoryBudget,
+    JobMemoryCeiling, NODE_POLICY_PROVIDER, PidNamespaceContainmentQualification,
+    ProcessControlReadinessReason, ProcessScopeAuthorityStatus, ProcessScopeReadiness,
+    ProtocolProcessControlReadiness, SESSIONS_TRUSTED_PROCESS_GROUP, add_pid_namespace_containment,
+    provide_scope_guarantee,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use policy::TEST_ISOLATION_POLICY_RELATIVE_PATH;
@@ -931,6 +932,9 @@ struct IsolationRuntimeResolution {
     /// Digest of the complete protected host-runtime binding. Presence is
     /// distinct from signed policy selecting and qualifying the provider.
     process_scope_authority_digest: Option<String>,
+    /// The envelope and per-job ceiling the host runtime binding names; the
+    /// delegation's own memory.max decides whether the ceiling applies.
+    job_memory_budget: Option<JobMemoryBudget>,
     scope_admission: ProcessScopeAdmission,
 }
 
@@ -1838,6 +1842,7 @@ impl IsolationRuntime {
             backend,
             None,
             None,
+            None,
             ProcessScopeAdmission::Execution,
         )
     }
@@ -1863,6 +1868,7 @@ impl IsolationRuntime {
             backend,
             None,
             None,
+            None,
             ProcessScopeAdmission::DefinitionValidation,
         )
     }
@@ -1879,6 +1885,7 @@ impl IsolationRuntime {
         backend: Option<Arc<ResolvedIsolationBackend>>,
         process_scope_provider: Option<Arc<lillux::ProcessScopeProvider>>,
         process_scope_authority_digest: Option<String>,
+        job_memory_budget: Option<JobMemoryBudget>,
     ) -> Result<Self, EngineError> {
         validate_namespace_destination("daemon socket", daemon_socket)?;
         let socket_parent = daemon_socket.parent().ok_or_else(|| {
@@ -1933,6 +1940,7 @@ impl IsolationRuntime {
             backend,
             process_scope_provider,
             process_scope_authority_digest,
+            job_memory_budget,
             ProcessScopeAdmission::Execution,
         )
     }
@@ -1946,6 +1954,7 @@ impl IsolationRuntime {
         backend: Option<Arc<ResolvedIsolationBackend>>,
         process_scope_provider: Option<Arc<lillux::ProcessScopeProvider>>,
         process_scope_authority_digest: Option<String>,
+        job_memory_budget: Option<JobMemoryBudget>,
         scope_admission: ProcessScopeAdmission,
     ) -> Result<Self, EngineError> {
         Self::validate_policy(&policy)?;
@@ -1965,6 +1974,7 @@ impl IsolationRuntime {
             backend,
             process_scope_provider,
             process_scope_authority_digest,
+            job_memory_budget,
             scope_admission,
         })
     }
@@ -1987,6 +1997,7 @@ impl IsolationRuntime {
             backend,
             process_scope_provider: None,
             process_scope_authority_digest: None,
+            job_memory_budget: None,
             scope_admission: ProcessScopeAdmission::Execution,
         })
     }
@@ -2005,6 +2016,22 @@ impl IsolationRuntime {
 
     pub fn digest(&self) -> Option<&str> {
         self.inspection.digest.as_deref()
+    }
+
+    /// The limits every job scope receives on this node: the per-job memory
+    /// ceiling and the envelope's task ceiling. None where no ceiling applies.
+    pub fn job_scope_limits(&self) -> Option<lillux::ProcessScopeResourceLimits> {
+        match &self.inspection.job_memory_ceiling {
+            JobMemoryCeiling::Applied {
+                bytes,
+                maximum_processes,
+                ..
+            } => Some(lillux::ProcessScopeResourceLimits {
+                maximum_memory_bytes: *bytes,
+                maximum_processes: *maximum_processes,
+            }),
+            JobMemoryCeiling::Absent { .. } => None,
+        }
     }
 
     pub fn inspection(&self) -> &IsolationInspection {
@@ -2093,6 +2120,11 @@ impl IsolationRuntime {
             .map_err(refused)?;
         self.ensure_registered_generation_current()?;
         Ok(planned)
+    }
+
+    /// The node's open process-scope provider, when it has one.
+    pub fn process_scope_provider(&self) -> Option<&Arc<lillux::ProcessScopeProvider>> {
+        self.process_scope_provider.as_ref()
     }
 
     pub fn allocate_process_scope(
@@ -5701,6 +5733,7 @@ impl IsolationRuntime {
             backend,
             process_scope_provider,
             process_scope_authority_digest,
+            job_memory_budget,
             scope_admission,
         } = resolution;
         if policy.version != ISOLATION_POLICY_VERSION {
@@ -5847,6 +5880,11 @@ impl IsolationRuntime {
                     ),
                 },
             };
+        let job_memory_ceiling = JobMemoryCeiling::judge(
+            process_scope_provider.as_deref(),
+            &process_scope_resource_limits,
+            job_memory_budget,
+        );
         let process_scope_readiness = ProcessScopeReadiness::classify(
             policy.process_scopes.clone(),
             policy.required_process_scope_capabilities(),
@@ -5880,6 +5918,7 @@ impl IsolationRuntime {
                 host_direct: policy.host_direct,
                 process_scope_capabilities,
                 process_scope_resource_limits,
+                job_memory_ceiling,
                 process_scope_readiness,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
@@ -6527,6 +6566,7 @@ impl IsolationRuntime {
             backend: None,
             process_scope_provider: None,
             process_scope_authority_digest: None,
+            job_memory_budget: None,
             scope_admission: ProcessScopeAdmission::DefinitionValidation,
         })
         .expect("compiled disabled isolation fixture policy is valid")
@@ -6548,6 +6588,7 @@ impl IsolationRuntime {
             backend: None,
             process_scope_provider: None,
             process_scope_authority_digest: None,
+            job_memory_budget: None,
             scope_admission: ProcessScopeAdmission::DefinitionValidation,
         })
     }
@@ -6571,6 +6612,7 @@ impl IsolationRuntime {
             backend: None,
             process_scope_provider: None,
             process_scope_authority_digest: None,
+            job_memory_budget: None,
             scope_admission: ProcessScopeAdmission::Execution,
         })
     }
@@ -11308,6 +11350,7 @@ mod tests {
             backend: None,
             process_scope_provider: None,
             process_scope_authority_digest: None,
+            job_memory_budget: None,
             scope_admission: ProcessScopeAdmission::DefinitionValidation,
         })
         .unwrap()
@@ -12552,6 +12595,7 @@ mod tests {
                 Some(backend.clone()),
                 None,
                 None,
+                None,
             )
             .unwrap();
             let command = runtime
@@ -12980,6 +13024,63 @@ mod tests {
         runtime
             .validate_retained_scope(&lillux::ProcessScope::pid_namespace_init())
             .unwrap();
+    }
+
+    #[test]
+    fn job_controls_are_isolated_only_by_observed_backend_facts() {
+        let disabled = IsolationRuntime::disabled_for_authoring()
+            .inspection()
+            .clone();
+        assert!(
+            disabled
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("without an enforced sandbox"))
+        );
+        assert!(matches!(
+            disabled.job_memory_ceiling,
+            JobMemoryCeiling::Absent { .. }
+        ));
+        assert_eq!(
+            IsolationRuntime::disabled_for_authoring().job_scope_limits(),
+            None
+        );
+
+        let mut enforced = disabled;
+        enforced.backend.status = IsolationBackendStatus::Available;
+        enforced.host_direct = IsolationHostDirect::Unavailable;
+        assert!(
+            enforced
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("a private root"))
+        );
+        enforced
+            .backend
+            .effective_capabilities
+            .insert(IsolationCapability::FilesystemPrivateRoot);
+        assert!(
+            enforced
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("its own PID namespace"))
+        );
+        enforced
+            .backend
+            .effective_capabilities
+            .insert(IsolationCapability::FilesystemPidNamespaceProc);
+        assert_eq!(enforced.job_controls_gap(), None);
+        // A declared capability the probe did not qualify proves nothing.
+        let mut declared_only = enforced.clone();
+        declared_only.backend.effective_capabilities.clear();
+        declared_only
+            .backend
+            .declared_capabilities
+            .insert(IsolationCapability::FilesystemPrivateRoot);
+        assert!(declared_only.job_controls_gap().is_some());
+        enforced.host_direct = IsolationHostDirect::OperatorGranted;
+        assert!(
+            enforced
+                .job_controls_gap()
+                .is_some_and(|gap| gap.contains("host-direct"))
+        );
     }
 
     #[test]

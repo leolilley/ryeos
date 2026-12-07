@@ -935,9 +935,27 @@ async fn drive_operation(
         }
         Err(error) => {
             attempt.fail(&error)?;
-            Err(error)
+            Err(typed_remote_http_refusal(error))
         }
     }
+}
+
+/// A target node's HTTP refusal (no grant, a missing scope, a rejected
+/// launch) reaches the delegator's caller as the structured
+/// `remote_http_error` with the target's status and its own body under
+/// `remote.body`, never only as message text. Failures that carry no remote
+/// HTTP decision are returned unchanged. The outermost context names the
+/// contact that failed. The retained attempt is settled from the untyped
+/// error before this runs, so recovery classification is unaffected.
+fn typed_remote_http_refusal(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<crate::remote::client::RemoteHttpError>()
+        .is_none()
+    {
+        return error;
+    }
+    let context = error.to_string();
+    anyhow::Error::new(crate::remote::client::map_remote_call_error(error, context))
 }
 
 pub async fn query(req: QueryRequest, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
@@ -1946,8 +1964,10 @@ fn validate_operation(operation: &Operation) -> Result<()> {
     {
         bail!("remote-worker workflow target product selections differ from retained authority");
     }
-    if !lillux::valid_hash(&operation.operator_fingerprint)
-        || !lillux::valid_hash(&operation.delegation_digest)
+    if let Err(error) = lillux::crypto::Fingerprint::parse(&operation.operator_fingerprint) {
+        bail!("remote-worker workflow operator authority is invalid: {error}");
+    }
+    if !lillux::valid_hash(&operation.delegation_digest)
         || !lillux::valid_hash(&operation.admitted_start_request_digest)
         || !lillux::valid_hash(&operation.admitted_source_snapshot_hash)
         || !lillux::valid_hash(&operation.source_snapshot_hash)
@@ -1964,8 +1984,8 @@ fn validate_operation(operation: &Operation) -> Result<()> {
         .target_principal_id
         .strip_prefix("fp:")
         .context("remote-worker target principal is not canonical")?;
-    if !lillux::valid_hash(target_fingerprint) {
-        bail!("remote-worker target principal fingerprint is invalid");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(target_fingerprint) {
+        bail!("remote-worker target principal fingerprint is invalid: {error}");
     }
     let target_key = config::decode_signing_key(&operation.target_signing_key)?;
     if lillux::crypto::fingerprint(&target_key) != target_fingerprint {
@@ -3110,6 +3130,44 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
+        let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {
+            method: "POST",
+            url: "https://target.invalid/execute".to_owned(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            body: serde_json::json!({
+                "code":"insufficient_scope",
+                "error":"missing ryeos.execute.service.node/status",
+            })
+            .to_string(),
+        })
+        .context("inspect target runtime readiness");
+        let typed = typed_remote_http_refusal(error);
+        match crate::handler_error::extract_handler_error(&typed) {
+            Some(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "remote_http_error");
+                assert_eq!(status, 403);
+                assert_eq!(body["remote"]["status"], 403);
+                assert_eq!(body["remote"]["body"]["code"], "insufficient_scope");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("inspect target runtime readiness")
+                );
+            }
+            other => panic!("unexpected extraction: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_http_failure_is_left_untyped_by_the_remote_refusal_mapping() {
+        let error = anyhow::anyhow!("target launch omitted thread_id");
+        let unchanged = typed_remote_http_refusal(error);
+        assert!(crate::handler_error::extract_handler_error(&unchanged).is_none());
+        assert_eq!(unchanged.to_string(), "target launch omitted thread_id");
+    }
 
     #[test]
     fn recorded_invocation_admits_roots_and_proven_inline_children_only() {
@@ -4224,6 +4282,40 @@ mod tests {
         let mut operation = operation_fixture();
         operation.target_product_selections_digest = "f".repeat(64);
         assert!(validate_operation(&operation).is_err());
+    }
+
+    #[test]
+    fn an_uppercase_key_fingerprint_is_refused_while_digests_keep_their_check() {
+        let mut operation = operation_fixture();
+        operation.operator_fingerprint = "A".repeat(64);
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(error.contains("operator authority is invalid"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        let mut operation = operation_fixture();
+        let target = operation
+            .target_principal_id
+            .strip_prefix("fp:")
+            .unwrap()
+            .to_ascii_uppercase();
+        operation.target_principal_id = format!("fp:{target}");
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(
+            error.contains("principal fingerprint is invalid"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        // The digest half keeps its own check, which does not judge letter
+        // case: an uppercase digest is accepted as before, a short one is not.
+        let mut operation = operation_fixture();
+        operation.delegation_digest = "A".repeat(64);
+        validate_operation(&operation).unwrap();
+        let mut operation = operation_fixture();
+        operation.delegation_digest = "a".repeat(63);
+        let error = validate_operation(&operation).unwrap_err().to_string();
+        assert!(error.contains("operator authority is invalid"), "{error}");
+        assert!(!error.contains("lowercase hex"), "{error}");
     }
 
     #[test]

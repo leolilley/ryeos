@@ -366,6 +366,10 @@ pub struct ActiveThreadReconcileReport {
     /// or builds a candidate, keyed by thread id with the stable typed reason
     /// ([`DEDICATED_SESSION_HOLDS_CANDIDATE`]).
     pub held_roots: BTreeMap<String, &'static str>,
+    /// Non-terminal threads this pass left with their process identity in
+    /// place (a kill, a liveness read or a compare-and-clear did not settle).
+    /// Stranded job scopes are swept only when this is empty.
+    pub unsettled_thread_ids: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,6 +485,169 @@ fn no_process_cause(pgid: Option<i64>, status: &str) -> Option<NoProcessCause> {
 
 /// Finalize a dead thread as failed. Centralized so the `Finalize` /
 /// `FinalizeExhausted` / orphan branches share identical bookkeeping.
+/// The kernel's memory record of a reconciled execution's cgroup scope.
+/// None where it held none (no scope, or a PID-namespace init).
+fn reconciled_scope_memory(
+    identity: &ryeos_app::process::ExecutionProcessIdentity,
+) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>> {
+    let recovery = identity.process_scope.as_ref()?;
+    if recovery.is_pid_namespace_init() {
+        return None;
+    }
+    Some(
+        recovery
+            .recover(recovery.control_timeout())
+            .and_then(|scope| scope.memory_outcome()),
+    )
+}
+
+/// The scope evidence of one dead process identity: the kernel's memory
+/// record and the removal of its leaf.
+trait ScopeEvidence {
+    fn memory_outcome(&self) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>>;
+    fn retire(&self) -> std::result::Result<(), String>;
+}
+
+struct IdentityScope<'a>(&'a ryeos_app::process::ExecutionProcessIdentity);
+
+impl ScopeEvidence for IdentityScope<'_> {
+    fn memory_outcome(&self) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>> {
+        reconciled_scope_memory(self.0)
+    }
+
+    fn retire(&self) -> std::result::Result<(), String> {
+        match self.0.process_scope.as_ref() {
+            Some(recovery) => recovery
+                .retire_after_settlement()
+                .map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A completion-metadata key and its value.
+type MemoryMarker = (&'static str, serde_json::Value);
+
+enum DeadIdentitySettlement {
+    /// The identity was cleared and the scope leaf retired (a retire failure
+    /// is reported, not fatal).
+    Cleared {
+        killed_at_limit: Option<(u64, lillux::ScopeMemoryEvents)>,
+        /// The completion-metadata marker for a memory kill that was not at
+        /// the scope's own limit, in the key and shape the runner records.
+        memory_marker: Option<MemoryMarker>,
+        retire_error: Option<String>,
+    },
+    /// The scope's memory record could not be read; nothing was cleared or
+    /// retired, so no kill is missed or guessed.
+    MemoryUnreadable(String),
+    ChangedBeforeClear,
+    ClearFailed(String),
+}
+
+/// Settle a dead identity in the one safe order: read the scope's memory
+/// record (the identity holds the only copy of the scope's recovery), clear
+/// the identity, and only then retire the scope's leaf. An unreadable record,
+/// or a changed or failed clear, clears and retires nothing.
+fn settle_dead_identity(
+    evidence: &dyn ScopeEvidence,
+    clear: impl FnOnce() -> Result<bool>,
+) -> DeadIdentitySettlement {
+    let memory = match evidence.memory_outcome() {
+        Some(Err(error)) => return DeadIdentitySettlement::MemoryUnreadable(error),
+        Some(Ok(outcome)) => Some(outcome),
+        None => None,
+    };
+    match clear() {
+        Ok(true) => {}
+        Ok(false) => return DeadIdentitySettlement::ChangedBeforeClear,
+        Err(error) => return DeadIdentitySettlement::ClearFailed(format!("{error:#}")),
+    }
+    let mut killed_at_limit = None;
+    let mut memory_marker = None;
+    if let Some(outcome) = memory {
+        match outcome.verdict() {
+            lillux::ScopeMemoryVerdict::NotKilled => {}
+            lillux::ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes } => {
+                killed_at_limit = Some((limit_bytes, outcome.events));
+            }
+            lillux::ScopeMemoryVerdict::KilledByEnclosingOom => {
+                tracing::warn!(
+                    oom_kill = outcome.events.oom_kill,
+                    oom_group_kill = outcome.events.oom_group_kill,
+                    "dead scope was killed for memory by an enclosing limit, not its own; \
+                     reconciling as an ordinary dead thread"
+                );
+                memory_marker = Some((
+                    ryeos_app::execution_resources::MEMORY_KILLED_BY_ENCLOSING_OOM,
+                    json!({
+                        "oom_kill": outcome.events.oom_kill,
+                        "oom_group_kill": outcome.events.oom_group_kill,
+                    }),
+                ));
+            }
+            lillux::ScopeMemoryVerdict::KilledWithoutOwnLimit => {
+                tracing::warn!(
+                    oom_kill = outcome.events.oom_kill,
+                    oom_group_kill = outcome.events.oom_group_kill,
+                    "dead scope was killed for memory but recorded no limit of its own; \
+                     reconciling as an ordinary dead thread"
+                );
+                memory_marker = Some((
+                    ryeos_app::execution_resources::MEMORY_EVENTS_UNAVAILABLE,
+                    json!(ryeos_app::execution_resources::UNBOUNDED_KILL_REASON),
+                ));
+            }
+        }
+    }
+    // Every process is gone and the evidence is read: remove the leaf.
+    let retire_error = evidence.retire().err();
+    DeadIdentitySettlement::Cleared {
+        killed_at_limit,
+        memory_marker,
+        retire_error,
+    }
+}
+
+/// The params that finalize a reconciled dead thread as failed. The memory
+/// marker, when the scope's record showed a kill that was not at its own
+/// limit, rides the metadata as `{ key: value }`, as the runner records it.
+fn dead_thread_finalize_params(
+    thread_id: &str,
+    outcome_code: &str,
+    error: serde_json::Value,
+    memory_marker: Option<MemoryMarker>,
+) -> ThreadFinalizeParams {
+    ThreadFinalizeParams {
+        thread_id: thread_id.to_string(),
+        status: "failed".to_string(),
+        outcome_code: Some(outcome_code.to_string()),
+        result: None,
+        error: Some(error),
+        metadata: memory_marker.map(|(key, value)| json!({ key: value })),
+        artifacts: Vec::new(),
+        final_cost: None,
+        summary_json: None,
+    }
+}
+
+/// The outcome code and error body of a thread whose job the kernel killed
+/// at its memory ceiling.
+fn job_memory_finalize_extra(
+    limit_bytes: u64,
+    events: lillux::ScopeMemoryEvents,
+) -> (&'static str, serde_json::Value) {
+    (
+        ryeos_app::execution_resources::JOB_MEMORY_LIMIT_EXCEEDED,
+        json!({
+            "code": ryeos_app::execution_resources::JOB_MEMORY_LIMIT_EXCEEDED,
+            "limit_bytes": limit_bytes,
+            "oom_kill": events.oom_kill,
+            "oom_group_kill": events.oom_group_kill,
+        }),
+    )
+}
+
 fn finalize_dead(
     state: &AppState,
     mode: ActiveReconcileMode,
@@ -488,6 +655,7 @@ fn finalize_dead(
     pgid: Option<i64>,
     prior_status: &str,
     extra: Option<(&'static str, serde_json::Value)>,
+    memory_marker: Option<MemoryMarker>,
     reconciled: &mut usize,
 ) -> Result<()> {
     let (outcome_code, error_extra) = match extra {
@@ -536,33 +704,18 @@ fn finalize_dead(
             "interrupted advance-head run settled from its recovered generation"
         );
         state.threads.finalize_thread_retaining_generation(
-            &ThreadFinalizeParams {
-                thread_id: thread_id.to_string(),
-                status: "failed".to_string(),
-                outcome_code: Some(outcome_code.to_string()),
-                result: None,
-                error: Some(error),
-                metadata: None,
-                artifacts: Vec::new(),
-                final_cost: None,
-                summary_json: None,
-            },
+            &dead_thread_finalize_params(thread_id, outcome_code, error, memory_marker),
             &generation,
         )?;
         *reconciled += 1;
         return Ok(());
     }
-    state.threads.finalize_thread(&ThreadFinalizeParams {
-        thread_id: thread_id.to_string(),
-        status: "failed".to_string(),
-        outcome_code: Some(outcome_code.to_string()),
-        result: None,
-        error: Some(error_obj),
-        metadata: None,
-        artifacts: Vec::new(),
-        final_cost: None,
-        summary_json: None,
-    })?;
+    state.threads.finalize_thread(&dead_thread_finalize_params(
+        thread_id,
+        outcome_code,
+        error_obj,
+        memory_marker,
+    ))?;
     *reconciled += 1;
     Ok(())
 }
@@ -1645,6 +1798,7 @@ async fn reconcile_active_threads_inner(
         }
     }
     let mut reconciled = reconcile_in_process_handler_reservations(state, mode)?;
+    let mut unsettled_thread_ids = BTreeSet::new();
     // Orphan thread cleanup.
     let mut running_threads = state
         .state_store
@@ -1713,6 +1867,7 @@ async fn reconcile_active_threads_inner(
             active_thread_ids,
             resume_intents: Vec::new(),
             held_roots: BTreeMap::new(),
+            unsettled_thread_ids: BTreeSet::new(),
         });
     }
 
@@ -2036,6 +2191,14 @@ async fn reconcile_active_threads_inner(
         // whose stdout/wait ownership was lost in the crash. If the same-boot
         // leader is already gone, descendants cannot be proven absent and the
         // conservative quarantine below remains mandatory.
+        // The scope's memory record, read before the identity (the only
+        // retained copy of its recovery) is cleared: a job the kernel killed
+        // at its ceiling while the daemon was down is finalized as such.
+        let mut killed_at_limit: Option<(u64, lillux::ScopeMemoryEvents)> = None;
+        // A kill that was not at the scope's own limit. A thread finalized
+        // below carries it in its metadata; a thread resumed instead has no
+        // terminal record yet, so the marker is only logged for it.
+        let mut memory_marker: Option<MemoryMarker> = None;
         if let Some(identity) = identity {
             if mode == ActiveReconcileMode::Live && group_liveness == IdentityLiveness::Alive {
                 continue;
@@ -2049,6 +2212,7 @@ async fn reconcile_active_threads_inner(
                             method = result.method,
                             "startup could not terminate exact orphan process group"
                         );
+                        unsettled_thread_ids.insert(thread.thread_id.clone());
                         continue;
                     }
                 }
@@ -2056,6 +2220,7 @@ async fn reconcile_active_threads_inner(
                     if target_liveness != IdentityLiveness::DeadOrStale
                         || !dead_identity_safe_to_clear(state, identity, &thread.thread_id)
                     {
+                        unsettled_thread_ids.insert(thread.thread_id.clone());
                         continue;
                     }
                 }
@@ -2066,25 +2231,56 @@ async fn reconcile_active_threads_inner(
                         group_liveness = ?group_liveness,
                         "process liveness is unavailable; refusing reconcile resume"
                     );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
                     continue;
                 }
             }
-            let cleared = settle_reconciled_process(state, &thread.thread_id, identity);
-            match cleared {
-                Ok(true) => {}
-                Ok(false) => {
+            match settle_dead_identity(&IdentityScope(identity), || {
+                settle_reconciled_process(state, &thread.thread_id, identity)
+            }) {
+                DeadIdentitySettlement::Cleared {
+                    killed_at_limit: killed,
+                    memory_marker: marker,
+                    retire_error,
+                } => {
+                    killed_at_limit = killed;
+                    memory_marker = marker;
+                    if let Some(error) = retire_error {
+                        tracing::warn!(
+                            thread_id = %thread.thread_id,
+                            %error,
+                            "reconciled job scope was not removed; it stays stranded"
+                        );
+                    }
+                }
+                DeadIdentitySettlement::MemoryUnreadable(error) => {
+                    // Nothing was cleared or retired: the thread stays
+                    // non-terminal and its leaf stays for the sweep, which
+                    // removes nothing while unsettled threads exist.
+                    tracing::warn!(
+                        thread_id = %thread.thread_id,
+                        %error,
+                        "memory_events_unavailable: the reconciled scope's memory record could not \
+                         be read; the thread stays unsettled"
+                    );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
+                    continue;
+                }
+                DeadIdentitySettlement::ChangedBeforeClear => {
                     tracing::warn!(
                         thread_id = %thread.thread_id,
                         "attached identity changed before reconcile compare-and-clear"
                     );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
                     continue;
                 }
-                Err(error) => {
+                DeadIdentitySettlement::ClearFailed(error) => {
                     tracing::warn!(
                         thread_id = %thread.thread_id,
-                        error = %format!("{error:#}"),
+                        error = %error,
                         "failed to clear terminated process identity before reconcile"
                     );
+                    unsettled_thread_ids.insert(thread.thread_id.clone());
                     continue;
                 }
             }
@@ -2110,6 +2306,22 @@ async fn reconcile_active_threads_inner(
             &thread.thread_id,
         )?;
 
+        if let Some((limit_bytes, events)) = killed_at_limit {
+            // A job killed at its own ceiling is never resumed.
+            state.state_store.clear_recovery_wait(&thread.thread_id)?;
+            finalize_dead(
+                state,
+                mode,
+                &thread.thread_id,
+                pgid,
+                &thread.status,
+                Some(job_memory_finalize_extra(limit_bytes, events)),
+                memory_marker.clone(),
+                &mut reconciled,
+            )?;
+            continue;
+        }
+
         let no_process_cause = no_process_cause(pgid, &thread.status);
 
         if let Some(resume) = thread
@@ -2134,6 +2346,7 @@ async fn reconcile_active_threads_inner(
                             "reason": "the admitted execution lifecycle authority forbids restart recovery"
                         }),
                     )),
+                    memory_marker.clone(),
                     &mut reconciled,
                 )?;
                 continue;
@@ -2392,6 +2605,7 @@ async fn reconcile_active_threads_inner(
                             "dedicated_session_settled",
                             json!({"reason": "the dedicated session is already terminal"}),
                         )),
+                        memory_marker.clone(),
                         &mut reconciled,
                     )?;
                     settle_session_of_finalized_root(state, &thread.thread_id);
@@ -2486,6 +2700,7 @@ async fn reconcile_active_threads_inner(
                         "resume_counter_io_error",
                         json!({"error": format!("{err:#}")}),
                     )),
+                    memory_marker.clone(),
                     &mut reconciled,
                 )?;
                 continue;
@@ -2531,6 +2746,7 @@ async fn reconcile_active_threads_inner(
                     pgid,
                     &thread.status,
                     extra,
+                    memory_marker.clone(),
                     &mut reconciled,
                 )?;
             }
@@ -2553,6 +2769,7 @@ async fn reconcile_active_threads_inner(
                         "missing_resume_context",
                         json!({"reason": "no resume_context in launch_metadata"}),
                     )),
+                    memory_marker.clone(),
                     &mut reconciled,
                 )?;
                 settle_session_of_finalized_root(state, &thread.thread_id);
@@ -2584,6 +2801,7 @@ async fn reconcile_active_threads_inner(
                         "resume_exhausted",
                         json!({"attempts": attempts, "max": max}),
                     )),
+                    memory_marker.clone(),
                     &mut reconciled,
                 )?;
                 settle_session_of_finalized_root(state, &thread.thread_id);
@@ -2623,6 +2841,7 @@ async fn reconcile_active_threads_inner(
                         "dedicated_session_settled",
                         json!({"reason": "the dedicated session is already terminal"}),
                     )),
+                    memory_marker.clone(),
                     &mut reconciled,
                 )?;
                 settle_session_of_finalized_root(state, &thread.thread_id);
@@ -2648,6 +2867,7 @@ async fn reconcile_active_threads_inner(
                             "resume_counter_io_error",
                             json!({"error": format!("{err:#}")}),
                         )),
+                        memory_marker.clone(),
                         &mut reconciled,
                     )?;
                     continue;
@@ -2725,6 +2945,7 @@ async fn reconcile_active_threads_inner(
         active_thread_ids,
         resume_intents: intents,
         held_roots,
+        unsettled_thread_ids,
     })
 }
 
@@ -4913,6 +5134,226 @@ fn converge_reserved_follow(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
+    struct FakeScope<'a> {
+        log: &'a RefCell<Vec<&'static str>>,
+        memory: Option<std::result::Result<lillux::ScopeMemoryOutcome, String>>,
+    }
+
+    impl ScopeEvidence for FakeScope<'_> {
+        fn memory_outcome(
+            &self,
+        ) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>> {
+            self.log.borrow_mut().push("read");
+            self.memory.clone()
+        }
+        fn retire(&self) -> std::result::Result<(), String> {
+            self.log.borrow_mut().push("retire");
+            Ok(())
+        }
+    }
+
+    fn outcome(oom_kill: u64) -> lillux::ScopeMemoryOutcome {
+        lillux::ScopeMemoryOutcome {
+            events: lillux::ScopeMemoryEvents {
+                max: 3,
+                oom: 1,
+                oom_kill,
+                oom_group_kill: 0,
+            },
+            limit_bytes: Some(1 << 30),
+        }
+    }
+
+    fn settle(
+        memory: Option<std::result::Result<lillux::ScopeMemoryOutcome, String>>,
+        cleared: Result<bool>,
+    ) -> (DeadIdentitySettlement, Vec<&'static str>) {
+        let log = RefCell::new(Vec::new());
+        let fake = FakeScope { log: &log, memory };
+        let result = settle_dead_identity(&fake, || {
+            log.borrow_mut().push("clear");
+            cleared
+        });
+        (result, log.into_inner())
+    }
+
+    #[test]
+    fn an_oom_killed_scope_is_read_before_clear_and_retired_after() {
+        let (result, log) = settle(Some(Ok(outcome(1))), Ok(true));
+        assert_eq!(log, ["read", "clear", "retire"]);
+        let DeadIdentitySettlement::Cleared {
+            killed_at_limit,
+            retire_error,
+            ..
+        } = result
+        else {
+            panic!("expected a cleared settlement");
+        };
+        assert!(retire_error.is_none());
+        let (limit, events) = killed_at_limit.expect("killed at limit");
+        assert_eq!(limit, 1 << 30);
+        let (code, body) = job_memory_finalize_extra(limit, events);
+        assert_eq!(code, "job_memory_limit_exceeded");
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "code": "job_memory_limit_exceeded",
+                "limit_bytes": 1u64 << 30,
+                "oom_kill": 1,
+                "oom_group_kill": 0,
+            })
+        );
+    }
+
+    #[test]
+    fn a_kill_raised_by_an_enclosing_limit_is_not_killed_at_limit() {
+        let mut record = outcome(1);
+        record.events.oom = 0;
+        let (result, log) = settle(Some(Ok(record)), Ok(true));
+        assert_eq!(log, ["read", "clear", "retire"]);
+        assert!(matches!(
+            result,
+            DeadIdentitySettlement::Cleared {
+                killed_at_limit: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_enclosing_kill_carries_the_enclosing_oom_marker() {
+        let mut record = outcome(2);
+        record.events.oom = 0;
+        record.events.oom_group_kill = 1;
+        let (result, _) = settle(Some(Ok(record)), Ok(true));
+        let DeadIdentitySettlement::Cleared { memory_marker, .. } = result else {
+            panic!("expected a cleared settlement");
+        };
+        assert_eq!(
+            memory_marker,
+            Some((
+                "memory_killed_by_enclosing_oom",
+                serde_json::json!({"oom_kill": 2, "oom_group_kill": 1}),
+            ))
+        );
+    }
+
+    #[test]
+    fn an_unbounded_kill_carries_the_unavailable_marker() {
+        let mut record = outcome(1);
+        record.limit_bytes = None;
+        let (result, _) = settle(Some(Ok(record)), Ok(true));
+        let DeadIdentitySettlement::Cleared {
+            killed_at_limit,
+            memory_marker,
+            ..
+        } = result
+        else {
+            panic!("expected a cleared settlement");
+        };
+        assert!(killed_at_limit.is_none());
+        assert_eq!(
+            memory_marker,
+            Some((
+                "memory_events_unavailable",
+                serde_json::json!(
+                    "the scope was killed for memory but recorded no limit of its own"
+                ),
+            ))
+        );
+    }
+
+    #[test]
+    fn a_kill_at_the_own_limit_or_none_carries_no_marker() {
+        for record in [outcome(1), outcome(0)] {
+            let (result, _) = settle(Some(Ok(record)), Ok(true));
+            assert!(matches!(
+                result,
+                DeadIdentitySettlement::Cleared {
+                    memory_marker: None,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn dead_thread_finalize_params_carry_the_marker_in_metadata() {
+        let marker = (
+            "memory_killed_by_enclosing_oom",
+            serde_json::json!({"oom_kill": 1, "oom_group_kill": 0}),
+        );
+        let with = dead_thread_finalize_params(
+            "T-1",
+            "daemon_reconciled",
+            serde_json::json!({}),
+            Some(marker),
+        );
+        assert_eq!(
+            with.metadata,
+            Some(serde_json::json!({
+                "memory_killed_by_enclosing_oom": {"oom_kill": 1, "oom_group_kill": 0}
+            }))
+        );
+        assert_eq!(with.status, "failed");
+        let without =
+            dead_thread_finalize_params("T-1", "daemon_reconciled", serde_json::json!({}), None);
+        assert!(without.metadata.is_none());
+    }
+
+    #[test]
+    fn a_scope_without_a_kill_is_not_a_memory_outcome() {
+        let (result, log) = settle(Some(Ok(outcome(0))), Ok(true));
+        assert_eq!(log, ["read", "clear", "retire"]);
+        assert!(matches!(
+            result,
+            DeadIdentitySettlement::Cleared {
+                killed_at_limit: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_record_clears_and_retires_nothing() {
+        let (result, log) = settle(Some(Err("unreadable".into())), Ok(true));
+        assert_eq!(log, ["read"]);
+        // The caller maps this to unsettled_thread_ids and `continue`.
+        assert!(matches!(
+            result,
+            DeadIdentitySettlement::MemoryUnreadable(ref reason) if reason == "unreadable"
+        ));
+    }
+
+    #[test]
+    fn an_identity_changed_before_clear_retires_nothing() {
+        let (result, log) = settle(Some(Ok(outcome(1))), Ok(false));
+        assert_eq!(log, ["read", "clear"]);
+        assert!(matches!(result, DeadIdentitySettlement::ChangedBeforeClear));
+    }
+
+    #[test]
+    fn a_failed_clear_retires_nothing() {
+        let (result, log) = settle(Some(Ok(outcome(1))), Err(anyhow::anyhow!("db down")));
+        assert_eq!(log, ["read", "clear"]);
+        assert!(matches!(result, DeadIdentitySettlement::ClearFailed(_)));
+    }
+
+    #[test]
+    fn a_scope_with_no_record_has_no_memory_outcome() {
+        let (result, log) = settle(None, Ok(true));
+        assert_eq!(log, ["read", "clear", "retire"]);
+        assert!(matches!(
+            result,
+            DeadIdentitySettlement::Cleared {
+                killed_at_limit: None,
+                ..
+            }
+        ));
+    }
+
     #[test]
     fn the_resume_predicate_covers_every_dedicated_session_state() {
         use ryeos_app::dedicated_session_service::{

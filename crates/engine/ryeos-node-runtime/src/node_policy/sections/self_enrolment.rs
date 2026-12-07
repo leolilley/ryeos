@@ -75,12 +75,27 @@ pub struct SelfEnrolmentPolicy {
 }
 
 fn is_principal_id(text: &str) -> bool {
-    text.strip_prefix("pid:v1:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
+    text.strip_prefix("pid:v1:")
+        .is_some_and(|hex| lillux::crypto::Fingerprint::parse(hex).is_ok())
+}
+
+/// The operator-facing reason `text` is not a principal id: the parser's
+/// reason, plus the lowercased form when only the case is wrong.
+fn principal_id_reason(text: &str) -> String {
+    let Some(hex) = text.strip_prefix("pid:v1:") else {
+        return "it does not start with `pid:v1:`".to_owned();
+    };
+    match lillux::crypto::Fingerprint::parse(hex) {
+        Ok(_) => "it is valid".to_owned(),
+        Err(error) => {
+            let lower = hex.to_ascii_lowercase();
+            if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+                format!("{error}; did you mean `pid:v1:{lower}`?")
+            } else {
+                error.to_string()
+            }
+        }
+    }
 }
 
 impl SelfEnrolmentPolicy {
@@ -106,7 +121,10 @@ impl SelfEnrolmentPolicy {
         let mut seen = std::collections::BTreeSet::new();
         for principal in &self.principals {
             if !is_principal_id(principal) {
-                bail!("self_enrolment principal `{principal}` is not a `pid:v1:<64 hex>` id");
+                bail!(
+                    "self_enrolment principal `{principal}` is not a `pid:v1:<64 lowercase hex>` id: {}",
+                    principal_id_reason(principal)
+                );
             }
             if !seen.insert(principal.as_str()) {
                 bail!("self_enrolment lists principal `{principal}` more than once");
@@ -551,6 +569,71 @@ impl EnrolmentEvidence {
     }
 }
 
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<SelfEnrolmentPolicy> {
+    serde_json::from_value::<SelfEnrolmentPolicy>(body.clone())
+        .ok()
+        .filter(|policy| policy.schema == CURRENT_SCHEMA)
+}
+
+/// Whether `body` reads as the current schema of this section.
+pub fn parses(body: &Value) -> bool {
+    read_current(body).is_some()
+}
+
+/// The body of a section that lets no principal self-enrol: an empty
+/// principal list is off.
+pub fn grants_nothing() -> Value {
+    serde_json::json!({
+        "schema": CURRENT_SCHEMA,
+        "principals": [],
+        "scopes": [],
+        "grant_lifetime_secs": 0,
+        "renew_before_secs": 0
+    })
+}
+
+/// Whether `candidate` lets more keys enrol or gives an enrolled key more: it
+/// turns self-enrolment on from off (no principals), lists a principal the
+/// base does not, lists a scope the base does not, or raises the grant
+/// lifetime. A candidate with no principals enrols nobody and is never wider.
+/// A body that does not read as the current schema of this section is judged
+/// wider; [`parses`] tells that case apart.
+pub fn widens(base: &Value, candidate: &Value) -> bool {
+    let (Some(base), Some(candidate)) = (read_current(base), read_current(candidate)) else {
+        return true;
+    };
+    // Every field is named, so a field added to the policy is a compile error
+    // here until it is given a rule or stated to grant nothing.
+    let SelfEnrolmentPolicy {
+        // Checked on reading; grants nothing.
+        schema: _,
+        principals: base_principals,
+        scopes: base_scopes,
+        grant_lifetime_secs: base_lifetime,
+        // How early a grant may be renewed changes when a grant is renewed,
+        // not what it holds or for how long.
+        renew_before_secs: _,
+    } = &base;
+    let SelfEnrolmentPolicy {
+        schema: _,
+        principals,
+        scopes,
+        grant_lifetime_secs,
+        renew_before_secs: _,
+    } = &candidate;
+    // No principals is off: nobody enrols, whatever else the body holds.
+    if principals.is_empty() {
+        return false;
+    }
+    base_principals.is_empty()
+        || principals
+            .iter()
+            .any(|principal| !base_principals.contains(principal))
+        || scopes.iter().any(|scope| !base_scopes.contains(scope))
+        || grant_lifetime_secs > base_lifetime
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,6 +674,22 @@ mod tests {
     }
 
     const OPERATOR_SCOPES: &[&str] = &["*"];
+
+    #[test]
+    fn uppercase_principal_is_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let mut value = body();
+        value["principals"] = json!([format!("pid:v1:{upper}")]);
+        let error = parsed(&value).expect_err("refused").to_string();
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(
+            error.contains(&format!("did you mean `pid:v1:{lower}`?")),
+            "{error}"
+        );
+        assert!(!is_principal_id(&format!("pid:v1:{upper}")));
+        assert!(is_principal_id(&format!("pid:v1:{lower}")));
+    }
 
     fn operator_scopes() -> Vec<String> {
         OPERATOR_SCOPES.iter().map(|s| (*s).to_owned()).collect()
@@ -899,5 +998,98 @@ mod tests {
             EnrolmentEvidence::parse(&format!("fp:{}", "a".repeat(64))),
             None
         );
+    }
+
+    fn with(mutate: impl Fn(&mut Value)) -> Value {
+        let mut candidate = body();
+        mutate(&mut candidate);
+        candidate
+    }
+
+    #[test]
+    fn a_judged_self_enrolment_widening_is_a_principal_scope_or_lifetime_gain() {
+        let base = body();
+        for (what, candidate) in [
+            (
+                "principal added",
+                with(|b| b["principals"] = json!([principal('a'), principal('b')])),
+            ),
+            (
+                "principal replaced",
+                with(|b| b["principals"] = json!([principal('b')])),
+            ),
+            (
+                "scope added",
+                with(|b| {
+                    b["scopes"] = json!(["ryeos.execute.service.vault/list", "ryeos.fetch.item.x"])
+                }),
+            ),
+            (
+                "lifetime raised",
+                with(|b| b["grant_lifetime_secs"] = json!(7200)),
+            ),
+        ] {
+            assert!(super::widens(&base, &candidate), "{what}");
+        }
+    }
+
+    #[test]
+    fn off_to_opened_is_wider() {
+        let off = with(|b| b["principals"] = json!([]));
+        assert!(super::widens(&off, &body()));
+        assert!(super::widens(&super::grants_nothing(), &body()));
+    }
+
+    #[test]
+    fn a_lowered_or_removed_self_enrolment_is_not_wider() {
+        let base = body();
+        for (what, candidate) in [
+            (
+                "lifetime lowered",
+                with(|b| b["grant_lifetime_secs"] = json!(60)),
+            ),
+            ("principals removed", with(|b| b["principals"] = json!([]))),
+            ("scopes removed", with(|b| b["scopes"] = json!([]))),
+            (
+                "renewal window raised alone",
+                with(|b| b["renew_before_secs"] = json!(900)),
+            ),
+        ] {
+            assert!(!super::widens(&base, &candidate), "{what}");
+        }
+        let two = with(|b| b["principals"] = json!([principal('a'), principal('b')]));
+        assert!(!super::widens(&two, &base));
+    }
+
+    #[test]
+    fn a_same_self_enrolment_body_is_not_wider() {
+        assert!(!super::widens(&body(), &body()));
+        assert!(!super::widens(
+            &super::grants_nothing(),
+            &super::grants_nothing()
+        ));
+    }
+
+    #[test]
+    fn an_unparsable_self_enrolment_body_is_not_judged() {
+        for unparsable in [
+            json!({"schema": 1}),
+            with(|b| b["schema"] = json!(2)),
+            with(|b| {
+                b.as_object_mut().unwrap().remove("scopes");
+            }),
+        ] {
+            assert!(!super::parses(&unparsable));
+            assert!(super::widens(&super::grants_nothing(), &unparsable));
+        }
+        assert!(super::parses(&body()));
+        assert!(super::parses(&super::grants_nothing()));
+    }
+
+    #[test]
+    fn a_new_self_enrolment_section_is_judged_against_an_empty_base() {
+        assert!(super::widens(&super::grants_nothing(), &body()));
+        let closed = with(|b| b["principals"] = json!([]));
+        assert!(!super::widens(&super::grants_nothing(), &closed));
     }
 }

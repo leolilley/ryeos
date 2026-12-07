@@ -149,10 +149,222 @@ pub fn prepare_thread_scope_only(
         });
     }
     reservation.scope_recovery = Some(recovery);
+    let scope = match state.isolation.job_scope_limits() {
+        Some(limits) => match limit_job_scope(scope, limits) {
+            Ok(scope) => scope,
+            Err(refusal) => {
+                // The bound scope never ran anything: terminate and clear it
+                // through its journal before refusing the launch.
+                return Err(match cleanup_thread_scope_only(state, &reservation) {
+                    Ok(()) => anyhow::Error::new(refusal),
+                    Err(cleanup) => anyhow::Error::new(refusal).context(format!(
+                        "unlaunched limited scope cleanup remains unproved: {cleanup:#}"
+                    )),
+                });
+            }
+        },
+        None => scope,
+    };
     Ok(PreparedThreadProcessScope {
         reservation,
         scope: Some(scope),
     })
+}
+
+/// The structured code a launch is refused with when its job scope's own
+/// memory ceiling could not be installed and read back.
+pub const JOB_MEMORY_LIMIT_UNAVAILABLE: &str = "job_memory_limit_unavailable";
+
+/// A job scope whose ceiling could not be installed: the job never runs
+/// without the ceiling the node reports for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobMemoryLimitUnavailable {
+    pub limit_bytes: u64,
+    pub reason: String,
+}
+
+impl std::fmt::Display for JobMemoryLimitUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{JOB_MEMORY_LIMIT_UNAVAILABLE}: the job's memory ceiling ({} bytes) could not be \
+             installed on its scope: {}",
+            self.limit_bytes, self.reason
+        )
+    }
+}
+
+impl std::error::Error for JobMemoryLimitUnavailable {}
+
+/// The structured code a launch is refused with when its declared memory
+/// bound exceeds the node's per-job ceiling.
+pub const JOB_MEMORY_BOUND_ABOVE_CEILING: &str = "job_memory_bound_above_ceiling";
+
+/// A declared memory bound the node's per-job ceiling cannot honour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobMemoryBoundAboveCeiling {
+    pub declared_bytes: u64,
+    pub ceiling_bytes: u64,
+}
+
+impl std::fmt::Display for JobMemoryBoundAboveCeiling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{JOB_MEMORY_BOUND_ABOVE_CEILING}: the declared memory bound ({} bytes) exceeds this \
+             node's per-job ceiling ({} bytes)",
+            self.declared_bytes, self.ceiling_bytes
+        )
+    }
+}
+
+impl std::error::Error for JobMemoryBoundAboveCeiling {}
+
+/// Admit a declared memory bound only within the node's per-job ceiling.
+pub fn admit_declared_memory_bound(
+    declared_bytes: u64,
+    ceiling_bytes: u64,
+) -> Result<(), JobMemoryBoundAboveCeiling> {
+    if declared_bytes > ceiling_bytes {
+        return Err(JobMemoryBoundAboveCeiling {
+            declared_bytes,
+            ceiling_bytes,
+        });
+    }
+    Ok(())
+}
+
+/// The structured code a thread fails with when the kernel killed its job
+/// scope for exceeding the scope's own memory ceiling.
+pub const JOB_MEMORY_LIMIT_EXCEEDED: &str = "job_memory_limit_exceeded";
+
+/// The metadata field recording that an ended job's memory events could not
+/// be read; the exit-derived outcome then stands unchanged.
+pub const MEMORY_EVENTS_UNAVAILABLE: &str = "memory_events_unavailable";
+
+/// The reason recorded under [`MEMORY_EVENTS_UNAVAILABLE`] when the kernel
+/// killed in a job's scope for memory but the scope recorded no limit of its
+/// own. The runner at job end and the reconciler of a dead thread both record
+/// this one text.
+pub const UNBOUNDED_KILL_REASON: &str =
+    "the scope was killed for memory but recorded no limit of its own";
+
+/// Completion metadata key: the kernel killed in the job's scope for a limit
+/// that was not the job's own (an enclosing cgroup's, or a global OOM).
+pub const MEMORY_KILLED_BY_ENCLOSING_OOM: &str = "memory_killed_by_enclosing_oom";
+
+fn insert_metadata(
+    completion: &mut ryeos_engine::contracts::ExecutionCompletion,
+    key: &str,
+    value: serde_json::Value,
+) {
+    let metadata = completion
+        .metadata
+        .get_or_insert_with(|| serde_json::json!({}));
+    if let Some(object) = metadata.as_object_mut() {
+        object.insert(key.to_owned(), value);
+    }
+}
+
+/// Judge an ended job from its scope's kernel memory record, never from its
+/// exit status. A kill at the scope's own limit replaces the outcome with
+/// `job_memory_limit_exceeded` naming that limit. A failed read keeps the
+/// exit outcome and records why in the completion's metadata.
+pub fn apply_job_memory_outcome(
+    completion: &mut ryeos_engine::contracts::ExecutionCompletion,
+    outcome: Result<lillux::ScopeMemoryOutcome, String>,
+) {
+    match outcome {
+        Ok(outcome) => {
+            let limit_bytes = match outcome.verdict() {
+                lillux::ScopeMemoryVerdict::NotKilled => return,
+                lillux::ScopeMemoryVerdict::KilledAtOwnLimit { limit_bytes } => limit_bytes,
+                lillux::ScopeMemoryVerdict::KilledByEnclosingOom => {
+                    insert_metadata(
+                        completion,
+                        MEMORY_KILLED_BY_ENCLOSING_OOM,
+                        serde_json::json!({
+                            "oom_kill": outcome.events.oom_kill,
+                            "oom_group_kill": outcome.events.oom_group_kill,
+                        }),
+                    );
+                    return;
+                }
+                lillux::ScopeMemoryVerdict::KilledWithoutOwnLimit => {
+                    insert_metadata(
+                        completion,
+                        MEMORY_EVENTS_UNAVAILABLE,
+                        serde_json::Value::String(UNBOUNDED_KILL_REASON.to_owned()),
+                    );
+                    return;
+                }
+            };
+            completion.status = ryeos_engine::contracts::ThreadTerminalStatus::Failed;
+            completion.outcome_code = Some(JOB_MEMORY_LIMIT_EXCEEDED.to_owned());
+            completion.result = None;
+            completion.error = Some(serde_json::json!({
+                "code": JOB_MEMORY_LIMIT_EXCEEDED,
+                "limit_bytes": limit_bytes,
+                "message": format!(
+                    "the job exceeded its memory ceiling of {limit_bytes} bytes and the kernel \
+                     killed its whole scope"
+                ),
+                "oom_kill": outcome.events.oom_kill,
+                "oom_group_kill": outcome.events.oom_group_kill,
+            }));
+        }
+        Err(reason) => insert_metadata(
+            completion,
+            MEMORY_EVENTS_UNAVAILABLE,
+            serde_json::Value::String(reason),
+        ),
+    }
+}
+
+/// Where the node applies a per-job ceiling, a job whose scope could not be
+/// planned, allocated, limited or bound is refused as
+/// `job_memory_limit_unavailable`; it never runs in the controller's leaf.
+/// Reaching the delegation's descendant or task budget at allocation is
+/// this refusal too.
+pub fn require_job_scope(state: &crate::state::AppState, error: anyhow::Error) -> anyhow::Error {
+    let Some(limits) = state.isolation.job_scope_limits() else {
+        return error;
+    };
+    if error.downcast_ref::<JobMemoryLimitUnavailable>().is_some() {
+        return error;
+    }
+    anyhow::Error::new(JobMemoryLimitUnavailable {
+        limit_bytes: limits.maximum_memory_bytes,
+        reason: format!("{error:#}"),
+    })
+}
+
+/// Install the node's per-job limits on an unused scope (memory.max, swap 0,
+/// pids.max and the whole-scope OOM kill, each read back) before anything
+/// runs in it.
+pub fn limit_job_scope(
+    scope: lillux::ProcessScope,
+    limits: lillux::ProcessScopeResourceLimits,
+) -> Result<lillux::ProcessScope, JobMemoryLimitUnavailable> {
+    scope
+        .into_resource_limited(limits)
+        .map(lillux::ResourceLimitedProcessScope::into_process_scope)
+        .map_err(|(_, reason)| JobMemoryLimitUnavailable {
+            limit_bytes: limits.maximum_memory_bytes,
+            reason,
+        })
+}
+
+/// Remove a scope's cgroup leaf once its processes were terminated and
+/// waited gone. A failure leaves it stranded and reported; restart
+/// reconciliation retires it later.
+fn retire_terminated_scope(recovery: &lillux::ProcessScopeRecovery) {
+    if let Err(error) = recovery.retire_after_settlement() {
+        tracing::warn!(
+            %error,
+            "terminated scope was not removed; it stays stranded until reconciliation"
+        );
+    }
 }
 
 pub fn cleanup_thread_scope_only(
@@ -163,6 +375,7 @@ pub fn cleanup_thread_scope_only(
         recovery
             .terminate_and_wait(state.isolation.process_scope_control_timeout()?)
             .map_err(anyhow::Error::msg)?;
+        retire_terminated_scope(recovery);
     } else {
         reservation
             .scope_allocation
@@ -421,6 +634,28 @@ impl SelectedExecutionResources {
     }
 }
 
+/// The leaf name of the process scope reserved for one resource-bearing
+/// launch: `resource-` and the first 32 hex characters of the digest of its
+/// owner and the daemon generation. Allocation and any later search for the
+/// leaf derive it here, so the two cannot drift.
+pub fn process_resource_allocation_name(
+    owner_kind: &str,
+    owner_coordinate: &str,
+    daemon_generation_id: &str,
+) -> anyhow::Result<String> {
+    Ok(format!(
+        "resource-{}",
+        &lillux::sha256_hex(
+            lillux::canonical_json(&serde_json::json!({
+                "owner_kind": owner_kind,
+                "owner_coordinate": owner_coordinate,
+                "daemon_generation_id": daemon_generation_id,
+            }))?
+            .as_bytes(),
+        )[..32]
+    ))
+}
+
 /// Reserve exclusive device ownership and a durable Lillux process scope
 /// before any kernel process can be created.  An empty selection needs neither
 /// contract.  A retained reservation is recovery work, never relaunch input.
@@ -436,17 +671,11 @@ pub fn prepare_process_resource_scope(
     let allocation_limit = selected
         .max_concurrent_exclusive_allocations
         .context("resource-bearing launch lacks an allocation ceiling")?;
-    let allocation_name = format!(
-        "resource-{}",
-        &lillux::sha256_hex(
-            lillux::canonical_json(&serde_json::json!({
-                "owner_kind": owner_kind,
-                "owner_coordinate": owner_coordinate,
-                "daemon_generation_id": crate::runtime_db::daemon_generation_id(),
-            }))?
-            .as_bytes(),
-        )[..32]
-    );
+    let allocation_name = process_resource_allocation_name(
+        owner_kind,
+        owner_coordinate,
+        crate::runtime_db::daemon_generation_id(),
+    )?;
     let control_timeout = state.isolation.process_scope_control_timeout()?;
     let allocation = state.isolation.plan_process_scope(&allocation_name)?;
     let mut reservation = crate::runtime_db::ProcessResourceReservationRecord {
@@ -506,6 +735,23 @@ pub fn prepare_process_resource_scope(
         });
     }
     reservation.launch_authority.bind_local_scope(&recovery)?;
+    let scope = match state.isolation.job_scope_limits() {
+        Some(limits) => match limit_job_scope(scope, limits) {
+            Ok(scope) => scope,
+            Err(refusal) => {
+                return Err(
+                    match cleanup_process_resource_reservation(state, &reservation) {
+                        Ok(()) => anyhow::Error::new(refusal),
+                        Err(cleanup) => anyhow::Error::new(refusal).context(format!(
+                            "unlaunched limited resource scope cleanup remains unproved: \
+                             {cleanup:#}"
+                        )),
+                    },
+                );
+            }
+        },
+        None => scope,
+    };
     Ok(Some(PreparedProcessResourceScope {
         reservation,
         scope: Some(scope),
@@ -561,9 +807,12 @@ pub fn cleanup_process_resource_reservation(
             allocation,
             recovery,
         } => match recovery {
-            Some(recovery) => recovery
-                .terminate_and_wait(state.isolation.process_scope_control_timeout()?)
-                .map_err(anyhow::Error::msg)?,
+            Some(recovery) => {
+                recovery
+                    .terminate_and_wait(state.isolation.process_scope_control_timeout()?)
+                    .map_err(anyhow::Error::msg)?;
+                retire_terminated_scope(recovery);
+            }
             None => allocation
                 .discard_unlaunched()
                 .map_err(anyhow::Error::msg)?,
@@ -1110,6 +1359,95 @@ fn matched_facts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn completion(
+        status: ryeos_engine::contracts::ThreadTerminalStatus,
+    ) -> ryeos_engine::contracts::ExecutionCompletion {
+        serde_json::from_value(serde_json::json!({
+            "status": status,
+            "outcome_code": "exit_1",
+            "error": {"message": "exited 137"},
+        }))
+        .unwrap()
+    }
+
+    fn outcome(oom_kill: u64, limit_bytes: Option<u64>) -> lillux::ScopeMemoryOutcome {
+        lillux::ScopeMemoryOutcome {
+            events: lillux::ScopeMemoryEvents {
+                max: oom_kill,
+                oom: oom_kill,
+                oom_kill,
+                oom_group_kill: 0,
+            },
+            limit_bytes,
+        }
+    }
+
+    #[test]
+    fn a_declared_bound_above_the_ceiling_is_refused_naming_both() {
+        assert_eq!(admit_declared_memory_bound(7 << 30, 7 << 30), Ok(()));
+        let refused = admit_declared_memory_bound((7 << 30) + 1, 7 << 30).unwrap_err();
+        let text = refused.to_string();
+        assert!(text.starts_with(JOB_MEMORY_BOUND_ABOVE_CEILING), "{text}");
+        assert!(text.contains(&((7_u64 << 30) + 1).to_string()), "{text}");
+        assert!(text.contains(&(7_u64 << 30).to_string()), "{text}");
+    }
+
+    #[test]
+    fn a_kill_at_the_scope_limit_is_the_typed_failure_never_the_exit() {
+        use ryeos_engine::contracts::ThreadTerminalStatus;
+        let mut killed = completion(ThreadTerminalStatus::Failed);
+        apply_job_memory_outcome(&mut killed, Ok(outcome(1, Some(7 << 30))));
+        assert_eq!(
+            killed.outcome_code.as_deref(),
+            Some(JOB_MEMORY_LIMIT_EXCEEDED)
+        );
+        assert_eq!(
+            killed.error.as_ref().unwrap()["code"],
+            JOB_MEMORY_LIMIT_EXCEEDED
+        );
+        assert_eq!(killed.error.as_ref().unwrap()["limit_bytes"], 7_u64 << 30);
+        assert!(matches!(killed.status, ThreadTerminalStatus::Failed));
+
+        // No kill: the exit-derived outcome stands, whatever the exit was.
+        let mut clean = completion(ThreadTerminalStatus::Failed);
+        apply_job_memory_outcome(&mut clean, Ok(outcome(0, Some(7 << 30))));
+        assert_eq!(clean.outcome_code.as_deref(), Some("exit_1"));
+
+        // A kill with no limit of the scope's own is not this failure; the
+        // exit stands and the metadata says why.
+        let mut unbounded = completion(ThreadTerminalStatus::Failed);
+        apply_job_memory_outcome(&mut unbounded, Ok(outcome(1, None)));
+        assert_eq!(unbounded.outcome_code.as_deref(), Some("exit_1"));
+        assert_eq!(
+            unbounded.metadata.as_ref().unwrap()[MEMORY_EVENTS_UNAVAILABLE],
+            "the scope was killed for memory but recorded no limit of its own"
+        );
+
+        // A kill raised by an enclosing limit (the scope's own `oom` is 0)
+        // keeps the exit and records the counters.
+        let mut enclosing = completion(ThreadTerminalStatus::Failed);
+        let mut record = outcome(1, Some(7 << 30));
+        record.events.oom = 0;
+        apply_job_memory_outcome(&mut enclosing, Ok(record));
+        assert_eq!(enclosing.outcome_code.as_deref(), Some("exit_1"));
+        let metadata = enclosing.metadata.as_ref().unwrap();
+        assert_eq!(metadata[MEMORY_KILLED_BY_ENCLOSING_OOM]["oom_kill"], 1);
+        assert_eq!(
+            metadata[MEMORY_KILLED_BY_ENCLOSING_OOM]["oom_group_kill"],
+            0
+        );
+
+        // An unreadable record never guesses an OOM.
+        let mut unread = completion(ThreadTerminalStatus::Completed);
+        apply_job_memory_outcome(&mut unread, Err("scope gone".to_owned()));
+        assert_eq!(unread.outcome_code.as_deref(), Some("exit_1"));
+        assert!(matches!(unread.status, ThreadTerminalStatus::Completed));
+        assert_eq!(
+            unread.metadata.as_ref().unwrap()[MEMORY_EVENTS_UNAVAILABLE],
+            "scope gone"
+        );
+    }
     use ryeos_engine::contracts::{ExecutionResourceAllocation, ExecutionTargetLimits};
 
     fn descriptor() -> NodeExecutionResourceDescriptor {
@@ -1139,7 +1477,7 @@ mod tests {
         .unwrap();
         let tariff = ryeos_accounting::ResourceTariffDocument {
             version: ryeos_accounting::RESOURCE_TARIFF_VERSION,
-            currency: ryeos_accounting::Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "test".to_string(),
             charge_class: ryeos_accounting::ResourceChargeClass::InternalAllocation,
             rate_per_million_milliseconds: ryeos_accounting::UsdNanos::from_nanos(1).unwrap(),

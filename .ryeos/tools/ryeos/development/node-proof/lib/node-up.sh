@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T03:05:02Z:7183c01ce686160be3b1954bc24638be09007a4592b80e9afc099f5a4d1b1b6f:ke8oywkjTwFpJosEiVdprH1g0hY724X5OlGqUf+caswIUqqzWUvbwE+7D+pvdFOKmT3HIZtwnnEadLloxEIuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T21:05:20Z:9d63bd9f268766192f36a4db5b30377e14cf3f837b16b0223dca23fa75146b7c:gwiafHl0EEKMosbpf625scOUDCrKm872t/IgV4w5qi7t1N6J4SWf+Jf1LWSie6Kl0+942Z5QgOl9j71cKfGsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -101,9 +101,15 @@ while (($#)); do
         --ryeos) ryeos_src="${2:-}"; shift 2 ;;
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
+        --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
+        --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
     esac
 done
+[[ "$node_memory_bytes" =~ ^[1-9][0-9]*$ && "$controller_reserve_bytes" =~ ^[1-9][0-9]*$ ]] \
+    || { printf 'node-up: --node-memory-bytes and --controller-reserve-bytes must be positive byte counts\n' >&2; exit 2; }
+(( controller_reserve_bytes < node_memory_bytes )) \
+    || { printf 'node-up: the controller reserve must be below the node memory\n' >&2; exit 2; }
 
 # A loopback bind only: 127.0.0.0/8 with a port, or [::1] with a port. Checked
 # before anything is installed or written.
@@ -315,14 +321,33 @@ save_state
 
 if [[ "$mode" == hosted ]]; then
     # The node's administrator needs an identity id map for the namespace, and
-    # tini is the enclosure's init (the image's own).
+    # tini is the enclosure's init: the release image's own build. Shipped node
+    # policy trusts tini by name and digest, so the runner gets the Debian
+    # package of the version Dockerfile.release pins, its binary checked
+    # against the digest Dockerfile.release checks, at /usr/bin/tini.
     for file in /etc/subuid /etc/subgid; do
         sudo -n grep -qx 'root:0:65536' "$file" 2>/dev/null \
             || echo 'root:0:65536' | sudo -n tee -a "$file" >/dev/null
     done
-    command -v tini >/dev/null \
-        || "$(dirname "$0")/../../runner-host/lib/apt-install.sh" --runtime-only tini >&2
+    dockerfile="$(cd "$(dirname "$0")/../../../../../.." && pwd)/Dockerfile.release"
+    [[ -f "$dockerfile" ]] || fail "no Dockerfile.release at $dockerfile"
+    tini_version="$(sed -n 's/.*ca-certificates .* tini=\([^ ]*\).*/\1/p' "$dockerfile" | sort -u)"
+    tini_digest="$(sed -n 's/^RUN echo "\([0-9a-f]\{64\}\)  \/usr\/bin\/tini" | sha256sum -c -$/\1/p' "$dockerfile" | sort -u)"
+    [[ "$(wc -w <<<"$tini_version")" == 1 && "$(wc -w <<<"$tini_digest")" == 1 ]] \
+        || fail "Dockerfile.release must pin one tini version and one digest"
+    tini_work="$(mktemp -d -- "$work/tini.XXXXXX")"
+    curl -fsSL --retry 4 -o "$tini_work/tini.deb" \
+        "https://deb.debian.org/debian/pool/main/t/tini/tini_${tini_version}_amd64.deb" \
+        || fail "could not fetch tini $tini_version"
+    dpkg-deb -x "$tini_work/tini.deb" "$tini_work/root"
+    echo "$tini_digest  $tini_work/root/usr/bin/tini" | sha256sum -c - >/dev/null \
+        || fail "the fetched tini $tini_version is not the digest Dockerfile.release checks"
+    sudo -n install -o root -g root -m 0755 -- "$tini_work/root/usr/bin/tini" /usr/bin/tini
+    rm -rf -- "$tini_work"
     tini_bin="$(command -v tini)" || fail "tini is not installed"
+    [[ "$(sha256sum -- "$tini_bin" | awk '{print $1}')" == "$tini_digest" ]] \
+        || fail "the tini on PATH ($tini_bin) is not the pinned build"
+    printf 'node-up: tini %s (%s) at %s\n' "$tini_version" "$tini_digest" "$tini_bin" >&2
 
     # The enclosing cgroup: finite memory and processes, the limits the floor's
     # limits:enclosure asks for, with the numbers host setup would give.

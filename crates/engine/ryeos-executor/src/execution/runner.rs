@@ -6469,7 +6469,8 @@ pub async fn run_and_wait(
     let wait_requires_process_scope = with_host_access_containment(
         admitted_root_requires_process_scope(&wait_launch_metadata, state.isolation.is_enforced())?,
         params.host_access.as_ref(),
-    );
+    )
+    .with_job_ceiling(state.isolation.job_scope_limits().is_some());
     let dispatch_effect_identity = if let Some(prepared) = params.effect_authority.as_ref() {
         if !params
             .resolved
@@ -7239,6 +7240,9 @@ pub async fn run_and_wait(
     .await
     {
         Ok(mut c) => {
+            if let Some(outcome) = wait_settlement.scope_memory_outcome() {
+                ryeos_app::execution_resources::apply_job_memory_outcome(&mut c, outcome);
+            }
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
@@ -7246,6 +7250,7 @@ pub async fn run_and_wait(
                     wait_settlement.into_unsettled_failure(error),
                 ));
             }
+            wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
             c
         }
@@ -7257,6 +7262,7 @@ pub async fn run_and_wait(
                         .context(format!("observe waiting execution: {join_err:#}")),
                 );
             }
+            wait_settlement.retire_scope_after_settlement();
             guard.fail_thread("process_observation_failed");
             guard.cleanup();
             return Err(join_err);
@@ -8252,7 +8258,8 @@ async fn dispatch_detached_bg_task(
         &admitted_launch_metadata,
         bg_state.isolation.is_enforced(),
     ) {
-        Ok(required) => with_host_access_containment(required, bg_host_access.as_ref()),
+        Ok(required) => with_host_access_containment(required, bg_host_access.as_ref())
+            .with_job_ceiling(bg_state.isolation.job_scope_limits().is_some()),
         Err(error) => {
             tracing::error!(thread_id = %bg_thread_id, %error, "invalid retained process-scope requirement");
             let _ = fail_settled_unattached_thread(
@@ -8827,6 +8834,7 @@ async fn dispatch_detached_bg_task(
         wait_workspace_lifeline,
     )
     .await;
+    let memory_outcome = detached_settlement.scope_memory_outcome();
     if let Err(error) = detached_settlement.settle_after_reap() {
         tracing::error!(thread_id = %bg_thread_id, %error, "detached process settlement refused; no capture or publication");
         let failure = detached_settlement.into_unsettled_failure(error);
@@ -8838,10 +8846,14 @@ async fn dispatch_detached_bg_task(
         );
         return;
     }
+    detached_settlement.retire_scope_after_settlement();
     // Extract the execution dir path while the Arc is still alive.
     let bg_exec_dir_path = bg_temp_dir.as_ref().and_then(|g| g.path());
     match wait_result {
         Ok(mut completion) => {
+            if let Some(outcome) = memory_outcome {
+                ryeos_app::execution_resources::apply_job_memory_outcome(&mut completion, outcome);
+            }
             record_deadline_cut(&mut completion, bg_deadline_cut);
             // The whole process tree settled above (settle_after_reap).
             let candidate_integration_completion = match settle_candidate_integration_completion(
@@ -10162,7 +10174,7 @@ pub fn readmit_resumed_live_project(
 /// with, through the same admission a launch of that path goes through. The
 /// key is judged by key alone: the configured operator key or an active
 /// operator signer names any directory the node allows; any other key,
-/// including one linked to the operator's owner, needs a checkout registered
+/// including another key of the operator's principal, needs a checkout registered
 /// to an owner it speaks for. A key that has been revoked or retired and a
 /// checkout that has been unregistered all refuse.
 pub fn readmit_live_project(
@@ -11124,6 +11136,26 @@ enum RecoveredToolAdmission {
     Refused(anyhow::Error),
 }
 
+/// The failure record of a thread refused for what its node requirements
+/// declare. A [`NodeRequirementRefused`] puts its own code and its unmet
+/// entries in structured fields beside the message; any other failure keeps
+/// the coarse class code and the message alone.
+///
+/// [`NodeRequirementRefused`]: ryeos_app::node_requirement_admission::NodeRequirementRefused
+fn node_requirement_failure_record(error: &anyhow::Error) -> Value {
+    let message = format!("{error:#}");
+    let Some(refused) = error.chain().find_map(|cause| {
+        cause.downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
+    }) else {
+        return json!({"code": "node_requirement_refused", "message": message});
+    };
+    let mut record = json!({"code": refused.code.as_str(), "message": message});
+    if let Some(details) = refused.details() {
+        record["details"] = details;
+    }
+    record
+}
+
 /// Judge a recovered direct tool's `requires.node` list and declared
 /// credential kind's list with the same admission a fresh tool launch
 /// applies, bounding how long `row` may meet an unreadable report.
@@ -11134,8 +11166,8 @@ fn admit_recovered_tool_node_requirements(
     requires: Option<&Value>,
 ) -> RecoveredToolAdmission {
     use ryeos_app::node_requirement_admission::{
-        NodeRequirementRefused, admit_item_requirements, bound_unreadable_report_retries,
-        is_report_unreadable,
+        NodeRequirementRefused, NodeRequirementRefusedCode, admit_item_requirements,
+        bound_unreadable_report_retries, is_report_unreadable,
     };
     let Some(requires) = requires else {
         return RecoveredToolAdmission::Admitted;
@@ -11143,9 +11175,13 @@ fn admit_recovered_tool_node_requirements(
     let requires = match ryeos_bundle::runtime_authority::parse_runtime_requires_block(requires) {
         Ok(requires) => requires,
         Err(reason) => {
-            return RecoveredToolAdmission::Refused(anyhow::Error::new(NodeRequirementRefused(
-                format!("launch refused: {item_ref}: invalid `requires`: {reason}"),
-            )));
+            return RecoveredToolAdmission::Refused(anyhow::Error::new(
+                NodeRequirementRefused::new(
+                    NodeRequirementRefusedCode::DeclarationInvalid,
+                    format!("launch refused: {item_ref}: invalid `requires`: {reason}"),
+                )
+                .with_facts(json!({"item": item_ref, "reason": reason.to_string()})),
+            ));
         }
     };
     match bound_unreadable_report_retries(row, admit_item_requirements(node, item_ref, &requires)) {
@@ -11240,10 +11276,7 @@ async fn run_existing_recovered_thread(
     if let Some(error) = node_refusal {
         guard.fail_thread_with_error(
             "node_requirement_refused",
-            json!({
-                "code": "node_requirement_refused",
-                "message": format!("{error:#}"),
-            }),
+            node_requirement_failure_record(&error),
         );
         guard.cleanup();
         return Err(ResumeError::Other(error));
@@ -11842,11 +11875,43 @@ mod tests {
         ) else {
             panic!("a node without the guarantee admitted the recovered tool");
         };
-        let text = &error.downcast_ref::<NodeRequirementRefused>().unwrap().0;
+        let text = &error
+            .downcast_ref::<NodeRequirementRefused>()
+            .unwrap()
+            .message;
         assert!(
             text.contains("requires.node persistence:durable_state"),
             "{text}"
         );
+        // A `requires` block that is not a declaration is refused with the
+        // item and the parse reason as structured details.
+        let bad = json!({"node": "not a list"});
+        let RecoveredToolAdmission::Refused(error) = admit_recovered_tool_node_requirements(
+            &lacking,
+            "T-recovered-bad",
+            "tool:fixture/durable",
+            Some(&bad),
+        ) else {
+            panic!("an invalid requires block was admitted");
+        };
+        let refused = error.downcast_ref::<NodeRequirementRefused>().unwrap();
+        assert_eq!(
+            refused.code.as_str(),
+            "node_requirement_declaration_invalid"
+        );
+        let details = refused.details().unwrap();
+        assert_eq!(details["item"], "tool:fixture/durable");
+        assert_eq!(
+            details["reason"].as_str().unwrap(),
+            ryeos_bundle::runtime_authority::parse_runtime_requires_block(&bad)
+                .unwrap_err()
+                .to_string()
+        );
+        assert_eq!(details.as_object().unwrap().len(), 2);
+        // The thread's failure record copies the code and the details.
+        let record = node_requirement_failure_record(&error);
+        assert_eq!(record["code"], "node_requirement_declaration_invalid");
+        assert_eq!(record["details"], details);
         // A report that does not stand is a refusal too.
         let stale = node(|| anyhow::bail!("the recorded node capability report is stale"));
         assert!(matches!(
