@@ -118,6 +118,24 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### version crates/daemon/ryeos-api/src/handlers/records.rs::DEFINITIONS_SCHEMA
+
+The records service lists its record definitions under a new read schema, `ryeos.read.records.definitions/v1`, from the service `records/definitions`. A record definition now names a reader built into the daemon and states only how its answers are shaped.
+
+Operator steps:
+- Call `records/definitions` where you called `records/kinds`, and pass `record_definition` where you passed `record_kind`. Grants and read-disclosure entries naming `records/kinds` name `records/definitions` now; the shipped profiles already do.
+
+Detector: D3b: the installed bundles differ from the new bundle tree, which carries the renamed service and record items.
+
+### version crates/daemon/ryeos-api/src/handlers/records.rs::KINDS_SCHEMA
+
+The read schema `ryeos.read.records.kinds/v1` and the service `records/kinds` are removed with no alias; `records/definitions` replaces them (see the entry for `DEFINITIONS_SCHEMA`).
+
+Operator steps:
+- None beyond the renamed service call in the `DEFINITIONS_SCHEMA` entry; an installed node takes the new bundle tree through `ryeos node upgrade`.
+
+Detector: D3b: the installed bundles differ from the new bundle tree.
+
 ### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
 
 The terminal client now reads the node's operator genesis record (`<app>/.ryeos/node/operator/genesis.json`, schema `ryeos/operator-genesis/v1`) to decide whether its signer is the configured operator: it mints the operator's local seat only when it is linked to this app root's own daemon and its key is the operator key the record names, and otherwise asks for a hosted-lane seat. This constant is the client's copy of the schema id the node already writes and reads; no format changes, and no record is written by the client.
