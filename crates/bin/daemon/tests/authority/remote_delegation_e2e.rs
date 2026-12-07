@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
 
-const HOSTED_REMOTE: &str = "hosted";
+pub(super) const HOSTED_REMOTE: &str = "hosted";
 
 const THREADS_CAP: &str = "ryeos.execute.service.remote/admin";
 const VAULT_LIST: &str = "ryeos.execute.service.vault/list";
@@ -61,12 +61,12 @@ fn u2_key() -> SigningKey {
     SigningKey::from_bytes(&[173_u8; 32])
 }
 
-/// A key linked to the origin operator's owner that holds no signer entry.
-fn linked_key() -> SigningKey {
+/// A key the origin operator's principal record adds, holding no signer entry.
+fn added_key() -> SigningKey {
     SigningKey::from_bytes(&[174_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+pub(super) fn fingerprint(key: &SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
@@ -77,7 +77,7 @@ fn now() -> u64 {
         .as_secs()
 }
 
-fn strings(values: &[&str]) -> Vec<String> {
+pub(super) fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
@@ -163,15 +163,35 @@ fn authorize_remote_principal(
     Ok(())
 }
 
-struct Pair {
-    origin: DaemonHarness,
-    origin_fixture: FastFixture,
-    hosted: DaemonHarness,
-    hosted_fixture: FastFixture,
-    http: reqwest::Client,
+pub(super) struct Pair {
+    pub(super) origin: DaemonHarness,
+    pub(super) origin_fixture: FastFixture,
+    pub(super) hosted: DaemonHarness,
+    pub(super) hosted_fixture: FastFixture,
+    pub(super) http: reqwest::Client,
 }
 
+/// The grants U1 holds on HOSTED in the ordinary pair.
+const DEFAULT_U1_HOSTED_SCOPES: &[&str] = &[
+    VAULT_LIST,
+    VAULT_SET,
+    REVOKE_CAP,
+    BUNDLE_EXPORT,
+    OBJECTS_GET,
+];
+
 async fn start_pair() -> Result<Pair> {
+    start_pair_with(None, DEFAULT_U1_HOSTED_SCOPES).await
+}
+
+/// The ordinary pair, with ORIGIN's remote optionally bound to a local
+/// project (a `full_project` binding naming the project the checkout
+/// declares) and U1's grant on HOSTED set to `u1_hosted_scopes`; an empty
+/// list writes no grant for U1 at all.
+pub(super) async fn start_pair_with(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
     let u2 = u2_key();
@@ -198,28 +218,21 @@ async fn start_pair() -> Result<Pair> {
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
             )?;
-            // A key joined to the operator's owner by a link the operator
-            // signs; it is not a signer, so it is not the operator.
+            // A key the operator's principal record adds; it is not a signer,
+            // so it is not the operator.
             authorize_local_client(
                 state_path,
                 fixture,
-                &linked_key(),
+                &added_key(),
                 &["ryeos.execute.service.remote/pull"],
             )?;
-            let owner = ryeos_engine::trust::SuccessionGraph::default()
-                .ownership_of(&fingerprint(&fixture.user))
-                .expect("the operator owns a principal")
-                .principal
-                .to_string();
-            ryeos_engine::trust::pin_link_for_tests(
+            ryeos_engine::trust::pin_principal_record_for_tests(
                 state_path,
                 &fixture.node,
                 &fixture.user,
-                &linked_key(),
-                &owner,
-                3600,
+                &[&added_key()],
             )
-            .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
             Ok(())
         },
         |_| {},
@@ -230,19 +243,15 @@ async fn start_pair() -> Result<Pair> {
         hosted_operator_key(),
         |state_path, _, fixture| {
             authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
-            authorize_remote_principal(
-                state_path,
-                fixture,
-                &u1,
-                &origin_site,
-                &[
-                    VAULT_LIST,
-                    VAULT_SET,
-                    REVOKE_CAP,
-                    BUNDLE_EXPORT,
-                    OBJECTS_GET,
-                ],
-            )?;
+            if !u1_hosted_scopes.is_empty() {
+                authorize_remote_principal(
+                    state_path,
+                    fixture,
+                    &u1,
+                    &origin_site,
+                    u1_hosted_scopes,
+                )?;
+            }
             common::fast_fixture::register_config_fixture_bundle(
                 state_path,
                 STAGED_BUNDLE,
@@ -255,6 +264,26 @@ async fn start_pair() -> Result<Pair> {
         |_| {},
     )
     .await?;
+    let project_bindings = match bound_project {
+        Some(local) => {
+            let canonical = ryeos_api::remote::config::canonical_local_project_path(local)?;
+            HashMap::from([(
+                ryeos_api::remote::config::local_project_identity(&canonical)?.to_owned(),
+                ryeos_api::remote::config::RemoteProjectBinding {
+                    project_name: ryeos_state::project_identity::ProjectDeclaration::declared_name(
+                        local,
+                    )?
+                    .context("the bound local checkout declares a project name")?,
+                    remote_owner: format!("pid:v1:{}", "a".repeat(64))
+                        .parse()
+                        .expect("fixture project owner principal"),
+                    remote_project_path: "/srv/remote-worker-refusals/project".to_owned(),
+                    sync_scope: ryeos_api::remote::config::ProjectSyncScope::FullProject,
+                },
+            )])
+        }
+        None => HashMap::new(),
+    };
     let hosted_node = hosted_node_key();
     let public =
         base64::engine::general_purpose::STANDARD.encode(hosted_node.verifying_key().as_bytes());
@@ -270,7 +299,7 @@ async fn start_pair() -> Result<Pair> {
             site_id: hosted_fixture.site_id(),
             vault_fingerprint: "sha256:delegation-e2e-vault".to_owned(),
             ingest_ignore: None,
-            project_bindings: HashMap::new(),
+            project_bindings,
         },
         ryeos_api::remote::config::PinSource::DescriptorWithoutContact,
         None,
@@ -286,7 +315,7 @@ async fn start_pair() -> Result<Pair> {
 
 impl Pair {
     /// Call an ORIGIN service as `key`.
-    async fn origin_service(
+    pub(super) async fn origin_service(
         &self,
         key: &SigningKey,
         service: &str,
@@ -323,7 +352,11 @@ impl Pair {
 
     /// Sign a delegation with `key` for `hosted`, the way `ryeos remote
     /// delegate` does, and store it on ORIGIN.
-    async fn delegate(&self, key: &SigningKey, scopes: &[&str]) -> Result<SignedDelegation> {
+    pub(super) async fn delegate(
+        &self,
+        key: &SigningKey,
+        scopes: &[&str],
+    ) -> Result<SignedDelegation> {
         let (status, template) = self
             .origin_service(
                 key,
@@ -702,11 +735,11 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_linked_to_the_operators_owner_may_not_pull() -> Result<()> {
+async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
     let pair = start_pair().await?;
     let (status, body) = pair
         .origin_service(
-            &linked_key(),
+            &added_key(),
             "service:remote/pull",
             json!({
                 "remote": HOSTED_REMOTE,
@@ -723,7 +756,7 @@ async fn a_key_linked_to_the_operators_owner_may_not_pull() -> Result<()> {
     );
     assert!(
         body.to_string().contains("operator_key_required"),
-        "a linked key is not the operator: {body}"
+        "a key the record adds is not the operator: {body}"
     );
     Ok(())
 }
