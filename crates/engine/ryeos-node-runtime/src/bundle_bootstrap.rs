@@ -307,9 +307,13 @@ impl<'a> BundleBootstrapLoader<'a> {
             // is checked against that signer's scope: a registration that
             // names any key but the node's is refused as such, whatever that
             // key may sign. The verified signer is required again below.
-            if let Ok(raw) = std::fs::read_to_string(&path)
-                && let Some(header) =
-                    ryeos_engine::item_resolution::parse_signature_header(&raw, &envelope)
+            // The header is the file's first line; a bounded prefix of the
+            // pinned file is enough to read the signer it names.
+            if let Ok(prefix) = path.read_prefix(4096)
+                && let Some(header) = ryeos_engine::item_resolution::parse_signature_header(
+                    &String::from_utf8_lossy(&prefix),
+                    &envelope,
+                )
                 && header.signer_fingerprint != node_fingerprint
             {
                 return Err(BundleRegistrationRefusal::error(
@@ -318,7 +322,7 @@ impl<'a> BundleBootstrapLoader<'a> {
                         "{} is signed by {}, not by the node key {node_fingerprint}: bundle \
                          registrations are written only by the node's own `ryeos bundle \
                          install`: remove the file and reinstall the bundle",
-                        path.display(),
+                        path.path().display(),
                         header.signer_fingerprint
                     ),
                 ));
