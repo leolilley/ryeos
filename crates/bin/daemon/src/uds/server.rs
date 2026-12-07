@@ -40,6 +40,7 @@ mod accounting;
 mod consumer_verification;
 mod dedicated_sessions;
 mod routing;
+pub use routing::prime_own_executable_sha256;
 #[cfg(feature = "crash-qualification-test-support")]
 mod runtime_phase_cut;
 mod scoped_child;
