@@ -2056,10 +2056,15 @@ mod tests {
         let key = SigningKey::from_bytes(&[31u8; 32]);
         // Sealed under a fresh supplied secret that no process unlock holds.
         let unlock = lillux::crypto::write_test_key_file(&key_path, &key, "node").unwrap();
+        // The key cannot be opened: no unlock material at all, or another
+        // test's process unlock that opens none of its slots.
         let locked = NodeIdentity::load(&key_path).unwrap_err();
-        assert_eq!(
-            lillux::crypto::key_file::refusal_code(&locked),
-            Some("key_file_locked")
+        assert!(
+            matches!(
+                lillux::crypto::key_file::refusal_code(&locked),
+                Some("key_file_locked" | "key_file_no_slot_opens")
+            ),
+            "{locked:#}"
         );
         let opened = NodeIdentity::from_signing_key(
             lillux::crypto::load_signing_key_with(&key_path, &unlock).unwrap(),
