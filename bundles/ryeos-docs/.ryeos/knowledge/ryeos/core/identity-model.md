@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:19:21Z:68996c7684df1713fc4f374f8ed6bf22040f00e702b1433588275828ace8dd7f:3a6MiOijQejaGifIobfUxZF9oRNaf6tYkfIDQiRFijcZrTDGRh0pImW+MGCTo/RrC3L4kygrzC0D/UoDp1rWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T15:33:51Z:53a379f9896a7de1f96f3b13eb05625cca3c591a03c555f2fdc08c0186a6f006:zLBg6dd3HPICQoOkuNvwsPl6r1QwQ9u32Qdvwo1fXVhJtY8x3sHnzburvXvlojn3WJSaA5RiCu5MQrzhhlrZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -280,12 +280,11 @@ display and is never parsed back into authority.
 
 An owner is a different name: the principal that owns projects,
 `pid:v1:<sha256 of the key's inception record>`. Every key in a key's rotation
-lineage speaks for the same owner, and so does a key joined to it by a key
-link (see the CLI reference, "Rotation and keys"). A link carries ownership
-only, never scope, and expires. It is renewed by making a new link for the
-same key and owner before the old one ends; while both are live the owner does
-not change, and the old one lapses or is withdrawn by its id. A key with
-neither lineage nor link is its own owner.
+lineage speaks for the same owner, and so does a key that a principal record
+the node has pinned lists as active (see the CLI reference, "Rotation and
+keys"). A record carries ownership only, never scope: what the key may do comes
+from its own grant, and the grant's expiry limits it. A key with neither
+lineage nor record is its own owner.
 
 A grant's `label` is free text for people. Two grants may share a label and
 stay distinct, and code never matches on a label. The configured operator's

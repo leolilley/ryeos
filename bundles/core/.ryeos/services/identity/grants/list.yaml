@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T06:17:47Z:af304fb3a7b4f52473a3d9b04b0f2d58cb7ab68b43953145ab1b8b8dfb6bbac7:dAFVPuH2EyU3cYs85X6fkvBDjhTUTopjsFjB3F4eIbU2iencsXh4u3a3jPiIXKaQhU7WDxUjFjbTUrGGYSP0BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:24:43Z:62386aa6c16b3999e4e33770d909db377d4732fd5059065d1d52e07680d37618:r7vWRZ73EfWWPTHoN7Zn622cFyplX6VE9/zBAToR89c0tx/LRExgFN/ZabCAhogIEyjoVHYs/+glc85jKeFuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.grants.list
 class: owner_filtered
@@ -11,7 +11,7 @@ schema:
   limit: integer?
   cursor: string?
   if_revision: string?
-description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and its linked keys'. A token-admitted member's row also names its membership class and that class's scope ceiling."
+description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and those of the other keys its owner's principal record adds. A token-admitted member's row also names its membership class and that class's scope ceiling."
 disclosure:
   max_result_bytes: 1048576
   principal:
