@@ -739,8 +739,8 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
 
 /// A stage is not content the node holds: a pin re-scoped after staging so it
 /// no longer claims the bundle's namespace admits nothing at apply. The apply
-/// is refused with `bundle_namespace_not_claimed`; nothing is installed or
-/// registered.
+/// is refused with the closed code `bundle_namespace_not_claimed`; nothing is
+/// installed or registered.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims() {
     use ryeos_node::trust_registry::{Actor, Change, apply_change};
@@ -782,12 +782,7 @@ async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims()
 
     let result = receipt_result(&b, &request_digest);
     assert_eq!(result["outcome"], "refused", "{result:#}");
-    assert_eq!(result["code"], "admission_refused", "{result:#}");
-    let detail = result["detail"].as_str().unwrap_or_default();
-    assert!(
-        detail.contains("bundle_namespace_not_claimed"),
-        "{result:#}"
-    );
+    assert_eq!(result["code"], "bundle_namespace_not_claimed", "{result:#}");
     nothing_was_installed(&b);
     assert_eq!(registrations(&b), registrations_before);
 }

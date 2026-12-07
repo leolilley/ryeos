@@ -56,6 +56,12 @@ pub enum ApplyRefusalCode {
     /// Signer trust, node configuration or definition admission refused the
     /// bundle as the node stands now.
     AdmissionRefused,
+    /// The pin of the publisher that signed the manifest does not claim the
+    /// bundle id's first segment.
+    BundleNamespaceNotClaimed,
+    /// The manifest declares runtime authority the signing publisher's pin
+    /// does not grant the bundle's namespace.
+    BundleRuntimeAuthorityNotAdmitted,
     /// The publication lane's audit of the install's own copy refused the
     /// bundle: the detail starts with the audit's stable code.
     LaneRefused,
@@ -114,7 +120,7 @@ pub enum ApplyRefusalCode {
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -126,6 +132,8 @@ impl ApplyRefusalCode {
         Self::TreeDigestMismatch,
         Self::TreeChangedDuringInstall,
         Self::AdmissionRefused,
+        Self::BundleNamespaceNotClaimed,
+        Self::BundleRuntimeAuthorityNotAdmitted,
         Self::LaneRefused,
         Self::LaneEvidenceInvalid,
         Self::PublisherStandingRefused,
@@ -159,6 +167,8 @@ impl ApplyRefusalCode {
             Self::TreeDigestMismatch => "tree_digest_mismatch",
             Self::TreeChangedDuringInstall => "tree_changed_during_install",
             Self::AdmissionRefused => "admission_refused",
+            Self::BundleNamespaceNotClaimed => "bundle_namespace_not_claimed",
+            Self::BundleRuntimeAuthorityNotAdmitted => "bundle_runtime_authority_not_admitted",
             Self::LaneRefused => "lane_refused",
             Self::LaneEvidenceInvalid => "lane_evidence_invalid",
             Self::PublisherStandingRefused => "publisher_standing_refused",

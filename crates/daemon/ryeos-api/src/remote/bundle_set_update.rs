@@ -577,7 +577,8 @@ fn admit_member_under_pin(
         trust,
         &verified.signer_fingerprint,
         &verified.manifest,
-    )
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -627,8 +628,10 @@ mod member_admission_tests {
         let before = std::fs::read(tree.join(ryeos_engine::AI_DIR).join("manifest.yaml")).unwrap();
 
         let error = admit_member_under_pin(&tree, "demo", &trust_claiming(&["other"])).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("bundle_namespace_not_claimed"),
+        assert_eq!(
+            ryeos_bundle::manifest::BundlePinRefusal::find(&error)
+                .map(ryeos_bundle::manifest::BundlePinRefusal::code),
+            Some("bundle_namespace_not_claimed"),
             "{error:#}"
         );
         // The refusal touched nothing: the app root was never given.

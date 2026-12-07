@@ -3504,6 +3504,46 @@ fn read_official_publisher_claims(
     Ok((scope.clone(), receipt(&scope, statement)))
 }
 
+/// The seed install refused because some source bundles are not admitted by
+/// the pin of the publisher that signed them. Each refusal keeps its own
+/// structured code; the abort's [`code`](Self::code) is the first refused
+/// bundle's, in discovery order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedBundlesNotAdmitted {
+    /// Every refused bundle, in discovery order; never empty.
+    pub refused: Vec<ryeos_bundle::manifest::BundlePinRefusal>,
+    /// How many seed bundles were judged.
+    pub judged: usize,
+}
+
+impl SeedBundlesNotAdmitted {
+    /// Stable machine-readable code: the first refusal's.
+    pub fn code(&self) -> &'static str {
+        self.refused
+            .first()
+            .map_or("bundle_namespace_not_claimed", |refusal| refusal.code())
+    }
+}
+
+impl std::fmt::Display for SeedBundlesNotAdmitted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} of {} seed bundles are not admitted by their publisher's pin; none was \
+             installed. {}",
+            self.refused.len(),
+            self.judged,
+            self.refused
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        )
+    }
+}
+
+impl std::error::Error for SeedBundlesNotAdmitted {}
+
 /// Refuse the seed install when any source bundle's signed manifest is not
 /// admitted by the pin of the publisher that signed it. Every bundle of the
 /// seed set is judged before the first install, and every refusal is named,
@@ -3512,7 +3552,7 @@ fn admit_source_bundles_under_pins(
     discovered: &[(String, PathBuf)],
     trust: &TrustStore,
 ) -> Result<()> {
-    let mut refusals = Vec::new();
+    let mut refused = Vec::new();
     for (name, source_path) in discovered {
         let verified = ryeos_bundle::manifest::load_verified_manifest(
             &source_path.join(ryeos_engine::AI_DIR),
@@ -3525,19 +3565,16 @@ fn admit_source_bundles_under_pins(
             &verified.signer_fingerprint,
             &verified.manifest,
         ) {
-            refusals.push(format!("{refusal:#}"));
+            refused.push(refusal);
         }
     }
-    if refusals.is_empty() {
+    if refused.is_empty() {
         return Ok(());
     }
-    bail!(
-        "{} of {} seed bundles are not admitted by their publisher's pin; none was installed. \
-         {}",
-        refusals.len(),
-        discovered.len(),
-        refusals.join(" | ")
-    )
+    Err(anyhow::Error::new(SeedBundlesNotAdmitted {
+        refused,
+        judged: discovered.len(),
+    }))
 }
 
 /// Parse a `PUBLISHER_TRUST.toml` the operator named with `--trust-file`:
@@ -4583,11 +4620,27 @@ mod tests {
             &official,
             ryeos_engine::trust::SignerScope::publisher_default(),
         );
-        let error = format!(
-            "{:#}",
-            admit_source_bundles_under_pins(&set, &empty).unwrap_err()
+        let refused = admit_source_bundles_under_pins(&set, &empty).unwrap_err();
+        // The abort carries the code as a structured field, and so does each
+        // bundle's refusal.
+        let abort = refused
+            .downcast_ref::<SeedBundlesNotAdmitted>()
+            .unwrap_or_else(|| panic!("a typed abort: {refused:#}"));
+        assert_eq!(abort.code(), "bundle_namespace_not_claimed");
+        assert_eq!(abort.judged, 3);
+        assert_eq!(
+            abort
+                .refused
+                .iter()
+                .map(|refusal| (refusal.bundle.as_str(), refusal.code()))
+                .collect::<Vec<_>>(),
+            [
+                ("alpha", "bundle_namespace_not_claimed"),
+                ("beta", "bundle_namespace_not_claimed"),
+                ("gamma", "bundle_namespace_not_claimed"),
+            ]
         );
-        assert!(error.contains("bundle_namespace_not_claimed"), "{error}");
+        let error = format!("{refused:#}");
         assert!(error.contains("3 of 3"), "{error}");
         for name in ["alpha", "beta", "gamma"] {
             assert!(error.contains(&format!("`{name}`")), "{error}");

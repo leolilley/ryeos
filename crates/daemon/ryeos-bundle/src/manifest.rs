@@ -535,6 +535,34 @@ pub fn verify_retained_manifest_bytes(
     })
 }
 
+/// A bundle its signing publisher's pin does not admit. The stable code
+/// (`bundle_namespace_not_claimed` or `bundle_runtime_authority_not_admitted`)
+/// is the engine refusal's own, carried as the structured `refusal` field; the
+/// display is the sentence the operator reads. It travels through `anyhow`
+/// chains, so every install path finds it with [`BundlePinRefusal::find`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct BundlePinRefusal {
+    /// The bundle id the manifest names.
+    pub bundle: String,
+    /// The fingerprint of the key that signed the manifest.
+    pub publisher: String,
+    pub refusal: ryeos_engine::trust::BundleAdmissionRefusal,
+    message: String,
+}
+
+impl BundlePinRefusal {
+    /// Stable machine-readable code for this refusal.
+    pub fn code(&self) -> &'static str {
+        self.refusal.code()
+    }
+
+    /// The refusal an error chain holds, if it holds one.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
 /// Admit a verified bundle manifest under the pin of the publisher that
 /// signed it. This is the single bridge from a verified manifest to the
 /// engine's `admit_bundle_under_pin`: every install path reaches it through
@@ -544,20 +572,35 @@ pub fn admit_manifest_under_pin(
     trust_store: &TrustStore,
     signer_fingerprint: &str,
     manifest: &BundleManifest,
-) -> Result<()> {
-    let record = trust_store.signer(signer_fingerprint).ok_or_else(|| {
-        anyhow::anyhow!(
-            "bundle_namespace_not_claimed: bundle `{}` is signed by {signer_fingerprint}, which \
-             holds no publisher pin on this node. Nothing was installed",
-            manifest.name
-        )
-    })?;
+) -> std::result::Result<(), BundlePinRefusal> {
+    let refused =
+        |refusal: ryeos_engine::trust::BundleAdmissionRefusal, message: String| BundlePinRefusal {
+            bundle: manifest.name.clone(),
+            publisher: signer_fingerprint.to_owned(),
+            refusal,
+            message,
+        };
+    let Some(record) = trust_store.signer(signer_fingerprint) else {
+        return Err(refused(
+            ryeos_engine::trust::BundleAdmissionRefusal::NamespaceNotClaimed {
+                segment: ryeos_engine::trust::bundle_first_segment(&manifest.name).to_owned(),
+            },
+            format!(
+                "bundle_namespace_not_claimed: bundle `{}` is signed by {signer_fingerprint}, \
+                 which holds no publisher pin on this node. Nothing was installed",
+                manifest.name
+            ),
+        ));
+    };
     ryeos_engine::trust::admit_bundle_under_pin(
         &record.scope,
         &manifest.name,
         &manifest.runtime_authority.declared_pin_kinds(),
     )
-    .map_err(|refusal| anyhow::anyhow!(refusal.message(&manifest.name, signer_fingerprint)))
+    .map_err(|refusal| {
+        let message = refusal.message(&manifest.name, signer_fingerprint);
+        refused(refusal, message)
+    })
 }
 
 pub fn load_verified_manifest(

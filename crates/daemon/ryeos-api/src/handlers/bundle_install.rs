@@ -954,13 +954,25 @@ pub fn install_staged(
 }
 
 /// What a refusal of node admission, the lane audit or the lane's rule on
-/// requirements is to an apply: a refusal already typed stays, a lane refusal
-/// is `lane_refused`, and anything else (a stranded binding included, which
-/// names its own code in the detail) is `admission_refused`.
+/// requirements is to an apply: a refusal already typed stays, a bundle the
+/// signing publisher's pin does not admit keeps that refusal's own code, a
+/// lane refusal is `lane_refused`, and anything else (a stranded binding
+/// included, which names its own code in the detail) is `admission_refused`.
 fn stage_admission_error(error: anyhow::Error) -> anyhow::Error {
+    use ryeos_engine::trust::BundleAdmissionRefusal;
     use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
     if ApplyRefusal::find(&error).is_some() {
         error
+    } else if let Some(refused) = ryeos_bundle::manifest::BundlePinRefusal::find(&error) {
+        let code = match refused.refusal {
+            BundleAdmissionRefusal::NamespaceNotClaimed { .. } => {
+                ApplyRefusalCode::BundleNamespaceNotClaimed
+            }
+            BundleAdmissionRefusal::RuntimeAuthorityNotAdmitted { .. } => {
+                ApplyRefusalCode::BundleRuntimeAuthorityNotAdmitted
+            }
+        };
+        anyhow::Error::new(ApplyRefusal::new(code, refused.to_string()))
     } else if super::stage_lane::is_lane_audit_refusal(&error)
         || is_lane_requirement_refusal(&error)
     {
@@ -3419,8 +3431,16 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(
-            format!("{error:#}").contains("bundle_namespace_not_claimed"),
+        // The refusal reaches the handler as a structured code, not text.
+        assert_eq!(
+            ryeos_bundle::manifest::BundlePinRefusal::find(&error)
+                .map(ryeos_bundle::manifest::BundlePinRefusal::code),
+            Some("bundle_namespace_not_claimed"),
+            "{error:#}"
+        );
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some("bundle_namespace_not_claimed"),
             "{error:#}"
         );
         before.assert_unchanged(tmp.path());
@@ -3858,6 +3878,47 @@ mod tests {
             detail.contains(ryeos_app::node_config::coherence::REPLACEMENT_STRANDS_BINDINGS),
             "{detail}"
         );
+        before.assert_unchanged(tmp.path());
+    }
+
+    /// A staged apply whose admission finds the publisher's pin does not
+    /// claim the bundle carries the pin refusal's own closed code, not
+    /// `admission_refused` with the code in the detail.
+    #[test]
+    fn a_staged_apply_refused_by_the_publishers_pin_carries_the_pin_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &marker("1.0.0", 'b', Some(3)));
+        let before = Before::of(tmp.path());
+        let unclaimed =
+            |_: &Path, _: bool| -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>> {
+                let manifest: ryeos_bundle::manifest::BundleManifest = serde_yaml::from_str(
+                    "name: demo\nversion: '1.1.0'\nprovides_kinds: []\nrequires_kinds: []\n",
+                )
+                .unwrap();
+                let refusal = ryeos_bundle::manifest::admit_manifest_under_pin(
+                    &TrustStore::empty(),
+                    "unpinned",
+                    &manifest,
+                )
+                .unwrap_err();
+                Err(anyhow::Error::new(refusal)
+                    .context("admission refused completed install staging tree"))
+            };
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.1.0", 'd', Some(4)),
+            false,
+            &unclaimed,
+            &activate_all,
+        )
+        .unwrap_err();
+
+        let (code, _) = update_refusal(&error);
+        assert_eq!(code, ApplyRefusalCode::BundleNamespaceNotClaimed);
+        assert_eq!(code.as_str(), "bundle_namespace_not_claimed");
         before.assert_unchanged(tmp.path());
     }
 

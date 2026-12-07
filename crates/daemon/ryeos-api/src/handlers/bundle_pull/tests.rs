@@ -1164,6 +1164,30 @@ fn a_refused_stage_keeps_its_typed_code_through_classify() {
     assert_eq!(status, 507);
 }
 
+/// The stage a pull makes judges the staged manifest under the publisher's
+/// pin; runtime authority the pin does not grant is refused under its own
+/// structured code, not as an install failure.
+#[test]
+fn a_pin_refusal_at_stage_keeps_its_structured_code_through_classify() {
+    let trust = pinned_publisher_trust(&["demo"]);
+    let manifest: ryeos_bundle::manifest::BundleManifest = serde_yaml::from_str(
+        "name: demo\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\n\
+         runtime_authority:\n  bundle_events:\n    - event_kind: demo.event\n      \
+         operations: [append]\n",
+    )
+    .unwrap();
+    let refusal =
+        ryeos_bundle::manifest::admit_manifest_under_pin(&trust, &publisher_fp(), &manifest)
+            .unwrap_err();
+    let error = anyhow::Error::new(refusal).context("stage the pulled tree");
+    let HandlerError::Structured { code, status, body } = classify(error) else {
+        panic!("a structured refusal");
+    };
+    assert_eq!(code, "bundle_runtime_authority_not_admitted");
+    assert_eq!(body["code"], "bundle_runtime_authority_not_admitted");
+    assert_eq!(status, 422);
+}
+
 #[test]
 fn a_manifest_in_the_old_format_is_refused_with_a_typed_code() {
     let mut manifest = manifest_for("demo", BODY);
