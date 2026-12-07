@@ -184,6 +184,26 @@ pub async fn submit(
     // signer: the remote operator's grant binds both to that same site.
     let delegated_via = ctx.delegated_via.clone();
     let request = req.request;
+    // A set update is fetched, verified and staged (closure in the CAS, one
+    // node-signed record) before it is queued; start only applies from that
+    // staging. A failure here is answered now and queues nothing.
+    let staged_digest = if request.body.operation
+        == ryeos_node::offline_operation::bundle_set_update::OPERATION_ID
+    {
+        let staged = crate::remote::bundle_set_update::stage_bundle_set_update(
+            &app_root,
+            Arc::clone(&identity),
+            &request,
+        )
+        .await
+        .map_err(|error| {
+            HandlerError::BadRequest(format!("bundle_set_update_staging_failed: {error:#}"))
+        })?;
+        Some(staged.body.request_digest)
+    } else {
+        None
+    };
+    let release_root = app_root.clone();
     let accepted = tokio::task::spawn_blocking(move || {
         accept(
             &app_root,
@@ -196,6 +216,15 @@ pub async fn submit(
     })
     .await
     .map_err(blocking_failure)?
+    .inspect_err(|_| {
+        // A request that was not queued leaves no staged record behind.
+        if let Some(digest) = &staged_digest {
+            let _ = ryeos_node::offline_operation::bundle_set_stage::release_stage_at(
+                &release_root,
+                digest,
+            );
+        }
+    })
     .map_err(|error| match error {
         DeliveryError::Refused(refusal) => refusal_error(refusal),
         DeliveryError::Failed(error) => HandlerError::Internal(format!("{error:#}")),

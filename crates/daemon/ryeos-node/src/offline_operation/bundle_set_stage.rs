@@ -158,6 +158,19 @@ pub fn read_verified_stage(
     Ok(staged)
 }
 
+/// [`write_stage`] for a caller outside the offline-operation module, which
+/// has no store handle: the record goes under `app_root`'s own store.
+pub fn write_stage_at(app_root: &Path, staged: &StagedUpdate) -> Result<()> {
+    let store = Store::for_app_root(app_root);
+    store.create_layout()?;
+    write_stage(&store, staged)
+}
+
+/// [`release_stage`] for a caller outside the offline-operation module.
+pub fn release_stage_at(app_root: &Path, request_digest: &str) -> Result<()> {
+    release_stage(&Store::for_app_root(app_root), request_digest)
+}
+
 /// Release a request's stage: after a recorded apply, or a withdraw. A stage
 /// kept after a refusal is simply not released.
 pub fn release_stage(store: &Store, request_digest: &str) -> Result<()> {
