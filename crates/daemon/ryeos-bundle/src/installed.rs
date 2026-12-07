@@ -117,7 +117,7 @@ mod tests {
                 &user,
                 &key.verifying_key(),
                 "test",
-                ryeos_engine::trust::SignerRole::Operator,
+                ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
             let trust = TrustStore::load_node_registry(&user).unwrap();

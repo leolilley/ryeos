@@ -566,8 +566,10 @@ impl BundlePinRefusal {
 /// Admit a verified bundle manifest under the pin of the publisher that
 /// signed it. This is the single bridge from a verified manifest to the
 /// engine's `admit_bundle_under_pin`: every install path reaches it through
-/// the manifest check install preflight runs. A signer with no registry
-/// record (the node root) holds no pin and supplies no bundle.
+/// the manifest check install preflight runs. Only a publisher-role record
+/// holds a pin: a signer with no registry record (the node root) or with a
+/// record in another role supplies no bundle, whatever its scope, and is
+/// refused as claiming no namespace.
 pub fn admit_manifest_under_pin(
     trust_store: &TrustStore,
     signer_fingerprint: &str,
@@ -580,11 +582,12 @@ pub fn admit_manifest_under_pin(
             refusal,
             message,
         };
+    let unclaimed = || ryeos_engine::trust::BundleAdmissionRefusal::NamespaceNotClaimed {
+        segment: ryeos_engine::trust::bundle_first_segment(&manifest.name).to_owned(),
+    };
     let Some(record) = trust_store.signer(signer_fingerprint) else {
         return Err(refused(
-            ryeos_engine::trust::BundleAdmissionRefusal::NamespaceNotClaimed {
-                segment: ryeos_engine::trust::bundle_first_segment(&manifest.name).to_owned(),
-            },
+            unclaimed(),
             format!(
                 "bundle_namespace_not_claimed: bundle `{}` is signed by {signer_fingerprint}, \
                  which holds no publisher pin on this node. Nothing was installed",
@@ -592,6 +595,18 @@ pub fn admit_manifest_under_pin(
             ),
         ));
     };
+    if record.role != ryeos_engine::trust::SignerRole::Publisher {
+        return Err(refused(
+            unclaimed(),
+            format!(
+                "bundle_namespace_not_claimed: bundle `{}` is signed by {signer_fingerprint}, \
+                 which is pinned in the {} role, not as a publisher; only a publisher pin \
+                 supplies bundles. Nothing was installed",
+                manifest.name,
+                record.role.as_str()
+            ),
+        ));
+    }
     ryeos_engine::trust::admit_bundle_under_pin(
         &record.scope,
         &manifest.name,

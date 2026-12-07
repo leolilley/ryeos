@@ -425,14 +425,62 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     manifest.publisher_fingerprint = node_fp();
     let refusal = check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap_err();
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
-    // A signer trusted for bundles is.
-    let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-        fingerprint: "c".repeat(64),
-        verifying_key: node_key().verifying_key(),
-        label: None,
-    }]);
-    manifest.publisher_fingerprint = "c".repeat(64);
+    // A publisher-role signer trusted for bundles is.
+    let publisher = TrustStore::from_registry(
+        node_key().verifying_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Active)],
+    )
+    .unwrap();
+    manifest.publisher_fingerprint = format!("fp:{}", publisher_fp());
     assert!(check_publisher_pinned(&publisher, &manifest, &publisher_public()).is_ok());
+}
+
+/// A store holding the publisher's key as an active record in `role`, with a
+/// scope that admits bundle manifests and claims `demo`, so only the role
+/// can refuse it.
+fn trust_with_publisher_key_in_role(role: ryeos_engine::trust::SignerRole) -> TrustStore {
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &publisher_key().verifying_key(),
+        "not-a-publisher",
+        role,
+        ryeos_engine::trust::SignerScope::publisher_default().with_publisher_claims(&["demo"], &[]),
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    record.event = "e".repeat(64);
+    TrustStore::from_registry(node_key().verifying_key(), vec![record]).unwrap()
+}
+
+#[test]
+fn an_operator_or_project_author_signer_is_refused_at_pull() {
+    let manifest = publisher_manifest(&"b".repeat(64));
+    let bundle_manifest = format!(
+        "# ryeos:signed:2026-12-01T00:00:00Z:{}:signature:{}\nname: demo\n",
+        "a".repeat(64),
+        publisher_fp()
+    );
+    for role in [
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerRole::ProjectAuthor,
+    ] {
+        let trust = trust_with_publisher_key_in_role(role);
+        assert!(!publisher_admitted(&trust, &publisher_fp()), "{role:?}");
+        let refusal = check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap_err();
+        assert_eq!(refusal.code(), "publication_publisher_unpinned", "{role:?}");
+        let refusal = refuse_unadmitted_manifest_signer(&bundle_manifest, &trust).unwrap_err();
+        assert_eq!(refusal.code(), "publication_publisher_unpinned", "{role:?}");
+        let HandlerError::Structured { code, status, .. } = refusal.into_handler_error() else {
+            panic!("a structured refusal");
+        };
+        assert_eq!(
+            (code.as_str(), status),
+            ("publication_publisher_unpinned", 422),
+            "{role:?}"
+        );
+    }
+    // The same key in the publisher role is admitted.
+    let trust = trust_with_publisher_key_in_role(ryeos_engine::trust::SignerRole::Publisher);
+    check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap();
+    refuse_unadmitted_manifest_signer(&bundle_manifest, &trust).unwrap();
 }
 
 #[test]
@@ -2712,7 +2760,7 @@ fn an_update_needing_a_kind_this_node_cannot_meet_is_refused_before_any_blob() {
 
 #[test]
 fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
-    let fingerprint = "c".repeat(64);
+    let fingerprint = publisher_fp();
     let text = format!(
         "# ryeos:signed:2026-12-01T00:00:00Z:{}:signature:{fingerprint}\n{}",
         "a".repeat(64),
@@ -2721,11 +2769,11 @@ fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
     let none = TrustStore::from_signers(Vec::new());
     let refusal = refuse_unadmitted_manifest_signer(&text, &none).expect_err("not trusted");
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
-    let trusted = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-        fingerprint,
-        verifying_key: node_key().verifying_key(),
-        label: None,
-    }]);
+    let trusted = TrustStore::from_registry(
+        node_key().verifying_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Active)],
+    )
+    .unwrap();
     refuse_unadmitted_manifest_signer(&text, &trusted).unwrap();
     // A manifest with no signature line has no signer to admit.
     let unsigned =

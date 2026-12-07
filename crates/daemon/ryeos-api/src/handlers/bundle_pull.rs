@@ -1213,12 +1213,17 @@ pub(crate) fn check_publisher_namespace(
 }
 
 /// Whether this node would admit a bundle manifest `fingerprint` signed as a
-/// new registration: a signer the node trusts for bundle manifests, and not a
-/// retired one, whose key verifies only what the node already held. The plan,
-/// the pull and an update's apply all ask this, so none of them picks a
-/// bundle that a new registration then refuses.
+/// new registration: a signer pinned in the publisher role, trusted for
+/// bundle manifests, and not retired (a retired key verifies only what the
+/// node already held). A key in any other role supplies no bundle, whatever
+/// its scope. The plan, the pull and an update's apply all ask this, so none
+/// of them picks a bundle that a new registration then refuses.
 pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
-    !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
+    !trust.is_retired(fingerprint)
+        && trust
+            .signer(fingerprint)
+            .is_some_and(|record| record.role == ryeos_engine::trust::SignerRole::Publisher)
+        && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
 }
 
 /// The publisher's key is one this node pins and has not revoked. A key the

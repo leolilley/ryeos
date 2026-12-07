@@ -1952,7 +1952,7 @@ mod tests {
             root.path(),
             &publisher.verifying_key(),
             "publisher",
-            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::everywhere(),
         );
         let bundle = root.path().join(".ryeos/bundles/core");
@@ -1993,7 +1993,7 @@ mod tests {
             root.path(),
             &publisher.verifying_key(),
             "publisher",
-            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::everywhere(),
         );
 
@@ -2939,11 +2939,7 @@ mod tests {
             &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
-            label: None,
-        }]);
+        let trust = publisher_trust(&identity);
         fs::create_dir_all(target).unwrap();
         fs::write(target.join("old.txt"), b"old").unwrap();
         let yaml =
@@ -3065,11 +3061,7 @@ mod tests {
             &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
-            label: None,
-        }]);
+        let trust = publisher_trust(&identity);
         for (name, laned, requires) in registered {
             let target = tmp.join(".ryeos/bundles").join(name);
             write_manifest(&target, name, requires, identity.signing_key());
@@ -3124,6 +3116,25 @@ mod tests {
                 ..InstallChecks::none()
             },
         )
+    }
+
+    /// A store holding `identity`'s key as an active publisher record, the
+    /// role a bundle manifest signer must hold to be admitted.
+    fn publisher_trust(identity: &ryeos_node_runtime::identity::NodeIdentity) -> TrustStore {
+        let mut record = ryeos_engine::trust::SignerRecord::new(
+            &identity.signing_key().verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+            fingerprint: identity.fingerprint().to_owned(),
+            verifying_key: identity.signing_key().verifying_key(),
+            label: None,
+        }])
+        .with_registry_record_for_tests(record)
     }
 
     fn handler_code(error: &anyhow::Error) -> Option<String> {

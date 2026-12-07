@@ -196,10 +196,10 @@ pub(super) fn admit_pointer(
 
 /// The catalog publisher a pointer is signed by stands as any publisher whose
 /// signature this node admits afresh: not revoked, not retired (a retired key
-/// verifies only what the node already holds), pinned in the publisher role,
-/// and admitted for bundle manifests as [`super::publisher_admitted`] judges.
-/// A key the registry does not hold, or holds in another role, is refused as
-/// unpinned.
+/// verifies only what the node already holds), and pinned in the publisher
+/// role and admitted for bundle manifests as [`super::publisher_admitted`]
+/// judges. A key the registry does not hold, or holds in another role, is
+/// refused as unpinned.
 fn check_catalog_publisher_standing(
     trust: &TrustStore,
     fingerprint: &str,
@@ -215,9 +215,7 @@ fn check_catalog_publisher_standing(
             fingerprint: fingerprint.to_owned(),
         });
     }
-    let publisher_role =
-        record.is_some_and(|record| record.role == ryeos_engine::trust::SignerRole::Publisher);
-    if publisher_role && super::publisher_admitted(trust, fingerprint) {
+    if super::publisher_admitted(trust, fingerprint) {
         Ok(())
     } else {
         Err(PullRefusal::CatalogPublisherUnpinned {
