@@ -94,6 +94,33 @@ pub(crate) fn around<S, T, E>(
     }
 }
 
+/// What happened to the host-service provisioning, told apart from what
+/// happened to the terminal around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProvisionReport {
+    Provisioned,
+    /// Provisioning itself failed (or the terminal could not be left, so it
+    /// never ran).
+    Failed(String),
+    /// The service was provisioned, but the terminal could not be re-entered.
+    ProvisionedTerminalRestoreFailed(String),
+}
+
+/// Classify a run through [`around`]. `provisioned` is what the work closure
+/// recorded (`None` when it never ran); `around_result` is `around`'s result.
+pub(crate) fn provision_report(
+    provisioned: Option<Result<(), String>>,
+    around_result: Result<(), String>,
+) -> ProvisionReport {
+    match (provisioned, around_result) {
+        (Some(Ok(())), Ok(())) => ProvisionReport::Provisioned,
+        (Some(Ok(())), Err(restore)) => ProvisionReport::ProvisionedTerminalRestoreFailed(restore),
+        (Some(Err(failure)), _) => ProvisionReport::Failed(failure),
+        (None, Err(left)) => ProvisionReport::Failed(left),
+        (None, Ok(())) => ProvisionReport::Failed("provisioning did not run".to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +257,40 @@ mod tests {
             |_| Err("redraw failed".to_owned()),
         );
         assert_eq!(value, Err("redraw failed".to_owned()));
+    }
+
+    #[test]
+    fn a_failed_restore_after_provisioning_is_not_a_provisioning_failure() {
+        assert_eq!(
+            provision_report(Some(Ok(())), Err("redraw failed".to_owned())),
+            ProvisionReport::ProvisionedTerminalRestoreFailed("redraw failed".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_provisioning_failure_wins_over_a_restore_failure() {
+        assert_eq!(
+            provision_report(
+                Some(Err("sudo failed".to_owned())),
+                Err("redraw failed".to_owned())
+            ),
+            ProvisionReport::Failed("sudo failed".to_owned())
+        );
+    }
+
+    #[test]
+    fn leaving_the_terminal_failing_means_provisioning_never_ran() {
+        assert_eq!(
+            provision_report(None, Err("raw mode stuck".to_owned())),
+            ProvisionReport::Failed("raw mode stuck".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_clean_run_is_provisioned() {
+        assert_eq!(
+            provision_report(Some(Ok(())), Ok(())),
+            ProvisionReport::Provisioned
+        );
     }
 }
