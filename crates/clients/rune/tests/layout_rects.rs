@@ -177,16 +177,3 @@ fn building_a_scene_again_gives_the_same_shell() {
         }
     }
 }
-
-#[test]
-fn zz_dump_new_scenes() {
-    for scene in ["appearance-compact", "appearance-large", "appearance-small"] {
-        for size in SIZES {
-            println!("=== {scene}@{}x{}", size.0, size.1);
-            for line in rect_lines(&shell(scene, size)) {
-                println!("{line}");
-            }
-        }
-    }
-    panic!("temporary dump of the new scenes");
-}
