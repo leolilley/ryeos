@@ -80,7 +80,7 @@ pub(crate) enum ResignError {
     )]
     SourceInNodeState { source_path: PathBuf },
     #[error(
-        "signing_key_fingerprint_invalid: --fingerprint must be 64 hex characters, got \
+        "signing_key_fingerprint_invalid: --fingerprint must be 64 lowercase hex characters, got \
          `{named}`: {reason}"
     )]
     FingerprintInvalid { named: String, reason: String },
