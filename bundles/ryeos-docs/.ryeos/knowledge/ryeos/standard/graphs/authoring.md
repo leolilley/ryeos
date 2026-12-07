@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T12:53:11Z:1cb9d9160210f3a8739e35cb5a2df192f22c6c8bdc833c1998668003375b2a9d:eeeOlB6P02V+YOVklh/ibh3lehFz9DGiFyLgiN1yHF5qUa7zZMMFLBC5IJJL1Sn0ph2Mc1Y9HvVErZcPPm3MBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T04:22:42Z:f1eb082268636a9216b11f8ecbeb94147c776500a561982228f6c4b6753bf6ec:WGkYruUsqKSw5ItFJLojMpeQycwBtZQ8TWTWRMbZRv8GJDgZy5vUVH/HnZw01BPIItpy6XUKsWT7Q4mtJNG5Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, dag, workflow]
@@ -58,6 +58,9 @@ What RyeOS checks:
   be its entire effect") when the callee's admitted launch declares a write
   its result does not carry: workspace outputs, a project generation
   published as the new head, or the `ryeos.write.project.live` capability. A
+  managed durable action keeps its declared products as its whole effect, so
+  workspace outputs are admitted there; the head advance and the live-write
+  capability are refused on that path with the same code. A
   callee whose signed effect-class ceiling does not admit the requested class
   is refused before that, with `durable_effect_subject_ineligible` or
   `durable_effect_ceiling_exceeded`.
