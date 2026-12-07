@@ -917,9 +917,9 @@ fn affordance_request(seat: &Seat, view_ref: &str, affordance: &str, record: Val
 /// A service that declares no session transition keeps the recorded lane, so
 /// a session its class does not admit is still refused: the transition lane
 /// did not widen it. `projects/add` is such a service and registers any
-/// directory the node can read; it is operator-only (decision 158), so the
-/// operator key's hosted-lane seat, which never carries the operator seat, is
-/// refused before it runs.
+/// directory the node can read; it is the operator's own seat's alone
+/// (decision 158), so the operator key's hosted-lane seat, which never carries
+/// the operator seat, is refused before anything is written.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_declaring_service_stays_refused_on_a_session_without_write_authority()
 -> anyhow::Result<()> {
@@ -945,10 +945,11 @@ async fn a_non_declaring_service_stays_refused_on_a_session_without_write_author
     assert_eq!(status, StatusCode::FORBIDDEN, "register-project: {refused}");
     assert!(
         refused.to_string().contains("service_refused")
+            || refused.to_string().contains("local_operator_required")
             || refused
                 .to_string()
                 .contains("absent from the compiled binding"),
-        "the operator-only class refuses the hosted-lane seat: {refused}"
+        "the hosted-lane seat is refused by the operator-only gate: {refused}"
     );
     assert!(
         !refused.to_string().contains("\"created\""),

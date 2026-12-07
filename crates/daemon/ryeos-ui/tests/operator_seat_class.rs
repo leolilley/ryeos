@@ -492,13 +492,44 @@ async fn register_root(
     }
 }
 
-/// A refusal before projects/add runs: the operator-only class (or the
-/// compile leaving the act out of a non-operator seat), never the handler.
-fn refused_before_the_handler(answer: &str) -> bool {
+/// A refusal before anything is written: the operator-only class, the compile
+/// leaving the act out of a non-operator seat, or the handler's first check,
+/// the operator-seat predicate (`local_operator_required`), which runs before
+/// the root is read or the registry is touched.
+fn refused_before_any_write(answer: &str) -> bool {
     (answer_code(answer) == Some("service_refused")
+        || answer_code(answer) == Some("local_operator_required")
         || answer.contains("absent from the compiled binding"))
         && !answer.contains("project root")
         && !answer.contains("\"created\"")
+}
+
+/// Admit a second operator: an active operator-role signer added to the
+/// node's registry beside the configured operator, every other part of the
+/// trust store kept. Returns its principal id.
+fn admit_second_operator(state: &mut ryeos_app::state::AppState) -> String {
+    let key = lillux::crypto::SigningKey::from_bytes(&[0x6e; 32]);
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &key.verifying_key(),
+        "second-operator",
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    record.event = "e".repeat(64);
+    let store = state
+        .engine
+        .trust_store
+        .with_registry_record_for_tests(record);
+    Arc::make_mut(&mut state.engine).trust_store = store;
+    format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    )
 }
 
 /// Ruling 1.254 item 8 (operator seat only): projects/add is signed
@@ -509,7 +540,8 @@ fn refused_before_the_handler(answer: &str) -> bool {
 /// would write the local operator's registry under the process app root, so
 /// the success leg is the daemon e2e). The same key's hosted-lane seat, a
 /// second admitted operator's seat and a member key's seat are each refused
-/// before the handler runs, so nothing is written for them either.
+/// before anything is written: by the class, or by the handler's first check,
+/// the operator-seat predicate.
 #[tokio::test]
 async fn registering_a_folder_is_the_operators_own_seat_alone() {
     let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
@@ -517,11 +549,7 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
     // configured operator. Only the configured operator is given the local
     // lane (ui_launch_mint.rs: "configured local operator required"), so its
     // own seat is a hosted-lane one, which never carries the operator seat.
-    let second_key = ryeos_api::test_support::add_operator_role_signer(
-        &mut state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x6e; 32]),
-        ryeos_engine::trust::SignerStatus::Active,
-    );
+    let second_key = admit_second_operator(&mut state);
     ryeos_api::test_support::set_membership_classes_with_surfaces(
         &mut state,
         &[(
@@ -602,17 +630,17 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
 
     let hosted_answer = register_root(&state, &hosted, folder.path()).await;
     assert!(
-        refused_before_the_handler(&hosted_answer),
+        refused_before_any_write(&hosted_answer),
         "the operator key's hosted-lane seat is refused: {hosted_answer}"
     );
     let second_answer = register_root(&state, &second_seat, folder.path()).await;
     assert!(
-        refused_before_the_handler(&second_answer),
+        refused_before_any_write(&second_answer),
         "a second admitted operator's seat is refused: {second_answer}"
     );
     let member_answer = register_root(&state, &member, folder.path()).await;
     assert!(
-        refused_before_the_handler(&member_answer),
+        refused_before_any_write(&member_answer),
         "a member key's seat is refused: {member_answer}"
     );
 }
