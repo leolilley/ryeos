@@ -2542,6 +2542,7 @@ impl ryeos_app::bundle_publication::consumer::ConsumerPublicationPolicy
     fn verify_deployment_attestation(
         &self,
         _attestation: &ryeos_state::objects::Attestation,
+        _selection: &ryeos_bundle_publication_contract::NodeBundleSelection,
     ) -> anyhow::Result<()> {
         anyhow::bail!("deployment attestation is outside release composition authority")
     }

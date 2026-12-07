@@ -1007,7 +1007,11 @@ impl super::consumer::ConsumerPublicationPolicy for CatalogSigningPolicy<'_> {
         )
     }
 
-    fn verify_deployment_attestation(&self, _attestation: &Attestation) -> anyhow::Result<()> {
+    fn verify_deployment_attestation(
+        &self,
+        _attestation: &Attestation,
+        _selection: &ryeos_bundle_publication_contract::NodeBundleSelection,
+    ) -> anyhow::Result<()> {
         anyhow::bail!("catalog signing has no node deployment authority")
     }
 }
@@ -2248,7 +2252,11 @@ mod bootstrap_tests {
         ) -> anyhow::Result<()> {
             anyhow::bail!("fixture refuses publisher authority")
         }
-        fn verify_deployment_attestation(&self, _attestation: &Attestation) -> anyhow::Result<()> {
+        fn verify_deployment_attestation(
+            &self,
+            _attestation: &Attestation,
+            _selection: &ryeos_bundle_publication_contract::NodeBundleSelection,
+        ) -> anyhow::Result<()> {
             anyhow::bail!("fixture refuses deployment authority")
         }
     }

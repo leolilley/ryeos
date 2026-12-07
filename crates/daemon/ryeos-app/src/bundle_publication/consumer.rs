@@ -107,7 +107,72 @@ pub trait ConsumerPublicationPolicy: Send + Sync {
         expected_claim: &str,
     ) -> anyhow::Result<()>;
 
-    fn verify_deployment_attestation(&self, attestation: &Attestation) -> anyhow::Result<()>;
+    fn verify_deployment_attestation(
+        &self,
+        attestation: &Attestation,
+        selection: &NodeBundleSelection,
+    ) -> anyhow::Result<()>;
+}
+
+/// What a node-issued deployment authorization must be backed by. The node
+/// key alone is never authority: the selection names the operator-signed
+/// request it was issued under, and this evidence confirms that request.
+/// Implemented where the receipt store is (`ryeos-node`), so this crate stays
+/// below it.
+pub trait OperatorRequestEvidence: Send + Sync {
+    /// Confirm that `request_digest` names a stored operator-signed request
+    /// that: re-verifies from its original bytes with an operator signer; is
+    /// the `node.bundle-set.update` operation; carries the selection's
+    /// expected bundle set and catalog coordinate; and has not already
+    /// authorized another selection. Any other outcome is a refusal.
+    fn confirm(&self, request_digest: &str, selection: &NodeBundleSelection) -> anyhow::Result<()>;
+}
+
+/// The node's own key, accepted as a deployment issuer only together with
+/// [`OperatorRequestEvidence`].
+pub struct NodeDeploymentIssuer {
+    pub fingerprint: String,
+    pub key: lillux::crypto::VerifyingKey,
+    pub evidence: Arc<dyn OperatorRequestEvidence>,
+}
+
+/// The one judgement of a deployment authorization, for every reader. The
+/// operator-signed form carries no `authorizing_request`; the node-signed form
+/// carries exactly one and is accepted only through its evidence.
+pub fn judge_deployment_attestation(
+    operator_fingerprint: &str,
+    operator_key: &lillux::crypto::VerifyingKey,
+    node_issuer: Option<&NodeDeploymentIssuer>,
+    attestation: &Attestation,
+    selection: &NodeBundleSelection,
+) -> anyhow::Result<()> {
+    if attestation.claim != DEPLOYMENT_SELECTION_CLAIM
+        || attestation.policy != BUNDLE_DEPLOYMENT_POLICY
+        || attestation.expires_at.is_some()
+    {
+        bail!("deployment attestation violates explicit operator authorization");
+    }
+    let issuer = attestation.issuer_fingerprint()?;
+    if issuer == operator_fingerprint {
+        if selection.authorizing_request.is_some() {
+            bail!("an operator-issued deployment selection names no authorizing request");
+        }
+        return attestation
+            .verify_with_key(operator_key)
+            .context("verify explicit deployment operator signature");
+    }
+    let Some(node) = node_issuer.filter(|node| node.fingerprint == issuer) else {
+        bail!("deployment attestation violates explicit operator authorization");
+    };
+    let Some(request) = selection.authorizing_request.as_deref() else {
+        bail!("a node-issued deployment selection must name its authorizing operator request");
+    };
+    attestation
+        .verify_with_key(&node.key)
+        .context("verify node deployment signature")?;
+    node.evidence
+        .confirm(request, selection)
+        .context("confirm the operator request behind a node-issued deployment authorization")
 }
 
 /// Offline cryptographic authority compiled from one verified node-policy
@@ -126,6 +191,7 @@ pub struct CurrentConsumerPublicationPolicy {
     publication_policy: String,
     operator_fingerprint: String,
     operator_key: lillux::crypto::VerifyingKey,
+    node_issuer: Option<NodeDeploymentIssuer>,
     release_proof_policy: super::standalone_publisher::StandalonePublisherPolicy,
 }
 
@@ -135,6 +201,7 @@ impl CurrentConsumerPublicationPolicy {
         trust_store: &ryeos_engine::trust::TrustStore,
         namespace: &str,
         operator_fingerprint: &str,
+        node_issuer: Option<NodeDeploymentIssuer>,
     ) -> anyhow::Result<Self> {
         let policy = snapshot
             .require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>(
@@ -226,6 +293,7 @@ impl CurrentConsumerPublicationPolicy {
             publication_policy: catalog.policy.clone(),
             operator_fingerprint: operator_fingerprint.to_owned(),
             operator_key: operator.verifying_key,
+            node_issuer,
             release_proof_policy,
         })
     }
@@ -288,17 +356,18 @@ impl ConsumerPublicationPolicy for CurrentConsumerPublicationPolicy {
         refuse_retired_unheld_attestation(&self.publisher_trust, attestation)
     }
 
-    fn verify_deployment_attestation(&self, attestation: &Attestation) -> anyhow::Result<()> {
-        if attestation.claim != DEPLOYMENT_SELECTION_CLAIM
-            || attestation.policy != BUNDLE_DEPLOYMENT_POLICY
-            || attestation.expires_at.is_some()
-            || attestation.issuer_fingerprint()? != self.operator_fingerprint
-        {
-            bail!("deployment attestation violates explicit operator authorization");
-        }
-        attestation
-            .verify_with_key(&self.operator_key)
-            .context("verify explicit deployment operator signature")
+    fn verify_deployment_attestation(
+        &self,
+        attestation: &Attestation,
+        selection: &NodeBundleSelection,
+    ) -> anyhow::Result<()> {
+        judge_deployment_attestation(
+            &self.operator_fingerprint,
+            &self.operator_key,
+            self.node_issuer.as_ref(),
+            attestation,
+            selection,
+        )
     }
 }
 
@@ -954,16 +1023,16 @@ pub fn admit_node_bundle_selection(
     policy: &(impl ConsumerPublicationPolicy + ?Sized),
 ) -> anyhow::Result<AdmittedNodeBundleSelection> {
     let authorization = read_attestation(objects, authorization_hash)?;
-    policy.verify_deployment_attestation(&authorization)?;
+    let selection_hash = authorization.subject_hash.clone();
+    let selection =
+        NodeBundleSelection::from_current_value(&read_exact(objects, &selection_hash)?)?;
+    policy.verify_deployment_attestation(&authorization, &selection)?;
     if authorization.claim != DEPLOYMENT_SELECTION_CLAIM
         || authorization.policy != BUNDLE_DEPLOYMENT_POLICY
         || authorization.expires_at.is_some()
     {
         bail!("deployment authorization has the wrong closed claim, policy, or expiry");
     }
-    let selection_hash = authorization.subject_hash.clone();
-    let selection =
-        NodeBundleSelection::from_current_value(&read_exact(objects, &selection_hash)?)?;
     if selection.target_node_or_app_root_identity != context.target_identity
         || selection.substrate_image_digest != context.substrate_image_digest
         || selection.substrate_protocol != context.substrate_protocol
@@ -1339,5 +1408,198 @@ mod tests {
             triple: "x86_64-unknown-linux-gnu".into(),
         };
         assert!(verify_substrate_release_binding(&set.set, &wrong_target).is_err());
+    }
+
+    // ----- the deployment authorization judgement -----
+
+    struct TestSigner {
+        key: lillux::crypto::SigningKey,
+        fingerprint: String,
+    }
+
+    impl TestSigner {
+        fn new(seed: u8) -> Self {
+            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            Self { key, fingerprint }
+        }
+    }
+
+    impl ryeos_state::signer::Signer for TestSigner {
+        fn sign(&self, data: &[u8]) -> Vec<u8> {
+            self.key.sign(data).to_bytes().to_vec()
+        }
+        fn fingerprint(&self) -> &str {
+            &self.fingerprint
+        }
+        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
+            self.key.verifying_key()
+        }
+    }
+
+    fn deployment_selection(authorizing_request: Option<String>) -> NodeBundleSelection {
+        NodeBundleSelection {
+            schema: ryeos_bundle_publication_contract::NODE_BUNDLE_SELECTION_SCHEMA.to_owned(),
+            kind: ryeos_bundle_publication_contract::NODE_BUNDLE_SELECTION_KIND.to_owned(),
+            target_node_or_app_root_identity: "node:local/app:root".to_owned(),
+            substrate_image_digest: format!("sha256:{}", hash('1')),
+            substrate_protocol: 1,
+            bundle_set_hash: hash('2'),
+            curated_set_attestation_hash: Some(hash('3')),
+            bundle_publication_policy_section_digest: hash('4'),
+            node_policy_generation_digest: hash('5'),
+            expected_active_selection: None,
+            migration_decision: MigrationDecision::None,
+            authorizing_request,
+        }
+    }
+
+    fn deployment_attestation(signer: &TestSigner) -> Attestation {
+        Attestation::unsigned(
+            hash('9'),
+            DEPLOYMENT_SELECTION_CLAIM.to_owned(),
+            BUNDLE_DEPLOYMENT_POLICY.to_owned(),
+            "2026-12-07T00:00:00Z".to_owned(),
+            None,
+            serde_json::json!({}),
+        )
+        .sign(signer)
+        .unwrap()
+    }
+
+    /// Evidence that accepts exactly one request digest, once.
+    struct OneRequest {
+        digest: String,
+        spent: std::sync::atomic::AtomicBool,
+    }
+
+    impl OperatorRequestEvidence for OneRequest {
+        fn confirm(
+            &self,
+            request_digest: &str,
+            _selection: &NodeBundleSelection,
+        ) -> anyhow::Result<()> {
+            if request_digest != self.digest {
+                bail!("no stored operator request has that digest");
+            }
+            if self.spent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                bail!("that operator request already authorized a selection");
+            }
+            Ok(())
+        }
+    }
+
+    struct Fixture {
+        operator: TestSigner,
+        node: TestSigner,
+        issuer: NodeDeploymentIssuer,
+    }
+
+    fn fixture(request: &str) -> Fixture {
+        let operator = TestSigner::new(61);
+        let node = TestSigner::new(62);
+        let issuer = NodeDeploymentIssuer {
+            fingerprint: node.fingerprint.clone(),
+            key: node.key.verifying_key(),
+            evidence: Arc::new(OneRequest {
+                digest: request.to_owned(),
+                spent: std::sync::atomic::AtomicBool::new(false),
+            }),
+        };
+        Fixture {
+            operator,
+            node,
+            issuer,
+        }
+    }
+
+    fn judge(
+        fx: &Fixture,
+        attestation: &Attestation,
+        selection: &NodeBundleSelection,
+    ) -> anyhow::Result<()> {
+        judge_deployment_attestation(
+            &fx.operator.fingerprint,
+            &fx.operator.key.verifying_key(),
+            Some(&fx.issuer),
+            attestation,
+            selection,
+        )
+    }
+
+    #[test]
+    fn the_operator_signed_form_verifies_with_no_evidence() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.operator);
+        judge(&fx, &attestation, &deployment_selection(None)).unwrap();
+    }
+
+    #[test]
+    fn an_operator_signed_selection_that_names_a_request_is_refused() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.operator);
+        let selection = deployment_selection(Some(hash('a')));
+        assert!(judge(&fx, &attestation, &selection).is_err());
+    }
+
+    #[test]
+    fn a_node_signed_selection_with_its_request_is_accepted() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.node);
+        judge(&fx, &attestation, &deployment_selection(Some(hash('a')))).unwrap();
+    }
+
+    #[test]
+    fn a_node_signed_selection_with_no_request_is_refused() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.node);
+        let error = judge(&fx, &attestation, &deployment_selection(None)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("must name its authorizing"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_node_signed_selection_with_a_wrong_request_digest_is_refused() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.node);
+        assert!(judge(&fx, &attestation, &deployment_selection(Some(hash('b')))).is_err());
+    }
+
+    #[test]
+    fn a_request_authorizes_one_selection_only() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.node);
+        let selection = deployment_selection(Some(hash('a')));
+        judge(&fx, &attestation, &selection).unwrap();
+        let error = judge(&fx, &attestation, &selection).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("already authorized"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_signer_that_is_neither_operator_nor_node_is_refused() {
+        let fx = fixture(&hash('a'));
+        let stranger = TestSigner::new(63);
+        let attestation = deployment_attestation(&stranger);
+        assert!(judge(&fx, &attestation, &deployment_selection(Some(hash('a')))).is_err());
+        assert!(judge(&fx, &attestation, &deployment_selection(None)).is_err());
+    }
+
+    #[test]
+    fn a_policy_with_no_node_issuer_refuses_a_node_signed_selection() {
+        let fx = fixture(&hash('a'));
+        let attestation = deployment_attestation(&fx.node);
+        let result = judge_deployment_attestation(
+            &fx.operator.fingerprint,
+            &fx.operator.key.verifying_key(),
+            None,
+            &attestation,
+            &deployment_selection(Some(hash('a'))),
+        );
+        assert!(result.is_err());
     }
 }

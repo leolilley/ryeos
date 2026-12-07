@@ -167,6 +167,7 @@ pub fn load_current_consumer_publication_policy(
         &trust_store,
         catalog_namespace,
         &completion.operator_fingerprint,
+        None,
     )
 }
 
