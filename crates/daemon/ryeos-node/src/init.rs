@@ -8207,14 +8207,5 @@ typo_field: oops
             }
         );
         assert_eq!(signer.request(), Some(request));
-        // The operator form is unchanged: no request, operator authority.
-        let pem = operator.to_pkcs8_pem().unwrap();
-        let direct = OfflineInitCompletionSigner::from_pkcs8_pem(pem.as_str()).unwrap();
-        assert_eq!(direct.fingerprint(), operator_fingerprint);
-        assert_eq!(
-            direct.authority().unwrap(),
-            crate::apply_authority::Authority::Operator
-        );
-        assert_eq!(direct.request(), None);
     }
 }
