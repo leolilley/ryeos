@@ -2125,6 +2125,14 @@ fn evaluate_table() -> TableOutcome {
                 {
                     fail("no_operator_check".to_owned());
                 }
+                // An operator_only entry may pin the exact check the handler
+                // must call (for example the local-seat predicate), so a swap
+                // to a weaker operator check fails here.
+                for pinned in strings_of(entry, "filter") {
+                    if !handler_text.contains(&pinned) {
+                        fail(format!("operator_check_pin_absent:{pinned}"));
+                    }
+                }
             }
             "owner_filtered" => {
                 let filters = strings_of(entry, "filter");

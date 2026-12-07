@@ -579,6 +579,7 @@ filter = ["admit_handler_live_path("]
 
 [services."projects/add"]
 handler_fns = ["handle_projects_add"]
+filter = ["require_local_operator_seat("]
 
 [services."projects/forget"]
 handler_fns = ["handle_projects_forget"]
@@ -904,6 +905,7 @@ handler_fns = ["handle"]
 
 [services."ui/projects/add"]
 handler_fns = ["handle_projects_add"]
+filter = ["require_local_operator_seat("]
 
 [services."ui/projects/forget"]
 handler_fns = ["handle_projects_forget"]
@@ -995,6 +997,7 @@ filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/projects/add"]
 handler_fns = ["handle_projects_add"]
+filter = ["require_local_operator_seat("]
 
 [services."ui/ryeos-ui/projects/forget"]
 handler_fns = ["handle_projects_forget"]
