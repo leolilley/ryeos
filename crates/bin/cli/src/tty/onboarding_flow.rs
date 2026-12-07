@@ -17,7 +17,8 @@ use ryeos_node::{
 use zeroize::{Zeroize, Zeroizing};
 
 use super::first_run_steps::{
-    FirstRunStep, HostServiceOutcome, around, first_run_steps, host_service_stop_lines,
+    FirstRunStep, HostServiceOutcome, ProvisionReport, around, first_run_steps,
+    host_service_stop_lines, provision_report,
 };
 use super::interaction::{
     Event, EventReader, Frame, InputAction, Key, Pager, SecretInput, TerminalGuard, TextInput,
@@ -439,11 +440,26 @@ async fn host_service_step(ui: &mut FlowUi, init: &InitOptions) -> Result<HostSe
         node_resources: resources,
         bundle_publisher: None,
     };
-    match ui.on_plain_terminal(|| crate::lifecycle_commands::provision_host_service(request)) {
-        Ok(_) => Ok(HostServiceOutcome::Ready),
-        Err(error) => Ok(stop(
-            &format!("host_service_failed: {error:#}"),
+    let mut provisioned: Option<std::result::Result<(), String>> = None;
+    let around_result = ui.on_plain_terminal(|| {
+        let result = crate::lifecycle_commands::provision_host_service(request);
+        provisioned = Some(match &result {
+            Ok(_) => Ok(()),
+            Err(error) => Err(format!("{error:#}")),
+        });
+        result.map(|_| ())
+    });
+    match provision_report(
+        provisioned,
+        around_result.map_err(|error| format!("{error:#}")),
+    ) {
+        ProvisionReport::Provisioned => Ok(HostServiceOutcome::Ready),
+        ProvisionReport::Failed(reason) => Ok(stop(
+            &format!("host_service_failed: {reason}"),
             Some(&resources),
+        )),
+        ProvisionReport::ProvisionedTerminalRestoreFailed(reason) => Err(anyhow!(
+            "host_service_provisioned_terminal_restore_failed: the host service is provisioned, but the terminal could not be restored: {reason}; next: {start}"
         )),
     }
 }
