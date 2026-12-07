@@ -11,6 +11,7 @@
 //! for a chain that does not exist an operator is told "not found" and every
 //! other caller is told the service refused the request.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use ryeos_app::handler_context::HandlerContext;
@@ -286,7 +287,9 @@ async fn a_hosted_lane_seat_of_the_operators_key_may_not_register_a_folder() {
         Err(error) => format!("{error:#}"),
     };
     assert!(
-        text.contains("local_operator_required"),
+        text.contains("local_operator_required")
+            || answer_code(&text) == Some("service_refused")
+            || text.contains("absent from the compiled binding"),
         "register-host-folder is the operator's own seat's alone: {text}"
     );
 }
@@ -471,19 +474,16 @@ async fn a_members_projectless_decline_is_refused_operator_only_not_for_live_wri
     );
 }
 
-async fn register_folder(scopes: Vec<String>) -> String {
-    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
-    let operator = test_state::local_operator_context(&state, scopes);
-    let own = test_state::live_surface_presentation_as(&state, operator, NODE, None, None)
-        .await
-        .expect("the operator's own seat on the Node Surface");
-    let state = Arc::new(state);
-    let folder = tempfile::TempDir::new().expect("folder to register");
+async fn register_root(
+    state: &Arc<ryeos_app::state::AppState>,
+    seat: &Seat,
+    root: &Path,
+) -> String {
     let answer = dispatch(
-        &state,
-        &own,
+        state,
+        seat,
         json!({"kind": "affordance", "view_ref": "view:ryeos/projects/list", "affordance_id": "register-project"}),
-        json!({"kind": "selection", "record": {"root": folder.path()}}),
+        json!({"kind": "selection", "record": {"root": root}}),
     )
     .await;
     match answer {
@@ -492,18 +492,155 @@ async fn register_folder(scopes: Vec<String>) -> String {
     }
 }
 
-/// Ruling 1.254 item 7: registering a project root writes the owner's project
-/// registry at a caller-named path, so projects/add declares live write. The
-/// operator's own projectless seat without ryeos.write.project.live is refused
-/// naming the capability, before anything runs. (A registering leg would
-/// write the local operator principal's registry, which resolves through the
-/// process-wide app root rather than the test state's, so it is not run
-/// in-process; the holder's success leg comes with 1.254 item 8.)
+/// A refusal before anything is written: the operator-only class, the compile
+/// leaving the act out of a non-operator seat, or the handler's first check,
+/// the operator-seat predicate (`local_operator_required`), which runs before
+/// the root is read or the registry is touched.
+fn refused_before_any_write(answer: &str) -> bool {
+    (answer_code(answer) == Some("service_refused")
+        || answer_code(answer) == Some("local_operator_required")
+        || answer.contains("absent from the compiled binding"))
+        && !answer.contains("project root")
+        && !answer.contains("\"created\"")
+}
+
+/// A second operator: an active operator-role signer record for the node's
+/// registry, and its principal id.
+fn second_operator() -> (String, ryeos_engine::trust::SignerRecord) {
+    let key = lillux::crypto::SigningKey::from_bytes(&[0x6e; 32]);
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &key.verifying_key(),
+        "second-operator",
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    record.event = "e".repeat(64);
+    let principal = format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    );
+    (principal, record)
+}
+
+/// Ruling 1.254 item 8 (operator seat only): projects/add is signed
+/// operator_only and declares no live write. The operator's own seat, with a
+/// real seat's scopes and no live write, passes the class, the capability and
+/// the operator-seat check and reaches the handler: given a root that does not
+/// exist, the handler refuses it, so nothing is written (a registering leg
+/// would write the local operator's registry under the process app root, so
+/// the success leg is the daemon e2e). The same key's hosted-lane seat, a
+/// second admitted operator's seat and a member key's seat are each refused
+/// before anything is written: by the class, or by the handler's first check,
+/// the operator-seat predicate.
 #[tokio::test]
-async fn registering_a_folder_without_the_declared_live_write_is_refused_naming_it() {
-    let refused = register_folder(real_seat_scopes()).await;
+async fn registering_a_folder_is_the_operators_own_seat_alone() {
+    // A second admitted operator: an active operator-role signer beside the
+    // configured operator, in the engine's trust store from the start. Only
+    // the configured operator is given the local lane (ui_launch_mint.rs:
+    // "configured local operator required"), so its own seat is a hosted-lane
+    // one, which never carries the operator seat.
+    let (second_key, second_record) = second_operator();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles_and(|engine| {
+        engine.trust_store = engine
+            .trust_store
+            .with_registry_record_for_tests(second_record);
+    });
+    ryeos_api::test_support::set_membership_classes_with_surfaces(
+        &mut state,
+        &[(
+            "node-member",
+            &[
+                "ryeos.fetch.item.*",
+                "ryeos.execute.service.projects/add",
+                "ryeos.execute.service.projects/list",
+            ],
+            &[NODE],
+        )],
+    );
+    let member_key = ryeos_api::test_support::admit_key_into_class(
+        &state,
+        &lillux::crypto::SigningKey::from_bytes(&[0x7d; 32]),
+        "node-member",
+        &[],
+    );
+    let operator = test_state::local_operator_context(&state, real_seat_scopes());
+    let own = test_state::live_surface_presentation_as(&state, operator.clone(), NODE, None, None)
+        .await
+        .expect("the operator's own seat on the Node Surface");
+    let hosted = test_state::live_surface_presentation_as(
+        &state,
+        operator.clone(),
+        NODE,
+        Some(operator.fingerprint.clone()),
+        None,
+    )
+    .await
+    .expect("a hosted-lane seat of the operator's key");
+    let second = HandlerContext::new_with_authority(
+        second_key.clone(),
+        real_seat_scopes(),
+        true,
+        Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    );
+    let second_local =
+        test_state::live_surface_presentation_as(&state, second.clone(), NODE, None, None).await;
+    let refusal = match second_local {
+        Ok(seat) => panic!(
+            "a second admitted operator was given a local-lane seat: session {}",
+            seat.0
+        ),
+        Err(error) => format!("{error:#}"),
+    };
     assert!(
-        refused.contains("capability_required") && refused.contains("ryeos.write.project.live"),
-        "a seat without live write is refused naming the capability: {refused}"
+        refusal.contains("configured local operator required"),
+        "the second operator's local-lane mint is refused: {refusal}"
+    );
+    let second_seat =
+        test_state::live_surface_presentation_as(&state, second, NODE, Some(second_key), None)
+            .await
+            .expect("the second admitted operator mints its own hosted-lane seat");
+    let member = test_state::live_surface_presentation_as(
+        &state,
+        HandlerContext::new(member_key.clone(), real_seat_scopes(), true),
+        NODE,
+        Some(member_key),
+        None,
+    )
+    .await
+    .expect("the member's class admits the Node Surface");
+    let state = Arc::new(state);
+    let folder = tempfile::TempDir::new().expect("folder to register");
+
+    let own_answer = register_root(&state, &own, &folder.path().join("missing")).await;
+    assert!(
+        own_answer.contains("project root is not accessible"),
+        "the operator's own seat reaches the handler: {own_answer}"
+    );
+    assert!(
+        !own_answer.contains("capability_required")
+            && answer_code(&own_answer) != Some("service_refused"),
+        "the operator's own seat needs no live write and passes the operator-only class: {own_answer}"
+    );
+
+    let hosted_answer = register_root(&state, &hosted, folder.path()).await;
+    assert!(
+        refused_before_any_write(&hosted_answer),
+        "the operator key's hosted-lane seat is refused: {hosted_answer}"
+    );
+    let second_answer = register_root(&state, &second_seat, folder.path()).await;
+    assert!(
+        refused_before_any_write(&second_answer),
+        "a second admitted operator's seat is refused: {second_answer}"
+    );
+    let member_answer = register_root(&state, &member, folder.path()).await;
+    assert!(
+        refused_before_any_write(&member_answer),
+        "a member key's seat is refused: {member_answer}"
     );
 }

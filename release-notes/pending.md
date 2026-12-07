@@ -140,6 +140,14 @@ Operator steps:
 - If `ryeos node upgrade` or `ryeos node doctor` reports a registry pin whose `node_fingerprint` is not 64 lowercase hex, remove the file it names, then pin the registry again with `ryeos registry add`, giving the fingerprint in lowercase. A pin written with an uppercase fingerprint never matched its node, so no pull that worked before is lost.
 - In your own scripts and hand-written node files, write fingerprints in lowercase, and sign again any file you change.
 
+## Bundle files are read with a size limit and no symlinks
+
+A bundle's manifest, its source manifest and its publisher trust document are read with a limit of 1 MiB, and every other file the bundle preflight reads (items and node configuration) with a limit of 8 MiB. A file over its limit is refused before it is parsed, and the refusal names the file and the limit. The reads also refuse a symlink or any file that is not a regular file: a bundle whose manifest, item, trust document or node configuration entry is a symlink is refused at install, publish and preflight. The official bundles ship no symlinks and no file near either limit.
+
+Detector: none: this is read when a bundle is staged, installed or published, not by the upgrade detector; nothing the node already stores is read differently.
+Operator steps:
+- If you author a bundle, replace each symlinked manifest, item or configuration file with a regular copy of the file (and sign it again if the copy is signed content), and keep each manifest under 1 MiB and every other file under 8 MiB, then stage the bundle again.
+
 ## Cuts
 
 ### clean-cut
@@ -850,15 +858,13 @@ Operator steps:
 
 ### bundle-resign ryeos-ui
 
-The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries). The view kind schema closes `widget` to the drawn widgets and adds `hero`, and the frame contract (`frame-v2`) documents them; the Home overview tab shows a hero view. The three `projects/add` service items (`service:projects/add`, `service:ui/projects/add`, `service:ui/ryeos-ui/projects/add`) now declare `ryeos.write.project.live` beside their execute capability: registering a project root writes the owner's project registry at a path the caller names. A browser seat registers a project only when its node's browser-session ceiling (`ui_browser_sessions.session_scopes`) admits that capability, which no shipped profile does; a seat without it is refused with `capability_required`, naming the capability. Recorded service acts that write no project (Decline, Accept) run from a projectless browser seat without it. The Surfaces and presentation configs that offer the registration (lens, node, thread, workbench, and the browser and terminal presentations) list `ryeos.write.project.live` in their affordance lane beside `projects/add`, so the act reaches the session's own capability check.
+The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries). The view kind schema closes `widget` to the drawn widgets and adds `hero`, and the frame contract (`frame-v2`) documents them; the Home overview tab shows a hero view. The three `projects/add` service items (`service:projects/add`, `service:ui/projects/add`, `service:ui/ryeos-ui/projects/add`) are now signed `operator_only`: registering a project root from the browser is the configured operator's own local seat alone, judged on every call. A hosted-lane seat (even of the operator's key), a member's seat and any other key's seat are refused with `service_refused` before anything is written; no browser-session ceiling gains a capability for it. Their answer is the operator's alone, so they no longer declare a principal tier. Recorded service acts that write no project (Decline, Accept) run from a projectless browser seat under explicit projectless authority.
 
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1".
 - A surface or view of your own that read `service:ui/ryeos-ui/items/list` must read `service:items/list` instead, and be re-signed.
 - A config of your own at `config:ryeos/ui/item-titles` now does nothing: move its names into `display_name` blocks on the kind schemas (see the kind-schema entries) and remove it.
-- To let a browser seat register projects on a node of your own, add `ryeos.write.project.live` to that node policy's `ui_browser_sessions.session_scopes`, and re-sign the policy.
-- A Surface or presentation of your own that binds `projects/add` must list `ryeos.write.project.live` in its affordance lane, and be re-signed; otherwise the registration is left out of it.
 
 Detector: D3b
 

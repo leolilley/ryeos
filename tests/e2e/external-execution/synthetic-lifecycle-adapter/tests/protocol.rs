@@ -2722,6 +2722,26 @@ fn supervisor_terminal_evidence(provider_state_root: &Path) -> String {
 /// of a chained error sits). Read-only; every failure to read is itself
 /// reported as text.
 fn adapter_failure_evidence(provider_state_root: &Path) -> String {
+    // A failure before the adapter opened its state root lands in the system
+    // temporary directory when the harness did not name another one; only
+    // recent files there can belong to this run.
+    let fallback = std::env::temp_dir();
+    let recent = adapter_failure_evidence_in(&fallback, Some(Duration::from_secs(600)));
+    let root = adapter_failure_evidence_in(provider_state_root, None);
+    if fallback == provider_state_root || recent == NO_ADAPTER_FAILURES {
+        root
+    } else if root == NO_ADAPTER_FAILURES {
+        format!("{} (fallback): {recent}", fallback.display())
+    } else {
+        format!("{root}; {} (fallback): {recent}", fallback.display())
+    }
+}
+
+const NO_ADAPTER_FAILURES: &str = "no adapter-failure-*.txt files written";
+
+/// The failure files under one directory; with `max_age`, only files modified
+/// within it.
+fn adapter_failure_evidence_in(provider_state_root: &Path, max_age: Option<Duration>) -> String {
     const ADAPTER_FAILURE_TEXT_BYTES: usize = 4096;
     let entries = match std::fs::read_dir(provider_state_root) {
         Ok(entries) => entries,
@@ -2731,9 +2751,18 @@ fn adapter_failure_evidence(provider_state_root: &Path) -> String {
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with("adapter-failure-") && name.ends_with(".txt"))
+        .filter(|name| {
+            max_age.is_none_or(|age| {
+                std::fs::metadata(provider_state_root.join(name))
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|elapsed| elapsed <= age)
+            })
+        })
         .collect::<Vec<_>>();
     if names.is_empty() {
-        return "no adapter-failure-*.txt files written".to_owned();
+        return NO_ADAPTER_FAILURES.to_owned();
     }
     names.sort();
     names
@@ -2764,7 +2793,7 @@ fn adapter_failure_evidence(provider_state_root: &Path) -> String {
 fn adapter_failure_evidence_names_each_planted_failure() {
     let root = tempfile::tempdir().unwrap();
     assert_eq!(
-        adapter_failure_evidence(root.path()),
+        adapter_failure_evidence_in(root.path(), None),
         "no adapter-failure-*.txt files written"
     );
     std::fs::create_dir(root.path().join("occurrence")).unwrap();
@@ -2774,7 +2803,7 @@ fn adapter_failure_evidence_names_each_planted_failure() {
     let long = format!("{}root cause", "x".repeat(10_000));
     std::fs::write(root.path().join("adapter-failure-inspect-7.txt"), &long).unwrap();
 
-    let evidence = adapter_failure_evidence(root.path());
+    let evidence = adapter_failure_evidence_in(root.path(), None);
     let operate = format!("adapter-failure-operate-4242.txt: {error:?}");
     let inspect = "adapter-failure-inspect-7.txt: (last 4096 of 10010 bytes) \"";
     assert!(evidence.contains(&operate), "{evidence}");
@@ -2786,6 +2815,26 @@ fn adapter_failure_evidence_names_each_planted_failure() {
         evidence.find(inspect) < evidence.find(&operate),
         "files are listed in name order: {evidence}"
     );
+
+    // invoke_operation's failure message names the adapter's own text, found
+    // through the state root its settings name.
+    let settings = serde_json::to_vec(&serde_json::json!({ "state_root": root.path() })).unwrap();
+    assert_eq!(settings_state_root(&settings).as_deref(), Some(root.path()));
+    let panic = std::panic::catch_unwind(|| {
+        invoke_operation_failure(
+            &anyhow::anyhow!("unsuccessful_exit (exit_code=126)"),
+            &settings,
+        )
+    })
+    .unwrap_err();
+    let message = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .expect("the failure panics with a formatted message");
+    assert!(message.contains("exit_code=126"), "{message}");
+    assert!(message.contains("adapter_failures="), "{message}");
+    assert!(message.contains(&operate), "{message}");
+    assert!(message.contains("root cause"), "{message}");
 }
 
 fn serve_candidate_controller_tls(
@@ -3072,7 +3121,26 @@ fn invoke_operation(
         inherited,
         lillux::time::MonotonicDeadline::after(ADAPTER_OPERATION_CEILING),
     )
-    .unwrap()
+    .unwrap_or_else(|error| invoke_operation_failure(&error, settings))
+}
+
+/// The panic for a failed adapter operation: the daemon reports only the
+/// adapter's exit code, so the message carries the adapter's own failure text.
+fn invoke_operation_failure(error: &anyhow::Error, settings: &[u8]) -> ! {
+    let evidence = match settings_state_root(settings) {
+        Some(root) => adapter_failure_evidence(&root),
+        None => "provider state root unreadable from the settings".to_owned(),
+    };
+    panic!("lifecycle operation failed: {error:#}; adapter_failures={evidence}")
+}
+
+/// The provider state root the adapter's settings name.
+fn settings_state_root(settings: &[u8]) -> Option<PathBuf> {
+    serde_json::from_slice::<serde_json::Value>(settings)
+        .ok()?
+        .get("state_root")?
+        .as_str()
+        .map(PathBuf::from)
 }
 
 fn try_invoke_operation(
@@ -3111,6 +3179,13 @@ fn try_invoke_operation(
                 .to_string(),
         ),
     ];
+    // A failure before the adapter opens its state root is left here.
+    if let Some(root) = settings_state_root(settings) {
+        environment.push((
+            "RYEOS_SYNTHETIC_ADAPTER_FAILURE_DIR".into(),
+            root.to_string_lossy().into_owned(),
+        ));
+    }
     inherited.extend([
         supervisor.clone(),
         launcher.clone(),
