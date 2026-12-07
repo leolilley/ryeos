@@ -209,6 +209,11 @@ struct RawPutEnvelope {
     _project: serde::de::IgnoredAny,
     #[serde(default, rename = "staging_id")]
     _staging_id: Option<String>,
+    // The route-level envelope must accept every field the handler's own
+    // `Request` accepts: the owner a bound project recorded is sent with each
+    // upload and the handler compares it; this pre-check only bounds sizes.
+    #[serde(default, rename = "expected_owner")]
+    _expected_owner: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     blobs: BoundedRawEntries,
     #[serde(default)]
@@ -548,6 +553,14 @@ mod raw_ingress_controls {
                 br#"{"project":{"kind":"named","name":"project"},"extra":true}"#
             )
             .is_err()
+        );
+        // The route's pre-check accepts the same fields the handler's request
+        // does: a push from a bound project carries `expected_owner`.
+        assert!(
+            validate_raw_object_put_request(
+                br#"{"project":{"kind":"named","name":"project"},"expected_owner":"pid:v1:00","blobs":[],"blob_chunks":[],"objects":[]}"#
+            )
+            .is_ok()
         );
         assert!(
             validate_raw_object_put_request(
