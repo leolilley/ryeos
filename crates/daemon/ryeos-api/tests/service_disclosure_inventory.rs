@@ -1771,6 +1771,7 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Node-policy apply.
     "publish_policy_update",
     "apply_pending_offline_operations",
+    "apply_pending_offline_operations_holding_lock",
     "offline_operation::apply_with_options",
     "offline_operation::apply_local",
     // Enrolment: minting an admission token and claiming one.

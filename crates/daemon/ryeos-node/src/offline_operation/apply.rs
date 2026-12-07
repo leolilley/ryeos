@@ -80,6 +80,11 @@ impl Default for ApplyOptions {
 pub enum Skipped {
     NotInitialized,
     NodeIdentityUnreadable(String),
+    /// The opened node key, the key file's header and the node's verified
+    /// public identity do not all name one key (or the public identity does
+    /// not verify): nothing is judged against a node identity in doubt, and
+    /// every request stays queued.
+    NodeIdentityRefused(String),
     LockHeld(String),
     LedgerUnreadable(String),
     /// The offline-operation directories could not be established.
@@ -279,6 +284,16 @@ pub fn apply_with_options(
             return Ok(report);
         }
     };
+    // Every judgement below (which grants and records are node-signed, the
+    // receipts this node signs) uses the opened key, held for this process,
+    // and only once the key file's header and the verified public identity
+    // agree with it.
+    if let Err(error) =
+        ryeos_node_runtime::identity::establish_opened_node_identity(app_root, &node)
+    {
+        report.skipped = Some(Skipped::NodeIdentityRefused(format!("{error:#}")));
+        return Ok(report);
+    }
     let state_dir = RuntimeRoot::new(app_root.to_path_buf()).state();
     match lillux::PinnedDirectory::open(&state_dir) {
         Ok(Some(_)) => {}
@@ -303,12 +318,49 @@ pub fn apply_with_options(
         report.skipped = Some(Skipped::LockHeld(format!("{error:#}")));
         return Ok(report);
     }
+    apply_under_lock(app_root, host, &node, &lock, options, report)
+}
+
+/// Apply what the inbox holds in the process that already holds this node's
+/// state lock and its opened, established node key: the daemon, once an
+/// unlock has completed a locked start. A locked node's key could not be
+/// opened when application ran at the top of its start, so its requests
+/// waited; they are applied here, under the same rules, before the node
+/// serves.
+pub fn apply_pending_offline_operations_holding_lock(
+    app_root: &Path,
+    host: &dyn OfflineHost,
+    node: &NodeIdentity,
+    lock: &StateLock,
+) -> Result<ApplyReport> {
+    validate_table().context("the compiled operation table is invalid")?;
+    let mut report = ApplyReport::default();
+    if let Err(error) = ryeos_node_runtime::identity::establish_opened_node_identity(app_root, node)
+    {
+        report.skipped = Some(Skipped::NodeIdentityRefused(format!("{error:#}")));
+        return Ok(report);
+    }
+    if let Err(error) = lock.ensure_protects_app_root(app_root) {
+        report.skipped = Some(Skipped::LockHeld(format!("{error:#}")));
+        return Ok(report);
+    }
+    apply_under_lock(app_root, host, node, lock, &ApplyOptions::default(), report)
+}
+
+fn apply_under_lock(
+    app_root: &Path,
+    host: &dyn OfflineHost,
+    node: &NodeIdentity,
+    lock: &StateLock,
+    options: &ApplyOptions,
+    mut report: ApplyReport,
+) -> Result<ApplyReport> {
     let store = Store::for_app_root(app_root);
     if let Err(error) = store.create_layout() {
         report.skipped = Some(Skipped::LayoutUnavailable(format!("{error:#}")));
         return Ok(report);
     }
-    let mut state = match Ledger::new(&store, &node).load() {
+    let mut state = match Ledger::new(&store, node).load() {
         Ok(state) => state,
         Err(error) => {
             report.skipped = Some(Skipped::LedgerUnreadable(format!("{error:#}")));
@@ -317,8 +369,8 @@ pub fn apply_with_options(
         }
     };
     report.facts = measure(app_root, &state.head);
-    report.wildcard_grants = wildcard_only_grants(app_root, &node);
-    let applier = Applier::new(app_root, host, &node, &store, &lock, options.clock);
+    report.wildcard_grants = wildcard_only_grants(app_root, node);
+    let applier = Applier::new(app_root, host, node, &store, lock, options.clock);
     let started = Instant::now();
     {
         let mut run = Run {
@@ -1583,6 +1635,8 @@ pub fn apply_local_with_options(
     let node = node_identity(app_root)
         .map_err(|error| anyhow!("{error}"))?
         .context("the node has no identity; it is not initialized")?;
+    ryeos_node_runtime::identity::establish_opened_node_identity(app_root, &node)
+        .context("the node identity sources disagree; no offline operation is applied")?;
     let store = Store::for_app_root(app_root);
     store.create_layout()?;
     let ledger = Ledger::new(&store, &node);
