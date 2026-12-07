@@ -36,6 +36,7 @@ const REFUSED: &str = "refused";
 const PENDING: &str = "pending";
 const LEDGER: &str = "ledger";
 const ATTEMPTS: &str = "attempts";
+const STAGES: &str = "bundle-set-stages";
 
 /// Most refusal receipts kept; the oldest are pruned past it.
 pub const MAX_REFUSAL_RECEIPTS: usize = 64;
@@ -146,11 +147,46 @@ impl Store {
         self.root.join(ATTEMPTS)
     }
 
+    /// Where the node-signed staged records of queued bundle-set updates sit,
+    /// one per request digest.
+    pub fn stages_dir(&self) -> PathBuf {
+        self.root.join(STAGES)
+    }
+
+    pub fn queue_stage(&self, request_digest: &str, bytes: &[u8]) -> Result<()> {
+        write_private(
+            &self.stages_dir().join(format!("{request_digest}.json")),
+            bytes,
+        )
+    }
+
+    pub fn read_stage(&self, request_digest: &str, max_bytes: u64) -> Result<Read> {
+        read_bounded(
+            &self.stages_dir(),
+            &format!("{request_digest}.json"),
+            max_bytes,
+        )
+    }
+
+    pub fn remove_stage(&self, request_digest: &str) -> Result<()> {
+        remove(&self.stages_dir().join(format!("{request_digest}.json")))
+    }
+
+    /// Request digests that have a staged record (bounded by the listing).
+    pub fn stage_digests(&self) -> Result<Vec<String>> {
+        Ok(bounded_names(&self.stages_dir(), MAX_INBOX_LISTING)?
+            .entries
+            .into_iter()
+            .filter_map(|(name, _)| name.strip_suffix(".json").map(str::to_owned))
+            .filter(|stem| is_digest(stem))
+            .collect())
+    }
+
     /// Create the directories, owner-private. Idempotent.
     pub fn create_layout(&self) -> Result<()> {
         let root = PinnedDirectory::open_or_create(&self.root)?;
         root.tighten_owner_private_directory()?;
-        for name in [INBOX, REFUSED, PENDING, LEDGER, ATTEMPTS] {
+        for name in [INBOX, REFUSED, PENDING, LEDGER, ATTEMPTS, STAGES] {
             root.open_or_create_child(OsStr::new(name), 0o700)?
                 .tighten_owner_private_directory()?;
         }
