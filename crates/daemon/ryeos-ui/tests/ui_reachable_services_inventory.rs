@@ -12,15 +12,15 @@
 //! Writes-project means a registry write that adds or widens a registration,
 //! or any act on a path the caller names. Every reachable service is listed
 //! below with its class; a read must be signed `read_only_existing`; a
-//! writes-project service must declare live write, read from the signed item.
+//! writes-project service must declare live write, read from the signed item,
+//! unless its signed class is `operator_only`: registering a project is the
+//! configured operator's own seat alone (ruling 1.254 item 8), judged per call
+//! through the typed operator seat, so projects/add declares no live write.
 //! A reachable service missing from the list fails the test, so a new one
 //! cannot slip past unclassified.
 //!
 //! Who holds live write afterwards: a browser session whose node's
-//! `session_scopes` admits `ryeos.write.project.live`. No shipped profile does,
-//! so no shipped browser seat registers a project (refused naming the
-//! capability; `operator_seat_class`). Which seat should register is
-//! suspended with ruling 1.254 item 8 pending Leo's answer.
+//! `session_scopes` admits `ryeos.write.project.live`. No shipped profile does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,8 +29,9 @@ const LIVE_WRITE: &str = "ryeos.write.project.live";
 
 #[derive(Debug, Clone, Copy)]
 enum Class {
-    /// Writes a project; the signed item declares live write. The text names
-    /// any other gate the handler applies.
+    /// Writes a project: the signed item declares live write, or its signed
+    /// class is `operator_only` (never both). The text names any other gate
+    /// the handler applies.
     WritesProject(&'static str),
     /// Writes no project; the text is the check the classification relies on.
     Not(&'static str),
@@ -41,7 +42,7 @@ const ACTS: &[(&str, Class)] = &[
     (
         "projects/add",
         Class::WritesProject(
-            "adds a registration at a caller-named root; also the 1.250 (k) operator-seat predicate, seat_auth::require_local_operator_seat (ui_projects.rs handle_projects_add)",
+            "adds a registration at a caller-named root; operator_only, and the 1.250 (k) operator-seat predicate, seat_auth::require_local_operator_seat (ui_projects.rs handle_projects_add)",
         ),
     ),
     (
@@ -173,8 +174,8 @@ const ACTS: &[(&str, Class)] = &[
     ),
 ];
 
-/// The three aliases of projects/add: each declares live write, reachable or
-/// not (Review-D's amendment to 1.254 item 7).
+/// The three aliases of projects/add: each is operator-only and declares only
+/// its execute capability, reachable or not (ruling 1.254 item 8).
 const PROJECTS_ADD_ALIASES: &[&str] = &[
     "projects/add",
     "ui/projects/add",
@@ -191,6 +192,7 @@ fn bundles() -> PathBuf {
 struct Item {
     state_access: Option<String>,
     required_caps: Vec<String>,
+    class: Option<String>,
 }
 
 fn read_item(path: &Path) -> Item {
@@ -198,6 +200,9 @@ fn read_item(path: &Path) -> Item {
     for line in std::fs::read_to_string(path).unwrap().lines() {
         if let Some(value) = line.strip_prefix("state_access:") {
             item.state_access = Some(value.trim().to_owned());
+        }
+        if let Some(value) = line.strip_prefix("class:") {
+            item.class = Some(value.trim().to_owned());
         }
         if let Some(value) = line.strip_prefix("required_caps:") {
             let value = value.trim().trim_start_matches('[').trim_end_matches(']');
@@ -358,11 +363,16 @@ fn every_reachable_service_is_classified_and_writers_declare_live_write() {
             "{name}'s row states the check it relies on"
         );
         match class {
-            Class::WritesProject(_) => assert!(
-                item.required_caps.iter().any(|cap| cap == LIVE_WRITE),
-                "{name} writes a project and must declare {LIVE_WRITE}: {:?}",
-                item.required_caps
-            ),
+            Class::WritesProject(_) => {
+                let declares = item.required_caps.iter().any(|cap| cap == LIVE_WRITE);
+                let operator_only = item.class.as_deref() == Some("operator_only");
+                assert!(
+                    declares != operator_only,
+                    "{name} writes a project: it must declare {LIVE_WRITE} or be signed operator_only, not both nor neither: {:?}, class {:?}",
+                    item.required_caps,
+                    item.class
+                );
+            }
             Class::Not(_) => assert!(
                 !item.required_caps.iter().any(|cap| cap == LIVE_WRITE),
                 "{name} is classified as writing no project but declares {LIVE_WRITE}: reclassify it"
@@ -372,7 +382,7 @@ fn every_reachable_service_is_classified_and_writers_declare_live_write() {
 }
 
 #[test]
-fn every_alias_of_projects_add_declares_live_write() {
+fn every_alias_of_projects_add_is_operator_only() {
     let items = shipped_items();
     for alias in PROJECTS_ADD_ALIASES {
         let item = items
@@ -380,9 +390,10 @@ fn every_alias_of_projects_add_declares_live_write() {
             .unwrap_or_else(|| panic!("{alias} is shipped"));
         assert_eq!(
             item.required_caps,
-            ["ryeos.execute.service.projects/add", LIVE_WRITE],
+            ["ryeos.execute.service.projects/add"],
             "{alias}"
         );
+        assert_eq!(item.class.as_deref(), Some("operator_only"), "{alias}");
     }
     // The host-folder registration keeps its operator-seat gate (1.250 (k)).
     let handler = std::fs::read_to_string(
