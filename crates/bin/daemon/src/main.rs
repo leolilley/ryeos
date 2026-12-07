@@ -4069,6 +4069,15 @@ async fn run(
         return Ok(());
     }
 
+    // The daemon holds unlocked node keys in memory. Clear dumpability before
+    // any key is read or unlocked so no other process of this account can read
+    // its memory or attach to it. A child forked from here stays
+    // non-dumpable until it execs.
+    lillux::process_control::make_current_process_non_dumpable()
+        .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
+    // Digest the running image once, now, so no identity proof has to.
+    uds::server::prime_own_executable_sha256();
+
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
     // A node whose app root holds only the superseded control directory is
@@ -5804,6 +5813,26 @@ async fn run(
             // retry state. This turns task-side logging into an observable startup
             // classification boundary.
             ensure_recovery_targets_classified(&app_state, &recovery_thread_targets)?;
+
+            // Remove empty job scope leaves nothing owns. Best effort: a failed
+            // sweep is logged and never stops startup.
+            {
+                let sweep_state = app_state.clone();
+                let unsettled = active_reconcile.unsettled_thread_ids.len();
+                match tokio::task::spawn_blocking(move || {
+                    ryeosd::stranded_scopes::sweep(&sweep_state, unsettled)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = %format!("{error:#}"), "stranded job scope sweep failed")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "stranded job scope sweep task failed")
+                    }
+                }
+            }
 
             // Scheduler recovery can itself create/project thread state. Take the
             // readiness snapshot only after every recovered fire has crossed its durable

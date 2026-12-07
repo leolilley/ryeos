@@ -50,6 +50,12 @@ const CALLERS: &[Caller] = &[
         test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_sees_every_choice_disabled_as_rebind_operator_only; an_operator_sees_the_real_reasons",
     },
     Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/threads_input.rs"],
+        class: "ACT",
+        unlocks: "whether a continuation may rebind a ref binding of the thread (the model binding, and any other name the runtime contract allows): a caller that is not the operator is refused rebind_operator_only before any successor is prepared, the operator is held to the model choices models/options lists",
+        test: "crates/daemon/ryeos-api/tests/models_options_scope.rs::a_member_rebind_is_refused_rebind_operator_only; an_operator_rebind_to_an_offered_choice_is_allowed",
+    },
+    Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/usage_window.rs"],
         class: "DATA",
         unlocks: "node-wide usage totals across every subject (scope node); a member reads only its own",
