@@ -233,6 +233,9 @@ pub(super) async fn start_pair_with(
                 &[&added_key()],
             )
             .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+            // ORIGIN stages HOSTED's fixture bundle, signed by the fixture
+            // publisher: that publisher's pin here claims its namespace.
+            common::claim_bundles_for_fixture_publishers(state_path, fixture, &[STAGED_BUNDLE])?;
             Ok(())
         },
         |_| {},

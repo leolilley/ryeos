@@ -17,7 +17,7 @@
 //! from then on. The record is written before the retiring event, so a
 //! retirement whose holdings cannot be recorded is not made.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -82,6 +82,13 @@ pub enum TrustChangeError {
         fingerprint: String,
         segment: String,
     },
+    /// The record was retired by a succession: its namespaces moved to the
+    /// successor and the record keeps them only as that holder's history, so
+    /// it takes no scope change and no release.
+    Superseded {
+        fingerprint: String,
+        successor: String,
+    },
     /// The change removes a namespace or runtime-authority kind that
     /// installed bundles of this publisher rely on.
     PinNarrowsInstalled {
@@ -141,6 +148,16 @@ impl std::fmt::Display for TrustChangeError {
                 f,
                 "trust_namespace_not_held: {fingerprint} does not claim namespace `{segment}`, \
                  so there is nothing to release"
+            ),
+            TrustChangeError::Superseded {
+                fingerprint,
+                successor,
+            } => write!(
+                f,
+                "trust_signer_superseded: signer {fingerprint} was succeeded by {successor}, \
+                 which now holds its namespaces; the retired record keeps them only as \
+                 history and takes no scope change or release. Change the successor's pin \
+                 with `ryeos trust scope {successor} ...` or release a segment from it"
             ),
             TrustChangeError::PinNarrowsInstalled {
                 fingerprint,
@@ -209,6 +226,7 @@ impl TrustChangeError {
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustChangeError::NamespaceClaimedByOther { .. } => "bundle_namespace_claimed_by_other",
             TrustChangeError::NamespaceNotHeld { .. } => "trust_namespace_not_held",
+            TrustChangeError::Superseded { .. } => "trust_signer_superseded",
             TrustChangeError::PinNarrowsInstalled { .. } => "trust_pin_narrows_installed",
             TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
             TrustChangeError::KeyNotAdmitted { refusal } => refusal.code(),
@@ -406,17 +424,39 @@ fn require_role_claims(
     checked.map_err(|reason| TrustChangeError::ScopeInvalid { reason })
 }
 
+/// The retired records a succession moved their claims away from, each
+/// mapped to the successor the chain's `succeeded` event names. A succession
+/// moves a publisher's namespaces in one step: the successor holds them, and
+/// the predecessor's record keeps the list only as the history of the same
+/// holder. Such a record is never a claimant.
+fn superseded_records(records: &[SignerRecord], chain: &[TrustEvent]) -> BTreeMap<String, String> {
+    chain
+        .iter()
+        .filter(|event| event.kind == TrustEventKind::Succeeded)
+        .filter_map(|event| {
+            let predecessor = event.predecessor.as_ref()?;
+            let record = find(records, predecessor)?;
+            (record.status == SignerStatus::Retired)
+                .then(|| (predecessor.clone(), event.signer.clone()))
+        })
+        .collect()
+}
+
 /// Refuse a claim on a segment another publisher's record holds. Active,
-/// retired and revoked records all hold their claims.
+/// retired and revoked records all hold their claims, except a record for
+/// which `not_claimant` is true: a predecessor a succession retired, whose
+/// claims its successor now holds.
 fn require_namespaces_unclaimed(
     records: &[SignerRecord],
     fingerprint: &str,
     scope: &SignerScope,
+    not_claimant: &dyn Fn(&str) -> bool,
 ) -> Result<(), TrustChangeError> {
     for segment in &scope.namespaces {
         if let Some(holder) = records.iter().find(|record| {
             record.fingerprint != fingerprint
                 && record.role == SignerRole::Publisher
+                && !not_claimant(&record.fingerprint)
                 && record.scope.namespaces.contains(segment)
         }) {
             return Err(TrustChangeError::NamespaceClaimedByOther {
@@ -494,9 +534,12 @@ fn require_authoring_scope(
 ///
 /// `principal_pins` are the principal records the node pinned: a key one of
 /// them retired is not registered anew, whatever the registry holds.
+/// `superseded` maps each predecessor a succession retired to its successor
+/// (see [`superseded_records`]).
 fn plan(
     change: &Change,
     records: &[SignerRecord],
+    superseded: &BTreeMap<String, String>,
     node_fingerprint: &str,
     principal_pins: &[ryeos_engine::trust::PrincipalPinEntry],
     installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
@@ -504,6 +547,7 @@ fn plan(
     plan_claims(
         change,
         records,
+        superseded,
         node_fingerprint,
         principal_pins,
         installed,
@@ -515,6 +559,7 @@ fn plan(
 fn plan_claims(
     change: &Change,
     records: &[SignerRecord],
+    superseded: &BTreeMap<String, String>,
     node_fingerprint: &str,
     principal_pins: &[ryeos_engine::trust::PrincipalPinEntry],
     installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
@@ -532,6 +577,14 @@ fn plan_claims(
             label: r.label.clone(),
         })
     };
+    let is_superseded = |fingerprint: &str| superseded.contains_key(fingerprint);
+    let refuse_superseded = |record: &SignerRecord| match superseded.get(&record.fingerprint) {
+        Some(successor) => Err(TrustChangeError::Superseded {
+            fingerprint: record.fingerprint.clone(),
+            successor: successor.clone(),
+        }),
+        None => Ok(()),
+    };
     match change {
         Change::Pin {
             key,
@@ -543,7 +596,12 @@ fn plan_claims(
             require_role_claims(*role, scope, claims_required)?;
             require_authoring_scope(*role, scope, &candidate_fingerprint(key))?;
             if *role == SignerRole::Publisher {
-                require_namespaces_unclaimed(records, &candidate_fingerprint(key), scope)?;
+                require_namespaces_unclaimed(
+                    records,
+                    &candidate_fingerprint(key),
+                    scope,
+                    &is_superseded,
+                )?;
             }
             let candidate =
                 SignerRecord::new(key, label, *role, scope.clone(), SignerStatus::Active);
@@ -592,13 +650,19 @@ fn plan_claims(
             if existing.status == SignerStatus::Revoked {
                 return Err(revoked(existing));
             }
+            refuse_superseded(existing)?;
             require_authoring_scope(existing.role, scope, &existing.fingerprint)?;
             require_role_claims(existing.role, scope, claims_required)?;
             if existing.scope == *scope {
                 return Ok(vec![]);
             }
             if existing.role == SignerRole::Publisher {
-                require_namespaces_unclaimed(records, &existing.fingerprint, scope)?;
+                require_namespaces_unclaimed(
+                    records,
+                    &existing.fingerprint,
+                    scope,
+                    &is_superseded,
+                )?;
             }
             require_no_installed_narrowing(existing, scope, installed)?;
             Ok(vec![Step {
@@ -614,6 +678,7 @@ fn plan_claims(
             let existing = find(records, fingerprint).ok_or_else(|| TrustChangeError::Unknown {
                 fingerprint: fingerprint.clone(),
             })?;
+            refuse_superseded(existing)?;
             if existing.role != SignerRole::Publisher
                 || !existing.scope.namespaces.contains(segment)
             {
@@ -710,6 +775,17 @@ fn plan_claims(
                 }
                 .into());
             }
+            // The claim moves in this one step: the old record, retired here,
+            // stops being a claimant, so the successor's claims are judged
+            // against every other record.
+            if new_record.role == SignerRole::Publisher {
+                require_namespaces_unclaimed(
+                    records,
+                    &new_record.fingerprint,
+                    &new_record.scope,
+                    &|holder: &str| holder == old.fingerprint.as_str() || is_superseded(holder),
+                )?;
+            }
             let mut steps = Vec::new();
             match find(records, &new_record.fingerprint) {
                 None => steps.push(Step {
@@ -782,9 +858,14 @@ pub fn apply_change(
     let steps = if succession_already_recorded(&view, change) {
         Vec::new()
     } else {
-        plan(change, &view.records, &node_fingerprint, &pins, &|| {
-            installed_bundle_claims(app_root, &node_key, &view.records)
-        })?
+        plan(
+            change,
+            &view.records,
+            &superseded_records(&view.records, &view.chain),
+            &node_fingerprint,
+            &pins,
+            &|| installed_bundle_claims(app_root, &node_key, &view.records),
+        )?
     };
     write_steps(app_root, actor, view, steps)
 }
@@ -882,9 +963,14 @@ pub fn apply_change_with<T>(
     let steps = if succession_already_recorded(&view, change) {
         Vec::new()
     } else {
-        plan(change, &view.records, &node_fingerprint, &pins, &|| {
-            installed_bundle_claims(app_root, &node_key, &view.records)
-        })?
+        plan(
+            change,
+            &view.records,
+            &superseded_records(&view.records, &view.chain),
+            &node_fingerprint,
+            &pins,
+            &|| installed_bundle_claims(app_root, &node_key, &view.records),
+        )?
     };
     let effect = before_write()?;
     Ok((write_steps(app_root, actor, view, steps)?, effect))
@@ -926,6 +1012,7 @@ pub fn record_init_signers(
                 scope: scope.clone(),
             },
             &view.records,
+            &superseded_records(&view.records, &view.chain),
             &node_fingerprint,
             &ryeos_engine::trust::load_principal_pins(app_root, &node_key)?,
             &|| Ok(Vec::new()),
@@ -1225,6 +1312,7 @@ mod tests {
         let Err(refused) = plan(
             &change,
             &[],
+            &BTreeMap::new(),
             "x",
             &[entry_for(&[PrincipalEventKind::RetireKey])],
             &|| Ok(Vec::new()),
@@ -1237,9 +1325,16 @@ mod tests {
         );
         // A key its record holds active is pinned as before.
         assert_eq!(
-            plan(&change, &[], "x", &[entry_for(&[])], &|| Ok(Vec::new()))
-                .unwrap()
-                .len(),
+            plan(
+                &change,
+                &[],
+                &BTreeMap::new(),
+                "x",
+                &[entry_for(&[])],
+                &|| Ok(Vec::new())
+            )
+            .unwrap()
+            .len(),
             1
         );
     }
@@ -1289,7 +1384,7 @@ mod tests {
             key: vk,
             label: "development".into(),
             role: SignerRole::Publisher,
-            scope: SignerScope::everywhere(),
+            scope: SignerScope::everywhere().with_publisher_claims(&["core"], &[]),
         }
     }
 
@@ -1593,6 +1688,7 @@ mod tests {
                 fingerprint: fp.clone(),
             },
             &view.records,
+            &BTreeMap::new(),
             "x",
             &[],
             &|| Ok(Vec::new()),
@@ -1649,7 +1745,7 @@ mod tests {
                 key: public,
                 label: "dev-publisher".into(),
                 role: SignerRole::Publisher,
-                scope: SignerScope::publisher_default(),
+                scope: SignerScope::publisher_default().with_publisher_claims(&["dev"], &[]),
             },
         )
         .unwrap();
@@ -1772,8 +1868,16 @@ composed_value_contract:
         lillux::cas::sha256_hex(&std::fs::read(path).unwrap())
     }
 
-    /// Pin `publisher` as an active publisher under request `request`.
-    fn pin_publisher_key(root: &Path, l: &StateLock, node: &SigningKey, publisher: &SigningKey) {
+    /// Pin `publisher` as an active publisher claiming `namespace`. Tests
+    /// that pin several publishers give each its own segment, and a test that
+    /// registers a bundle passes that bundle's first segment.
+    fn pin_publisher_key(
+        root: &Path,
+        l: &StateLock,
+        node: &SigningKey,
+        publisher: &SigningKey,
+        namespace: &str,
+    ) {
         apply_change(
             root,
             l,
@@ -1782,7 +1886,7 @@ composed_value_contract:
                 key: publisher.verifying_key(),
                 label: "publisher".into(),
                 role: SignerRole::Publisher,
-                scope: SignerScope::publisher_default(),
+                scope: SignerScope::publisher_default().with_publisher_claims(&[namespace], &[]),
             },
         )
         .unwrap();
@@ -1804,7 +1908,7 @@ composed_value_contract:
         let l = lock(root.path());
         let publisher = SigningKey::from_bytes(&[31; 32]);
         let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
-        pin_publisher_key(root.path(), &l, &node, &publisher);
+        pin_publisher_key(root.path(), &l, &node, &publisher, "held");
         let bundle = bundle_tree(root.path(), "held", &publisher);
         register(root.path(), &node, "held", &bundle);
 
@@ -1853,7 +1957,7 @@ composed_value_contract:
         let l = lock(root.path());
         let publisher = SigningKey::from_bytes(&[32; 32]);
         let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
-        pin_publisher_key(root.path(), &l, &node, &publisher);
+        pin_publisher_key(root.path(), &l, &node, &publisher, "registered");
         let registered = bundle_tree(root.path(), "registered", &publisher);
         register(root.path(), &node, "registered", &registered);
         // A tree beside it with the same key's signatures, never registered,
@@ -1897,7 +2001,7 @@ composed_value_contract:
         let old = SigningKey::from_bytes(&[33; 32]);
         let new = SigningKey::from_bytes(&[34; 32]);
         let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
-        pin_publisher_key(root.path(), &l, &node, &old);
+        pin_publisher_key(root.path(), &l, &node, &old, "held");
         let bundle = bundle_tree(root.path(), "held", &old);
         register(root.path(), &node, "held", &bundle);
         let statement =
@@ -1976,7 +2080,7 @@ composed_value_contract:
         let a = SigningKey::from_bytes(&[41; 32]);
         let b = SigningKey::from_bytes(&[42; 32]);
         let c = SigningKey::from_bytes(&[43; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
         // Both statements are signed while A is still active.
         let to_b = signed_succession(&a, &b);
         let to_c = signed_succession(&a, &c);
@@ -2004,7 +2108,7 @@ composed_value_contract:
         let l = lock(root.path());
         let a = SigningKey::from_bytes(&[56; 32]);
         let b = SigningKey::from_bytes(&[57; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
         let statement = signed_succession(&a, &b);
         let first = apply_change(
             root.path(),
@@ -2035,8 +2139,8 @@ composed_value_contract:
         let l = lock(root.path());
         let a = SigningKey::from_bytes(&[58; 32]);
         let b = SigningKey::from_bytes(&[59; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
-        pin_publisher_key(root.path(), &l, &node, &b);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
+        pin_publisher_key(root.path(), &l, &node, &b, "b-ns");
         apply_change(
             root.path(),
             &l,
@@ -2061,7 +2165,7 @@ composed_value_contract:
         let l = lock(root.path());
         let a = SigningKey::from_bytes(&[44; 32]);
         let b = SigningKey::from_bytes(&[45; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
         let statement = signed_succession(&a, &b);
         apply_change(
             root.path(),
@@ -2093,7 +2197,7 @@ composed_value_contract:
             spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
             kinds: vec!["tool".into(), "knowledge".into()],
             projects: Vec::new(),
-            namespaces: Vec::new(),
+            namespaces: vec!["acme".into()],
             runtime_authority: std::collections::BTreeMap::new(),
         };
         apply_change(
@@ -2133,7 +2237,7 @@ composed_value_contract:
         let a = SigningKey::from_bytes(&[48; 32]);
         let b = SigningKey::from_bytes(&[49; 32]);
         let forger = SigningKey::from_bytes(&[50; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
         let a_fp = ryeos_engine::trust::compute_fingerprint(&a.verifying_key());
         let statement = SuccessionStatement::new(&a_fp, &b.verifying_key(), "2026-12-01T00:00:00Z");
 
@@ -2173,7 +2277,7 @@ composed_value_contract:
         let l = lock(root.path());
         let a = SigningKey::from_bytes(&[51; 32]);
         let b = SigningKey::from_bytes(&[52; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
         let statement = signed_succession(&a, &b);
         apply_change(
             root.path(),
@@ -2199,8 +2303,8 @@ composed_value_contract:
         let l = lock(root.path());
         let a = SigningKey::from_bytes(&[53; 32]);
         let b = SigningKey::from_bytes(&[54; 32]);
-        pin_publisher_key(root.path(), &l, &node, &a);
-        pin_publisher_key(root.path(), &l, &node, &b);
+        pin_publisher_key(root.path(), &l, &node, &a, "a-ns");
+        pin_publisher_key(root.path(), &l, &node, &b, "b-ns");
         apply_change(
             root.path(),
             &l,
@@ -2244,7 +2348,7 @@ composed_value_contract:
                 key: public,
                 label: "dev-publisher".into(),
                 role: SignerRole::Publisher,
-                scope: SignerScope::publisher_default(),
+                scope: SignerScope::publisher_default().with_publisher_claims(&["dev"], &[]),
             },
         )
         .unwrap();
@@ -2266,7 +2370,7 @@ composed_value_contract:
         let l = lock(root.path());
         let publisher = SigningKey::from_bytes(&[35; 32]);
         let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
-        pin_publisher_key(root.path(), &l, &node, &publisher);
+        pin_publisher_key(root.path(), &l, &node, &publisher, "held");
         let bundle = bundle_tree(root.path(), "held", &publisher);
         register(root.path(), &node, "held", &bundle);
         apply_change(
@@ -2577,6 +2681,161 @@ composed_value_contract:
         }
     }
 
+    /// Pin publisher 21 on `alpha` and `beta`, then succeed it by key 23.
+    /// Returns the predecessor's and the successor's fingerprints.
+    fn succeeded_holder(root: &Path, node: &SigningKey, l: &StateLock) -> (String, String) {
+        apply_change(
+            root,
+            l,
+            &actor(node, "h1"),
+            &publisher_change(21, &["alpha", "beta"], &[]),
+        )
+        .unwrap();
+        let old = SigningKey::from_bytes(&[21; 32]);
+        let new = SigningKey::from_bytes(&[23; 32]);
+        apply_change(
+            root,
+            l,
+            &actor(node, "h2"),
+            &succeed(&old, signed_succession(&old, &new)),
+        )
+        .unwrap();
+        (fingerprint_of(21), fingerprint_of(23))
+    }
+
+    /// Assert `error` is the typed claimed-by-other refusal naming `holder`.
+    fn assert_claimed_by(error: &anyhow::Error, holder: &str) {
+        match error.downcast_ref::<TrustChangeError>() {
+            Some(TrustChangeError::NamespaceClaimedByOther { holder: named, .. }) => {
+                assert_eq!(named, holder, "{error:#}")
+            }
+            _ => panic!("expected bundle_namespace_claimed_by_other, got {error:#}"),
+        }
+    }
+
+    #[test]
+    fn a_succession_moves_the_claim_to_the_successor() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let (old_fp, new_fp) = succeeded_holder(root.path(), &node, &l);
+        let view = load_view(root.path()).unwrap();
+        let successor = find(&view.records, &new_fp).unwrap();
+        assert_eq!(successor.status, SignerStatus::Active);
+        assert_eq!(successor.scope.namespaces, vec!["alpha", "beta"]);
+        assert_eq!(
+            find(&view.records, &old_fp).unwrap().status,
+            SignerStatus::Retired
+        );
+        assert_eq!(
+            superseded_records(&view.records, &view.chain).get(&old_fp),
+            Some(&new_fp)
+        );
+
+        // A third key is refused the segment, naming the successor as the
+        // one holder, and the refusal writes nothing.
+        let before = registry_snapshot(root.path());
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "c1"),
+            &publisher_change(22, &["beta"], &[]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("bundle_namespace_claimed_by_other")
+        );
+        assert_claimed_by(&error, &new_fp);
+        assert_eq!(registry_snapshot(root.path()), before);
+    }
+
+    #[test]
+    fn a_successor_narrowing_frees_the_dropped_segment() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let (_, new_fp) = succeeded_holder(root.path(), &node, &l);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "n1"),
+            &Change::Scope {
+                fingerprint: new_fp.clone(),
+                scope: SignerScope::publisher_default().with_publisher_claims(&["alpha"], &[]),
+            },
+        )
+        .unwrap();
+        // The retired predecessor still lists `beta` as history, yet the
+        // segment is free once the successor drops it.
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "n2"),
+            &publisher_change(22, &["beta"], &[]),
+        )
+        .unwrap();
+        // The segment the successor kept stays its own.
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "n3"),
+            &publisher_change(24, &["alpha"], &[]),
+        )
+        .unwrap_err();
+        assert_claimed_by(&error, &new_fp);
+    }
+
+    #[test]
+    fn a_superseded_record_cannot_be_used_to_claim() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let (old_fp, new_fp) = succeeded_holder(root.path(), &node, &l);
+        let before = registry_snapshot(root.path());
+        for (what, change) in [
+            (
+                "widen",
+                Change::Scope {
+                    fingerprint: old_fp.clone(),
+                    scope: SignerScope::publisher_default()
+                        .with_publisher_claims(&["alpha", "beta", "gamma"], &[]),
+                },
+            ),
+            (
+                "release",
+                Change::ReleaseNamespace {
+                    fingerprint: old_fp.clone(),
+                    segment: "beta".into(),
+                },
+            ),
+        ] {
+            let error = apply_change(root.path(), &l, &actor(&node, what), &change).unwrap_err();
+            let refusal = error
+                .downcast_ref::<TrustChangeError>()
+                .unwrap_or_else(|| panic!("{what}: {error:#}"));
+            assert_eq!(refusal.code(), "trust_signer_superseded", "{what}");
+            let TrustChangeError::Superseded { successor, .. } = refusal else {
+                unreachable!()
+            };
+            assert_eq!(successor, &new_fp, "{what}");
+        }
+        // Pinning the predecessor's key anew is refused as retired.
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "re-pin"),
+            &publisher_change(21, &["gamma"], &[]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("trust_signer_retired")
+        );
+        assert_eq!(registry_snapshot(root.path()), before);
+    }
+
     #[test]
     fn a_narrowing_scope_change_is_refused_and_lists_the_installed_bundles() {
         let wide = publisher_change(
@@ -2618,9 +2877,14 @@ composed_value_contract:
                 scope: SignerScope::publisher_default().with_publisher_claims(namespaces, grants),
             };
         let run = |change: &Change| {
-            plan(change, std::slice::from_ref(&record), "x", &[], &|| {
-                Ok(installed.clone())
-            })
+            plan(
+                change,
+                std::slice::from_ref(&record),
+                &BTreeMap::new(),
+                "x",
+                &[],
+                &|| Ok(installed.clone()),
+            )
         };
 
         // Dropping `beta` and the state-home kind removes both bundles' cover.
@@ -2677,6 +2941,7 @@ composed_value_contract:
         let error = plan(
             &publisher_change(21, &["alpha"], &[]),
             std::slice::from_ref(&record),
+            &BTreeMap::new(),
             "x",
             &[],
             &|| Ok(installed.clone()),
@@ -2759,9 +3024,14 @@ composed_value_contract:
                 &[("beta", &[RuntimeAuthorityKind::OperatorVault])],
             ),
         };
-        let error = plan(&change, std::slice::from_ref(&record), "x", &[], &|| {
-            Ok(installed.clone())
-        })
+        let error = plan(
+            &change,
+            std::slice::from_ref(&record),
+            &BTreeMap::new(),
+            "x",
+            &[],
+            &|| Ok(installed.clone()),
+        )
         .unwrap_err();
         assert_eq!(
             error

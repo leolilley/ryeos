@@ -954,13 +954,25 @@ pub fn install_staged(
 }
 
 /// What a refusal of node admission, the lane audit or the lane's rule on
-/// requirements is to an apply: a refusal already typed stays, a lane refusal
-/// is `lane_refused`, and anything else (a stranded binding included, which
-/// names its own code in the detail) is `admission_refused`.
+/// requirements is to an apply: a refusal already typed stays, a bundle the
+/// signing publisher's pin does not admit keeps that refusal's own code, a
+/// lane refusal is `lane_refused`, and anything else (a stranded binding
+/// included, which names its own code in the detail) is `admission_refused`.
 fn stage_admission_error(error: anyhow::Error) -> anyhow::Error {
+    use ryeos_engine::trust::BundleAdmissionRefusal;
     use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
     if ApplyRefusal::find(&error).is_some() {
         error
+    } else if let Some(refused) = ryeos_bundle::manifest::BundlePinRefusal::find(&error) {
+        let code = match refused.refusal {
+            BundleAdmissionRefusal::NamespaceNotClaimed { .. } => {
+                ApplyRefusalCode::BundleNamespaceNotClaimed
+            }
+            BundleAdmissionRefusal::RuntimeAuthorityNotAdmitted { .. } => {
+                ApplyRefusalCode::BundleRuntimeAuthorityNotAdmitted
+            }
+        };
+        anyhow::Error::new(ApplyRefusal::new(code, refused.to_string()))
     } else if super::stage_lane::is_lane_audit_refusal(&error)
         || is_lane_requirement_refusal(&error)
     {
@@ -1940,7 +1952,7 @@ mod tests {
             root.path(),
             &publisher.verifying_key(),
             "publisher",
-            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::everywhere(),
         );
         let bundle = root.path().join(".ryeos/bundles/core");
@@ -1981,7 +1993,7 @@ mod tests {
             root.path(),
             &publisher.verifying_key(),
             "publisher",
-            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::everywhere(),
         );
 
@@ -2927,11 +2939,7 @@ mod tests {
             &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
-            label: None,
-        }]);
+        let trust = publisher_trust(&identity);
         fs::create_dir_all(target).unwrap();
         fs::write(target.join("old.txt"), b"old").unwrap();
         let yaml =
@@ -3053,14 +3061,10 @@ mod tests {
             &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
-            label: None,
-        }]);
+        let trust = publisher_trust(&identity);
         for (name, laned, requires) in registered {
             let target = tmp.join(".ryeos/bundles").join(name);
-            write_manifest(&target, name, requires, identity.signing_key());
+            write_manifest(&target, name, requires, &test_publisher());
             fs::write(target.join("old.txt"), b"old").unwrap();
             let mut registration = serde_json::json!({ "kind": "node", "path": target });
             if *laned {
@@ -3087,7 +3091,7 @@ mod tests {
         laned: bool,
     ) -> Result<Value> {
         let src = tmp.join("src");
-        write_manifest(&src, "demo", requires, identity.signing_key());
+        write_manifest(&src, "demo", requires, &test_publisher());
         fs::write(src.join("new.txt"), b"new").unwrap();
         let guard = |staging: &Path, laned: bool| {
             lane_requirement_guard(tmp, trust, "demo", staging, laned, None)
@@ -3112,6 +3116,32 @@ mod tests {
                 ..InstallChecks::none()
             },
         )
+    }
+
+    /// The key that signs the test bundles' manifests: a publisher, apart
+    /// from the node key that signs registrations and lane markers.
+    fn test_publisher() -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[61; 32])
+    }
+
+    /// A store trusting `identity`'s key for the node items it signs
+    /// (registrations and lane markers) and holding [`test_publisher`] as an
+    /// active publisher record, the role a bundle manifest signer must hold.
+    fn publisher_trust(identity: &ryeos_node_runtime::identity::NodeIdentity) -> TrustStore {
+        let mut record = ryeos_engine::trust::SignerRecord::new(
+            &test_publisher().verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+            fingerprint: identity.fingerprint().to_owned(),
+            verifying_key: identity.signing_key().verifying_key(),
+            label: None,
+        }])
+        .with_registry_record_for_tests(record)
     }
 
     fn handler_code(error: &anyhow::Error) -> Option<String> {
@@ -3395,6 +3425,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         atomic_fixture(tmp.path());
         let (_identity, _trust) = node_registering(tmp.path(), &[("demo", false, &[])]);
+        // The installed generation verifies under its own publisher's pin.
+        ryeos_engine::test_support::pin_signer(
+            tmp.path(),
+            &test_publisher().verifying_key(),
+            "installed-publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default()
+                .with_publisher_claims(&["demo"], &[]),
+        );
         let publisher = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
         ryeos_engine::test_support::pin_signer(
             tmp.path(),
@@ -3419,8 +3458,16 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(
-            format!("{error:#}").contains("bundle_namespace_not_claimed"),
+        // The refusal reaches the handler as a structured code, not text.
+        assert_eq!(
+            ryeos_bundle::manifest::BundlePinRefusal::find(&error)
+                .map(ryeos_bundle::manifest::BundlePinRefusal::code),
+            Some("bundle_namespace_not_claimed"),
+            "{error:#}"
+        );
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some("bundle_namespace_not_claimed"),
             "{error:#}"
         );
         before.assert_unchanged(tmp.path());
@@ -3439,7 +3486,7 @@ mod tests {
             "demo",
             &marker.bundle_version,
             &[],
-            identity.signing_key(),
+            &test_publisher(),
         );
         fs::write(target.join("old.txt"), b"old").unwrap();
         let mut registration = serde_json::json!({ "kind": "node", "path": target });
@@ -3509,13 +3556,7 @@ mod tests {
         activated: &dyn Fn(&Path) -> Result<()>,
     ) -> Result<Value> {
         let src = tmp.join("src");
-        write_manifest_version(
-            &src,
-            "demo",
-            &target.bundle_version,
-            &[],
-            identity.signing_key(),
-        );
+        write_manifest_version(&src, "demo", &target.bundle_version, &[], &test_publisher());
         fs::write(src.join("new.txt"), b"new").unwrap();
         let judge = |name: &str, lane: &LaneInstall, allow: bool| {
             super::super::lane_update::judge_lane_update(tmp, trust, name, lane, allow)
@@ -3858,6 +3899,47 @@ mod tests {
             detail.contains(ryeos_app::node_config::coherence::REPLACEMENT_STRANDS_BINDINGS),
             "{detail}"
         );
+        before.assert_unchanged(tmp.path());
+    }
+
+    /// A staged apply whose admission finds the publisher's pin does not
+    /// claim the bundle carries the pin refusal's own closed code, not
+    /// `admission_refused` with the code in the detail.
+    #[test]
+    fn a_staged_apply_refused_by_the_publishers_pin_carries_the_pin_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &marker("1.0.0", 'b', Some(3)));
+        let before = Before::of(tmp.path());
+        let unclaimed =
+            |_: &Path, _: bool| -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>> {
+                let manifest: ryeos_bundle::manifest::BundleManifest = serde_yaml::from_str(
+                    "name: demo\nversion: '1.1.0'\nprovides_kinds: []\nrequires_kinds: []\n",
+                )
+                .unwrap();
+                let refusal = ryeos_bundle::manifest::admit_manifest_under_pin(
+                    &TrustStore::empty(),
+                    "unpinned",
+                    &manifest,
+                )
+                .unwrap_err();
+                Err(anyhow::Error::new(refusal)
+                    .context("admission refused completed install staging tree"))
+            };
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.1.0", 'd', Some(4)),
+            false,
+            &unclaimed,
+            &activate_all,
+        )
+        .unwrap_err();
+
+        let (code, _) = update_refusal(&error);
+        assert_eq!(code, ApplyRefusalCode::BundleNamespaceNotClaimed);
+        assert_eq!(code.as_str(), "bundle_namespace_not_claimed");
         before.assert_unchanged(tmp.path());
     }
 

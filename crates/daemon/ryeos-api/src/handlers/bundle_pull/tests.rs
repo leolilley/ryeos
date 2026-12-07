@@ -425,14 +425,62 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     manifest.publisher_fingerprint = node_fp();
     let refusal = check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap_err();
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
-    // A signer trusted for bundles is.
-    let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-        fingerprint: "c".repeat(64),
-        verifying_key: node_key().verifying_key(),
-        label: None,
-    }]);
-    manifest.publisher_fingerprint = "c".repeat(64);
+    // A publisher-role signer trusted for bundles is.
+    let publisher = TrustStore::from_registry(
+        node_key().verifying_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Active)],
+    )
+    .unwrap();
+    manifest.publisher_fingerprint = format!("fp:{}", publisher_fp());
     assert!(check_publisher_pinned(&publisher, &manifest, &publisher_public()).is_ok());
+}
+
+/// A store holding the publisher's key as an active record in `role`, with a
+/// scope that admits bundle manifests and claims `demo`, so only the role
+/// can refuse it.
+fn trust_with_publisher_key_in_role(role: ryeos_engine::trust::SignerRole) -> TrustStore {
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &publisher_key().verifying_key(),
+        "not-a-publisher",
+        role,
+        ryeos_engine::trust::SignerScope::publisher_default().with_publisher_claims(&["demo"], &[]),
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    record.event = "e".repeat(64);
+    TrustStore::from_registry(node_key().verifying_key(), vec![record]).unwrap()
+}
+
+#[test]
+fn an_operator_or_project_author_signer_is_refused_at_pull() {
+    let manifest = publisher_manifest(&"b".repeat(64));
+    let bundle_manifest = format!(
+        "# ryeos:signed:2026-12-01T00:00:00Z:{}:signature:{}\nname: demo\n",
+        "a".repeat(64),
+        publisher_fp()
+    );
+    for role in [
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerRole::ProjectAuthor,
+    ] {
+        let trust = trust_with_publisher_key_in_role(role);
+        assert!(!publisher_admitted(&trust, &publisher_fp()), "{role:?}");
+        let refusal = check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap_err();
+        assert_eq!(refusal.code(), "publication_publisher_unpinned", "{role:?}");
+        let refusal = refuse_unadmitted_manifest_signer(&bundle_manifest, &trust).unwrap_err();
+        assert_eq!(refusal.code(), "publication_publisher_unpinned", "{role:?}");
+        let HandlerError::Structured { code, status, .. } = refusal.into_handler_error() else {
+            panic!("a structured refusal");
+        };
+        assert_eq!(
+            (code.as_str(), status),
+            ("publication_publisher_unpinned", 422),
+            "{role:?}"
+        );
+    }
+    // The same key in the publisher role is admitted.
+    let trust = trust_with_publisher_key_in_role(ryeos_engine::trust::SignerRole::Publisher);
+    check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap();
+    refuse_unadmitted_manifest_signer(&bundle_manifest, &trust).unwrap();
 }
 
 #[test]
@@ -1164,6 +1212,30 @@ fn a_refused_stage_keeps_its_typed_code_through_classify() {
     assert_eq!(status, 507);
 }
 
+/// The stage a pull makes judges the staged manifest under the publisher's
+/// pin; runtime authority the pin does not grant is refused under its own
+/// structured code, not as an install failure.
+#[test]
+fn a_pin_refusal_at_stage_keeps_its_structured_code_through_classify() {
+    let trust = pinned_publisher_trust(&["demo"]);
+    let manifest: ryeos_bundle::manifest::BundleManifest = serde_yaml::from_str(
+        "name: demo\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\n\
+         runtime_authority:\n  bundle_events:\n    - event_kind: demo.event\n      \
+         operations: [append]\n",
+    )
+    .unwrap();
+    let refusal =
+        ryeos_bundle::manifest::admit_manifest_under_pin(&trust, &publisher_fp(), &manifest)
+            .unwrap_err();
+    let error = anyhow::Error::new(refusal).context("stage the pulled tree");
+    let HandlerError::Structured { code, status, body } = classify(error) else {
+        panic!("a structured refusal");
+    };
+    assert_eq!(code, "bundle_runtime_authority_not_admitted");
+    assert_eq!(body["code"], "bundle_runtime_authority_not_admitted");
+    assert_eq!(status, 422);
+}
+
 #[test]
 fn a_manifest_in_the_old_format_is_refused_with_a_typed_code() {
     let mut manifest = manifest_for("demo", BODY);
@@ -1568,15 +1640,25 @@ mod native {
     }
 
     fn trust_with(keys: &[&SigningKey]) -> TrustStore {
+        trust_with_records(
+            keys.iter()
+                .map(|key| (*key, SignerRole::Publisher, SignerStatus::Active))
+                .collect(),
+        )
+    }
+
+    /// A trust store holding each key as a record in the given role and
+    /// status, every one with a scope that admits bundle manifests.
+    fn trust_with_records(keys: Vec<(&SigningKey, SignerRole, SignerStatus)>) -> TrustStore {
         let records = keys
-            .iter()
-            .map(|key| {
+            .into_iter()
+            .map(|(key, role, status)| {
                 let mut record = SignerRecord::new(
                     &key.verifying_key(),
                     "test",
-                    SignerRole::Publisher,
-                    SignerScope::authoring_default(),
-                    SignerStatus::Active,
+                    role,
+                    SignerScope::publisher_default(),
+                    status,
                 );
                 record.event = "e".repeat(64);
                 record
@@ -1851,7 +1933,7 @@ mod native {
                 &|_| None,
                 &trust
             )
-            .is_none()
+            .is_err()
         );
         let refused = structured(
             PullRefusal::ChannelUnknown {
@@ -1929,7 +2011,12 @@ mod native {
         let record = pointer_record(&pointer, &other, SET, NOW + 3600);
         let entry = pointer_entry(&record, &pointer);
         let bytes = pointer.canonical_bytes().unwrap();
-        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_none());
+        assert_eq!(
+            admit_pointer(&bytes, &record, &entry, &policy, &trust)
+                .unwrap_err()
+                .code(),
+            "catalog_channel_unknown"
+        );
 
         // The named publisher's pointer is admitted; the same pointer is not
         // when the key is missing from the trust store, when the policy names
@@ -1938,15 +2025,44 @@ mod native {
         let record = pointer_record(&pointer, &catalog, SET, NOW + 3600);
         let entry = pointer_entry(&record, &pointer);
         let bytes = pointer.canonical_bytes().unwrap();
-        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_some());
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_ok());
         let unpinned = trust_with(&[&other]);
-        assert!(admit_pointer(&bytes, &record, &entry, &policy, &unpinned).is_none());
-        assert!(admit_pointer(&bytes, &record, &entry, &|_| None, &trust).is_none());
+        assert_eq!(
+            admit_pointer(&bytes, &record, &entry, &policy, &unpinned)
+                .unwrap_err()
+                .code(),
+            "publication_publisher_unpinned"
+        );
+        let unknown = |result: Result<SignedCatalogChannelPointer, PullRefusal>| {
+            result.map(|_| ()).unwrap_err().code()
+        };
+        assert_eq!(
+            unknown(admit_pointer(&bytes, &record, &entry, &|_| None, &trust)),
+            "catalog_channel_unknown"
+        );
         let wrong_key_record = pointer_record(&pointer, &other, SET, NOW + 3600);
-        assert!(admit_pointer(&bytes, &wrong_key_record, &entry, &policy, &trust).is_none());
+        assert_eq!(
+            unknown(admit_pointer(
+                &bytes,
+                &wrong_key_record,
+                &entry,
+                &policy,
+                &trust
+            )),
+            "catalog_channel_unknown"
+        );
         let mut disagreeing = entry.clone();
         disagreeing.publisher = fp_of(&other);
-        assert!(admit_pointer(&bytes, &record, &disagreeing, &policy, &trust).is_none());
+        assert_eq!(
+            unknown(admit_pointer(
+                &bytes,
+                &record,
+                &disagreeing,
+                &policy,
+                &trust
+            )),
+            "catalog_channel_unknown"
+        );
 
         // Through the whole resolve, the answer is the one channel refusal.
         let now = lillux::time::unix_secs_now();
@@ -1960,6 +2076,52 @@ mod native {
                 .unwrap_err(),
         );
         assert_eq!((code.as_str(), status), ("catalog_channel_unknown", 422));
+    }
+
+    #[test]
+    fn a_pointer_from_a_catalog_publisher_without_standing_is_refused_by_its_code() {
+        let catalog = catalog_key();
+        let policy = catalog_publisher(&catalog);
+        let pointer = signed_pointer(&catalog, SET, 3, NOW + 3600);
+        let record = pointer_record(&pointer, &catalog, SET, NOW + 3600);
+        let entry = pointer_entry(&record, &pointer);
+        let bytes = pointer.canonical_bytes().unwrap();
+        for (role, status, code) in [
+            (
+                SignerRole::Publisher,
+                SignerStatus::Retired,
+                "trust_signer_retired",
+            ),
+            (
+                SignerRole::Publisher,
+                SignerStatus::Revoked,
+                "publication_publisher_revoked",
+            ),
+            (
+                SignerRole::Operator,
+                SignerStatus::Active,
+                "publication_publisher_unpinned",
+            ),
+            (
+                SignerRole::ProjectAuthor,
+                SignerStatus::Active,
+                "publication_publisher_unpinned",
+            ),
+        ] {
+            let trust = trust_with_records(vec![(&catalog, role, status)]);
+            let refusal = admit_pointer(&bytes, &record, &entry, &policy, &trust).unwrap_err();
+            assert_eq!(refusal.code(), code, "{role:?} {status:?}");
+            let (structured_code, status_code, _) = structured(refusal.into_handler_error());
+            assert_eq!(structured_code, code, "{role:?} {status:?}");
+            assert_eq!(status_code, 422);
+        }
+        // The same key active in the publisher role admits the pointer.
+        let trust = trust_with_records(vec![(
+            &catalog,
+            SignerRole::Publisher,
+            SignerStatus::Active,
+        )]);
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_ok());
     }
 
     #[tokio::test]
@@ -2598,7 +2760,7 @@ fn an_update_needing_a_kind_this_node_cannot_meet_is_refused_before_any_blob() {
 
 #[test]
 fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
-    let fingerprint = "c".repeat(64);
+    let fingerprint = publisher_fp();
     let text = format!(
         "# ryeos:signed:2026-12-01T00:00:00Z:{}:signature:{fingerprint}\n{}",
         "a".repeat(64),
@@ -2607,11 +2769,11 @@ fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
     let none = TrustStore::from_signers(Vec::new());
     let refusal = refuse_unadmitted_manifest_signer(&text, &none).expect_err("not trusted");
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
-    let trusted = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-        fingerprint,
-        verifying_key: node_key().verifying_key(),
-        label: None,
-    }]);
+    let trusted = TrustStore::from_registry(
+        node_key().verifying_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Active)],
+    )
+    .unwrap();
     refuse_unadmitted_manifest_signer(&text, &trusted).unwrap();
     // A manifest with no signature line has no signer to admit.
     let unsigned =
@@ -2630,4 +2792,27 @@ fn an_update_receipt_says_it_takes_effect_only_through_a_replace_stage() {
     assert!(!receipt.contains("allow_rollback"), "{receipt}");
     let rolled = update_receipt("demo", "1.1.0", "1.0.0", true);
     assert!(rolled.contains("replace and allow_rollback"), "{rolled}");
+}
+
+#[test]
+fn an_uppercase_node_pin_is_refused_with_the_lowercased_fix_and_the_record_hash_check_stays() {
+    let upper = "AB".repeat(32);
+    let lower = upper.to_ascii_lowercase();
+    for typed in [upper.clone(), format!("fp:{upper}")] {
+        let error = Pins::parse(&typed, &"a".repeat(64)).err().unwrap();
+        let text = format!("{error:?}");
+        assert!(
+            text.contains("--node must be fp:<64 lowercase hex digits>"),
+            "{text}"
+        );
+        assert!(text.contains("64 lowercase hex characters"), "{text}");
+        assert!(
+            text.contains(&format!("did you mean `fp:{lower}`?")),
+            "{text}"
+        );
+    }
+    // The record hash is a digest and keeps its own check, which does not
+    // judge letter case: an uppercase `--expect` is accepted as before.
+    assert!(Pins::parse(&lower, &upper).is_ok());
+    assert!(Pins::parse(&lower, "xyz").is_err());
 }

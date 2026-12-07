@@ -31,8 +31,10 @@ impl AdmittedOperatorAuthority {
             .owner_principal
             .strip_prefix("fp:")
             .ok_or_else(|| anyhow::anyhow!("admitted operator principal is not canonical"))?;
-        if !lillux::valid_hash(fingerprint)
-            || !lillux::valid_hash(&self.grant_digest)
+        if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+            bail!("admitted operator authority is not canonical: {error}");
+        }
+        if !lillux::valid_hash(&self.grant_digest)
             || self.origin_site_id.is_empty()
             || self.principal_class == AuthorizedKeyPrincipalClass::RemoteNode
         {
@@ -323,8 +325,8 @@ fn canonical_key_fingerprint(key: &str) -> anyhow::Result<String> {
     let fingerprint = key
         .strip_prefix("fp:")
         .ok_or_else(|| anyhow::anyhow!("operator principal is not canonical"))?;
-    if !lillux::valid_hash(fingerprint) {
-        bail!("operator fingerprint is not canonical");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("operator fingerprint is not canonical: {error}");
     }
     Ok(fingerprint.to_owned())
 }
@@ -334,8 +336,8 @@ fn remote_principal_fingerprint(context: &HandlerContext) -> anyhow::Result<Stri
         .fingerprint
         .strip_prefix("fp:")
         .ok_or_else(|| anyhow::anyhow!("remote operator principal is not canonical"))?;
-    if !lillux::valid_hash(fingerprint) {
-        bail!("remote operator fingerprint is not canonical");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("remote operator fingerprint is not canonical: {error}");
     }
     Ok(fingerprint.to_owned())
 }
@@ -412,12 +414,8 @@ fn admitted_operator_authority_for_named_role(
     let operator_fingerprint = operator_principal
         .strip_prefix("fp:")
         .ok_or_else(|| anyhow::anyhow!("{role} principal is not canonical"))?;
-    if !lillux::valid_hash(operator_fingerprint)
-        || operator_fingerprint
-            .bytes()
-            .any(|byte| byte.is_ascii_uppercase())
-    {
-        bail!("{role} principal is not canonical");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(operator_fingerprint) {
+        bail!("{role} principal is not canonical: {error}");
     }
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
         operator_fingerprint,
@@ -498,8 +496,8 @@ pub fn retained_admitted_operator_authority(
     let operator_fingerprint = operator_principal
         .strip_prefix("fp:")
         .ok_or_else(|| anyhow::anyhow!("retained operator principal is not canonical"))?;
-    if !lillux::valid_hash(operator_fingerprint) {
-        bail!("retained operator fingerprint is not canonical");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(operator_fingerprint) {
+        bail!("retained operator fingerprint is not canonical: {error}");
     }
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
         operator_fingerprint,
@@ -623,6 +621,72 @@ mod tests {
                 .require_covers(&["ryeos.get.vault.*".to_owned()])
                 .is_err(),
             "value matching must not substitute for pattern-language containment"
+        );
+    }
+}
+
+#[cfg(test)]
+mod key_fingerprint_case_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_operator_fingerprint_is_refused_while_the_grant_digest_check_stays() {
+        let upper = "AB".repeat(32);
+        let error = canonical_key_fingerprint(&format!("fp:{upper}"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("operator fingerprint is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        let remote = HandlerContext::new_with_authority(
+            format!("fp:{upper}"),
+            vec![],
+            true,
+            Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+            Some("site:source".to_owned()),
+        );
+        let error = remote_principal_fingerprint(&remote)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("remote operator fingerprint is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+
+        let authority = |owner: String, digest: String| AdmittedOperatorAuthority {
+            owner_principal: owner,
+            origin_site_id: "site:source".to_owned(),
+            principal_class: AuthorizedKeyPrincipalClass::RemotePrincipal,
+            grant_digest: digest,
+            scopes: Vec::new(),
+        };
+        authority(format!("fp:{}", "a".repeat(64)), "b".repeat(64))
+            .validate()
+            .unwrap();
+        let error = authority(format!("fp:{upper}"), "b".repeat(64))
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("admitted operator authority is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        // The grant digest keeps its own check, which does not judge letter
+        // case: an uppercase digest is accepted as before, a short one is not.
+        authority(format!("fp:{}", "a".repeat(64)), upper)
+            .validate()
+            .unwrap();
+        let error = authority(format!("fp:{}", "a".repeat(64)), "b".repeat(63))
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("admitted operator authority is not canonical"),
+            "{error}"
         );
     }
 }

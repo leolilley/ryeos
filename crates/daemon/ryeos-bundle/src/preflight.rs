@@ -1977,6 +1977,22 @@ mod tests {
             namespaces: &[&str],
             runtime_authority: &[(&str, &[ryeos_engine::trust::RuntimeAuthorityKind])],
         ) -> Self {
+            Self::pinned_in_role(
+                name,
+                ryeos_engine::trust::SignerRole::Publisher,
+                namespaces,
+                runtime_authority,
+            )
+        }
+
+        /// A layout whose signer is pinned in `role` with a publisher-shaped
+        /// scope claiming `namespaces`: bundle space, every kind.
+        fn pinned_in_role(
+            name: &str,
+            role: ryeos_engine::trust::SignerRole,
+            namespaces: &[&str],
+            runtime_authority: &[(&str, &[ryeos_engine::trust::RuntimeAuthorityKind])],
+        ) -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let source = tmp.path().join(name);
             let ai_dir = source.join(".ryeos");
@@ -1990,7 +2006,7 @@ mod tests {
                 &app_root,
                 &signing_key.verifying_key(),
                 "test-publisher",
-                ryeos_engine::trust::SignerRole::Publisher,
+                role,
                 ryeos_engine::trust::SignerScope::publisher_default()
                     .with_publisher_claims(namespaces, runtime_authority),
             );
@@ -2268,6 +2284,44 @@ description: "fixed parser handler for preflight tests"
         assert!(msg.contains("--namespace <segment>"), "{msg}");
     }
 
+    /// Only a publisher-role record supplies bundles: an operator or project
+    /// author key is refused at install even with a scope that admits bundle
+    /// manifests and claims the bundle's namespace, by the structured code.
+    #[test]
+    fn verify_manifest_refuses_an_operator_or_project_author_signer() {
+        for role in [
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerRole::ProjectAuthor,
+        ] {
+            let layout = BundleLayout::pinned_in_role("test-bundle", role, &["test-bundle"], &[]);
+            layout.add_kind_schema("mykind");
+            layout.write_signed_manifest(
+                "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\nrequires_kinds: []\n",
+            );
+            let ts = layout.trust_store();
+            let err = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+            let refused = crate::manifest::BundlePinRefusal::find(&err)
+                .unwrap_or_else(|| panic!("{role:?}: a typed pin refusal, got {err:#}"));
+            assert_eq!(refused.code(), "bundle_namespace_not_claimed", "{role:?}");
+            assert!(
+                refused.to_string().contains("not as a publisher"),
+                "{role:?}: {refused}"
+            );
+        }
+        // The same layout with the key in the publisher role is admitted.
+        let layout = BundleLayout::pinned_in_role(
+            "test-bundle",
+            ryeos_engine::trust::SignerRole::Publisher,
+            &["test-bundle"],
+            &[],
+        );
+        layout.add_kind_schema("mykind");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\nrequires_kinds: []\n",
+        );
+        verify_manifest_signature(&layout.ai_dir, &layout.source, &layout.trust_store()).unwrap();
+    }
+
     #[test]
     fn verify_manifest_refuses_runtime_authority_the_pin_does_not_admit() {
         let layout = BundleLayout::pinned(
@@ -2432,7 +2486,9 @@ description: "fixed parser handler for preflight tests"
 
     #[test]
     fn verify_manifest_uses_declared_identity_not_checkout_directory() {
-        let layout = BundleLayout::new("checkout-directory");
+        // The publisher claims the DECLARED name's segment, not the checkout
+        // directory's: admission judges the signed declaration.
+        let layout = BundleLayout::pinned("checkout-directory", &["published-bundle"], &[]);
         fs::write(
             layout.ai_dir.join("manifest.source.yaml"),
             "name: published-bundle\nversion: '1.0'\n",

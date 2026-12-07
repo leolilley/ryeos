@@ -274,7 +274,29 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
     if let Some(reserved) = error.downcast_ref::<ryeos_bundle::ReservedNamespaceRefusal>() {
         return Some(reserved_namespace_handler_error(reserved));
     }
+    if let Some(refused) = error.downcast_ref::<ryeos_bundle::manifest::BundlePinRefusal>() {
+        return Some(bundle_pin_handler_error(refused));
+    }
     None
+}
+
+/// The structured response for a bundle its signing publisher's pin does not
+/// admit: 422, the code the refusal carries, and the bundle and publisher as
+/// fields. Nothing was installed or staged.
+pub fn bundle_pin_handler_error(
+    refusal: &ryeos_bundle::manifest::BundlePinRefusal,
+) -> HandlerError {
+    HandlerError::Structured {
+        code: refusal.code().to_owned(),
+        status: 422,
+        body: serde_json::json!({
+            "code": refusal.code(),
+            "error": refusal.to_string(),
+            "bundle": refusal.bundle,
+            "publisher": refusal.publisher,
+            "retryable": false,
+        }),
+    }
 }
 
 /// The structured response for a bundle that is named for, or declares, a
@@ -453,6 +475,34 @@ mod project_shadow_tests {
                 assert_eq!(body["namespace"], "release-execution");
             }
             other => panic!("expected the structured reserved-namespace refusal, got {other:?}"),
+        }
+    }
+
+    /// A bundle its publisher's pin does not admit is a structured 422 under
+    /// the refusal's own code, found through context.
+    #[test]
+    fn a_bundle_pin_refusal_carries_its_structured_code() {
+        let trust = ryeos_engine::trust::TrustStore::from_registry(
+            lillux::crypto::SigningKey::from_bytes(&[3; 32]).verifying_key(),
+            Vec::new(),
+        )
+        .unwrap();
+        let manifest: ryeos_bundle::manifest::BundleManifest = serde_yaml::from_str(
+            "name: demo\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\n",
+        )
+        .unwrap();
+        let refusal =
+            ryeos_bundle::manifest::admit_manifest_under_pin(&trust, "unpinned", &manifest)
+                .unwrap_err();
+        let error = anyhow::Error::new(refusal).context("preflight");
+        match extract_handler_error(&error) {
+            Some(HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "bundle_namespace_not_claimed");
+                assert_eq!(status, 422);
+                assert_eq!(body["bundle"], "demo");
+                assert_eq!(body["publisher"], "unpinned");
+            }
+            other => panic!("expected the structured pin refusal, got {other:?}"),
         }
     }
 

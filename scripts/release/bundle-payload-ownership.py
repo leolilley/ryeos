@@ -74,7 +74,14 @@ def load_ownership(repository_root: Path, config_path=None):
     if hashlib.sha256(body).hexdigest() != claimed_hash:
         raise ValueError("ownership config body hash does not match its signature envelope")
     trust = tomllib.loads((repository_root / "bundles/.ryeos/PUBLISHER_TRUST.toml").read_text())
-    exact(trust, {"public_key", "fingerprint", "owner"}, "publisher trust")
+    # The three identity keys are required; a publisher's namespace claims and
+    # per-namespace runtime authority may also be stated. Nothing else.
+    if not isinstance(trust, dict) or not {"public_key", "fingerprint", "owner"} <= set(trust) or not set(trust) <= {
+        "public_key", "fingerprint", "owner", "namespaces", "runtime_authority"
+    }:
+        raise ValueError(
+            "publisher trust must contain public_key, fingerprint and owner, and may add only namespaces and runtime_authority"
+        )
     if trust["fingerprint"] != fingerprint:
         raise ValueError("ownership signer is not the pinned bundle publisher")
     public_prefix = "ed25519:"

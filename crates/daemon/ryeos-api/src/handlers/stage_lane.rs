@@ -513,9 +513,10 @@ mod tests {
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        // The 29th code, apply_mode_mismatch, is refused by apply itself and
-        // is not one a lane makes, so it is not in the list above.
-        assert_eq!(ApplyRefusalCode::ALL.len(), 29);
+        // The other codes (apply_mode_mismatch, the pin admission codes and
+        // the stage, tree and update codes) are not ones a lane makes, so
+        // they are not in the list above.
+        assert_eq!(ApplyRefusalCode::ALL.len(), 31);
     }
 
     #[test]

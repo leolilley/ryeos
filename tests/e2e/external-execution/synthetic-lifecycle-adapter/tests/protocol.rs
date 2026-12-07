@@ -218,7 +218,10 @@ fn changed_hosted_worker_bundles_pass_signed_source_preflight() {
         &public_fixture,
         "development-publisher",
         ryeos_engine::trust::SignerRole::Publisher,
-        ryeos_engine::trust::SignerScope::publisher_default(),
+        // Admission judges each bundle under its publisher's claims: the pin
+        // claims the two bundles preflighted here.
+        ryeos_engine::trust::SignerScope::publisher_default()
+            .with_publisher_claims(&["codex", "opencode"], &[]),
     );
     let dependencies = [
         repository.join("bundles/core"),

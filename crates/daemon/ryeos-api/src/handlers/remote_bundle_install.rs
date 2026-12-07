@@ -318,7 +318,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
         &verified_manifest.signer_fingerprint,
         &verified_manifest.manifest,
     )
-    .map_err(|error| stage_refusal(staging::StagingRefusal::Invalid(format!("{error:#}"))))?;
+    .map_err(anyhow::Error::new)?;
     let declared = staging::DeclaredFacets {
         provides_kinds: verified_manifest.manifest.provides_kinds.clone(),
         requires_kinds: verified_manifest.manifest.requires_kinds.clone(),

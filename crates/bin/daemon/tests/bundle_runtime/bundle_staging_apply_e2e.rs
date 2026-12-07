@@ -102,11 +102,16 @@ async fn start_publisher() -> (DaemonHarness, FastFixture) {
 }
 
 /// A second node with its own node and operator keys and only the
-/// Core-knowledge profile: it has never seen the published bundle.
+/// Core-knowledge profile: it has never seen the published bundle. Its
+/// publisher pins claim the published bundle's namespace and the native
+/// bundle's, as an operator who means to install them would pin them.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
-    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         SigningKey::from_bytes(&[0x5b; 32]),
         SigningKey::from_bytes(&[0x5c; 32]),
+        |state_path, _, fixture| {
+            common::claim_bundles_for_fixture_publishers(state_path, fixture, &[BUNDLE, NATIVE])
+        },
     )
     .await
     .expect("start the pulling node")
@@ -739,13 +744,11 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
 
 /// A stage is not content the node holds: a pin re-scoped after staging so it
 /// no longer claims the bundle's namespace admits nothing at apply. The apply
-/// is refused with `bundle_namespace_not_claimed`; nothing is installed or
-/// registered.
+/// is refused with the closed code `bundle_namespace_not_claimed`; nothing is
+/// installed or registered.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims() {
-    use ryeos_node::trust_registry::{Actor, Change, apply_change};
-    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
-    let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
     let signer = staged_manifest_signer(&b, &digest);
     let registrations_before = registrations(&b);
     let request_digest = queue_apply(&b, &arguments(&b, BUNDLE, &digest)).await;
@@ -757,37 +760,19 @@ async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims()
         .expect("the stage's signer is pinned")
         .scope
         .clone();
-    scope.namespaces = vec!["claimed-elsewhere".to_owned()];
-    scope.runtime_authority.clear();
-    let lock = StateLock::acquire(&default_lock_path(app_root(&b)))
-        .expect("take the stopped node's state lock");
-    let operator = fixture.user_fp();
-    let change_digest = lillux::sha256_hex(b"bundle-staging-apply-e2e/rescope");
-    apply_change(
-        app_root(&b),
-        &lock,
-        &Actor {
-            node_key: &fixture.node,
-            operator: &operator,
-            request_digest: &change_digest,
-        },
-        &Change::Scope {
-            fingerprint: signer.clone(),
-            scope,
-        },
-    )
-    .expect("re-scope the stage's signer");
-    drop(lock);
+    // The signer keeps every namespace its installed bundles use and gives
+    // up only the staged bundle's. The fixture pins several publishers on
+    // the same profile segments, which an operator's scope change refuses,
+    // so the narrowed record is written the way the registry writes it.
+    assert!(scope.namespaces.iter().any(|segment| segment == BUNDLE));
+    scope.namespaces.retain(|segment| segment != BUNDLE);
+    scope.runtime_authority.remove(BUNDLE);
+    ryeos_engine::test_support::set_signer_scope(app_root(&b), &signer, scope);
     b.respawn_with(|_| {}).await.expect("the node boots");
 
     let result = receipt_result(&b, &request_digest);
     assert_eq!(result["outcome"], "refused", "{result:#}");
-    assert_eq!(result["code"], "admission_refused", "{result:#}");
-    let detail = result["detail"].as_str().unwrap_or_default();
-    assert!(
-        detail.contains("bundle_namespace_not_claimed"),
-        "{result:#}"
-    );
+    assert_eq!(result["code"], "bundle_namespace_not_claimed", "{result:#}");
     nothing_was_installed(&b);
     assert_eq!(registrations(&b), registrations_before);
 }
@@ -1231,7 +1216,9 @@ async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastF
                     common::fast_fixture::FAST_FIXTURE_TIME,
                 ),
             )?;
-            Ok(())
+            // The caps, not the publisher's claims, are what this node
+            // judges the stage by.
+            common::claim_bundles_for_fixture_publishers(state_path, fixture, &[BUNDLE, NATIVE])
         },
     )
     .await

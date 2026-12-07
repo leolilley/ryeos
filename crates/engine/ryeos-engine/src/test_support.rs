@@ -539,6 +539,35 @@ pub fn set_signer_status(
             panic!("set_signer_status moves a signer to retired or revoked only")
         }
     };
+    rewrite_signer_chained(app_root, fingerprint, kind, |record| record.status = status);
+}
+
+/// Change the pinned signer `fingerprint`'s scope to `scope` the way the
+/// registry does: append a node-signed `scope_changed` event to the key-event
+/// log and rewrite the record, re-signed by the node key, to name it. The
+/// node key is read from `<app_root>/.ryeos/node/identity/private_key.pem`.
+pub fn set_signer_scope(
+    app_root: &std::path::Path,
+    fingerprint: &str,
+    scope: crate::trust::SignerScope,
+) {
+    rewrite_signer_chained(
+        app_root,
+        fingerprint,
+        crate::trust::TrustEventKind::ScopeChanged,
+        |record| record.scope = scope,
+    );
+}
+
+/// Apply `change` to the pinned signer `fingerprint`'s record, append a
+/// node-signed `kind` event committing to the new record, and rewrite the
+/// record to name that event.
+fn rewrite_signer_chained(
+    app_root: &std::path::Path,
+    fingerprint: &str,
+    kind: crate::trust::TrustEventKind,
+    change: impl FnOnce(&mut crate::trust::SignerRecord),
+) {
     let key_path = app_root
         .join(crate::AI_DIR)
         .join("node")
@@ -556,7 +585,7 @@ pub fn set_signer_status(
         format!("{fingerprint}.yaml"),
         "fixture signer record file name"
     );
-    record.status = status;
+    change(&mut record);
 
     let events = crate::trust::events_dir(app_root);
     let mut chain = std::fs::read_dir(&events)

@@ -63,7 +63,7 @@ fn install_pin_runtime(
         state_path,
         &vk,
         ryeos_engine::trust::SignerRole::Publisher,
-        ryeos_engine::trust::SignerScope::everywhere(),
+        ryeos_engine::trust::SignerScope::everywhere().with_publisher_claims(&["pin-fixture"], &[]),
     );
 
     let bundle_root = state_path.join(".ryeos/bundles/pin-fixture");

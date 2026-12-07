@@ -466,3 +466,28 @@ fn the_registry_operations_refuse_a_traversal_name_before_any_path() {
     };
     assert!(bad_key.validate().is_err());
 }
+
+#[test]
+fn an_uppercase_node_fingerprint_is_refused_with_the_lowercased_fix() {
+    let root = app_root();
+    let lower = fingerprint();
+    let upper = lower.to_ascii_uppercase();
+    for typed in [upper.clone(), format!("fp:{upper}")] {
+        let error = write_registry_pin(
+            root.path(),
+            &node_key(),
+            "main",
+            "https://r.example",
+            &typed,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "registry_pin_input_invalid");
+        let RegistryError::PinInputInvalid(message) = error else {
+            panic!("expected an input refusal");
+        };
+        assert!(message.contains("64 lowercase hex"), "{message}");
+        assert!(message.contains("did you mean `"), "{message}");
+        assert!(message.contains(&lower), "{message}");
+    }
+    assert!(check_fingerprint(&upper, None).is_err());
+}

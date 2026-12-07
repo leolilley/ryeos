@@ -174,7 +174,7 @@ pub enum PullRefusal {
     /// no such channel, or what it lists is not signed by the catalog
     /// publisher this node's policy names. Nothing in the text says which.
     #[error(
-        "catalog_channel_unknown: this registry publishes no channel `{name}@{version}` that          this node can rely on. Nothing was staged"
+        "catalog_channel_unknown: this registry publishes no channel `{name}@{version}` that this node can rely on. Nothing was staged"
     )]
     ChannelUnknown { name: String, version: String },
     #[error(
@@ -182,7 +182,7 @@ pub enum PullRefusal {
     )]
     ChannelExpired,
     #[error(
-        "catalog_channel_rollback_refused: registry node fp:{registry_node} served the pointer          for `{set_name}@{channel}` in catalog `{namespace}` at sequence {served}, below the          {seen} this node has already seen for it. Nothing was staged"
+        "catalog_channel_rollback_refused: registry node fp:{registry_node} served the pointer for `{set_name}@{channel}` in catalog `{namespace}` at sequence {served}, below the {seen} this node has already seen for it. Nothing was staged"
     )]
     ChannelRollback {
         registry_node: String,
@@ -193,7 +193,7 @@ pub enum PullRefusal {
         seen: u64,
     },
     #[error(
-        "index_name_ambiguous: the index lists both a bundle export and a catalog channel          pointer for `{name}@{version}`; the pull does not choose between them. Nothing was          staged"
+        "index_name_ambiguous: the index lists both a bundle export and a catalog channel pointer for `{name}@{version}`; the pull does not choose between them. Nothing was staged"
     )]
     NameAmbiguous { name: String, version: String },
     /// The channel's closure did not verify as the exact coordinate the
@@ -212,6 +212,15 @@ pub enum PullRefusal {
          publisher, out of band>`, and pull again"
     )]
     ManifestSignerUnpinned { fingerprint: String },
+    #[error(
+        "publication_publisher_unpinned: the channel pointer is signed by fp:{fingerprint}, the \
+         catalog publisher this node's policy names, which this node does not hold as an active \
+         publisher admitted for bundle manifests (it is not pinned, or is pinned in another \
+         role). The pull never adds trust. Obtain the catalog publisher's key from the \
+         publisher, out of band, pin it with `ryeos trust pin --role publisher --key <key> \
+         --publisher <fingerprint> --namespace <segment>`, and pull again. Nothing was staged"
+    )]
+    CatalogPublisherUnpinned { fingerprint: String },
     #[error(
         "trust_signer_retired: the bundle is signed by publisher fp:{fingerprint}, which this \
          node has retired. A retired signer still verifies what this node already holds but \
@@ -253,9 +262,9 @@ impl PullRefusal {
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
-            Self::PublisherUnpinned { .. } | Self::ManifestSignerUnpinned { .. } => {
-                "publication_publisher_unpinned"
-            }
+            Self::PublisherUnpinned { .. }
+            | Self::ManifestSignerUnpinned { .. }
+            | Self::CatalogPublisherUnpinned { .. } => "publication_publisher_unpinned",
             Self::PublisherKeyMismatch(_) => "publication_publisher_key_mismatch",
             Self::NamespaceNotClaimed(_) => "bundle_namespace_not_claimed",
             Self::ChannelUnknown { .. } => "catalog_channel_unknown",
@@ -330,10 +339,10 @@ pub(crate) struct Pins {
 impl Pins {
     pub(crate) fn parse(node: &str, expect: &str) -> Result<Self, PullRefusal> {
         let node = node.strip_prefix("fp:").unwrap_or(node);
-        if !lillux::valid_hash(node) {
-            return Err(PullRefusal::Malformed(
-                "--node must be fp:<64 lowercase hex digits>".into(),
-            ));
+        if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(node, "fp:") {
+            return Err(PullRefusal::Malformed(format!(
+                "--node must be fp:<64 lowercase hex digits>: {reason}"
+            )));
         }
         if !lillux::valid_hash(expect) {
             return Err(PullRefusal::Malformed(
@@ -1204,12 +1213,17 @@ pub(crate) fn check_publisher_namespace(
 }
 
 /// Whether this node would admit a bundle manifest `fingerprint` signed as a
-/// new registration: a signer the node trusts for bundle manifests, and not a
-/// retired one, whose key verifies only what the node already held. The plan,
-/// the pull and an update's apply all ask this, so none of them picks a
-/// bundle that a new registration then refuses.
+/// new registration: a signer pinned in the publisher role, trusted for
+/// bundle manifests, and not retired (a retired key verifies only what the
+/// node already held). A key in any other role supplies no bundle, whatever
+/// its scope. The plan, the pull and an update's apply all ask this, so none
+/// of them picks a bundle that a new registration then refuses.
 pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
-    !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
+    !trust.is_retired(fingerprint)
+        && trust
+            .signer(fingerprint)
+            .is_some_and(|record| record.role == ryeos_engine::trust::SignerRole::Publisher)
+        && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
 }
 
 /// The publisher's key is one this node pins and has not revoked. A key the

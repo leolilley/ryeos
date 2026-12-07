@@ -297,7 +297,36 @@ impl<'a> BundleBootstrapLoader<'a> {
         // (`bundle_transaction`). A registration signed by any other pinned
         // key, a publisher's included, is refused.
         let node_fingerprint = crate::identity::node_identity_fingerprint(self.app_root)?;
+        let envelope = ryeos_engine::contracts::SignatureEnvelope {
+            prefix: "#".into(),
+            suffix: None,
+            after_shebang: false,
+        };
         for path in files {
+            // The signer a registration names is judged before its signature
+            // is checked against that signer's scope: a registration that
+            // names any key but the node's is refused as such, whatever that
+            // key may sign. The verified signer is required again below.
+            // The header is the file's first line; a bounded prefix of the
+            // pinned file is enough to read the signer it names.
+            if let Ok(prefix) = path.read_prefix(4096)
+                && let Some(header) = ryeos_engine::item_resolution::parse_signature_header(
+                    &String::from_utf8_lossy(&prefix),
+                    &envelope,
+                )
+                && header.signer_fingerprint != node_fingerprint
+            {
+                return Err(BundleRegistrationRefusal::error(
+                    BUNDLE_REGISTRATION_NOT_NODE_SIGNED,
+                    format!(
+                        "{} is signed by {}, not by the node key {node_fingerprint}: bundle \
+                         registrations are written only by the node's own `ryeos bundle \
+                         install`: remove the file and reinstall the bundle",
+                        path.path().display(),
+                        header.signer_fingerprint
+                    ),
+                ));
+            }
             let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)?;
             ryeos_engine::trust::require_document_signer(
                 verified.path(),

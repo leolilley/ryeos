@@ -1408,3 +1408,20 @@ fn an_endorser_its_principal_revoked_is_left_out_unless_the_record_vouches_for_t
         TrustClass::Trusted
     );
 }
+
+#[test]
+fn uppercase_fingerprint_is_refused_while_digests_keep_their_check() {
+    let upper = "AB".repeat(32);
+    let lower = upper.to_ascii_lowercase();
+    // Fingerprint half.
+    let error = fingerprint_of(&format!("fp:{upper}")).unwrap_err();
+    assert_eq!(error.code(), "fingerprint_malformed");
+    assert_eq!(
+        fingerprint_of(&format!("fp:{lower}")).unwrap(),
+        lower.as_str()
+    );
+    // Digest half (nonce, ledger head, item digests): uppercase was refused
+    // before this split and still is.
+    assert!(!is_digest(&upper));
+    assert!(is_digest(&lower));
+}
