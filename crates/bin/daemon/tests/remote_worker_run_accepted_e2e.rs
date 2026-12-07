@@ -52,9 +52,16 @@ const KEY_VALUE: &str = "stub-key-remote-worker-accepted-0123456789";
 const URL_VALUE: &str = "http://127.0.0.1:9";
 
 /// The target's grant for U1: what START calls on the target, and nothing
-/// else. The readiness probe, launch status and thread read need no
-/// capability. Each entry and the call that needs it:
+/// else. `service:node/status` and `service:launch/status` are called through
+/// `/execute`, whose route requires `ryeos.execute.service.<name>` for any item
+/// it runs, whatever the service's own `required_caps`; the services called
+/// by their own routes (`project/status`, `objects/*`, `system/push-head`)
+/// need the capability their service item declares; `GET /threads/{id}`
+/// (`threads/get`) declares none and needs no entry. Each entry and the call
+/// that needs it:
 const NARROW_SCOPES: &[&str] = &[
+    // readiness probe (`inspect_target_readiness`), through /execute
+    "ryeos.execute.service.node/status",
     // the head check before a push, and the object push of the source generation
     "ryeos.execute.service.project/status",
     "ryeos.execute.service.objects/has",
@@ -70,8 +77,10 @@ const NARROW_SCOPES: &[&str] = &[
     "ryeos.runtime.dedicated_session.start",
     "ryeos.runtime.dedicated_session.command",
     "ryeos.runtime.dedicated_session.terminate",
-    // launch acceptance verification: the admitted capsule object, read from
-    // the thread's result root
+    // launch acceptance verification: the bound launch's status (through
+    // /execute) and the admitted capsule object, read from the thread's
+    // result root
+    "ryeos.execute.service.launch/status",
     "ryeos.execute.service.objects/get",
 ];
 
