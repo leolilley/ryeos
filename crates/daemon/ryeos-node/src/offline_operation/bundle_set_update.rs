@@ -102,6 +102,11 @@ impl BundleSetUpdateArguments {
 }
 
 /// Where a receipt is found by its request digest. The ledger implements it.
+///
+/// An implementation returns only receipts whose node signature (and ledger
+/// chain position) it has verified, never an unverified file: for a delegate
+/// the request's own signature cannot be re-checked on read, so the
+/// node-signed receipt is the evidence.
 pub trait ReceiptSource: Send + Sync {
     fn receipt(&self, request_digest: &str) -> Result<Option<SignedReceipt>>;
 }

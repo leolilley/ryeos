@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:19:33Z:bd41cce02acd87f0382c091d253fb390396c237af791cd14644cd887f48f77bb:CAwtcu5QNDa2kEhH832y13ocax9XcwdwAo7KtIXDtcIBVeIangr10lC69z5Ipk+h9kI3lwNcUsGbUa+geXAWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T18:25:59Z:156f7ef7c1c0cdf6d96c4c4ed93161ac62fd325c407f7df85262f8d8374f1a7d:y1jw/E5l70hbC4dtwrxfNzpafBHtmCuvgAXHtn5lUMp3NkG2yDp1cupgaxO+JzkC6romwcGfvkZWhIMhjtXSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -176,6 +176,34 @@ because that install moved the registrations the request pins: the receipt is
 operator signs a new plan for the stages left staged. A crash part-way keeps
 the intent record, and the next start resumes it, counting a stage that is gone
 as applied when the installed bundle of its name has the plan's tree digest.
+
+`node.bundle-set.update` applies one exact catalog set at the next start. It is
+fetched and verified at SUBMIT, never at start: a running node's submit handler
+fetches the exact coordinate through the pinned remote as the node, verifies it against the catalog high-water as of
+then, writes the closure into the CAS, and writes one node-signed staged record
+(`bundle-set-update-stage`, stored under the request's digest and naming it)
+that roots that closure for the CAS sweep; a failure answers at submit and
+queues nothing. Start applies from that staging and makes no network call: it
+re-verifies the record, the coordinate, the high-water as of now and the CAS
+digests, prepares the set with the node key signing under the signed request,
+compares the resulting bundle set with the request's `expected_bundle_set`
+before any copy, and runs the same stopped-node transaction as
+`ryeos node bundle-set update`. A refusal is a typed receipt (for example
+`bundle_set_update_unstaged` when the record or a staged object is gone) that
+keeps the record; the node starts on its old set and a refusal never blocks
+start. The signed `catalog_rollback` is `"refused"` or `"allowed"`, always
+stated: `"allowed"` is accepted only from the local operator and is refused
+`catalog_rollback_not_delegable` for a delegate, both when applied and when read
+back. The receipt records the signer class (`operator`, or `delegate` with the
+grant digest), the `catalog_rollback` applied and the one selection the request
+authorized. A node-signed deployment authorization is never authority alone:
+the selection names the request it was issued under, and it is accepted only
+with the node-signed receipt that records that request, which is the evidence
+for a delegate, whose own signature cannot be checked on read. The stopped verb
+`ryeos node bundle-set update` (operator key on the host, applied at once) and
+this operation (signed anywhere, submitted to a running node, applied at start)
+are the two paths: use the verb when the node is stopped and holds the key, the
+operation when the key stays off the host.
 
 Each stage of a plan names `replace` and `allow_rollback`, both required. A
 stage with `replace: false` installs a bundle the node does not hold; a held

@@ -136,9 +136,13 @@ pub struct NodeDeploymentIssuer {
     pub evidence: Arc<dyn OperatorRequestEvidence>,
 }
 
-/// The one judgement of a deployment authorization, for every reader. The
-/// operator-signed form carries no `authorizing_request`; the node-signed form
-/// carries exactly one and is accepted only through its evidence.
+/// The one judgement of a deployment authorization, for every reader. A
+/// future reader of a deployment authorization must call this and supply an
+/// [`OperatorRequestEvidence`] whose receipts are node-signature-verified (a
+/// delegate's own signature cannot be re-checked on read, so the verified
+/// receipt is the evidence); no reader may judge an authorization another way.
+/// The operator-signed form carries no `authorizing_request`; the node-signed
+/// form carries exactly one and is accepted only through its evidence.
 pub fn judge_deployment_attestation(
     operator_fingerprint: &str,
     operator_key: &lillux::crypto::VerifyingKey,
