@@ -652,8 +652,44 @@ fn load_node_config_two_phase_with_socket(
         }
     }
     ryeos_state::install_reference_roots(Arc::new(in_place_roots));
+    // Whether the node trusts a publicly known key and is a rehearsal node.
+    // A guarded node that already holds grants or pinned records of others
+    // (admitted before the rule, or by hand) is named once in the start log;
+    // nothing is refused here, and doctor fails the row until it is cured.
+    let known_public_policy =
+        ryeos_node_runtime::node_policy::sections::known_public_trust::KnownPublicTrust::of(
+            &node_policy,
+        );
+    match ryeos_node_runtime::known_public_admission::standing(
+        app_root,
+        &bootstrap_trust_store,
+        known_public_policy,
+        &node_identity,
+        &config.authorized_keys_dir,
+    ) {
+        Ok(standing) if standing.others_present() => tracing::warn!(
+            known_public = standing.known_public.as_deref().unwrap_or_default(),
+            grants = standing.other_grants.len(),
+            pinned_records = standing.other_pins.len(),
+            "this node trusts a publicly known key and holds grants or pinned records of \
+             principals other than its operator; it admits no new one. Run `ryeos node doctor` \
+             (row known_public_admission) for the list and the cure"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "could not read whether this node admits principals other than its operator while \
+             it trusts a publicly known key; `ryeos node doctor` reports it"
+        ),
+    }
     let report = ryeos_node::capability_report::NodeCapabilityReport::assemble(
         ryeos_node::capability_report::ReportInputs {
+            known_public_trust: ryeos_node::capability_report::KnownPublicTrustReport {
+                active_known_public: ryeos_node_runtime::known_public_admission::active_known_public(
+                    &bootstrap_trust_store,
+                ),
+                rehearsal: known_public_policy.is_rehearsal(),
+            },
             in_place_roots: in_place_reports,
             app_root,
             node_fingerprint: node_identity.fingerprint(),

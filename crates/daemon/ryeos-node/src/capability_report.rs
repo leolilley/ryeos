@@ -232,6 +232,19 @@ pub struct PublicationsReport {
     pub operator_key_rotation_note: String,
 }
 
+/// Whether the node trusts a key whose private half is public, and whether
+/// its operator declared it a rehearsal node that admits principals other
+/// than the operator all the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnownPublicTrustReport {
+    /// The Active known-public key the node trusts, if any: anyone can sign
+    /// code the node loads.
+    pub active_known_public: Option<String>,
+    /// Whether the node's policy declares `known_public_trust: rehearsal`.
+    pub rehearsal: bool,
+}
+
 /// What the node withholds from a caller that is not its operator, and the
 /// limits of how it does so. Every value is derived from the code that
 /// enforces the floor.
@@ -419,6 +432,9 @@ pub struct NodeCapabilityReport {
     pub publications: PublicationsReport,
     /// What the node withholds from a caller that is not its operator.
     pub secret_floor: SecretFloorReport,
+    /// Whether the node trusts a publicly known key, and whether it is a
+    /// rehearsal node.
+    pub known_public_trust: KnownPublicTrustReport,
 }
 
 /// The report, its canonical digest, and the node key's signature over the
@@ -463,6 +479,9 @@ pub struct ReportInputs<'a> {
     pub in_place_roots: BTreeMap<String, ryeos_node_runtime::in_place_roots::InPlaceRootReport>,
     /// What the node publishes to strangers, read from its publication store.
     pub publications: PublicationsReport,
+    /// Whether the node trusts a publicly known key, and whether it is a
+    /// rehearsal node.
+    pub known_public_trust: KnownPublicTrustReport,
 }
 
 impl NodeCapabilityReport {
@@ -574,6 +593,7 @@ impl NodeCapabilityReport {
             established_residency: None,
             publications: inputs.publications,
             secret_floor: SecretFloorReport::current(),
+            known_public_trust: inputs.known_public_trust,
         })
     }
 
@@ -1644,6 +1664,10 @@ mod tests {
             established_residency: None,
             publications: PublicationsReport::empty(1 << 30),
             secret_floor: SecretFloorReport::current(),
+            known_public_trust: KnownPublicTrustReport {
+                active_known_public: None,
+                rehearsal: false,
+            },
         }
     }
 
