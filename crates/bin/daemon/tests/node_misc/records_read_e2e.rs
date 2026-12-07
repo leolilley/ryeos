@@ -80,7 +80,10 @@ async fn the_capability_report_is_listed_read_and_summarised() -> Result<()> {
     let (harness, _fixture) = DaemonHarness::start_fast_with(plant_viewer, |_| {}).await?;
 
     let kinds = operator(&harness, "service:records/definitions", json!({})).await;
-    assert_eq!(kinds["schema"], "ryeos.read.records.definitions/v1", "{kinds}");
+    assert_eq!(
+        kinds["schema"], "ryeos.read.records.definitions/v1",
+        "{kinds}"
+    );
     assert_eq!(kinds["coverage"]["state"], "complete", "{kinds}");
     let row = kinds["rows"]
         .as_array()

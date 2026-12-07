@@ -125,7 +125,7 @@ The records service lists its record definitions under a new read schema, `ryeos
 Operator steps:
 - Call `records/definitions` where you called `records/kinds`, and pass `record_definition` where you passed `record_kind`. Grants and read-disclosure entries naming `records/kinds` name `records/definitions` now; the shipped profiles already do.
 
-Detector: D3b: the installed bundles differ from the new bundle tree, which carries the renamed service and record items.
+Detector: D3b
 
 ### version crates/daemon/ryeos-api/src/handlers/records.rs::KINDS_SCHEMA
 
@@ -134,7 +134,7 @@ The read schema `ryeos.read.records.kinds/v1` and the service `records/kinds` ar
 Operator steps:
 - None beyond the renamed service call in the `DEFINITIONS_SCHEMA` entry; an installed node takes the new bundle tree through `ryeos node upgrade`.
 
-Detector: D3b: the installed bundles differ from the new bundle tree.
+Detector: D3b
 
 ### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
 
