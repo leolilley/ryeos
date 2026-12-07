@@ -4075,6 +4075,8 @@ async fn run(
     // non-dumpable until it execs.
     lillux::process_control::make_current_process_non_dumpable()
         .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
+    // Digest the running image once, now, so no identity proof has to.
+    uds::server::prime_own_executable_sha256();
 
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
