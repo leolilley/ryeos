@@ -339,7 +339,7 @@ struct Pair {
     hosted: DaemonHarness,
 }
 
-async fn start_pair(project: &Path) -> Result<Pair> {
+async fn start_pair(project: &Path, target_project: &Path) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
     let origin_site = format!("site:{}", fingerprint(&origin_node));
@@ -364,11 +364,12 @@ async fn start_pair(project: &Path) -> Result<Pair> {
     )
     .await?;
 
-    // The owner the target resolves for U1's key: the same resolver the
-    // bind-time owner report answers from.
-    let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&fingerprint(&u1))
-        .map_err(|error| anyhow::anyhow!("owner of U1: {error:?}"))?
+    // The owner the target resolves for U1's key, from the target's own
+    // registry (U1 is pinned there): the owner the bind-time report gives
+    // and every head write is asserted against.
+    let owner = ryeos_engine::trust::TrustStore::load_node_registry(&hosted.state_path)?
+        .owner_for(&fingerprint(&u1))
+        .map_err(|error| anyhow::anyhow!("target owner of U1: {error}"))?
         .principal
         .to_string();
     let canonical = ryeos_api::remote::config::canonical_local_project_path(project)?;
@@ -380,7 +381,15 @@ async fn start_pair(project: &Path) -> Result<Pair> {
             )?
             .context("the bound local checkout declares a project name")?,
             remote_owner: owner.parse().expect("the resolved owner is a principal id"),
-            remote_project_path: "/srv/remote-worker-accepted/project".to_owned(),
+            // A live directory on the target host: the target resolves and
+            // opens it for `project/status`, and nothing creates it.
+            // Canonical: the source compares it with the display path the
+            // target seals for the launch.
+            remote_project_path: target_project
+                .canonicalize()?
+                .to_str()
+                .context("target project path is Unicode")?
+                .to_owned(),
             sync_scope: ryeos_api::remote::config::ProjectSyncScope::FullProject,
         },
     )]);
@@ -475,7 +484,10 @@ async fn remote_worker_start_is_accepted_under_the_narrow_scope_list() -> Result
         project.path(),
         &common::fast_fixture::publisher_signing_key(),
     )?;
-    let pair = start_pair(project.path()).await?;
+    // The directory the target names the project by; the operator makes it
+    // on the target host, as for `remote bind-project --remote-project`.
+    let target_project = common::process_scopes::tempdir()?;
+    let pair = start_pair(project.path(), target_project.path()).await?;
 
     // The grant is the exact list: no operator scope, no vault-operator
     // capability, no credential write, no wildcard.
