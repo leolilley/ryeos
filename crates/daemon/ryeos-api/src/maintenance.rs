@@ -789,6 +789,11 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     };
 
     if !params.dry_run {
+        if let Err(error) = refuse_during_staging() {
+            let _ = command_tx.send(GcWorkerCommand::Abort);
+            let _ = gc_worker.await;
+            return Err(error);
+        }
         let active_sync_jobs = state
             .state_store
             .with_state_db(|db| db.count_active_sync_jobs())
@@ -1169,6 +1174,62 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
     }
 
     Ok(result)
+}
+
+/// Bundle-set updates being staged right now: a submit is fetching a closure
+/// into the CAS and has not yet written the staged record that roots it, so a
+/// sweep in that window could collect objects the update still needs.
+static ACTIVE_BUNDLE_SET_STAGINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Held by a submit across the fetch and the staged-record write. The sweep
+/// refuses while any is alive, the way it refuses during an active sync job.
+pub(crate) struct StagingGuard;
+
+impl StagingGuard {
+    pub(crate) fn begin() -> Self {
+        ACTIVE_BUNDLE_SET_STAGINGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        ACTIVE_BUNDLE_SET_STAGINGS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Refuse a sweep while an update is being staged.
+fn refuse_during_staging() -> anyhow::Result<()> {
+    let active = ACTIVE_BUNDLE_SET_STAGINGS.load(std::sync::atomic::Ordering::SeqCst);
+    if active > 0 {
+        anyhow::bail!(
+            "GC refused: {active} bundle-set update(s) are being staged and their closure is not yet rooted"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod staging_guard_tests {
+    use super::*;
+
+    // The counter is process-wide, so the cases share one test.
+    #[test]
+    fn a_sweep_is_refused_while_an_update_is_being_staged_and_runs_after() {
+        assert!(refuse_during_staging().is_ok());
+        let first = StagingGuard::begin();
+        let second = StagingGuard::begin();
+        let error = refuse_during_staging().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("2 bundle-set update"),
+            "{error:#}"
+        );
+        drop(first);
+        assert!(refuse_during_staging().is_err());
+        drop(second);
+        assert!(refuse_during_staging().is_ok());
+    }
 }
 
 #[cfg(test)]

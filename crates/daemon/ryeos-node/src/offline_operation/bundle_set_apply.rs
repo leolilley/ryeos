@@ -31,6 +31,9 @@ use crate::bundle_set_update::{
     prepare_from_cas,
 };
 
+/// The unstaged code, for a staged object that is gone from the CAS.
+const UNSTAGED_CODE: &str = super::bundle_set_stage::UNSTAGED;
+
 /// This host cannot apply a staged update (no consumer target).
 const UNAVAILABLE: &str = "bundle_set_update_unavailable";
 /// The staged record names another coordinate or remote than the request.
@@ -125,11 +128,37 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleSetUpdateArguments) -> Resu
         );
     }
 
+    // Every object and blob the record roots must still be in the CAS: a
+    // collected or damaged closure is a refusal that keeps the record, never a
+    // fault that stops the batch and is retried at every start.
+    let cas = open_stopped_bundle_cas(app_root)?;
+    for (kind, hash, present) in staged
+        .body
+        .object_hashes
+        .iter()
+        .map(|hash| ("object", hash, cas.has_object(hash)))
+        .chain(
+            staged
+                .body
+                .blob_hashes
+                .iter()
+                .map(|hash| ("blob", hash, cas.has_blob(hash))),
+        )
+    {
+        if !present? {
+            return Err(StageRefusal {
+                code: UNSTAGED_CODE,
+                detail: format!("staged {kind} {hash} is no longer in the CAS"),
+            }
+            .into());
+        }
+    }
+    let cas = Arc::new(cas);
+
     let completion = crate::verify_init_completion(app_root)?
         .context("node has no verified initialization completion")?;
     let substrate = crate::load_verified_substrate_identity(app_root)?;
     let policy = load_current_consumer_publication_policy(app_root, &arguments.catalog_namespace)?;
-    let cas = Arc::new(open_stopped_bundle_cas(app_root)?);
     let active = load_active_published_set(app_root, cas.as_ref())?;
     let old_high_water = active
         .as_ref()

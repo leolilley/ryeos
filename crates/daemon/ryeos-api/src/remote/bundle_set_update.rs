@@ -51,6 +51,9 @@ pub async fn stage_bundle_set_update(
         .context("the request's arguments are not a bundle-set update")?;
     arguments.validate()?;
     let request_digest = signed.digest()?;
+    // Held across the fetch and the record write: until the record exists
+    // nothing roots the closure, so the sweep refuses meanwhile.
+    let _staging = crate::maintenance::StagingGuard::begin();
     let authority = RemoteAuthority::load_with(
         app_root,
         &arguments.catalog_remote,

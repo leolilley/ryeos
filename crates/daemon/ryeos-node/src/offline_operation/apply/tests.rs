@@ -4363,4 +4363,36 @@ mod bundle_set_update_apply {
             crate::offline_operation::store::Read::Bytes(_)
         ));
     }
+
+    #[test]
+    fn a_staged_object_gone_from_the_cas_is_refused_unstaged_and_the_record_is_kept() {
+        let fx = fixture();
+        let request = update_request(&fx, CatalogRollback::Refused);
+        let digest = request.digest().unwrap();
+        // The record roots an object that was never written (or was lost).
+        let mut body = stage_body(&digest, coordinate());
+        body.object_hashes.insert("7".repeat(64));
+        let staged = StagedUpdate::sign(body, fx.node.signing_key()).unwrap();
+        let store = crate::offline_operation::store::Store::for_app_root(fx.path());
+        write_stage(&store, &staged).unwrap();
+        fx.drop_request(&request);
+        let before = installed_bundle_names(fx.path()).unwrap();
+        let report = run(&fx, &UpdateHost { target: Some("t") });
+        assert_start_goes_on(&report);
+        let result = result_of(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_set_update_unstaged");
+        assert!(
+            result["detail"]
+                .as_str()
+                .unwrap()
+                .contains("no longer in the CAS")
+        );
+        // The old set boots and the record is kept.
+        assert_eq!(installed_bundle_names(fx.path()).unwrap(), before);
+        assert!(matches!(
+            store.read_stage(&digest, 1 << 20).unwrap(),
+            crate::offline_operation::store::Read::Bytes(_)
+        ));
+    }
 }
