@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T03:49:12Z:7706193bf409668a28ebf8fc11cff29c99f07978c0d08d5dfb0bbad69f3d8363:GcyyVIFTmisSQyRlvkGknORgFK9PnSnAVaurCxCTkNZCt1/UHafx83bo+aCMHY0/CVDiEpEQo7t+SQyNzGJbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T04:15:50Z:8e87dd0bf7c56e0c4b1c4eb6c6ca9de6978520c41cbea9232f5d0d51e3069565:z8Ih8UsuPrOU4uxLCY5JIItH1TgCrhcxKDzTaVhcrKEBAUeC4XSQ/8ZP4tCg1xPERQRRyAzgz+QpLnxS3m+8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -66,8 +66,12 @@ fire, the boundaries and the spec are as they were; `scheduler/list` counts it
 in `total_fires` and in `manual_fires`. The overlap policy applies as for a
 timed fire. Refusals are typed and claim nothing: `schedule_paused` for a
 paused or disabled schedule, `schedule_overlap_skip` when the policy is `skip`
-and a fire is still running, and `run_now_collision` when another fire holds
-the same millisecond (press again). A schedule whose authority no longer
+and a fire is still running, `run_now_collision` when another manual fire holds
+the same millisecond (press again), and `run_now_runtime_busy` (a retryable
+503) while a runtime mutation holds the scheduler. A manual fire's id is
+`<schedule_id>@manual-<ms>`, so it never equals a timed boundary's
+`<schedule_id>@<ms>`: pressing at the instant a boundary falls due claims
+nothing the boundary needs. A schedule whose authority no longer
 holds is refused before anything is claimed: the answer is the same code a
 timed fire would record (`authority_revoked`, `authority_expired`,
 `authority_changed` or `authority_narrowed`), no fire row is written and the

@@ -57,9 +57,7 @@ where
                     _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
                     Some(signal) = reload.recv() => {
                         if let Some(request) = signal.run_now {
-                            request.answer(Err(
-                                "a runtime mutation is in progress; try again".to_owned(),
-                            ));
+                            request.answer(Ok(types::RunNowOutcome::RuntimeBusy));
                         }
                     }
                 }
@@ -163,6 +161,15 @@ pub async fn run_now<Ctx: SchedulerContext>(
     ctx: &Arc<Ctx>,
     spec: &ScheduleSpecRecord,
 ) -> anyhow::Result<types::RunNowOutcome> {
+    run_now_at(ctx, spec, lillux::time::timestamp_millis()).await
+}
+
+/// [`run_now`] at a given instant, so the claim's id is testable.
+async fn run_now_at<Ctx: SchedulerContext>(
+    ctx: &Arc<Ctx>,
+    spec: &ScheduleSpecRecord,
+    now: i64,
+) -> anyhow::Result<types::RunNowOutcome> {
     use types::RunNowOutcome;
     if !spec.enabled {
         return Ok(RunNowOutcome::Paused);
@@ -178,8 +185,7 @@ pub async fn run_now<Ctx: SchedulerContext>(
             None => Err(error.context("check the schedule's authority before a manual fire")),
         };
     }
-    let now = lillux::time::timestamp_millis();
-    let fire_id = types::fire_id(&spec.schedule_id, now);
+    let fire_id = types::manual_fire_id(&spec.schedule_id, now);
     let thread_id = types::thread_id_from_fire(&fire_id);
     Ok(
         match dispatch_fire(
@@ -1723,6 +1729,36 @@ mod tests {
         let after = ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap();
         assert_eq!(after.spec_hash, spec.spec_hash);
         assert!(after.enabled);
+    }
+
+    /// A press at the very instant a timed boundary is claimed still fires: the
+    /// manual id never equals the boundary's. Two presses in one millisecond
+    /// collide with each other only, typed.
+    #[tokio::test]
+    async fn run_now_never_collides_with_a_timed_boundary_and_only_with_itself() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        let spec = make_spec("same-instant", "allow");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let timed = types::fire_id(&spec.schedule_id, 5_000);
+        dispatch_fire(&ctx, &timed, &spec, 5_000, "normal", false)
+            .await
+            .unwrap();
+        finish_detached_work(&ctx).await;
+
+        let outcome = run_now_at(&ctx, &spec, 5_000).await.unwrap();
+        finish_detached_work(&ctx).await;
+        let types::RunNowOutcome::Dispatched { fire_id, .. } = outcome else {
+            panic!("a manual press beside a timed boundary must dispatch, got {outcome:?}");
+        };
+        assert_ne!(fire_id, timed);
+        assert_eq!(fire_id, types::manual_fire_id(&spec.schedule_id, 5_000));
+
+        assert_eq!(
+            run_now_at(&ctx, &spec, 5_000).await.unwrap(),
+            types::RunNowOutcome::Collision
+        );
+        assert_eq!(ctx.db.count_fires(&spec.schedule_id, None).unwrap(), 2);
     }
 
     #[tokio::test]

@@ -4977,6 +4977,8 @@ mod tests {
             .unwrap();
         let mut manual = make_fire("sched", 9000, "completed");
         manual.trigger_reason = "manual".to_owned();
+        manual.fire_id = crate::types::manual_fire_id("sched", 9000);
+        manual.thread_id = Some(crate::types::thread_id_from_fire(&manual.fire_id));
         db.upsert_fire(&manual).unwrap();
 
         assert_eq!(

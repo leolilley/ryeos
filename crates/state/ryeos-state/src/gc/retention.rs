@@ -69,7 +69,8 @@ impl FireRecord {
         if self.scheduled_at < 0 {
             anyhow::bail!("scheduler fire scheduled_at must not be negative");
         }
-        let expected_fire_id = format!("{}@{}", self.schedule_id, self.scheduled_at);
+        let expected_fire_id =
+            canonical_fire_id(&self.schedule_id, self.scheduled_at, &self.trigger_reason);
         if self.fire_id != expected_fire_id {
             anyhow::bail!(
                 "scheduler fire identity {} does not match canonical {}",
@@ -530,6 +531,17 @@ pub fn sweep_fire_jsonl_in_directory(
 /// The `trigger_reason` of a fire an owner started by hand.
 pub const MANUAL_TRIGGER_REASON: &str = "manual";
 
+/// The one canonical id of a fire: `{schedule_id}@{ms}` for every fire a
+/// schedule's timing makes, `{schedule_id}@manual-{ms}` for one an owner
+/// started by hand, so a manual fire never takes a boundary's id.
+pub fn canonical_fire_id(schedule_id: &str, scheduled_at_ms: i64, trigger_reason: &str) -> String {
+    if trigger_reason == MANUAL_TRIGGER_REASON {
+        format!("{schedule_id}@manual-{scheduled_at_ms}")
+    } else {
+        format!("{schedule_id}@{scheduled_at_ms}")
+    }
+}
+
 /// Terminal fire statuses — a group whose newest line has one of these is
 /// settled and eligible for retention.
 pub fn is_terminal_fire_status(status: &str) -> bool {
@@ -761,6 +773,24 @@ mod tests {
         completed_at: Option<i64>,
         status: &str,
     ) -> String {
+        fire_snapshot_line_for(
+            fire_id,
+            schedule_id,
+            scheduled_at,
+            completed_at,
+            status,
+            "normal",
+        )
+    }
+
+    fn fire_snapshot_line_for(
+        fire_id: &str,
+        schedule_id: &str,
+        scheduled_at: i64,
+        completed_at: Option<i64>,
+        status: &str,
+        trigger_reason: &str,
+    ) -> String {
         let hash = lillux::cas::sha256_hex(fire_id.as_bytes());
         let thread_id = format!(
             "T-{}-{}-{}-{}-{}",
@@ -779,7 +809,7 @@ mod tests {
             completed_at,
             thread_id: (status != "skipped").then_some(thread_id),
             status: status.to_owned(),
-            trigger_reason: "normal".to_owned(),
+            trigger_reason: trigger_reason.to_owned(),
             outcome: match status {
                 "dispatched" => None,
                 "completed" => Some("success".to_owned()),
@@ -985,9 +1015,13 @@ mod tests {
         fs::create_dir_all(&sched_dir).unwrap();
         let fires = sched_dir.join("fires.jsonl");
         let old = millis_days_ago(100);
-        let manual = fire_snapshot_line("sched@3", "sched", 3, Some(old), "completed").replace(
-            "\"trigger_reason\":\"normal\"",
-            "\"trigger_reason\":\"manual\"",
+        let manual = fire_snapshot_line_for(
+            "sched@manual-3",
+            "sched",
+            3,
+            Some(old),
+            "completed",
+            MANUAL_TRIGGER_REASON,
         );
         assert!(manual.contains("\"manual\""));
         let content = [
@@ -1015,10 +1049,20 @@ mod tests {
         // The real last boundary stays; the newer manual row does not shield
         // itself at its expense.
         let dropped: Vec<&str> = targets.iter().map(|t| t.fire_id.as_str()).collect();
-        assert_eq!(dropped, ["sched@1", "sched@3"]);
+        assert_eq!(dropped, ["sched@1", "sched@manual-3"]);
         let retained = fs::read_to_string(&fires).unwrap();
         assert!(retained.contains("sched@2"));
-        assert!(!retained.contains("sched@3"));
+        assert!(!retained.contains("sched@manual-3"));
+    }
+
+    #[test]
+    fn a_fire_identity_is_canonical_per_trigger_reason() {
+        assert_eq!(canonical_fire_id("s", 5, "normal"), "s@5");
+        assert_eq!(canonical_fire_id("s", 5, "misfire_catch_up"), "s@5");
+        assert_eq!(
+            canonical_fire_id("s", 5, MANUAL_TRIGGER_REASON),
+            "s@manual-5"
+        );
     }
 
     #[test]

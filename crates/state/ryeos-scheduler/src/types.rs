@@ -496,6 +496,8 @@ pub enum RunNowOutcome {
     OverlapSkip,
     /// Another fire already holds this millisecond's id; press again.
     Collision,
+    /// A runtime mutation holds the scheduler; nothing was claimed. Retry.
+    RuntimeBusy,
     /// The fire was claimed and then refused (authority or launch); the
     /// recorded outcome says why.
     Refused { fire_id: String, outcome: String },
@@ -516,6 +518,18 @@ pub struct PendingFire {
 /// Compute the deterministic fire_id for a schedule at a given time.
 pub fn fire_id(schedule_id: &str, scheduled_at_ms: i64) -> String {
     format!("{}@{}", schedule_id, scheduled_at_ms)
+}
+
+/// The id of a fire an owner started by hand at `ms`. It carries a `manual-`
+/// marker after the `@`, so it can never equal a timed boundary's
+/// [`fire_id`] (`{schedule_id}@{ms}`, digits only): a press at the instant a
+/// boundary falls due claims nothing the boundary needs.
+pub fn manual_fire_id(schedule_id: &str, ms: i64) -> String {
+    ryeos_state::gc::retention::canonical_fire_id(
+        schedule_id,
+        ms,
+        ryeos_state::gc::retention::MANUAL_TRIGGER_REASON,
+    )
 }
 
 /// Compute the deterministic thread_id from a fire_id.
@@ -611,6 +625,18 @@ mod tests {
     fn fire_id_format() {
         let fid = fire_id("test-sched", 1700000000000);
         assert_eq!(fid, "test-sched@1700000000000");
+    }
+
+    #[test]
+    fn a_manual_fire_id_never_equals_a_timed_boundary_id() {
+        for ms in [0, 1000, 1700000000000] {
+            assert_ne!(manual_fire_id("s", ms), fire_id("s", ms));
+            assert!(manual_fire_id("s", ms).starts_with(&format!("s@manual-{ms}")));
+        }
+        assert_ne!(
+            thread_id_from_fire(&manual_fire_id("s", 1000)),
+            thread_id_from_fire(&fire_id("s", 1000))
+        );
     }
 
     #[test]

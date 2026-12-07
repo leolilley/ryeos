@@ -137,7 +137,11 @@ impl ScheduledFireContext {
         if self.first_dispatch_at_ms < self.scheduled_at_ms {
             anyhow::bail!("scheduled fire first_dispatch_at_ms precedes scheduled_at_ms");
         }
-        let expected_fire_id = format!("{}@{}", self.schedule_id, self.scheduled_at_ms);
+        let expected_fire_id = ryeos_state::gc::retention::canonical_fire_id(
+            &self.schedule_id,
+            self.scheduled_at_ms,
+            &self.trigger_reason,
+        );
         if self.fire_id != expected_fire_id {
             anyhow::bail!(
                 "scheduled fire identity {} does not match canonical {}",

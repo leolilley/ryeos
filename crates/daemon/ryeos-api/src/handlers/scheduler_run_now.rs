@@ -28,6 +28,7 @@ use ryeos_scheduler::RunNowOutcome;
 
 pub const SCHEDULE_PAUSED: &str = "schedule_paused";
 pub const SCHEDULE_OVERLAP_SKIP: &str = "schedule_overlap_skip";
+pub const RUN_NOW_RUNTIME_BUSY: &str = "run_now_runtime_busy";
 pub const RUN_NOW_COLLISION: &str = "run_now_collision";
 
 #[derive(Deserialize)]
@@ -57,18 +58,32 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // The same owner rule as pause and resume.
-    if spec.execution.principal_id() == scheduler.identity().principal_id() {
-        ctx.require_verified()?;
-    } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
-    }
+    authorize(
+        &ctx,
+        spec.execution.principal_id(),
+        scheduler.identity().principal_id(),
+    )?;
 
     let outcome = scheduler
         .run_now(&req.schedule_id)
         .await
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
     outcome_response(&req.schedule_id, outcome)
+}
+
+/// The same owner rule as pause and resume: the node's own schedules answer to
+/// any verified local caller, anyone else's only to its owner, and a caller
+/// who is neither sees the schedule as not found.
+fn authorize(
+    ctx: &crate::handler_context::HandlerContext,
+    owner: &str,
+    node_principal: &str,
+) -> Result<(), HandlerError> {
+    if owner == node_principal {
+        ctx.require_verified()
+    } else {
+        ctx.require_owner(Some(owner))
+    }
 }
 
 fn outcome_response(schedule_id: &str, outcome: RunNowOutcome) -> Result<Value, HandlerError> {
@@ -96,6 +111,16 @@ fn outcome_response(schedule_id: &str, outcome: RunNowOutcome) -> Result<Value, 
             RUN_NOW_COLLISION,
             "another fire already holds this instant; try again",
         )),
+        RunNowOutcome::RuntimeBusy => Err(HandlerError::Structured {
+            code: RUN_NOW_RUNTIME_BUSY.to_owned(),
+            status: 503,
+            body: json!({
+                "code": RUN_NOW_RUNTIME_BUSY,
+                "error": "a runtime mutation is in progress; nothing was run, try again",
+                "schedule_id": schedule_id,
+                "retryable": true,
+            }),
+        }),
         RunNowOutcome::AuthorityRefused { outcome } => Err(HandlerError::Structured {
             code: outcome.clone(),
             status: 409,
@@ -175,5 +200,34 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(code(lapsed), "authority_expired");
+        let busy = outcome_response("s", RunNowOutcome::RuntimeBusy).unwrap_err();
+        match busy {
+            HandlerError::Structured { code, status, body } => {
+                assert_eq!(code, RUN_NOW_RUNTIME_BUSY);
+                assert_eq!(status, 503);
+                assert_eq!(body["retryable"], true);
+            }
+            other => panic!("expected a structured refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_the_owner_may_run_a_schedule_and_a_stranger_sees_it_as_not_found() {
+        use crate::handler_context::HandlerContext;
+        let owner = HandlerContext::new("fp:owner".to_owned(), Vec::new(), true);
+        let stranger = HandlerContext::new("fp:stranger".to_owned(), Vec::new(), true);
+        let unverified = HandlerContext::new("fp:owner".to_owned(), Vec::new(), false);
+        authorize(&owner, "fp:owner", "fp:node").unwrap();
+        assert!(matches!(
+            authorize(&stranger, "fp:owner", "fp:node"),
+            Err(HandlerError::NotFound)
+        ));
+        assert!(matches!(
+            authorize(&unverified, "fp:owner", "fp:node"),
+            Err(HandlerError::NotFound)
+        ));
+        // A schedule the node itself owns answers to any verified caller.
+        authorize(&stranger, "fp:node", "fp:node").unwrap();
+        assert!(authorize(&unverified, "fp:node", "fp:node").is_err());
     }
 }

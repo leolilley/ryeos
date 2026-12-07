@@ -34,8 +34,19 @@ fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
     let malformed = || HandlerError::BadRequest(format!("malformed fire_id: {fire_id}"));
     let (schedule_id, scheduled_at) = fire_id.rsplit_once('@').ok_or_else(malformed)?;
     ryeos_scheduler_contract::validate_schedule_id(schedule_id).map_err(|_| malformed())?;
-    let scheduled_at: i64 = scheduled_at.parse().map_err(|_| malformed())?;
-    if scheduled_at < 0 || ryeos_scheduler::types::fire_id(schedule_id, scheduled_at) != fire_id {
+    // A fire an owner started by hand carries a `manual-` marker before its
+    // millisecond; every other id is the plain boundary form.
+    let manual = scheduled_at.strip_prefix("manual-");
+    let scheduled_at: i64 = manual
+        .unwrap_or(scheduled_at)
+        .parse()
+        .map_err(|_| malformed())?;
+    let canonical = if manual.is_some() {
+        ryeos_scheduler::types::manual_fire_id(schedule_id, scheduled_at)
+    } else {
+        ryeos_scheduler::types::fire_id(schedule_id, scheduled_at)
+    };
+    if scheduled_at < 0 || canonical != fire_id {
         return Err(malformed());
     }
     Ok((schedule_id.to_owned(), scheduled_at))
@@ -164,6 +175,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_manual_fire_id_parses_to_its_own_instant() {
+        let (schedule, at) = parse_fire_id("nightly@manual-1700000000000").unwrap();
+        assert_eq!(schedule, "nightly");
+        assert_eq!(at, 1_700_000_000_000);
+    }
+
+    #[test]
     fn a_fire_id_must_be_canonical() {
         assert_eq!(
             parse_fire_id("nightly@1700000000000").unwrap().1,
@@ -180,6 +198,10 @@ mod tests {
             "nightly@1.5",
             "../x@1",
             "a b@1",
+            "nightly@manual-",
+            "nightly@manual-01",
+            "nightly@manual--1",
+            "nightly@manual-manual-1",
         ] {
             assert!(
                 matches!(parse_fire_id(bad), Err(HandlerError::BadRequest(_))),
