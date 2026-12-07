@@ -110,6 +110,14 @@ pub async fn handle(
         }
     }
 
+    // Renewing extends an admission: a node that trusts an Active
+    // known-public key renews only its own and its configured operator's key,
+    // unless it is a rehearsal node.
+    ryeos_app::known_public_admission::refuse_unless_admissible(
+        &state,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fingerprint),
+    )?;
+
     let terms: GrantTerms = super::grant_terms::issuance_terms(
         &state,
         existing.principal_class,

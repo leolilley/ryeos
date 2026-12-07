@@ -150,6 +150,13 @@ pub async fn handle(
         }
     }
 
+    // 7b. A node that trusts an Active known-public key admits no key but its
+    // own and its configured operator's, unless it is a rehearsal node.
+    ryeos_app::known_public_admission::refuse_unless_admissible(
+        &state,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fingerprint),
+    )?;
+
     // 8. Create the authorized-key TOML. Online delegation is deliberately
     // create-only: an API caller may not replace or reclassify an existing
     // local-client, remote-node, remote-principal, or bootstrap grant.

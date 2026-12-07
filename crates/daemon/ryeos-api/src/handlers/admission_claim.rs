@@ -133,6 +133,10 @@ pub struct Response {
     pub origin_site_id: Option<String>,
     /// RFC 3339 UTC time at which the admitted grant stops authenticating.
     pub expires_at: String,
+    /// Shown to the admitted principal while the node trusts a publicly
+    /// known key: anyone can sign code it loads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trust_notice: Option<&'static str>,
 }
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> {
@@ -234,6 +238,14 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         ),
     )?;
 
+    // A node that trusts an Active known-public key admits no key but its own
+    // and its configured operator's, unless it is a rehearsal node. Judged
+    // before the token is consumed, so a refused claim keeps its token.
+    ryeos_app::known_public_admission::refuse_unless_admissible(
+        &state,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fingerprint),
+    )?;
+
     consume_token_file(&token_path)?;
 
     // The admission is recorded durably, apart from the grant: revoking or
@@ -327,6 +339,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         principal_class: token.class,
         origin_site_id: origin_site_id.map(str::to_owned),
         expires_at: super::grant_terms::expiry_text(terms.expires_at),
+        trust_notice: ryeos_app::known_public_admission::trust_notice(&state),
     };
     serde_json::to_value(response).map_err(|e| HandlerError::Internal(e.to_string()))
 }

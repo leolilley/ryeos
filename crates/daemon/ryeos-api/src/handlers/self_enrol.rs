@@ -82,6 +82,10 @@ pub struct Response {
     pub owner: String,
     /// The node-policy generation the grant was issued under.
     pub policy_generation: String,
+    /// Shown to the enrolling principal while the node trusts a publicly
+    /// known key: anyone can sign code it loads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trust_notice: Option<&'static str>,
 }
 
 // ── Attempt bound ───────────────────────────────────────────────────────
@@ -354,15 +358,39 @@ fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> GrantTerms {
     }
 }
 
-fn response(eligible: Eligible, terms: &GrantTerms) -> Result<Value, HandlerError> {
+fn response(
+    state: &AppState,
+    eligible: Eligible,
+    terms: &GrantTerms,
+) -> Result<Value, HandlerError> {
     serde_json::to_value(Response {
         fingerprint: eligible.fingerprint,
         scopes: eligible.admitted.policy().scopes.clone(),
         expires_at: terms.expires_at.to_grant_text(),
         owner: eligible.evidence.owner,
         policy_generation: eligible.evidence.policy_generation,
+        trust_notice: ryeos_app::known_public_admission::trust_notice(state),
     })
     .map_err(|error| HandlerError::Internal(error.to_string()))
+}
+
+/// Refuse the enrolment on a node that trusts an Active known-public key and
+/// is not a rehearsal node, unless the key's owner is the configured operator.
+/// It runs after eligibility, so the self-enrolment policy still decides first
+/// and an ineligible caller learns nothing from it.
+fn refuse_known_public_admission(
+    state: &AppState,
+    eligible: &Eligible,
+) -> Result<(), HandlerError> {
+    let owner = eligible
+        .evidence
+        .owner
+        .parse::<ryeos_state::principal_id::PrincipalId>()
+        .map_err(|error| HandlerError::Internal(format!("enrolment owner: {error:#}")))?;
+    ryeos_app::known_public_admission::refuse_unless_admissible(
+        state,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Principal(&owner),
+    )
 }
 
 // ── identity/self-enrol ─────────────────────────────────────────────────
@@ -374,6 +402,7 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     admit_attempt(&ctx.fingerprint)?;
     let eligible = eligibility(&state, &ctx, &req)?;
+    refuse_known_public_admission(&state, &eligible)?;
     let now = lillux::time::unix_secs_now();
     let terms = terms(&eligible, &ctx, now);
     let created = ryeos_node_runtime::identity::create_authorized_key_toml(
@@ -401,7 +430,7 @@ pub async fn handle(
         }
         Err(error) => return Err(HandlerError::Internal(format!("{error:#}"))),
     }
-    response(eligible, &terms)
+    response(&state, eligible, &terms)
 }
 
 // ── identity/self-enrol-renew ───────────────────────────────────────────
@@ -413,6 +442,7 @@ pub async fn handle_renew(
 ) -> HandlerResult<Value> {
     admit_attempt(&ctx.fingerprint)?;
     let eligible = eligibility(&state, &ctx, &req)?;
+    refuse_known_public_admission(&state, &eligible)?;
     let now = lillux::time::unix_secs_now();
     let policy = eligible.admitted.policy();
 
@@ -454,7 +484,7 @@ pub async fn handle_renew(
         false,
     )
     .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
-    response(eligible, &terms)
+    response(&state, eligible, &terms)
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
