@@ -224,6 +224,10 @@ pub struct StatusResponse {
     /// Accounting-ledger health. The node can be ready while accounting is
     /// degraded or unavailable; only hard-budget admission fails closed.
     pub accounting: AccountingStatus,
+    /// Shown to every principal that reads the node's status while the node
+    /// trusts a publicly known key: anyone can sign code it loads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trust_notice: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -358,6 +362,7 @@ impl AppState {
                     outbox_oldest_created_at_ms: None,
                 },
             },
+            trust_notice: crate::known_public_admission::trust_notice(self),
         })
     }
 }

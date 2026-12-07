@@ -85,6 +85,10 @@ struct MintResponse {
     /// on one current mint contract without treating the coordinate as a
     /// client-side grant.
     attachment: ryeos_client_base::ui::UiBindingAttachment,
+    /// Present while the node trusts a publicly known key: anyone can sign
+    /// code it loads. Shown at sign-in.
+    #[serde(default)]
+    trust_notice: Option<String>,
 }
 
 /// The daemon route the launcher mints against. Used for BOTH the signed
@@ -196,6 +200,9 @@ async fn main() -> Result<()> {
         "session authority · {}",
         mint_resp.granted_caps.join(", ")
     ));
+    if let Some(notice) = &mint_resp.trust_notice {
+        ryeos_client_base::diagnostic::warning(&format!("notice · {notice}"));
+    }
 
     if cli.print_url || cli.no_open {
         println!("{}", mint_resp.launch_url);

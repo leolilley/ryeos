@@ -81,6 +81,10 @@ pub struct Response {
     /// node's session ceiling and the requested narrowing, intersected.
     pub granted_caps: Vec<String>,
     pub attachment: ryeos_client_base::ui::UiBindingAttachment,
+    /// Shown to the signing-in principal while the node trusts a publicly
+    /// known key: anyone can sign code it loads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trust_notice: Option<&'static str>,
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
@@ -255,6 +259,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         session_id,
         granted_caps,
         attachment: attachment.public_descriptor(binding_request_bounds(&state)?),
+        trust_notice: ryeos_app::known_public_admission::trust_notice(&state),
     };
 
     serde_json::to_value(response).map_err(Into::into)
