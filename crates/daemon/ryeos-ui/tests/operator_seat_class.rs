@@ -504,10 +504,9 @@ fn refused_before_any_write(answer: &str) -> bool {
         && !answer.contains("\"created\"")
 }
 
-/// Admit a second operator: an active operator-role signer added to the
-/// node's registry beside the configured operator, every other part of the
-/// trust store kept. Returns its principal id.
-fn admit_second_operator(state: &mut ryeos_app::state::AppState) -> String {
+/// A second operator: an active operator-role signer record for the node's
+/// registry, and its principal id.
+fn second_operator() -> (String, ryeos_engine::trust::SignerRecord) {
     let key = lillux::crypto::SigningKey::from_bytes(&[0x6e; 32]);
     let mut record = ryeos_engine::trust::SignerRecord::new(
         &key.verifying_key(),
@@ -521,15 +520,11 @@ fn admit_second_operator(state: &mut ryeos_app::state::AppState) -> String {
         ryeos_engine::trust::SignerStatus::Active,
     );
     record.event = "e".repeat(64);
-    let store = state
-        .engine
-        .trust_store
-        .with_registry_record_for_tests(record);
-    Arc::make_mut(&mut state.engine).trust_store = store;
-    format!(
+    let principal = format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+    );
+    (principal, record)
 }
 
 /// Ruling 1.254 item 8 (operator seat only): projects/add is signed
@@ -544,12 +539,17 @@ fn admit_second_operator(state: &mut ryeos_app::state::AppState) -> String {
 /// the operator-seat predicate.
 #[tokio::test]
 async fn registering_a_folder_is_the_operators_own_seat_alone() {
-    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
     // A second admitted operator: an active operator-role signer beside the
-    // configured operator. Only the configured operator is given the local
-    // lane (ui_launch_mint.rs: "configured local operator required"), so its
-    // own seat is a hosted-lane one, which never carries the operator seat.
-    let second_key = admit_second_operator(&mut state);
+    // configured operator, in the engine's trust store from the start. Only
+    // the configured operator is given the local lane (ui_launch_mint.rs:
+    // "configured local operator required"), so its own seat is a hosted-lane
+    // one, which never carries the operator seat.
+    let (second_key, second_record) = second_operator();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles_and(|engine| {
+        engine.trust_store = engine
+            .trust_store
+            .with_registry_record_for_tests(second_record);
+    });
     ryeos_api::test_support::set_membership_classes_with_surfaces(
         &mut state,
         &[(
