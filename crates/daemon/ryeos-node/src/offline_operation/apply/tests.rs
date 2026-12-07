@@ -988,7 +988,13 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     let (signer, grant) = fx.remote_principal(&[scope], SITE, WildcardPolicy::Reject);
     let operator_pin = |fx: &Fixture, key: &SigningKey| {
         let (mut body, document) = trust_pin_body(fx, key);
-        body.arguments = json!({ "role": "operator", "spaces": [], "kinds": [], "projects": [] });
+        body.arguments = json!({
+            "role": "operator",
+            "expected_fingerprint": fingerprint(key),
+            "spaces": [],
+            "kinds": [],
+            "projects": []
+        });
         (body, document)
     };
 

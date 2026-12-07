@@ -284,7 +284,7 @@ fn render_succession_statement(
     let actual = ryeos_engine::trust::compute_fingerprint(&old_key.verifying_key());
     if actual != old_fingerprint {
         bail!(
-            "the old key file has fingerprint {actual}, not the named {old_fingerprint};              nothing was signed"
+            "the old key file has fingerprint {actual}, not the named {old_fingerprint}; nothing was signed"
         );
     }
     if ryeos_engine::trust::compute_fingerprint(new_key) == actual {

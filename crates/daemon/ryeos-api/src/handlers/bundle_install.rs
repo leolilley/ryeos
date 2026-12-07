@@ -3064,7 +3064,7 @@ mod tests {
         let trust = publisher_trust(&identity);
         for (name, laned, requires) in registered {
             let target = tmp.join(".ryeos/bundles").join(name);
-            write_manifest(&target, name, requires, identity.signing_key());
+            write_manifest(&target, name, requires, &test_publisher());
             fs::write(target.join("old.txt"), b"old").unwrap();
             let mut registration = serde_json::json!({ "kind": "node", "path": target });
             if *laned {
@@ -3091,7 +3091,7 @@ mod tests {
         laned: bool,
     ) -> Result<Value> {
         let src = tmp.join("src");
-        write_manifest(&src, "demo", requires, identity.signing_key());
+        write_manifest(&src, "demo", requires, &test_publisher());
         fs::write(src.join("new.txt"), b"new").unwrap();
         let guard = |staging: &Path, laned: bool| {
             lane_requirement_guard(tmp, trust, "demo", staging, laned, None)
@@ -3118,11 +3118,18 @@ mod tests {
         )
     }
 
-    /// A store holding `identity`'s key as an active publisher record, the
-    /// role a bundle manifest signer must hold to be admitted.
+    /// The key that signs the test bundles' manifests: a publisher, apart
+    /// from the node key that signs registrations and lane markers.
+    fn test_publisher() -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[61; 32])
+    }
+
+    /// A store trusting `identity`'s key for the node items it signs
+    /// (registrations and lane markers) and holding [`test_publisher`] as an
+    /// active publisher record, the role a bundle manifest signer must hold.
     fn publisher_trust(identity: &ryeos_node_runtime::identity::NodeIdentity) -> TrustStore {
         let mut record = ryeos_engine::trust::SignerRecord::new(
-            &identity.signing_key().verifying_key(),
+            &test_publisher().verifying_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::publisher_default(),
@@ -3418,6 +3425,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         atomic_fixture(tmp.path());
         let (_identity, _trust) = node_registering(tmp.path(), &[("demo", false, &[])]);
+        // The installed generation verifies under its own publisher's pin.
+        ryeos_engine::test_support::pin_signer(
+            tmp.path(),
+            &test_publisher().verifying_key(),
+            "installed-publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default()
+                .with_publisher_claims(&["demo"], &[]),
+        );
         let publisher = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
         ryeos_engine::test_support::pin_signer(
             tmp.path(),
@@ -3470,7 +3486,7 @@ mod tests {
             "demo",
             &marker.bundle_version,
             &[],
-            identity.signing_key(),
+            &test_publisher(),
         );
         fs::write(target.join("old.txt"), b"old").unwrap();
         let mut registration = serde_json::json!({ "kind": "node", "path": target });
@@ -3540,13 +3556,7 @@ mod tests {
         activated: &dyn Fn(&Path) -> Result<()>,
     ) -> Result<Value> {
         let src = tmp.join("src");
-        write_manifest_version(
-            &src,
-            "demo",
-            &target.bundle_version,
-            &[],
-            identity.signing_key(),
-        );
+        write_manifest_version(&src, "demo", &target.bundle_version, &[], &test_publisher());
         fs::write(src.join("new.txt"), b"new").unwrap();
         let judge = |name: &str, lane: &LaneInstall, allow: bool| {
             super::super::lane_update::judge_lane_update(tmp, trust, name, lane, allow)

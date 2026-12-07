@@ -931,7 +931,7 @@ impl SignerScope {
         self.validate()?;
         if self.namespaces.is_empty() {
             return Err(
-                "a publisher pin names at least one namespace (the bundle-id first segments it                  may supply); pass --namespace <segment>"
+                "a publisher pin names at least one namespace (the bundle-id first segments it may supply); pass --namespace <segment>"
                     .to_string(),
             );
         }

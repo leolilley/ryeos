@@ -174,7 +174,7 @@ pub enum PullRefusal {
     /// no such channel, or what it lists is not signed by the catalog
     /// publisher this node's policy names. Nothing in the text says which.
     #[error(
-        "catalog_channel_unknown: this registry publishes no channel `{name}@{version}` that          this node can rely on. Nothing was staged"
+        "catalog_channel_unknown: this registry publishes no channel `{name}@{version}` that this node can rely on. Nothing was staged"
     )]
     ChannelUnknown { name: String, version: String },
     #[error(
@@ -182,7 +182,7 @@ pub enum PullRefusal {
     )]
     ChannelExpired,
     #[error(
-        "catalog_channel_rollback_refused: registry node fp:{registry_node} served the pointer          for `{set_name}@{channel}` in catalog `{namespace}` at sequence {served}, below the          {seen} this node has already seen for it. Nothing was staged"
+        "catalog_channel_rollback_refused: registry node fp:{registry_node} served the pointer for `{set_name}@{channel}` in catalog `{namespace}` at sequence {served}, below the {seen} this node has already seen for it. Nothing was staged"
     )]
     ChannelRollback {
         registry_node: String,
@@ -193,7 +193,7 @@ pub enum PullRefusal {
         seen: u64,
     },
     #[error(
-        "index_name_ambiguous: the index lists both a bundle export and a catalog channel          pointer for `{name}@{version}`; the pull does not choose between them. Nothing was          staged"
+        "index_name_ambiguous: the index lists both a bundle export and a catalog channel pointer for `{name}@{version}`; the pull does not choose between them. Nothing was staged"
     )]
     NameAmbiguous { name: String, version: String },
     /// The channel's closure did not verify as the exact coordinate the
