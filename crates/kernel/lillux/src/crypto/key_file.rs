@@ -646,6 +646,28 @@ fn canonical_header(document: &Value) -> Vec<u8> {
     serde_json::to_vec(&header).expect("header serializes")
 }
 
+/// A `supplied_secret` slot wrapping `data_key` under `secret` for the file
+/// `file_id` whose header names `public`.
+fn supplied_secret_slot(
+    file_id: &str,
+    public: &str,
+    secret: &[u8],
+    data_key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+) -> Value {
+    let id_bytes = B64.decode(file_id).expect("file id is base64");
+    let kek = hkdf_sha256_32(secret, &id_bytes, SUPPLIED_SECRET_INFO);
+    let kdf = json!({ "id": KDF_HKDF_SHA256_V1 });
+    let aad = slot_aad(file_id, public, SLOT_SUPPLIED_SECRET, Some(&kdf));
+    let wrapped = aead_seal(&kek, nonce, &aad, data_key.as_slice());
+    json!({
+        "kind": SLOT_SUPPLIED_SECRET,
+        "kdf": kdf,
+        "nonce": B64.encode(nonce),
+        "wrapped": B64.encode(wrapped),
+    })
+}
+
 /// Seal `seed` into key-file bytes with the given slots. Every call draws a
 /// fresh file id, data key and nonces.
 pub fn seal(
@@ -689,20 +711,13 @@ pub fn seal(
                     "wrapped": B64.encode(wrapped),
                 })
             }
-            SlotSpec::SuppliedSecret(secret) => {
-                let id_bytes = B64.decode(&file_id).expect("file id is base64");
-                let kek = hkdf_sha256_32(secret.as_slice(), &id_bytes, SUPPLIED_SECRET_INFO);
-                let nonce = super::generate_random_bytes::<NONCE_LEN>();
-                let kdf = json!({ "id": KDF_HKDF_SHA256_V1 });
-                let aad = slot_aad(&file_id, &public, SLOT_SUPPLIED_SECRET, Some(&kdf));
-                let wrapped = aead_seal(&kek, &nonce, &aad, data_key.as_slice());
-                json!({
-                    "kind": SLOT_SUPPLIED_SECRET,
-                    "kdf": kdf,
-                    "nonce": B64.encode(nonce),
-                    "wrapped": B64.encode(wrapped),
-                })
-            }
+            SlotSpec::SuppliedSecret(secret) => supplied_secret_slot(
+                &file_id,
+                &public,
+                secret.as_slice(),
+                &data_key,
+                &super::generate_random_bytes::<NONCE_LEN>(),
+            ),
         };
         slot_values.push(value);
     }
@@ -1558,25 +1573,16 @@ mod tests {
         // A writer that added a slot kind this build cannot use: it is part of
         // the canonical header, so the file is re-sealed by hand here.
         let mut document: Value = serde_json::from_slice(&bytes).unwrap();
-        let data_key = {
-            let id = B64.decode(document["file_id"].as_str().unwrap()).unwrap();
-            let kek = hkdf_sha256_32(&[1u8; 32], &id, SUPPLIED_SECRET_INFO);
-            let slot = &document["slots"][0];
-            let aad = slot_aad(
-                document["file_id"].as_str().unwrap(),
-                document["public"].as_str().unwrap(),
-                SLOT_SUPPLIED_SECRET,
-                None,
-            );
-            aead_open(
-                &kek,
-                &B64.decode(slot["nonce"].as_str().unwrap()).unwrap(),
-                &aad,
-                &B64.decode(slot["wrapped"].as_str().unwrap()).unwrap(),
-            )
-            .and_then(into_key)
-            .unwrap()
-        };
+        // The data key comes out through the reader's own slot unwrap.
+        let data_key = unwrap_slot(
+            &document["slots"][0],
+            SLOT_SUPPLIED_SECRET,
+            document["file_id"].as_str().unwrap(),
+            document["public"].as_str().unwrap(),
+            &secret_unlock(1),
+        )
+        .unwrap()
+        .expect("the supplied secret opens the sealed slot");
         document["slots"].as_array_mut().unwrap().insert(
             0,
             json!({"kind": "tpm2", "nonce": B64.encode([0u8; 24]), "wrapped": B64.encode([0u8; 48])}),
@@ -1605,18 +1611,21 @@ mod tests {
         let other_public = KeyFileAlgorithm::Ed25519.public_of(&[8u8; 32]);
         let file_id = B64.encode([4u8; FILE_ID_LEN]);
         let data_key = Zeroizing::new([6u8; 32]);
-        let id_bytes = B64.decode(&file_id).unwrap();
-        let kek = hkdf_sha256_32(&[1u8; 32], &id_bytes, SUPPLIED_SECRET_INFO);
-        let nonce = [1u8; NONCE_LEN];
-        let aad = slot_aad(&file_id, &other_public, SLOT_SUPPLIED_SECRET, None);
-        let wrapped = aead_seal(&kek, &nonce, &aad, data_key.as_slice());
+        // The slot is wrapped exactly as the writer wraps one.
+        let slot = supplied_secret_slot(
+            &file_id,
+            &other_public,
+            &[1u8; 32],
+            &data_key,
+            &[1u8; NONCE_LEN],
+        );
         let mut document = json!({
             "format": KEY_FILE_FORMAT,
             "file_id": file_id,
-            "algorithm": "ed25519",
+            "algorithm": KeyFileAlgorithm::Ed25519.tag(),
             "public": other_public,
             "role": "r",
-            "slots": [{"kind": SLOT_SUPPLIED_SECRET, "nonce": B64.encode(nonce), "wrapped": B64.encode(wrapped)}],
+            "slots": [slot],
         });
         let body_nonce = [2u8; NONCE_LEN];
         let body = aead_seal(&data_key, &body_nonce, &canonical_header(&document), &seed);
