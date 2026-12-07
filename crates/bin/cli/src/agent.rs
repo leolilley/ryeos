@@ -450,24 +450,24 @@ fn serve_connection(
 }
 
 /// Run the agent until it is told to stop or its session ends.
-pub fn serve(config: AgentConfig) -> Result<()> {
+pub fn serve(config: AgentConfig, console: &crate::tty::Console) -> Result<()> {
     let hardening = lillux::wallet_host::harden_secret_process();
     let listener = AgentListener::bind_default()?;
-    eprintln!(
+    console.log_line(&format!(
         "ryeos agent: listening at {} (core dumps disabled: {}, debugger attach blocked: {})",
         listener.path().display(),
         hardening.core_dumps_disabled,
         hardening.debugger_attach_blocked
-    );
+    ))?;
     let mut state = AgentState::new(config, hardening, Instant::now());
     loop {
         match listener.accept_timeout(Duration::from_secs(1))? {
             Accepted::Idle => {}
             Accepted::Refused(peer) => {
-                eprintln!(
+                console.log_line(&format!(
                     "ryeos agent: refused a connection from uid {} (pid {}, {})",
                     peer.uid, peer.pid, peer.executable
-                );
+                ))?;
             }
             Accepted::Connection(mut connection) => {
                 if serve_connection(&mut state, &mut connection, Instant::now()) == Outcome::Exit {
@@ -476,11 +476,13 @@ pub fn serve(config: AgentConfig) -> Result<()> {
             }
         }
         if let Some(reason) = state.tick(Instant::now()) {
-            eprintln!("ryeos agent: locked ({reason})");
+            console.log_line(&format!("ryeos agent: locked ({reason})"))?;
         }
         if !listener.endpoint_present() {
             state.lock("session_ended");
-            eprintln!("ryeos agent: the session's runtime directory is gone; locked and stopping");
+            console.log_line(
+                "ryeos agent: the session's runtime directory is gone; locked and stopping",
+            )?;
             break;
         }
     }
@@ -534,7 +536,7 @@ pub fn run_agent(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         return Ok(());
     };
     match args.verb.as_deref() {
-        None => serve(AgentConfig::load()?),
+        None => serve(AgentConfig::load()?, console),
         Some("status") => {
             let socket = socket_path()?;
             if !client::agent_listens(&socket).map_err(anyhow::Error::from)? {

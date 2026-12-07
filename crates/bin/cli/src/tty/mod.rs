@@ -143,6 +143,14 @@ impl Console {
         self.diagnostic(diagnostic)
     }
 
+    /// Write one plain, unadorned line to stderr. This is the log line of
+    /// a long-running background process (the wallet agent): its text is
+    /// read by operators and log collectors, so it carries no glyph, colour
+    /// or diagnostic prefix whatever the terminal.
+    pub fn log_line(&self, line: &str) -> io::Result<()> {
+        self.write_stderr(&[line.to_string()])
+    }
+
     pub fn progress(
         &self,
         operation: OperationKind,
