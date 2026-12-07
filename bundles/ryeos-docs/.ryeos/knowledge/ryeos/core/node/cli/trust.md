@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T01:30:51Z:22ddcbb72796ead84bc38c4c52287c50df07c7e7c298fbe4ab5ab687a8515d45:zNcF7PwzNa7rGLmJ3+GmuiNJyX9Yc6UWt4MBT8nbjU+VdBpP66mpm4tAOL/EIgNQgvgK70dP7QfsV8XqHXqbCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T02:51:46Z:863827b2ba7dc70839882431de51300f778c0c0ecfc02144c1651675d978b80b:ngX/PCNBKfMwpAS14MgwzaIq649vI8JQTfR+TdRUEh7wIvqAAoErGspcOjTlopPWGlJW9fGyajIcEKFqjS7SCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -41,6 +41,31 @@ Each change appends a node-signed, hash-chained key event under
 ### The development key on a node that holds official bundles
 
 The repository's development publisher key (`741a8bc6…`) has a published private half, so anyone can sign with it. A node whose profile or an installed bundle verifies under an official publisher key (current or retired) is mixed if it also trusts a known-public key: anything signed with the public key would load beside the official set. That is refused with `known_public_trust_in_mixed_node` at `ryeos init` (a `--trust-file` naming the key beside an official-signed profile or bundle), at every start, by a `ryeos trust pin` of the key on such a node, and by `ryeos node doctor`, whose `known_public_trust` row fails and names the key. A development node, signed under the development key, with bundles of your own or of a third party beside it, is not refused; doctor's `known_public_trust` row warns, with the key's label, that anything signed with the public key loads beside those bundles. A retired known-public key is refused the same way until a build refuses every new registration under a retired signer; doctor then warns instead, until the key is revoked. Initialise an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the key.
+
+### Admitting people while the development key is trusted
+
+A node that trusts the development key Active loads whatever anyone signs with it, so it admits no principal other than its configured operator (the operator key and the operator's principal record) and its own node key. Each of these is refused with `known_public_trust_with_admitted_person`:
+- a key grant (`identity/authorize-key`, `identity/authorize-client`, `node.authorize-client`) or its renewal;
+- a self-enrolment or its renewal;
+- an admission-token claim;
+- pinning a principal record of anyone else, or a re-pin that adds a key to one (a re-pin that only retires, revokes or vouches is allowed);
+- pinning an Operator-role signer with `ryeos trust pin`. A second operator key is a person, not the configured operator.
+
+Grants and records made before this rule stay. Doctor's `known_public_admission` row fails and lists them, and the daemon names them once in its start log. Revoke and unpin them, or move the node off the development key.
+
+A node run only for rehearsal (an acceptance node, a CI node) may admit others all the same. Its operator declares it one, on the stopped node:
+
+```yaml
+# known_public_trust.yaml
+schema: 1
+mode: rehearsal
+```
+
+Apply it with `ryeos node policy-apply known_public_trust known_public_trust.yaml`.
+- No shipped profile carries the section, and adding it is judged wider.
+- The node then says so to everyone: doctor's `known_public_admission` row warns, the capability report records `known_public_trust`, and node status, the sign-up answer, the admission-claim answer and the UI sign-in answer carry a `trust_notice`, which the CLI and the web launcher print.
+- The section never opens sign-up by itself: the self-enrolment policy still decides who may enrol.
+- On a node that no longer trusts the key, the section does nothing. Retiring or revoking the key names it in the receipt, and doctor warns until it is removed.
 
 ### Project registrations
 

@@ -591,6 +591,24 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
 
+### node-policy section known_public_trust.rs
+
+A node that trusts the development publisher key Active (its private half is public, so anyone can sign code the node loads) now admits no principal other than its configured operator and its own node key. A key grant or its renewal, a self-enrolment, an admission-token claim, a principal record pinned for anyone else (or a key added to one), and an Operator-role signer pinned with `ryeos trust pin` are each refused with `known_public_trust_with_admitted_person`. A new optional node-policy section, `known_public_trust` with `mode: rehearsal`, lifts the refusal on a node its operator runs for rehearsal. No shipped profile carries it, adding it is judged wider, and the node then tells every principal: doctor's new `known_public_admission` row warns, the capability report records `known_public_trust`, and node status, the self-enrolment answer, the admission-claim answer and the UI sign-in answer carry a `trust_notice`, which the CLI and the web launcher print. `ryeos node policy-apply` can now add a section whose absence has a stated meaning, such as this one or `self_enrolment`; before, it only replaced sections already in the generation.
+
+Detector: none: a new optional section no earlier release wrote to a node; a generation without it loads and refuses as described
+Operator steps:
+- None for a node that does not trust the development key, or that admits no one but its operator.
+- A node that trusts the development key and already holds grants or pinned records of others: doctor's `known_public_admission` row fails and lists them (the daemon also names them once in its start log). Revoke and unpin them, or move the node off the development key. A node run only for rehearsal applies `known_public_trust` with `schema: 1` and `mode: rehearsal` through `ryeos node policy-apply` on the stopped node instead.
+- When the development key is retired or revoked, remove a `known_public_trust` section left behind; the trust receipt and doctor name it.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/known_public_trust.rs::CURRENT_SCHEMA
+
+The `known_public_trust` node-policy section's schema starts at 1. See `node-policy section known_public_trust.rs`.
+
+Detector: none: the first schema of a section no earlier release wrote to a node
+Operator steps:
+- None beyond that entry.
+
 ### node-policy section self_enrolment.rs
 
 A new node-policy section, `self_enrolment`, lets the operator allow keys owned by named principals (a pinned principal record or a succession lineage) to enrol themselves on the node. The node then writes an expiring grant for the key that carries exactly the section's scopes, bounded by the owner's member class ceiling. The section refuses, by name, a scope with a wildcard, a service classed `operator_only` or declaring `issues_authority`, an authority-bearing offline operation, an unknown service or operation, a scope the operator's own grant does not cover, or a launch capability on a hosted-class node. It checks the scopes when the node loads the policy and again at every issue. An enrolled key is never judged as the operator, even when the operator's own principal owns it. A member's class follows the member's principal, so a key the member rotates in after admission is held to the same ceiling.
