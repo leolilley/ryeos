@@ -1485,9 +1485,12 @@ pub fn group_holds_only_zombie_leader(
 /// text of `/proc/self/mountinfo`; `None` when there is no such mount.
 #[cfg(target_os = "linux")]
 pub(crate) fn proc_mount_super_options(mountinfo: &str) -> Option<String> {
+    // A later line is mounted over an earlier one at the same point, so the
+    // last matching line is the topmost mount: search from the end.
     mountinfo
         .lines()
-        .filter_map(|line| {
+        .rev()
+        .find_map(|line| {
             let (before, after) = line.split_once(" - ")?;
             let mount_point = before.split_whitespace().nth(4)?;
             let mut tail = after.split_whitespace();
@@ -1496,7 +1499,6 @@ pub(crate) fn proc_mount_super_options(mountinfo: &str) -> Option<String> {
             let options = tail.next().unwrap_or("");
             (mount_point == "/proc" && fs_type == "proc").then(|| options.to_owned())
         })
-        .last()
 }
 
 /// Whether a procfs with these super-block options shows every process to this
@@ -3194,6 +3196,21 @@ mod tests {
                 proc_mount_super_options("22 1 0:21 / / rw - ext4 /dev/sda rw\n"),
                 None
             );
+        }
+
+        #[test]
+        fn the_topmost_of_two_proc_mounts_decides() {
+            let mountinfo = "22 1 0:21 / / rw - ext4 /dev/sda rw\n\
+                 30 22 0:25 / /proc rw shared:5 - proc proc rw\n\
+                 40 22 0:27 / /proc rw shared:9 - proc proc rw,hidepid=invisible\n";
+            assert_eq!(
+                proc_mount_super_options(mountinfo).as_deref(),
+                Some("rw,hidepid=invisible")
+            );
+            let reversed = "22 1 0:21 / / rw - ext4 /dev/sda rw\n\
+                 30 22 0:25 / /proc rw shared:5 - proc proc rw,hidepid=2\n\
+                 40 22 0:27 / /proc rw shared:9 - proc proc rw\n";
+            assert_eq!(proc_mount_super_options(reversed).as_deref(), Some("rw"));
         }
 
         #[test]
