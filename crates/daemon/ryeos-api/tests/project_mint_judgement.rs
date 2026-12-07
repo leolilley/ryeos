@@ -1,7 +1,7 @@
 //! Who may mint runtime authority from a project's own signed manifest is
 //! judged by key alone: the node's configured operator key or an active
-//! Operator-role signer. A key linked to the operator's owner is not, since a
-//! linked device key acts only on its own grant; nor is anything else,
+//! Operator-role signer. Another key of the operator's principal is not, since a
+//! device key the record adds acts only on its own grant; nor is anything else,
 //! including a failure to establish the operator.
 
 use ryeos_api::test_support as test_state;
@@ -13,7 +13,7 @@ fn only_the_operator_key_and_an_active_operator_signer_mint() {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    // Signers first: the link is pinned onto the store as it then stands.
+    // Signers first, then the record.
     let signer = lillux::crypto::SigningKey::from_bytes(&[32u8; 32]);
     let retired = lillux::crypto::SigningKey::from_bytes(&[33u8; 32]);
     test_state::add_operator_role_signer(
@@ -26,20 +26,20 @@ fn only_the_operator_key_and_an_active_operator_signer_mint() {
         &retired,
         ryeos_engine::trust::SignerStatus::Retired,
     );
-    let linked = lillux::crypto::SigningKey::from_bytes(&[31u8; 32]);
-    let linked_key = test_state::link_key_into_operator_owner(&mut state, &linked, 3_600);
+    let added = lillux::crypto::SigningKey::from_bytes(&[31u8; 32]);
+    let added_key = test_state::add_key_to_operator_record(&mut state, &added);
     let key_of = |key: &lillux::crypto::SigningKey| {
         format!("fp:{}", lillux::sha256_hex(key.verifying_key().as_bytes()))
     };
     let app_root = state.config.app_root.clone();
     let trust_store = &state.engine.trust_store;
     assert_eq!(
-        trust_store.owner_for(&linked_key).unwrap().principal,
+        trust_store.owner_for(&added_key).unwrap().principal,
         trust_store
             .owner_for(&operator.principal_id())
             .unwrap()
             .principal,
-        "the linked key resolves to the operator's owner"
+        "the added key resolves to the operator's owner"
     );
 
     for (key, expected, what) in [
@@ -54,9 +54,9 @@ fn only_the_operator_key_and_an_active_operator_signer_mint() {
             "an active Operator-role signer",
         ),
         (
-            linked_key,
+            added_key,
             ProjectMint::NoProjectMint,
-            "a key with a live link into the operator's owner",
+            "a key the operator's principal record adds",
         ),
         (
             key_of(&retired),

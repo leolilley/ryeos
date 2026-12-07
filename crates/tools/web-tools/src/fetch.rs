@@ -105,7 +105,7 @@ fn execute(params: FetchParams) -> anyhow::Result<FetchEnvelope> {
         Duration::from_secs(timeout_secs),
         max_bytes,
         block_private_networks,
-        &|name| env::var(name).ok(),
+        &Network::system(),
     )?;
     let content = decode_body(&response.body, response.charset.as_deref());
     let is_html =
@@ -140,16 +140,45 @@ fn parse_http_url(raw: &str) -> anyhow::Result<Url> {
     }
 }
 
+/// What a fetch reads from its surroundings: the proxy environment, the name
+/// lookup and the address classifier. Production reads the process
+/// environment, the system resolver and `is_private_ip`; a test passes its own
+/// so a redirect or a changing answer can be shown without touching the
+/// network.
+struct Network<'a> {
+    env: &'a dyn Fn(&str) -> Option<String>,
+    resolve: &'a dyn Fn(&str, u16) -> std::io::Result<Vec<SocketAddr>>,
+    blocked: &'a dyn Fn(IpAddr) -> bool,
+}
+
+impl Network<'static> {
+    fn system() -> Self {
+        Network {
+            env: &system_env,
+            resolve: &system_resolve,
+            blocked: &is_private_ip,
+        }
+    }
+}
+
+fn system_env(name: &str) -> Option<String> {
+    env::var(name).ok()
+}
+
+fn system_resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    Ok((host, port).to_socket_addrs()?.collect())
+}
+
 fn fetch_url(
     initial_url: Url,
     timeout: Duration,
     max_bytes: usize,
     block_private_networks: bool,
-    env: &dyn Fn(&str) -> Option<String>,
+    net: &Network,
 ) -> anyhow::Result<FetchResponse> {
     let mut current = initial_url;
     for redirect_count in 0..=MAX_REDIRECTS {
-        let client = build_client(&current, timeout, block_private_networks, env)?;
+        let client = build_client(&current, timeout, block_private_networks, net)?;
         let mut response = client
             .get(current.clone())
             .send()
@@ -207,7 +236,7 @@ fn build_client(
     url: &Url,
     timeout: Duration,
     block_private_networks: bool,
-    env: &dyn Fn(&str) -> Option<String>,
+    net: &Network,
 ) -> anyhow::Result<Client> {
     let mut builder = Client::builder()
         .timeout(timeout)
@@ -218,9 +247,9 @@ fn build_client(
         // not bind the connection: refuse before any lookup or byte is sent.
         // A host the environment exempts goes direct, and the client is built
         // with no proxy so it is never silently proxied.
-        check_not_proxied(url, env)?;
+        check_not_proxied(url, net.env)?;
         builder = builder.no_proxy();
-        let (host, addrs) = checked_resolution(url)?;
+        let (host, addrs) = checked_resolution(url, net)?;
         if let Some(host) = host {
             builder = builder.resolve_to_addrs(&host, &addrs);
         }
@@ -234,24 +263,24 @@ fn build_client(
 fn check_not_proxied(url: &Url, env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<()> {
     match ryeos_http_egress::proxy_for(url, env) {
         Some(proxy) => Err(anyhow!(
-            "fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. Turn private-network blocking off in the operator's fetch config to fetch through a proxy",
+            "fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. To fetch through a proxy, the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml` and the tool call passes `block_private_networks: false`",
             url.host_str().unwrap_or("the target")
         )),
         None => Ok(()),
     }
 }
 
-fn checked_resolution(url: &Url) -> anyhow::Result<(Option<String>, Vec<SocketAddr>)> {
+fn checked_resolution(
+    url: &Url,
+    net: &Network,
+) -> anyhow::Result<(Option<String>, Vec<SocketAddr>)> {
     let host = url.host().ok_or_else(|| anyhow!("url has no host"))?;
     let port = url
         .port_or_known_default()
         .ok_or_else(|| anyhow!("url has no port"))?;
     let (resolver_host, addrs) = match host {
         Host::Domain(host) => {
-            let addrs = (host, port)
-                .to_socket_addrs()
-                .with_context(|| format!("resolve {host}"))?
-                .collect::<Vec<_>>();
+            let addrs = (net.resolve)(host, port).with_context(|| format!("resolve {host}"))?;
             (Some(host.to_string()), addrs)
         }
         Host::Ipv4(ip) => (None, vec![SocketAddr::new(IpAddr::V4(ip), port)]),
@@ -261,7 +290,7 @@ fn checked_resolution(url: &Url) -> anyhow::Result<(Option<String>, Vec<SocketAd
         anyhow::bail!("resolve {host}: no addresses");
     }
     for addr in &addrs {
-        if is_private_ip(addr.ip()) {
+        if (net.blocked)(addr.ip()) {
             anyhow::bail!("target resolves to private or local address: {}", addr.ip());
         }
     }
@@ -615,11 +644,18 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
             "http://[::169.254.169.254]/",
         ] {
             let url = parse_http_url(literal).unwrap();
-            let err = checked_resolution(&url).unwrap_err();
+            let err = checked_resolution(&url, &Network::system()).unwrap_err();
             assert!(
                 err.to_string().contains("private or local address"),
                 "{literal}"
             );
+        }
+    }
+
+    fn system_with<'a>(env: &'a dyn Fn(&str) -> Option<String>) -> Network<'a> {
+        Network {
+            env,
+            ..Network::system()
         }
     }
 
@@ -643,14 +679,14 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
         let proxy = format!("http://{}", listener.local_addr().unwrap());
         let env = lookup(&[("HTTP_PROXY", proxy.as_str())]);
         let url = parse_http_url("http://public.example/").unwrap();
-        let err = match build_client(&url, Duration::from_secs(2), true, &env) {
+        let err = match build_client(&url, Duration::from_secs(2), true, &system_with(&env)) {
             Ok(_) => panic!("a proxied target must be refused"),
             Err(err) => err,
         };
         let text = err.to_string();
         assert!(text.starts_with("fetch_proxy_unchecked"), "{text}");
         assert!(text.contains("public.example"), "{text}");
-        let fetched = fetch_url(url, Duration::from_secs(2), 1024, true, &env)
+        let fetched = fetch_url(url, Duration::from_secs(2), 1024, true, &system_with(&env))
             .err()
             .expect("a proxied fetch is refused");
         assert!(fetched.to_string().starts_with("fetch_proxy_unchecked"));
@@ -659,6 +695,116 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
+    }
+
+    #[test]
+    fn an_exempt_host_still_gets_the_address_check() {
+        // A proxy is configured; loopback is exempt by default and 10.9.9.9 is
+        // named in NO_PROXY. Neither exemption skips the private-address check.
+        let env = lookup(&[
+            ("HTTP_PROXY", "http://proxy.internal:3128"),
+            ("NO_PROXY", "10.9.9.9"),
+        ]);
+        for literal in ["http://127.0.0.1/", "http://10.9.9.9/"] {
+            let url = parse_http_url(literal).unwrap();
+            let err = match build_client(&url, Duration::from_secs(2), true, &system_with(&env)) {
+                Ok(_) => panic!("{literal} must be refused"),
+                Err(err) => err,
+            };
+            let text = err.to_string();
+            assert!(
+                text.contains("private or local address"),
+                "{literal}: {text}"
+            );
+            assert!(!text.contains("fetch_proxy_unchecked"), "{literal}: {text}");
+        }
+    }
+
+    /// Serve one connection with a redirect to `location`, then stop. Returns
+    /// the address it listens on.
+    fn serve_one_redirect(location: String) -> SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut seen = Vec::new();
+                let mut chunk = [0u8; 512];
+                while !seen.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(count) => seen.extend_from_slice(&chunk[..count]),
+                    }
+                }
+                let reply = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn a_redirect_to_a_private_name_is_refused_on_the_next_hop() {
+        let server = serve_one_redirect("http://private.example:80/".to_string());
+        let no_env = |_: &str| -> Option<String> { None };
+        let resolve = |host: &str, port: u16| -> std::io::Result<Vec<SocketAddr>> {
+            Ok(vec![match host {
+                "start.example" => server,
+                _ => SocketAddr::new("10.0.0.5".parse().unwrap(), port),
+            }])
+        };
+        let blocked = |ip: IpAddr| ip != server.ip() && is_private_ip(ip);
+        let net = Network {
+            env: &no_env,
+            resolve: &resolve,
+            blocked: &blocked,
+        };
+        let url = parse_http_url(&format!("http://start.example:{}/", server.port())).unwrap();
+        let err = fetch_url(url, Duration::from_secs(5), 1024, true, &net)
+            .err()
+            .expect("the private hop is refused");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("private or local address: 10.0.0.5"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_turns_private_on_its_second_lookup_is_refused() {
+        let listener_probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener_probe.local_addr().unwrap().port();
+        drop(listener_probe);
+        let server = serve_one_redirect(format!("http://rebind.example:{port}/"));
+        let lookups = std::cell::Cell::new(0u32);
+        let no_env = |_: &str| -> Option<String> { None };
+        let resolve = |_: &str, port: u16| -> std::io::Result<Vec<SocketAddr>> {
+            let count = lookups.get();
+            lookups.set(count + 1);
+            Ok(vec![if count == 0 {
+                SocketAddr::new(server.ip(), server.port())
+            } else {
+                SocketAddr::new("10.0.0.9".parse().unwrap(), port)
+            }])
+        };
+        let blocked = |ip: IpAddr| ip != server.ip() && is_private_ip(ip);
+        let net = Network {
+            env: &no_env,
+            resolve: &resolve,
+            blocked: &blocked,
+        };
+        let url = parse_http_url(&format!("http://rebind.example:{}/", server.port())).unwrap();
+        let err = fetch_url(url, Duration::from_secs(5), 1024, true, &net)
+            .err()
+            .expect("the second lookup is refused");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("private or local address: 10.0.0.9"),
+            "{text}"
+        );
+        assert_eq!(lookups.get(), 2);
     }
 
     #[test]
@@ -677,13 +823,13 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
     fn with_blocking_off_a_proxied_target_is_not_checked() {
         let env = lookup(&[("HTTP_PROXY", "http://proxy.internal:3128")]);
         let url = parse_http_url("http://public.example/").unwrap();
-        assert!(build_client(&url, Duration::from_secs(2), false, &env).is_ok());
+        assert!(build_client(&url, Duration::from_secs(2), false, &system_with(&env)).is_ok());
     }
 
     #[test]
     fn blocks_ipv6_mapped_url_literals() {
         let url = parse_http_url("http://[::ffff:127.0.0.1]/").unwrap();
-        let err = checked_resolution(&url).unwrap_err();
+        let err = checked_resolution(&url, &Network::system()).unwrap_err();
         assert!(err.to_string().contains("private or local address"));
     }
 

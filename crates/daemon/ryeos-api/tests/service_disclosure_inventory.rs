@@ -1760,7 +1760,6 @@ const AUTHORITY_WRITES: &[&str] = &[
     "apply_registry_pin",
     "apply_registry_unpin",
     "remove_registry_pin",
-    "write_key_link",
     // Delegations: write and revoke.
     "remote_delegation|delegation_lib::store_delegation",
     "remote_delegation|delegation_lib::write_tombstone",

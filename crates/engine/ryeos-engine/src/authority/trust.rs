@@ -32,7 +32,6 @@ mod acting_operator;
 mod bundle_lane;
 mod endorsement;
 mod holdings;
-mod key_link;
 mod keys;
 mod known_public;
 mod ownership;
@@ -41,11 +40,11 @@ mod principal_record;
 mod publication;
 mod publication_index;
 mod registry;
+mod retired_key_links;
 pub use acting_operator::*;
 pub use bundle_lane::*;
 pub use endorsement::*;
 pub use holdings::*;
-pub use key_link::*;
 pub use known_public::*;
 pub use ownership::*;
 pub use principal_pin::*;
@@ -53,6 +52,7 @@ pub use principal_record::*;
 pub use publication::*;
 pub use publication_index::*;
 pub use registry::*;
+pub use retired_key_links::*;
 
 use crate::contracts::{
     ResolvedItem, SignatureEnvelope, SignatureHeader, SignerFingerprint, TrustClass, VerifiedItem,
@@ -660,7 +660,6 @@ impl TrustStore {
         let node_key = load_node_verifying_key(app_root)?;
         let records = load_signer_records(&signers_dir(app_root), &node_key)?;
         let chain = load_event_chain(&events_dir(app_root), &node_key)?;
-        let links = KeyLinkLedger::load(app_root, &node_key)?.entries()?;
         let retired: Vec<String> = records
             .iter()
             .filter(|record| {
@@ -675,7 +674,6 @@ impl TrustStore {
         })?;
         let mut store = Self::from_registry(node_key, records)?
             .with_succession_chain(&chain)
-            .with_key_links(links)
             .with_principal_records(pins);
         for fingerprint in retired {
             match load_retired_holdings(app_root, &node_key, &fingerprint) {
@@ -880,15 +878,6 @@ impl TrustStore {
         self
     }
 
-    /// This store with the key links in force read into its owner graph. A
-    /// store with no graph (never given a succession chain) is unchanged.
-    pub fn with_key_links(mut self, links: Vec<KeyLinkEntry>) -> Self {
-        if let Some(graph) = self.succession.take() {
-            self.succession = Some(std::sync::Arc::new((*graph).clone().with_links(links)));
-        }
-        self
-    }
-
     /// This store with the pinned principal records read into its owner
     /// graph. A store with no graph is unchanged.
     pub fn with_principal_records(mut self, pins: Vec<PrincipalPinEntry>) -> Self {
@@ -917,16 +906,6 @@ impl TrustStore {
         graph.ownership_of(key.strip_prefix("fp:").unwrap_or(key))
     }
 
-    /// [`Self::owner_for`] judging key links at `now_secs`, for a writer that
-    /// has the node's clock.
-    pub fn owner_for_at(&self, key: &str, now_secs: u64) -> Result<ResolvedOwner, OwnerRefusal> {
-        let graph = self
-            .succession
-            .as_deref()
-            .ok_or(OwnerRefusal::Unavailable)?;
-        graph.ownership_of_at(key.strip_prefix("fp:").unwrap_or(key), now_secs)
-    }
-
     /// The principal a signature by `key` speaks for when verified: the
     /// principal a pinned record gives it, else its chain root's solo
     /// principal, for an active or retired key; `None` for a key the
@@ -951,7 +930,7 @@ impl TrustStore {
     /// a key the registry revoked is `signer_revoked`; a key a pinned
     /// principal record revoked, with no vouch for this exact digest, is
     /// `principal_key_revoked`; a key the record names for a principal other
-    /// than its lineage or key links give it is `owner_record_conflict`. A
+    /// than its lineage gives it is `owner_record_conflict`. A
     /// retired key passes. A key no record names is not judged by records.
     /// Judges standing only; the signature itself is checked elsewhere.
     pub fn signer_standing(
@@ -1110,6 +1089,20 @@ impl TrustStore {
     /// Look up a signer's verifying key. Revoked signers are absent.
     pub fn get(&self, fingerprint: &str) -> Option<&TrustedSigner> {
         self.signers.get(fingerprint)
+    }
+
+    /// This store with one more pinned principal record, the pins it already
+    /// holds kept. A store with no graph is unchanged. For tests that join a
+    /// second key to an owner the way a node does: by a pinned record that
+    /// adds it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_pinned_record_for_tests(self, entry: PrincipalPinEntry) -> Self {
+        let mut pins = self
+            .succession()
+            .map(|graph| graph.principal_records().to_vec())
+            .unwrap_or_default();
+        pins.push(entry);
+        self.with_principal_records(pins)
     }
 
     /// This store with one more registry record, every other part of it kept
@@ -2757,6 +2750,48 @@ mod tests {
         assert_eq!(class, TrustClass::Trusted);
     }
 
+    /// An `own:`-scoped project author signs for the principal its owner is.
+    /// A key once joined to a person by a link is its own principal after
+    /// links are gone, so its items in that person's project are untrusted;
+    /// once the person's pinned record adds the key, they verify again.
+    #[test]
+    fn an_own_scoped_author_verifies_its_persons_project_again_once_the_record_adds_it() {
+        let (author_sk, author_vk, author_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let person = SigningKey::from_bytes(&[5u8; 32]);
+        let person_record =
+            crate::authority::trust::principal_pin_for_tests(&person, &[&author_sk]);
+        let person_principal = person_record.principal.clone();
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![record_for(
+                &author_vk,
+                SignerRole::ProjectAuthor,
+                vec![SignerSpace::Project],
+                &["*"],
+                &["own:demo"],
+                SignerStatus::Active,
+            )],
+        )
+        .unwrap()
+        .with_succession_chain(&[]);
+        let demo = LogicalProject::Stated(format!("{person_principal}/demo").parse().unwrap());
+        let ctx = SignerContext::project("tool", &demo);
+        let (content, envelope, header) = signed_with_header(&author_sk, &author_fp);
+
+        let (before, _) =
+            verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
+        assert_eq!(before, TrustClass::Untrusted, "no record joins the author");
+
+        let cured = store.with_pinned_record_for_tests(person_record);
+        let (after, _) = verify_item_signature(&content, &header, &envelope, &cured, &ctx).unwrap();
+        assert_eq!(
+            after,
+            TrustClass::Trusted,
+            "the person's record adds the author"
+        );
+    }
+
     #[test]
     fn revoked_signer_does_not_verify() {
         let (sk, vk, fp) = gen_key();
@@ -3769,31 +3804,25 @@ mod tests {
         assert_eq!(class, TrustClass::Untrusted);
     }
 
-    /// A key link carries ownership and never trust: a key linked into a
-    /// principal whose signer record has an `own:` project scope signs an
-    /// item in that principal's project, and the item is untrusted (resolved
-    /// as `UntrustedProject`, which mints no runtime authority).
+    /// A principal record carries ownership and never trust: a key added by a
+    /// pinned record to a principal whose signer record has an `own:` project
+    /// scope signs an item in that principal's project, and the item is
+    /// untrusted (resolved as `UntrustedProject`, which mints no runtime
+    /// authority).
     #[test]
-    fn linked_key_into_scoped_principal_resolves_untrusted_project_and_mints_nothing() {
-        let (_, root_vk, root_fp) = gen_key();
+    fn a_key_added_by_record_to_a_scoped_principal_resolves_untrusted_project_and_mints_nothing() {
+        let (root_sk, root_vk, _) = gen_key();
         let (store, principal) = own_demo_store(&root_vk);
-        let linked_sk = SigningKey::from_bytes(&[29u8; 32]);
-        let linked_fp = compute_fingerprint(&linked_sk.verifying_key());
-        let now = lillux::time::unix_secs_now();
-        let store = store.with_key_links(vec![KeyLinkEntry {
-            id: "l1".to_owned(),
-            principal: principal.clone(),
-            key: linked_fp.clone(),
-            linked_by: root_fp,
-            created_at_secs: now - 60,
-            not_after_secs: now + 3_600,
-        }]);
+        let added_sk = SigningKey::from_bytes(&[29u8; 32]);
+        let added_fp = compute_fingerprint(&added_sk.verifying_key());
+        let store =
+            store.with_pinned_record_for_tests(principal_pin_for_tests(&root_sk, &[&added_sk]));
         assert!(
-            store.speaks_for(&linked_fp, &principal),
-            "fixture: the link is live, so the key speaks for the principal"
+            store.speaks_for(&added_fp, &principal),
+            "fixture: the pinned record adds the key, so it speaks for the principal"
         );
         let demo = LogicalProject::Stated(format!("{principal}/demo").parse().unwrap());
-        let (content, envelope, header) = signed_with_header(&linked_sk, &linked_fp);
+        let (content, envelope, header) = signed_with_header(&added_sk, &added_fp);
         let (class, _) = verify_item_signature(
             &content,
             &header,
