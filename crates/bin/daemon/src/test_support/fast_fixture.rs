@@ -602,14 +602,18 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // ── Signer registry records (publisher + operator) ──
     //
     // The node key is the implicit root of the registry and needs no record.
-    // The publisher signs the profile's bundles: it is pinned for exactly
-    // their namespaces and the runtime authority their manifests declare.
+    // The publisher signs the project and node items and the bundles a test
+    // authors, so it is pinned everywhere. It claims no namespace here: the
+    // profile's bundles are signed by the workspace bundle signer, which
+    // `populate_trusted_keys` pins as their one holder, and a test that
+    // publishes a bundle of its own claims that bundle's namespace for this
+    // key through `claim_bundles_for_fixture_publishers`.
     let profile_bundles = profile.exact_bundles()?;
     super::pin_signer(
         state_path,
         &publisher.verifying_key(),
         ryeos_engine::trust::SignerRole::Publisher,
-        super::publisher_scope_for_bundles(&profile_bundles),
+        ryeos_engine::trust::SignerScope::everywhere(),
     );
     super::pin_signer(
         state_path,

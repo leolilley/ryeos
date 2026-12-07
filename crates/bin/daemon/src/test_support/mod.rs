@@ -691,10 +691,18 @@ fn workspace_bundle_names() -> Vec<String> {
     names
 }
 
+/// Fingerprint of the fixture trusted signer that signs the workspace
+/// bundles under `bundles/`. It is the one holder of every workspace bundle
+/// namespace on a fixture node: a namespace has exactly one publisher, so no
+/// other fixture key claims one of these segments.
+const WORKSPACE_BUNDLE_SIGNER: &str =
+    "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea";
+
 /// Pin the fixture bundle signers (the keys in `tests/fixtures/trusted_signers`)
 /// into the app root's signer registry so the core bundle's items verify
-/// under the daemon's trust store. Each is pinned for exactly the namespaces
-/// (and their declared runtime authority) of the bundles in `bundle_names`.
+/// under the daemon's trust store. Every one signs items everywhere, but only
+/// the workspace bundle signer claims namespaces: exactly those (and their
+/// declared runtime authority) of the bundles in `bundle_names`.
 pub fn populate_trusted_keys(app_root: &Path, bundle_names: &[String]) {
     use lillux::crypto::DecodePublicKey as _;
     for entry in
@@ -708,68 +716,70 @@ pub fn populate_trusted_keys(app_root: &Path, bundle_names: &[String]) {
             .expect("fixture trusted signer public_key.pem");
         let vk = lillux::crypto::VerifyingKey::from_public_key_pem(pem)
             .expect("decode fixture trusted signer key");
+        let scope = if lillux::signature::compute_fingerprint(&vk) == WORKSPACE_BUNDLE_SIGNER {
+            publisher_scope_for_bundles(bundle_names)
+        } else {
+            ryeos_engine::trust::SignerScope::everywhere()
+        };
         pin_signer(
             app_root,
             &vk,
             ryeos_engine::trust::SignerRole::Publisher,
-            publisher_scope_for_bundles(bundle_names),
+            scope,
         );
     }
 }
 
-/// Widen every fixture bundle publisher pinned under `app_root` (the fast
-/// fixture's own publisher and each fixture trusted signer) to claim the first
-/// segments of `bundle_names` too, with the runtime authority those
-/// workspace bundles declare, the way an operator's scope change does. A node
-/// that will pull or stage bundles outside its profile runs this from its
-/// `plant` step, before the daemon reads the registry. A key the registry
-/// does not hold is left alone.
+/// Widen the fixture publisher that signs each of `bundle_names` to claim its
+/// first segment, with the runtime authority the workspace bundle declares,
+/// the way an operator's scope change does. A workspace bundle is signed by
+/// the workspace bundle signer; any other name is a bundle a test authors,
+/// signed by the fast fixture's own publisher. Each segment therefore keeps
+/// exactly one holder. A node that will pull or stage bundles outside its
+/// profile runs this from its `plant` step, before the daemon reads the
+/// registry. A key the registry does not hold is left alone.
 pub fn claim_bundles_for_fixture_publishers(
     app_root: &Path,
     fixture: &fast_fixture::FastFixture,
     bundle_names: &[&str],
 ) -> anyhow::Result<()> {
-    use lillux::crypto::DecodePublicKey as _;
+    let workspace = workspace_bundle_names();
+    let (signed_by_workspace, signed_by_fixture): (Vec<&str>, Vec<&str>) = bundle_names
+        .iter()
+        .copied()
+        .partition(|name| workspace.iter().any(|held| held == name));
+    claim_for(app_root, WORKSPACE_BUNDLE_SIGNER, &signed_by_workspace)?;
+    claim_for(app_root, &fixture.publisher_fp(), &signed_by_fixture)
+}
+
+/// Widen the pin of `fingerprint` to claim the first segments of
+/// `bundle_names`. Nothing changes when the registry does not hold the key or
+/// no name is given.
+fn claim_for(app_root: &Path, fingerprint: &str, bundle_names: &[&str]) -> anyhow::Result<()> {
+    if bundle_names.is_empty() {
+        return Ok(());
+    }
     let names: Vec<String> = bundle_names.iter().map(|name| (*name).to_owned()).collect();
     let extra = publisher_scope_for_bundles(&names);
-    let mut keys = vec![fixture.publisher.verifying_key()];
-    for entry in std::fs::read_dir(fixture_trusted_signer_dir())? {
-        let text = std::fs::read_to_string(entry?.path())?;
-        let doc: toml::Value = toml::from_str(&text)?;
-        let pem = doc["public_key"]["pem"]
-            .as_str()
-            .context("fixture trusted signer public_key.pem")?;
-        keys.push(
-            lillux::crypto::VerifyingKey::from_public_key_pem(pem)
-                .map_err(|error| anyhow::anyhow!("decode fixture trusted signer key: {error}"))?,
-        );
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let Some(record) = registry.signer(fingerprint) else {
+        return Ok(());
+    };
+    let mut scope = record.scope.clone();
+    for segment in &extra.namespaces {
+        if !scope.namespaces.contains(segment) {
+            scope.namespaces.push(segment.clone());
+        }
     }
-    let mut widened = std::collections::BTreeSet::new();
-    for key in keys {
-        let fingerprint = lillux::signature::compute_fingerprint(&key);
-        if !widened.insert(fingerprint.clone()) {
-            continue;
-        }
-        let registry = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let Some(record) = registry.signer(&fingerprint) else {
-            continue;
-        };
-        let mut scope = record.scope.clone();
-        for segment in &extra.namespaces {
-            if !scope.namespaces.contains(segment) {
-                scope.namespaces.push(segment.clone());
-            }
-        }
-        for (segment, kinds) in &extra.runtime_authority {
-            scope
-                .runtime_authority
-                .entry(segment.clone())
-                .or_default()
-                .extend(kinds.iter().copied());
-        }
-        ryeos_engine::test_support::set_signer_scope(app_root, &fingerprint, scope);
+    for (segment, kinds) in &extra.runtime_authority {
+        scope
+            .runtime_authority
+            .entry(segment.clone())
+            .or_default()
+            .extend(kinds.iter().copied());
     }
+    ryeos_engine::test_support::set_signer_scope(app_root, fingerprint, scope);
     Ok(())
 }
 

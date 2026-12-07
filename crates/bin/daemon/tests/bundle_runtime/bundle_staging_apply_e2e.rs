@@ -713,6 +713,36 @@ fn retire_on_stopped_node(b: &DaemonHarness, fixture: &FastFixture, fingerprint:
     .expect("retire the stage's signer");
 }
 
+/// Release `segment` from the publisher `fingerprint` on the stopped node `b`,
+/// through the registry's own change path.
+fn release_namespace_on_stopped_node(
+    b: &DaemonHarness,
+    fixture: &FastFixture,
+    fingerprint: &str,
+    segment: &str,
+) {
+    use ryeos_node::trust_registry::{Actor, Change, apply_change};
+    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+    let lock = StateLock::acquire(&default_lock_path(app_root(b)))
+        .expect("take the stopped node's state lock");
+    let operator = fixture.user_fp();
+    let request_digest = lillux::sha256_hex(b"bundle-staging-apply-e2e/release");
+    apply_change(
+        app_root(b),
+        &lock,
+        &Actor {
+            node_key: &fixture.node,
+            operator: &operator,
+            request_digest: &request_digest,
+        },
+        &Change::ReleaseNamespace {
+            fingerprint: fingerprint.to_owned(),
+            segment: segment.to_owned(),
+        },
+    )
+    .expect("release the staged bundle's namespace from its signer");
+}
+
 /// A stage is not content the node holds: a key retired after the stage and
 /// before its apply admits nothing new. The publication stage's lane check
 /// asks again whether its publisher is admitted now, and refuses the retired
@@ -748,26 +778,15 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
 /// installed or registered.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_staged_refuses_a_stage_whose_namespace_the_pin_no_longer_claims() {
-    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;
     let signer = staged_manifest_signer(&b, &digest);
     let registrations_before = registrations(&b);
     let request_digest = queue_apply(&b, &arguments(&b, BUNDLE, &digest)).await;
 
     b.stop_gracefully().await.expect("stop the node");
-    let mut scope = ryeos_engine::trust::TrustStore::load_node_registry(app_root(&b))
-        .expect("load the registry")
-        .signer(&signer)
-        .expect("the stage's signer is pinned")
-        .scope
-        .clone();
-    // The signer keeps every namespace its installed bundles use and gives
-    // up only the staged bundle's. The fixture pins several publishers on
-    // the same profile segments, which an operator's scope change refuses,
-    // so the narrowed record is written the way the registry writes it.
-    assert!(scope.namespaces.iter().any(|segment| segment == BUNDLE));
-    scope.namespaces.retain(|segment| segment != BUNDLE);
-    scope.runtime_authority.remove(BUNDLE);
-    ryeos_engine::test_support::set_signer_scope(app_root(&b), &signer, scope);
+    // The signer keeps every namespace its installed bundles use and gives up
+    // only the staged bundle's, through the registry's own release.
+    release_namespace_on_stopped_node(&b, &fixture, &signer, BUNDLE);
     b.respawn_with(|_| {}).await.expect("the node boots");
 
     let result = receipt_result(&b, &request_digest);
