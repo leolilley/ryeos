@@ -192,7 +192,7 @@ impl std::fmt::Write for FixedSignedAt {
         Ok(())
     }
 }
-fn fixed_hex_digest(input: &[u8]) -> [u8; 64] {
+pub(crate) fn fixed_hex_digest(input: &[u8]) -> [u8; 64] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(input);
     let mut output = [0; 64];
@@ -333,7 +333,7 @@ pub fn sign_content_with_options(
     )
 }
 
-fn split_shebang_body(body: &str, after_shebang: bool) -> (Option<&str>, &str) {
+pub(crate) fn split_shebang_body(body: &str, after_shebang: bool) -> (Option<&str>, &str) {
     if !after_shebang || !body.starts_with("#!") {
         return (None, body);
     }
@@ -350,7 +350,7 @@ fn split_shebang_body(body: &str, after_shebang: bool) -> (Option<&str>, &str) {
     }
 }
 
-fn preferred_newline(content: &str) -> &'static str {
+pub(crate) fn preferred_newline(content: &str) -> &'static str {
     match content.find('\n') {
         Some(index) if index > 0 && content.as_bytes()[index - 1] == b'\r' => "\r\n",
         _ => "\n",
@@ -663,7 +663,7 @@ pub fn content_hash_after_signature(
     None
 }
 
-fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) -> bool {
+pub(crate) fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) -> bool {
     let trimmed = line.trim();
     let after_prefix = match trimmed.strip_prefix(prefix) {
         Some(s) => s.trim_start(),

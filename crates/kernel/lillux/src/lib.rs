@@ -39,6 +39,7 @@ pub mod sandbox;
 pub mod sealed_secret_descriptor;
 pub mod secure_fs;
 pub mod signature;
+pub mod signature_v2;
 pub mod stderr_tail;
 pub mod subordinate_process;
 pub mod task;

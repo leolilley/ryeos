@@ -78,8 +78,7 @@ lillux cas fetch --root /tmp/cas --hash <sha256>
 lillux cas verify --root /tmp/cas --hash <sha256>
 echo "raw bytes" | lillux cas store --root /tmp/cas --blob
 
-# Identity — signing
-lillux identity sign --key-dir ~/.local/share/ryeos/.ryeos/node/operator/signing --hash <sha256>
+# Identity — verification
 lillux identity verify --hash <sha256> --signature <base64url> --public-key public_key.pem
 
 # Identity — keypairs
