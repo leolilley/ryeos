@@ -211,7 +211,9 @@ pub struct SkippedLaneBundle {
     /// For a bundle left out over a signer without standing: that signer's
     /// fingerprint and the standing refusal's code (`signer_revoked` when the
     /// registry revoked the key, `principal_key_revoked` when a principal
-    /// record did). `None` for any other reason.
+    /// record did, `principal_key_retired_unheld` when a principal record
+    /// retired it and the node did not hold this content at the retire).
+    /// `None` for any other reason.
     pub signer: Option<SkippedSigner>,
 }
 

@@ -1,4 +1,4 @@
-//! Two doctor rows about how keys join an owner on this node.
+//! Three doctor rows about how keys join an owner on this node.
 //!
 //! - `key_links_retired`: key links no longer join a key to an owner. A node
 //!   that still holds link files under `.ryeos/node/trust/links/` refuses to
@@ -13,6 +13,12 @@
 //!   output. A key that is the node's operator (the configured operator key or
 //!   an active Operator-role signer) is never listed, because its standing
 //!   does not come from a grant.
+//! - `principal_keys_retired_holdings`: a key a pinned principal record
+//!   retired stands only for the content the node held signed by it when the
+//!   retiring record was pinned (its holdings record) and what the record
+//!   vouches. The row lists each retired key with whether its holdings record
+//!   is present and verifies; a key without one stands only where its record
+//!   vouches. Information only: it changes nothing.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,6 +29,7 @@ use serde_json::{Value, json};
 
 const RETIRED_ROW: &str = "key_links_retired";
 const UNGRANTED_ROW: &str = "principal_keys_without_grant";
+const RETIRED_HOLDINGS_ROW: &str = "principal_keys_retired_holdings";
 
 /// Most keys the `principal_keys_without_grant` row names; the total is
 /// always given.
@@ -181,6 +188,135 @@ pub(crate) fn principal_keys_without_grant(app_root: &Path) -> CheckResult {
     })
 }
 
+/// One key a pinned record retired, with the state of its holdings record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RetiredKeyHoldings {
+    pub fingerprint: String,
+    pub principal: String,
+    pub state: ryeos_engine::trust::PrincipalKeyHoldingsState,
+}
+
+/// Every key a pinned record names as retired, sorted, each with the state
+/// `state_of` (given the bare fingerprint) reports for its holdings record.
+pub(crate) fn retired_key_holdings(
+    pins: &[PinnedKeys],
+    state_of: impl Fn(&str) -> ryeos_engine::trust::PrincipalKeyHoldingsState,
+) -> Vec<RetiredKeyHoldings> {
+    let mut found: Vec<RetiredKeyHoldings> = pins
+        .iter()
+        .flat_map(|pin| {
+            pin.keys
+                .iter()
+                .filter(|(_, state)| *state == PrincipalKeyState::Retired)
+                .map(move |(fingerprint, _)| (fingerprint.clone(), pin.principal.clone()))
+        })
+        .map(|(fingerprint, principal)| {
+            let bare = fingerprint
+                .strip_prefix("fp:")
+                .unwrap_or(&fingerprint)
+                .to_owned();
+            RetiredKeyHoldings {
+                state: state_of(&bare),
+                fingerprint,
+                principal,
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| a.fingerprint.cmp(&b.fingerprint));
+    found.dedup();
+    found
+}
+
+/// The row from what [`retired_key_holdings`] found: OK when every retired
+/// key has a holdings record that verifies, WARN otherwise.
+pub(crate) fn retired_holdings_row(found: &[RetiredKeyHoldings]) -> CheckResult {
+    use ryeos_engine::trust::PrincipalKeyHoldingsState;
+    let keys: Vec<Value> = found
+        .iter()
+        .map(|key| {
+            let mut entry = json!({
+                "fingerprint": key.fingerprint,
+                "principal": key.principal,
+            });
+            match &key.state {
+                PrincipalKeyHoldingsState::Held { digests } => {
+                    entry["holdings"] = json!("present");
+                    entry["digests"] = json!(digests);
+                }
+                PrincipalKeyHoldingsState::Missing => entry["holdings"] = json!("missing"),
+                PrincipalKeyHoldingsState::Damaged { code, reason } => {
+                    entry["holdings"] = json!("damaged");
+                    entry["code"] = json!(code);
+                    entry["error"] = json!(reason);
+                }
+            }
+            entry
+        })
+        .collect();
+    let all_held = found
+        .iter()
+        .all(|key| matches!(key.state, PrincipalKeyHoldingsState::Held { .. }));
+    if all_held {
+        return row(
+            RETIRED_HOLDINGS_ROW,
+            OK,
+            json!({
+                "keys": keys,
+                "note": "a retired principal key stands only for what this node held signed by \
+                         it when the retiring record was pinned, and what its record vouches",
+            }),
+        );
+    }
+    row(
+        RETIRED_HOLDINGS_ROW,
+        WARN,
+        json!({
+            "keys": keys,
+            "code": "principal_key_retired_unheld",
+            "note": "a retired key with no holdings record that verifies stands only for \
+                     statements its record vouches; everything else it signed is refused \
+                     principal_key_retired_unheld",
+            "fix": "with the node stopped, apply the principal record that retires the key \
+                    again with `ryeos trust principal pin` so this node records what it holds \
+                    signed by the key (move a damaged holdings file aside first), or vouch the \
+                    exact digests that should stand with a `vouch` event in the record and pin \
+                    it",
+        }),
+    )
+}
+
+/// The `principal_keys_retired_holdings` row for the node at `app_root`.
+pub(crate) fn principal_keys_retired_holdings(app_root: &Path) -> CheckResult {
+    let gather = || -> anyhow::Result<CheckResult> {
+        let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+            .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+        let pins: Vec<PinnedKeys> = ryeos_engine::trust::load_principal_pins(app_root, &node_key)
+            .map_err(|error| anyhow::anyhow!("load the principal pins: {error}"))?
+            .iter()
+            .map(|entry| PinnedKeys {
+                principal: entry.principal.to_string(),
+                head: entry.record.head_digest().to_owned(),
+                keys: entry
+                    .record
+                    .keys()
+                    .map(|(fingerprint, state)| (fingerprint.to_owned(), state))
+                    .collect(),
+            })
+            .collect();
+        let found = retired_key_holdings(&pins, |bare| {
+            ryeos_engine::trust::principal_key_holdings_state(app_root, &node_key, bare)
+        });
+        Ok(retired_holdings_row(&found))
+    };
+    gather().unwrap_or_else(|error| {
+        row(
+            RETIRED_HOLDINGS_ROW,
+            WARN,
+            json!({ "error": format!("{error:#}") }),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +422,55 @@ mod tests {
                 .unwrap()
                 .contains("link bb")
         );
+    }
+    #[test]
+    fn retired_keys_are_listed_with_their_holdings_state() {
+        use ryeos_engine::trust::PrincipalKeyHoldingsState;
+        let pins = [pin(&[
+            (2, PrincipalKeyState::Active),
+            (3, PrincipalKeyState::Retired),
+            (4, PrincipalKeyState::Retired),
+            (5, PrincipalKeyState::Revoked),
+        ])];
+        let state_of = |key: &str| {
+            if key == bare(3) {
+                PrincipalKeyHoldingsState::Held { digests: 7 }
+            } else {
+                PrincipalKeyHoldingsState::Missing
+            }
+        };
+        let found = retired_key_holdings(&pins, state_of);
+        assert_eq!(
+            found
+                .iter()
+                .map(|key| key.fingerprint.clone())
+                .collect::<Vec<_>>(),
+            vec![fp(3), fp(4)]
+        );
+        let shown = retired_holdings_row(&found);
+        assert_eq!(shown.status, WARN);
+        assert_eq!(shown.detail["code"], "principal_key_retired_unheld");
+        assert_eq!(shown.detail["keys"][0]["holdings"], "present");
+        assert_eq!(shown.detail["keys"][0]["digests"], 7);
+        assert_eq!(shown.detail["keys"][1]["holdings"], "missing");
+        let fix = shown.detail["fix"].as_str().unwrap();
+        assert!(fix.contains("ryeos trust principal pin"), "{fix}");
+    }
+
+    #[test]
+    fn the_retired_holdings_row_passes_when_every_retired_key_has_holdings() {
+        use ryeos_engine::trust::PrincipalKeyHoldingsState;
+        let pins = [pin(&[(3, PrincipalKeyState::Retired)])];
+        let found = retired_key_holdings(&pins, |_| PrincipalKeyHoldingsState::Held { digests: 0 });
+        assert_eq!(retired_holdings_row(&found).status, OK);
+        assert_eq!(retired_holdings_row(&[]).status, OK);
+        let damaged = retired_key_holdings(&pins, |_| PrincipalKeyHoldingsState::Damaged {
+            code: "trust_record_wrong_signer",
+            reason: "signed by another key".to_owned(),
+        });
+        let shown = retired_holdings_row(&damaged);
+        assert_eq!(shown.status, WARN);
+        assert_eq!(shown.detail["keys"][0]["holdings"], "damaged");
+        assert_eq!(shown.detail["keys"][0]["code"], "trust_record_wrong_signer");
     }
 }

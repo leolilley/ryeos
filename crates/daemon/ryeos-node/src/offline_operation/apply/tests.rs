@@ -2784,6 +2784,45 @@ mod principal_pins {
     }
 
     #[test]
+    fn pinning_a_retire_records_the_retired_keys_holdings() {
+        let (fx, result, _) = pinned_stop_receipt(PrincipalEventKind::RetireKey);
+        let fp = fingerprint(&key(2));
+        assert_eq!(
+            result["retired_key_holdings_written"],
+            json!([format!("fp:{fp}")]),
+            "{result}"
+        );
+        let node_key = load_node_verifying_key(fx.path()).unwrap();
+        assert!(
+            matches!(
+                ryeos_engine::trust::principal_key_holdings_state(fx.path(), &node_key, &fp),
+                ryeos_engine::trust::PrincipalKeyHoldingsState::Held { .. }
+            ),
+            "the pin writes the retired key's holdings record"
+        );
+        // The store the node loads judges the key by that record.
+        let registry = TrustStore::load_node_registry(fx.path()).unwrap();
+        assert_eq!(
+            registry
+                .signer_standing(&fp, &lillux::sha256_hex(b"signed after the retire"))
+                .unwrap_err()
+                .code(),
+            "principal_key_retired_unheld"
+        );
+    }
+
+    #[test]
+    fn pinning_a_revoke_writes_no_holdings() {
+        let (fx, result, _) = pinned_stop_receipt(PrincipalEventKind::RevokeKey);
+        assert_eq!(
+            result["retired_key_holdings_written"],
+            json!([]),
+            "{result}"
+        );
+        assert!(!ryeos_engine::trust::principal_key_holdings_dir(fx.path()).exists());
+    }
+
+    #[test]
     fn principal_pin_survives_restart() {
         let fx = fixture();
         let record = record_adding(&[2]);

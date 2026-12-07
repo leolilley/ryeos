@@ -27,7 +27,8 @@
 //! project ownership: grants, scopes, sessions and thread reads stay per
 //! key.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,11 @@ pub struct SuccessionGraph {
     successors: BTreeMap<String, Vec<String>>,
     /// Principal records the node pinned ([`Self::with_principal_records`]).
     pinned: Vec<PrincipalPinEntry>,
+    /// For each key a pinned record retired whose node-signed holdings record
+    /// verified: the digests of the content the node held signed by it when
+    /// the record retiring it was pinned. A retired key absent here holds
+    /// nothing.
+    principal_key_holdings: BTreeMap<String, Arc<BTreeSet<String>>>,
 }
 
 /// How a key's owner was resolved: exactly three sources, each something the
@@ -188,6 +194,7 @@ impl SuccessionGraph {
             nodes,
             successors,
             pinned: Vec::new(),
+            principal_key_holdings: BTreeMap::new(),
         }
     }
 
@@ -197,6 +204,31 @@ impl SuccessionGraph {
     pub fn with_principal_records(mut self, pins: Vec<PrincipalPinEntry>) -> Self {
         self.pinned = pins;
         self
+    }
+
+    /// This graph with `digests` recorded as the holdings of `fingerprint`
+    /// (bare hex), a key a pinned record retired. Replaces any holdings it
+    /// had.
+    pub fn with_principal_key_holdings(
+        mut self,
+        fingerprint: &str,
+        digests: BTreeSet<String>,
+    ) -> Self {
+        self.principal_key_holdings
+            .insert(fingerprint.to_owned(), Arc::new(digests));
+        self
+    }
+
+    /// Whether the node held the content named by `statement_digest` (bare
+    /// hex or `sha256:`-tagged) signed by `fingerprint` when the record
+    /// retiring that key was pinned.
+    pub fn principal_key_holds(&self, fingerprint: &str, statement_digest: &str) -> bool {
+        let bare = statement_digest
+            .strip_prefix("sha256:")
+            .unwrap_or(statement_digest);
+        self.principal_key_holdings
+            .get(fingerprint)
+            .is_some_and(|held| held.contains(bare))
     }
 
     /// The pinned principal records, for doctor.
@@ -371,10 +403,16 @@ impl SuccessionGraph {
     /// A key the registry holds revoked speaks for no one; a record's vouch
     /// never revives it. When a pinned principal record names the key it
     /// decides the principal (after the one-owner rule: a lineage naming a
-    /// different principal is `owner_record_conflict`): an
-    /// active or retired key speaks for the record's principal, and a key
-    /// the record revoked does only for a statement whose digest the record
-    /// vouches (`statement_digest`; `None` vouches for nothing). With no
+    /// different principal is `owner_record_conflict`): an active key speaks
+    /// for the record's principal; a key the record revoked does only for a
+    /// statement whose digest the record vouches (`statement_digest`; `None`
+    /// vouches for nothing); a key the record retired does for a statement
+    /// whose digest the node held signed by it when the retiring record was
+    /// pinned (its principal-key holdings) or the record vouches, and for no
+    /// other, so a statement made with the key after it left the principal's
+    /// hands speaks for no one. With `None` for a retired key the question
+    /// is only whose key it was (for display and launch scoping), and the
+    /// record's principal is the answer. With no
     /// record naming the key, an active or retired registry key speaks for
     /// the solo principal of its chain root and a key with no registry
     /// record for none.
@@ -390,16 +428,22 @@ impl SuccessionGraph {
         }
         if let Some((principal, state, _)) = self.single_record_hold(fingerprint)? {
             self.record_agrees_with_lineage(fingerprint, &principal)?;
+            let named = format!("fp:{fingerprint}");
+            let vouched = |digest: &str| {
+                self.pinned.iter().any(|entry| {
+                    entry.principal == principal && entry.record.is_vouched(&named, digest)
+                })
+            };
             return Ok(match state {
-                PrincipalKeyState::Active | PrincipalKeyState::Retired => Some(principal),
+                PrincipalKeyState::Active => Some(principal),
+                PrincipalKeyState::Retired => match statement_digest {
+                    None => Some(principal),
+                    Some(digest) => (self.principal_key_holds(fingerprint, digest)
+                        || vouched(digest))
+                    .then_some(principal),
+                },
                 PrincipalKeyState::Revoked => {
-                    let named = format!("fp:{fingerprint}");
-                    let vouched = statement_digest.is_some_and(|digest| {
-                        self.pinned.iter().any(|entry| {
-                            entry.principal == principal && entry.record.is_vouched(&named, digest)
-                        })
-                    });
-                    vouched.then_some(principal)
+                    statement_digest.is_some_and(vouched).then_some(principal)
                 }
             });
         }
@@ -868,42 +912,113 @@ mod tests {
         let (root, k2) = (sk(1), sk(2));
         let stated = digest_of(1);
         let other = digest_of(2);
-        let cases: [(Vec<(PrincipalEventKind, &lillux::crypto::SigningKey)>, bool); 4] = [
-            (vec![], true),
-            (vec![(PrincipalEventKind::RetireKey, &k2)], true),
-            (vec![(PrincipalEventKind::RevokeKey, &k2)], false),
+        // (events after the add, speaks for an unvouched digest, speaks with
+        // no digest, speaks for the vouched digest). Only a `vouch` event
+        // carries the vouched digest here; no key has holdings.
+        type Case<'a> = (
+            Vec<(PrincipalEventKind, &'a lillux::crypto::SigningKey)>,
+            bool,
+            bool,
+            bool,
+        );
+        let cases: [Case<'_>; 5] = [
+            (vec![], true, true, true),
+            (
+                vec![(PrincipalEventKind::RetireKey, &k2)],
+                false,
+                true,
+                false,
+            ),
+            (
+                vec![
+                    (PrincipalEventKind::RetireKey, &k2),
+                    (PrincipalEventKind::Vouch, &k2),
+                ],
+                false,
+                true,
+                true,
+            ),
+            (
+                vec![(PrincipalEventKind::RevokeKey, &k2)],
+                false,
+                false,
+                false,
+            ),
             (
                 vec![
                     (PrincipalEventKind::RevokeKey, &k2),
                     (PrincipalEventKind::Vouch, &k2),
                 ],
                 false,
+                false,
+                true,
             ),
         ];
-        for (index, (later, speaks_unvouched)) in cases.iter().enumerate() {
+        let speaks = |found: Option<PrincipalId>, expected: bool| {
+            assert_eq!(found, expected.then(|| solo_of(&root)));
+        };
+        for (later, unvouched, none, vouched) in &cases {
             let pin = pinned_vouching(&root, &[&k2], later, std::slice::from_ref(&stated));
             let graph = SuccessionGraph::build(&[], &[]).with_principal_records(vec![pin]);
-            let unvouched = graph
-                .signing_principal_of(&bare(&k2), Some(&other))
-                .unwrap();
-            let none = graph.signing_principal_of(&bare(&k2), None).unwrap();
-            let vouched = graph
-                .signing_principal_of(&bare(&k2), Some(&stated))
-                .unwrap();
-            if *speaks_unvouched {
-                assert_eq!(unvouched, Some(solo_of(&root)));
-                assert_eq!(none, Some(solo_of(&root)));
-                assert_eq!(vouched, Some(solo_of(&root)));
-            } else {
-                assert_eq!(unvouched, None);
-                assert_eq!(none, None);
-                // Only the last case vouches.
-                assert_eq!(vouched.is_some(), index == 3);
-                if index == 3 {
-                    assert_eq!(vouched, Some(solo_of(&root)));
-                }
-            }
+            speaks(
+                graph
+                    .signing_principal_of(&bare(&k2), Some(&other))
+                    .unwrap(),
+                *unvouched,
+            );
+            speaks(graph.signing_principal_of(&bare(&k2), None).unwrap(), *none);
+            speaks(
+                graph
+                    .signing_principal_of(&bare(&k2), Some(&stated))
+                    .unwrap(),
+                *vouched,
+            );
         }
+    }
+
+    #[test]
+    fn a_retired_key_speaks_only_for_its_holdings_or_a_vouched_digest() {
+        let (root, k2) = (sk(1), sk(2));
+        let (held, vouched, later) = (digest_of(1), digest_of(2), digest_of(3));
+        let pin = pinned_vouching(
+            &root,
+            &[&k2],
+            &[
+                (PrincipalEventKind::RetireKey, &k2),
+                (PrincipalEventKind::Vouch, &k2),
+            ],
+            std::slice::from_ref(&vouched),
+        );
+        let graph = SuccessionGraph::build(&[], &[])
+            .with_principal_records(vec![pin])
+            .with_principal_key_holdings(&bare(&k2), [held.clone()].into());
+        let principal_for = |digest: &str| graph.signing_principal_of(&bare(&k2), Some(digest));
+        // Held at the retire, bare or tagged.
+        assert_eq!(principal_for(&held).unwrap(), Some(solo_of(&root)));
+        assert_eq!(
+            principal_for(&format!("sha256:{held}")).unwrap(),
+            Some(solo_of(&root))
+        );
+        // Vouched by the record, not held.
+        assert_eq!(principal_for(&vouched).unwrap(), Some(solo_of(&root)));
+        // Signed after the retire: neither held nor vouched.
+        assert_eq!(principal_for(&later).unwrap(), None);
+        // Holdings never revive a revoked key or speak for an active one's
+        // absence: they are read only for a retired key.
+        let revoked = SuccessionGraph::build(&[], &[])
+            .with_principal_records(vec![pinned_vouching(
+                &root,
+                &[&k2],
+                &[(PrincipalEventKind::RevokeKey, &k2)],
+                &[],
+            )])
+            .with_principal_key_holdings(&bare(&k2), [held.clone()].into());
+        assert_eq!(
+            revoked
+                .signing_principal_of(&bare(&k2), Some(&held))
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

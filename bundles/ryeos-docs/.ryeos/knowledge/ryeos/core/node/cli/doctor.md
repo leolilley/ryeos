@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T16:35:40Z:5ffead6955747c8b9355e4bd8f2bdc85eace783a8bd511ff3a4048900335dcad:4kwu8J2wk2zM1V2KsWNZHJIqAPRCtwtmVuYnebOsdONm8/Wce67ROolvM3MhWg/oYZczcOv5M5cChwpJzBReCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T20:24:27Z:e89d0fc5ec35a41d66b6275f0b0c3c6b42799379ddfa5d1f9c1a8dbda261830e:t0kZLPbR+OBo7eDULj4VU234QnIRK5P2GKgoU6TJ9k8SoxVA6SVxNNPOpM9gTtTnHHcyEOobybpz24/KnUU/Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -258,6 +258,14 @@ Rotation and keys:
   `ryeos authorize-client`; if it is no longer used, retire it on the record and
   pin the record again. The row is information only. A key that is the
   operator is never listed.
+- `ryeos node doctor` row `principal_keys_retired_holdings` lists each key a
+  pinned record retired and whether its holdings record (what the node held
+  signed by it when the retiring record was pinned) is present and verifies. A
+  retired key without one stands only for statements its record vouches;
+  anything else it signed is refused `principal_key_retired_unheld`. The row
+  warns then: with the node stopped, pin the record again so the node records
+  what it holds (move a damaged holdings file aside first), or vouch the exact
+  digests. The row is information only.
 - Key links are gone. A node that still holds files under
   `.ryeos/node/trust/links/` does not start: `ryeos start` refuses
   `node_upgrade_required`, naming the first link file as a stored-record

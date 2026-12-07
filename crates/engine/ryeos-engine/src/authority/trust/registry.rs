@@ -221,6 +221,18 @@ pub enum TrustError {
         principal: String,
     },
 
+    #[error(
+        "principal_key_retired_unheld: key {fingerprint} is retired in the record of principal \
+         {principal}, and this node did not hold this item signed by it when the record \
+         retiring it was pinned, nor does the record vouch for it. A retired key stands only \
+         for what the node held at the retire and what its record vouches; sign again with an \
+         active key of the principal"
+    )]
+    PrincipalKeyRetiredUnheld {
+        fingerprint: String,
+        principal: String,
+    },
+
     /// A pinned principal record names the signing key for a principal other
     /// than the one a lineage or another record gives it. `reason`
     /// is the ownership refusal's own text.
@@ -240,6 +252,13 @@ pub enum SignerStandingRefusal {
         fingerprint: String,
         principal: String,
     },
+    /// The key is retired in a pinned principal record, the node did not hold
+    /// this statement signed by it when the retiring record was pinned, and
+    /// the record does not vouch for this statement's digest.
+    PrincipalKeyRetiredUnheld {
+        fingerprint: String,
+        principal: String,
+    },
     /// A pinned principal record names the key for a principal other than
     /// the one its lineage gives it.
     OwnerRecordConflict { reason: String },
@@ -251,6 +270,9 @@ impl SignerStandingRefusal {
         match self {
             SignerStandingRefusal::SignerRevoked { .. } => "signer_revoked",
             SignerStandingRefusal::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            SignerStandingRefusal::PrincipalKeyRetiredUnheld { .. } => {
+                "principal_key_retired_unheld"
+            }
             SignerStandingRefusal::OwnerRecordConflict { .. } => "owner_record_conflict",
         }
     }
@@ -274,6 +296,13 @@ impl From<SignerStandingRefusal> for TrustError {
                 fingerprint,
                 principal,
             } => TrustError::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            },
+            SignerStandingRefusal::PrincipalKeyRetiredUnheld {
+                fingerprint,
+                principal,
+            } => TrustError::PrincipalKeyRetiredUnheld {
                 fingerprint,
                 principal,
             },
@@ -304,6 +333,7 @@ impl TrustError {
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
             TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
             TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            TrustError::PrincipalKeyRetiredUnheld { .. } => "principal_key_retired_unheld",
             TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",
         }
     }

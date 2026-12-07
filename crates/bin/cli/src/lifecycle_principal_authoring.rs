@@ -768,8 +768,8 @@ struct AddKeyCompleteArgs {
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos trust principal retire-key",
-    about = "Retire a key of a principal: it stops signing but its past statements stand",
-    long_about = "Reads a principal record and writes it with a retire_key event to --out. One signature, by an active key of the principal other than the subject, through the wallet with the password asked again. The prompt says when the subject is the root key and when the signer would be left as the only active key. Apply the result with `ryeos trust principal pin`.",
+    about = "Retire a key of a principal: it stops signing; its past statements this node held at the retire stand (and any the record vouches)",
+    long_about = "Reads a principal record and writes it with a retire_key event to --out. One signature, by an active key of the principal other than the subject, through the wallet with the password asked again. The prompt says when the subject is the root key and when the signer would be left as the only active key. Apply the result with `ryeos trust principal pin`. When a node pins the record it records what it then holds signed by the retired key; from then on the key's statements stand there only for that content and for digests the record vouches, so anything signed with the key later is refused principal_key_retired_unheld.",
     no_binary_name = true
 )]
 struct RetireKeyArgs {

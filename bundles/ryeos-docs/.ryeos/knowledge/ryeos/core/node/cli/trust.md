@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T10:58:49Z:5588eebba7e5773273ab0b867cf0eb5599f7adb1927b654e8a4224101a552018:Nl/0wDBVc2Zs4OYSASSrwrNyqRRn6iiXJZNtfZ9m/38Ct4bfTbs/+9MaiMZaF9ngs+Gb4/2A8+gUpWBKKPnRCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T20:24:27Z:35f5526175fffa46c5fe532566bc6b264084130aa078c55c9bcac4e23b488ca9:Vem0PnZrpgFc7WMXYs4/I7UqgTOlNlFZqWzGMo7g+dL6oBGzx6Xnju2LZG0iFGct1rnZUoQ4e1qwf+xzMbEECA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -55,13 +55,28 @@ a running node.
 | `ryeos trust principal add-key --record <file> --key <new key file> --signer-key <active key file> --out <file>` | Write the record with one more key. The new key and an active key of the principal both sign the same event, the new key first |
 | `ryeos trust principal add-key request --record <file> --key <new key file> --signer fp:<hex> --out <file>` | Where the new key is: sign, as the new key, a request to join, and write the half-signed request |
 | `ryeos trust principal add-key complete --record <file> --request <file> --signer-key <active key file> --out <file>` | Where an active key is: check the request, sign as the signer and write the extended record |
-| `ryeos trust principal retire-key --record <file> --subject fp:<hex> --signer-key <active key file> --out <file>` | Write the record with one key retired: it stops signing but its past statements stand |
+| `ryeos trust principal retire-key --record <file> --subject fp:<hex> --signer-key <active key file> --out <file>` | Write the record with one key retired: it stops signing; its past statements this node held at the retire stand (and any the record vouches) |
 | `ryeos trust principal revoke-key --record <file> --subject fp:<hex> --signer-key <active key file> --out <file>` | Write the record with one key revoked: its statements stand only if vouched |
 
 These verbs read the record you name, write the extended record to `--out`
 (atomic, mode 0644, never over `--record`) and touch no node. Apply the result
 with `ryeos trust principal pin --record <out> --expect-head <digest>`; the verb
 prints that command with the new head digest.
+
+When `ryeos trust principal pin` applies a record that retires a key, the node
+writes a node-signed holdings record for that key under
+`.ryeos/node/trust/principal-key-holdings/`: the digests of the content it then
+holds signed by the key (its registered bundles' files, the publication
+attestations behind its active bundle selection, and the endorsements it stores
+by the key). From then on a statement by the retired key stands on this node
+only when its digest is in that record or the principal record vouches it;
+anything else, such as content signed with the key after the retire, is refused
+with `principal_key_retired_unheld`. A holdings record already present is kept
+when the record is pinned again. A retired key with no holdings record (one
+retired before this release) stands only where vouched: with the node stopped,
+pin its record again to record what the node holds now, or vouch the exact
+digests that should stand. Doctor's `principal_keys_retired_holdings` row lists
+each retired key and whether its holdings record is present and verifies.
 
 Every signature goes through the wallet under the principal-event signing
 domain, which is step-up: the password is asked again for each signature, even

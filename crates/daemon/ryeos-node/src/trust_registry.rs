@@ -777,11 +777,21 @@ fn write_retired_holdings(app_root: &Path, node_key: &SigningKey, fingerprint: &
 pub fn held_by(app_root: &Path, fingerprint: &str) -> Result<BTreeSet<String>> {
     let trust_store =
         TrustStore::load_node_registry(app_root).context("load the node signer registry")?;
+    held_by_under(app_root, fingerprint, &trust_store)
+}
+
+/// [`held_by`], reading the registered bundles' kind schemas under
+/// `trust_store`.
+fn held_by_under(
+    app_root: &Path,
+    fingerprint: &str,
+    trust_store: &TrustStore,
+) -> Result<BTreeSet<String>> {
     let mut held = BTreeSet::new();
 
     let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root,
-        trust_store: &trust_store,
+        trust_store,
     };
     let registrations = match loader.load_registrations() {
         Ok(registrations) => registrations,
@@ -814,7 +824,7 @@ pub fn held_by(app_root: &Path, fingerprint: &str) -> Result<BTreeSet<String>> {
             .filter(|dir| dir.is_dir())
             .collect();
         let kinds =
-            ryeos_engine::kind_registry::KindRegistry::load_base(&schema_roots, &trust_store)
+            ryeos_engine::kind_registry::KindRegistry::load_base(&schema_roots, trust_store)
                 .map_err(|error| anyhow!("load the registered bundles' kind schemas: {error}"))?;
         for registration in &registrations {
             held.extend(
@@ -887,6 +897,101 @@ fn held_publication_attestations(app_root: &Path, fingerprint: &str) -> Result<B
         }
     }
     Ok(held)
+}
+
+/// The digests of the stored endorsements `fingerprint` signed that this
+/// node holds, withdrawn ones included (a withdrawal does not make the
+/// endorsement unheld; the ledger decides whether it applies).
+fn held_endorsements(
+    app_root: &Path,
+    node_key: &VerifyingKey,
+    fingerprint: &str,
+) -> Result<BTreeSet<String>> {
+    let ledger = ryeos_engine::trust::EndorsementLedger::load(app_root, node_key)
+        .map_err(|error| anyhow!("read the node's endorsement ledger: {error}"))?;
+    Ok(ledger
+        .endorsements
+        .iter()
+        .filter(|stored| {
+            stored
+                .endorsement
+                .body
+                .endorser_fingerprint()
+                .is_ok_and(|endorser| endorser == fingerprint)
+        })
+        .map(|stored| stored.digest.clone())
+        .collect())
+}
+
+/// Write the holdings record of every key `record` retires that has none
+/// yet, and return those keys (bare hex), sorted. A record already present
+/// is kept, verified or not, so re-applying a pin never moves a key's
+/// holdings to a later moment; doctor reports one that does not verify.
+/// Called by every writer that installs or advances a pinned principal
+/// record, after the pin is written: a pin that is refused records nothing,
+/// and a crash between the two leaves the key holding nothing until the pin
+/// is applied again.
+pub fn write_missing_principal_key_holdings(
+    app_root: &Path,
+    node_key: &SigningKey,
+    record: &ryeos_engine::trust::VerifiedPrincipalRecord,
+) -> Result<Vec<String>> {
+    use ryeos_engine::trust::{PrincipalKeyHoldingsState, PrincipalKeyState};
+    let verifying = node_key.verifying_key();
+    let mut written = Vec::new();
+    for (fp, state) in record.keys() {
+        if state != PrincipalKeyState::Retired {
+            continue;
+        }
+        let bare = fp.strip_prefix("fp:").unwrap_or(fp);
+        if ryeos_engine::trust::principal_key_holdings_state(app_root, &verifying, bare)
+            != PrincipalKeyHoldingsState::Missing
+        {
+            continue;
+        }
+        write_principal_key_holdings(app_root, node_key, bare)?;
+        written.push(bare.to_owned());
+    }
+    written.sort();
+    Ok(written)
+}
+
+/// Write the holdings record of `fingerprint`, a key a pinned principal
+/// record retires: the content it signed that the node holds now (its
+/// registered bundles' files and the publication attestations behind the
+/// active bundle selection, as [`held_by`] reads them, and the endorsements
+/// it signed that the node stores), signed by the node key, mode 0600.
+pub fn write_principal_key_holdings(
+    app_root: &Path,
+    node_key: &SigningKey,
+    fingerprint: &str,
+) -> Result<()> {
+    ryeos_node_runtime::identity::establish_opened_node_identity(
+        app_root,
+        &ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key.clone())?,
+    )
+    .context("the node identity sources disagree; the retired key's holdings are not recorded")?;
+    // The bundles' kind schemas are read with the principal records set
+    // aside: the record being applied already retires the key, and a retired
+    // key without holdings would refuse the very schemas it signed. Only the
+    // key's own files are taken, whatever else the records would judge.
+    let trust_store = TrustStore::load_node_registry(app_root)
+        .context("load the node signer registry")?
+        .with_principal_records(Vec::new());
+    let mut digests = held_by_under(app_root, fingerprint, &trust_store).with_context(|| {
+        format!("record what retired principal key {fingerprint} still stands for")
+    })?;
+    digests.extend(held_endorsements(
+        app_root,
+        &node_key.verifying_key(),
+        fingerprint,
+    )?);
+    let holdings = RetiredHoldings::for_principal_key(fingerprint, digests);
+    write_file(
+        &ryeos_engine::trust::principal_key_holdings_dir(app_root),
+        &holdings.file_name(),
+        holdings.render_signed(node_key)?.as_bytes(),
+    )
 }
 
 #[cfg(test)]
@@ -2048,5 +2153,107 @@ composed_value_contract:
             &SigningKey::from_bytes(&[20u8; 32]).verifying_key(),
         );
         assert_eq!(view.pinned_at(&first), Some(view.signed_at[0].clone()));
+    }
+    /// A principal record rooted at a fresh person key that adds `key` and
+    /// then applies `later` to it, pinned on the node at `root`.
+    fn pin_principal_record_applying(
+        root: &Path,
+        node: &SigningKey,
+        key: &SigningKey,
+        later: &[ryeos_engine::trust::PrincipalEventKind],
+    ) -> ryeos_engine::trust::VerifiedPrincipalRecord {
+        use ryeos_engine::trust::{PrincipalEventKind, principal_record_for_tests};
+        let person = SigningKey::from_bytes(&[42; 32]);
+        let mut events = vec![(PrincipalEventKind::AddKey, &person, key)];
+        events.extend(later.iter().map(|kind| (*kind, &person, key)));
+        let record = principal_record_for_tests(&person, &events);
+        ryeos_engine::trust::write_principal_pin(root, node, &record, &"ab".repeat(32))
+            .unwrap()
+            .record
+    }
+
+    #[test]
+    fn a_pinned_retire_records_what_the_node_holds_signed_by_the_principal_key() {
+        use ryeos_engine::trust::PrincipalEventKind;
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let key = SigningKey::from_bytes(&[41; 32]);
+        let fp = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        pin_publisher_key(root.path(), &l, &node, &key);
+        let bundle = bundle_tree(root.path(), "held", &key);
+        register(root.path(), &node, "held", &bundle);
+        let record = pin_principal_record_applying(
+            root.path(),
+            &node,
+            &key,
+            &[PrincipalEventKind::RetireKey],
+        );
+
+        let written = write_missing_principal_key_holdings(root.path(), &node, &record).unwrap();
+        assert_eq!(written, vec![fp.clone()]);
+        let path = ryeos_engine::trust::principal_key_holdings_path(root.path(), &fp);
+        assert_eq!(
+            lillux::permission_mode_for_test(&path).unwrap() & 0o777,
+            0o600
+        );
+        let held = ryeos_engine::trust::load_principal_key_holdings(
+            root.path(),
+            &load_node_verifying_key(root.path()).unwrap(),
+            &fp,
+        )
+        .unwrap()
+        .digests;
+        let ai = bundle.join(ryeos_engine::AI_DIR);
+        let item = ai.join("items/one.yaml");
+        assert!(digests_of(&item).is_subset(&held));
+        assert!(digests_of(&ai.join("items/other.yaml")).is_disjoint(&held));
+
+        // The live path: held content stands; content signed with the key
+        // after the retire does not.
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(store.signer_standing(&fp, &whole_digest(&item)).is_ok());
+        let later = lillux::signature::sign_content("value: 3\n", &key, "#", None);
+        assert_eq!(
+            store
+                .signer_standing(&fp, &lillux::cas::sha256_hex(later.as_bytes()))
+                .unwrap_err()
+                .code(),
+            "principal_key_retired_unheld"
+        );
+
+        // Applying the pin again keeps the record as it was, even though the
+        // node now holds more content signed by the key.
+        let before = std::fs::read(&path).unwrap();
+        write_fixture(
+            &ai.join("items/two.yaml"),
+            lillux::signature::sign_content("value: 4\nbundle: held\n", &key, "#", None).as_bytes(),
+        );
+        let again = write_missing_principal_key_holdings(root.path(), &node, &record).unwrap();
+        assert!(again.is_empty(), "{again:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn only_retired_principal_keys_get_holdings() {
+        use ryeos_engine::trust::PrincipalEventKind;
+        for (byte, later) in [
+            (51_u8, Vec::new()),
+            (52, vec![PrincipalEventKind::RevokeKey]),
+            (
+                53,
+                vec![PrincipalEventKind::RetireKey, PrincipalEventKind::RevokeKey],
+            ),
+        ] {
+            let (root, node) = node_setup();
+            let key = SigningKey::from_bytes(&[byte; 32]);
+            let record = pin_principal_record_applying(root.path(), &node, &key, &later);
+            let written =
+                write_missing_principal_key_holdings(root.path(), &node, &record).unwrap();
+            assert!(written.is_empty(), "{later:?}");
+            assert!(
+                !ryeos_engine::trust::principal_key_holdings_dir(root.path()).exists(),
+                "{later:?}"
+            );
+        }
     }
 }

@@ -7152,6 +7152,9 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));
+    rows.push(crate::doctor_record_keys::principal_keys_retired_holdings(
+        app_root,
+    ));
     rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
@@ -7758,6 +7761,8 @@ fn skipped_lane_check(
                 "signer_fingerprint": signer.map(|signer| signer.fingerprint.as_str()),
                 // `signer_revoked`: the node's trust registry revoked the key.
                 // `principal_key_revoked`: a pinned principal record did.
+                // `principal_key_retired_unheld`: a pinned record retired it
+                // and the node did not hold this content at the retire.
                 "revoked_by": signer.map(|signer| signer.standing_code),
                 "code": bundle.code,
                 "error": bundle.message,

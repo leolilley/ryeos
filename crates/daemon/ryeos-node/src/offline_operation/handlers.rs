@@ -2078,6 +2078,13 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         &record,
         ctx.request_digest,
     )?;
+    // Each key the record retires stands from now on only for what the node
+    // holds signed by it at this moment (and what the record vouches).
+    let holdings_written = crate::trust_registry::write_missing_principal_key_holdings(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &verified,
+    )?;
     let added: Vec<Value> = report
         .added_events
         .iter()
@@ -2104,6 +2111,10 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         "head_digest": verified.head_digest(),
         "added_events": added,
         "keys": keys,
+        "retired_key_holdings_written": holdings_written
+            .iter()
+            .map(|fp| format!("fp:{fp}"))
+            .collect::<Vec<_>>(),
     });
     if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
         receipt.extend(grants);

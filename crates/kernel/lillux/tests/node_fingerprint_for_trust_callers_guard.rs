@@ -246,11 +246,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "take_at_startup",
         "REPORT-ONLY",
     ),
-    // Its only caller records a retirement after establishing the key it
-    // signs with.
+    // Reached only from the writers of a signer's and a retired principal
+    // key's holdings record, each after establishing the key it signs with.
     (
         "crates/daemon/ryeos-node/src/trust_registry.rs",
-        "held_by",
+        "held_by_under",
         "ESTABLISHES-FIRST",
     ),
     // The readers themselves.

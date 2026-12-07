@@ -179,6 +179,16 @@ Operator steps:
 2. Move the pinned records aside: `<app>/.ryeos/node/trust/principals/`.
 3. Start the node, then have each person issue their principal record again with this release and pin it with `ryeos trust principal pin`.
 
+### version crates/engine/ryeos-engine/src/authority/trust/holdings.rs::PRINCIPAL_KEY_HOLDINGS_SCHEMA
+
+A key a pinned principal record retires now stands on the node only for what the node held signed by it at the retire. When `ryeos trust principal pin` applies a record that retires a key, the node writes a node-signed holdings record for that key (`ryeos/trust-principal-key-holdings/v1`, `<app>/.ryeos/node/trust/principal-key-holdings/<fingerprint>.yaml`): the digests of its registered bundles' files, the publication attestations behind its active bundle selection and the stored endorsements signed by the key. From then on the retired key's past statements stand only for content in that record, or for a digest the principal record vouches; anything else, such as content signed with the key after the retire (a leaked key), is refused with `principal_key_retired_unheld` (item verification, bundle loading and pulls, own-scope judgement and endorsements alike). A holdings record already present is kept when the record is pinned again. A node that retired a principal key on an earlier build has no holdings record for it, so that key's statements stand only where its record vouches them. `ryeos node doctor` row `principal_keys_retired_holdings` lists each retired principal key and whether its holdings record is present and verifies. Active and revoked keys, and keys no record names, are judged as before.
+
+Detector: none: the cure re-applies the retire with this release's pin writer, so it can only run on the upgraded node and an upgrade blocker could never be cleared before the upgrade; the upgraded node's `ryeos node doctor` row `principal_keys_retired_holdings` names every retired principal key without a holdings record.
+Operator steps:
+1. After the upgrade, run `ryeos node doctor` and read the `principal_keys_retired_holdings` row. If it passes, nothing more is needed.
+2. For each key it lists as `missing` (or `damaged`, after moving that file aside from `<app>/.ryeos/node/trust/principal-key-holdings/`): stop the node with `ryeos stop --app-root <app>`, apply the principal record that retires the key again with `ryeos trust principal pin --record <file> --expect-head sha256:<hex>`, and start the node. The node records what it holds signed by the key at that moment.
+3. Or, instead of step 2, have the person whose record it is vouch the exact digests that should stand with a `vouch` event naming the retired key, and pin the extended record.
+
 ### version crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs::PRINCIPAL_PIN_SCHEMA
 
 The node's principal pins now record the pinned record's head as `sha256:<hex>` (`ryeos/principal-pin/v2`, store version 2). A pin written by an earlier release is refused with `principal_pin_schema_retired`, and `ryeos trust principal pin --expect-head` takes the tagged head only (a bare head is refused with `principal_head_untagged`). Principal records themselves are re-issued in the same release (the principal-event v2 entry above), so every pin is made again anyway.
