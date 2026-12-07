@@ -2486,7 +2486,9 @@ description: "fixed parser handler for preflight tests"
 
     #[test]
     fn verify_manifest_uses_declared_identity_not_checkout_directory() {
-        let layout = BundleLayout::new("checkout-directory");
+        // The publisher claims the DECLARED name's segment, not the checkout
+        // directory's: admission judges the signed declaration.
+        let layout = BundleLayout::pinned("checkout-directory", &["published-bundle"], &[]);
         fs::write(
             layout.ai_dir.join("manifest.source.yaml"),
             "name: published-bundle\nversion: '1.0'\n",
