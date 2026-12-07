@@ -379,6 +379,55 @@ fn refuse_node_key_password_on_existing_keys(app_root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuse a node key password that opens the operator key already on this
+/// root: the person's own password must not seal the unattended node's keys.
+/// One Argon2 trial against the operator key's password slot, and only when
+/// that file exists and carries such a slot; a fresh root is unaffected. A
+/// wrong password is the expected result and proceeds. A file that cannot be
+/// read or tried (damaged, unreadable) does not block here: the operator key
+/// load later in this init refuses it with its own code, and only the code is
+/// logged, never the password.
+fn refuse_node_key_password_that_opens_operator_key(
+    operator_key_path: &Path,
+    node_password: &[u8],
+) -> Result<()> {
+    use lillux::crypto::key_file::{self, Unlock};
+    let bytes = match lillux::read_optional_regular_file_bounded_no_follow(
+        operator_key_path,
+        key_file::MAX_KEY_FILE_BYTES,
+    ) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "the operator key could not be read to compare passwords"
+            );
+            return Ok(());
+        }
+    };
+    let has_password_slot = key_file::read_header(&bytes)
+        .map(|header| header.slot_kinds.iter().any(|kind| kind == "password"))
+        .unwrap_or(false);
+    if !has_password_slot {
+        return Ok(());
+    }
+    match key_file::open(&bytes, &Unlock::none().with_password(node_password)) {
+        Ok(_) => bail!(
+            "node_password_matches_operator_key: the node key password opens the operator key; \
+             choose a node password different from the operator key's password"
+        ),
+        Err(error) if error.code() == "key_file_no_slot_opens" => Ok(()),
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "the operator key could not be tried against the node key password"
+            );
+            Ok(())
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct InitReport {
     pub app_root: PathBuf,
@@ -1057,6 +1106,11 @@ fn run_init_under_lock_on_storage(
                     .map(|bytes| bytes.as_slice()),
             )?;
             refuse_node_key_password_on_existing_keys(&opts.app_root)?;
+            refuse_node_key_password_that_opens_operator_key(
+                &ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone())
+                    .operator_signing_key_path(),
+                &password,
+            )?;
             let password = DaemonKeyPassword::new(password);
             password.slots()?;
             Some(password)
@@ -5245,6 +5299,92 @@ mod tests {
             "{message}"
         );
         assert_eq!(std::fs::read(&identity).unwrap(), before);
+    }
+
+    #[test]
+    fn a_node_key_password_that_opens_an_existing_operator_key_is_refused_before_any_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let root = ryeos_engine::roots::RuntimeRoot::new(state.clone());
+        let operator_path = root.operator_signing_key_path();
+        let shared = b"the person's own long password";
+        let seed = SigningKey::from_bytes(&[7_u8; 32]);
+        lillux::crypto::create_signing_key_file_with_slots(
+            &operator_path,
+            "operator",
+            &seed,
+            &[lillux::crypto::key_file::SlotSpec::password_calibrated(
+                shared,
+            )],
+        )
+        .unwrap();
+        let before = std::fs::read(&operator_path).unwrap();
+        let error = run_init_with_operator_ceremony(
+            &make_opts(&state, &user),
+            node_key_password_ceremony(None, shared),
+            |_| Ok(()),
+        )
+        .expect_err("a node password that opens the operator key");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("node_password_matches_operator_key"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("the person's own long password"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&operator_path).unwrap(), before);
+        assert!(daemon_key_paths(&state).iter().all(|path| !path.exists()));
+    }
+
+    #[test]
+    fn a_different_node_key_password_or_an_operator_key_without_a_password_slot_is_not_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let sealed = dir.path().join("sealed");
+        let seed = SigningKey::from_bytes(&[9_u8; 32]);
+        lillux::crypto::create_signing_key_file_with_slots(
+            &sealed,
+            "operator",
+            &seed,
+            &[lillux::crypto::key_file::SlotSpec::password_calibrated(
+                b"the person's own long password",
+            )],
+        )
+        .unwrap();
+        // A different password: one trial, wrong, proceeds.
+        refuse_node_key_password_that_opens_operator_key(&sealed, b"a different node password")
+            .unwrap();
+        // Same password: refused.
+        let error = refuse_node_key_password_that_opens_operator_key(
+            &sealed,
+            b"the person's own long password",
+        )
+        .expect_err("same password");
+        assert!(format!("{error:#}").contains("node_password_matches_operator_key"));
+        // No password slot (supplied secret only): no trial, proceeds.
+        let secret_only = dir.path().join("secret-only");
+        lillux::crypto::create_signing_key_file_with_slots(
+            &secret_only,
+            "operator",
+            &seed,
+            &[lillux::crypto::key_file::SlotSpec::supplied_secret(
+                [3_u8; 32],
+            )],
+        )
+        .unwrap();
+        refuse_node_key_password_that_opens_operator_key(
+            &secret_only,
+            b"the person's own long password",
+        )
+        .unwrap();
+        // No operator key file at all: unaffected.
+        refuse_node_key_password_that_opens_operator_key(
+            &dir.path().join("absent"),
+            b"any password at all",
+        )
+        .unwrap();
     }
 
     fn every_file_under(root: &Path, out: &mut Vec<PathBuf>) {
