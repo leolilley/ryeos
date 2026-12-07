@@ -78,10 +78,10 @@ jobs:
           # rehearsal and its artifacts must be the staged rehearsal archives.
           meta="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '[.name, .path, .head_sha, .event, .status, .conclusion] | @tsv' 2>&1)"
           IFS=$'\t' read -r rname rpath rsha revent rstatus rconclusion <<< "$meta"
-          staged="$(find "$ARCHIVES" -maxdepth 1 -type d -name 'rehearsal-staged-*' | head -n 1)"
+          staged="$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.expired == false and (.name | startswith("rehearsal-staged-"))) | .name' 2>/dev/null | head -n 1)"
           files="$(cd "$ARCHIVES" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')"
           if [ "${rpath:-}" = ".github/workflows/publish-ryeosd.yml" ] && [ "${rstatus:-}" = completed ] \
-             && [ "${rconclusion:-}" = success ] && [ -n "$staged" ] && [ "$(basename "$staged")" = "rehearsal-staged-${rsha:-none}" ]; then
+             && [ "${rconclusion:-}" = success ] && [ -n "$staged" ] && [ "$staged" = "rehearsal-staged-${rsha:-none}" ]; then
             pass 1 "run $RUN_ID is a successful publish-ryeosd rehearsal at ${rsha}, event ${revent}; artifacts: $files"
           else
             bad 1 "run $RUN_ID is not a successful publish-ryeosd rehearsal with its staged artifacts (workflow '${rname:-?}', path '${rpath:-?}', status '${rstatus:-?}', conclusion '${rconclusion:-?}', head '${rsha:-?}', staged dir '${staged:-none}'): $meta; files: $files"
