@@ -149,7 +149,7 @@ pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
     /// `principal record`, `calibration platform evidence`,
     /// `accounting ledger`, `provider config tariff`,
-    /// `provider config charge cap` or `key link`.
+    /// `provider config charge cap`, `key link` or `registry pin`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2304,15 +2304,17 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// and reads no more than the store's own bounds allow without following a
 /// link. An absent store has no finding; a record whose schema cannot be told
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
-/// the calibration platform evidence (4), the accounting ledger's header (5)
+/// the calibration platform evidence (4), the accounting ledger's header (5),
 /// the operator-authored provider configs' tariff and charge-cap documents
-/// (6) and the files left in the removed key links directory (7).
+/// (6), the files left in the removed key links directory (7) and the
+/// registry pin records' node fingerprints (8).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
     found.extend(detect_accounting_ledger(app_root)?);
     found.extend(detect_provider_config_spend_schemas(app_root)?);
     found.extend(detect_retired_key_links(app_root)?);
+    found.extend(detect_registry_pin_fingerprints(app_root)?);
     Ok(found)
 }
 
@@ -2819,6 +2821,81 @@ fn detect_provider_config_spend_schemas(app_root: &Path) -> Observed<Vec<StoredR
     .map_err(|error| format!("{}: {error:#}", root.display()))?;
     found.sort_by(|a, b| a.file.cmp(&b.file).then(a.record_kind.cmp(b.record_kind)));
     Ok(found)
+}
+
+const REGISTRY_PIN_CURE: &str = "remove the file, then pin the registry again with `ryeos registry add`, giving the node fingerprint as 64 lowercase hex";
+
+/// Reader 8: the `node_fingerprint` of each registry pin record. An earlier
+/// build accepted a pin fingerprint in any letter case and stored it as
+/// typed; this build reads it with `lillux::crypto::Fingerprint::parse`
+/// (exactly 64 lowercase hex), so a record whose fingerprint does not parse
+/// is refused on load. This reader peeks that one field, unverified, with
+/// the signature line removed; a pin that is not a `.yaml` file is not read,
+/// and a record without the field, or that is not YAML, is damaged.
+fn detect_registry_pin_fingerprints(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    use ryeos_engine::trust::{
+        MAX_TRUST_DIRECTORY_BYTES, MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS,
+        MAX_TRUST_TRAVERSAL_ENTRIES,
+    };
+    let root = ryeos_api::registry_pin::registry_pins_dir(app_root);
+    let mut found = Vec::new();
+    let mut documents = 0_usize;
+    let mut total = 0_u64;
+    lillux::visit_regular_files_no_follow_bounded(
+        &root,
+        lillux::DirectoryTraversalBudget::new(MAX_TRUST_TRAVERSAL_ENTRIES, 1),
+        |_, _| Ok(false),
+        |relative, file| {
+            let name = relative
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or_default();
+            if relative.components().count() != 1 || !name.ends_with(".yaml") {
+                return Ok(());
+            }
+            documents += 1;
+            if documents > MAX_TRUST_DOCUMENTS {
+                anyhow::bail!("the registry pin store exceeds {MAX_TRUST_DOCUMENTS} documents");
+            }
+            let bytes = lillux::read_open_regular_file_bounded(file, MAX_TRUST_DOCUMENT_BYTES)?;
+            total = total.saturating_add(bytes.len() as u64);
+            if total > MAX_TRUST_DIRECTORY_BYTES {
+                anyhow::bail!(
+                    "the registry pin store exceeds {MAX_TRUST_DIRECTORY_BYTES} aggregate bytes"
+                );
+            }
+            let path = root.join(relative);
+            let fingerprint = peek_registry_pin_fingerprint(&bytes)
+                .map_err(|reason| anyhow::anyhow!("{} {reason}", path.display()))?;
+            if lillux::crypto::Fingerprint::parse(&fingerprint).is_err() {
+                found.push(StoredRecordFinding {
+                    record_kind: "registry pin",
+                    file: path.display().to_string(),
+                    found: format!("node_fingerprint `{fingerprint}`"),
+                    expected: "node_fingerprint of 64 lowercase hex".to_owned(),
+                    cure: REGISTRY_PIN_CURE.to_owned(),
+                });
+            }
+            Ok(())
+        },
+    )
+    .map_err(|error| format!("{}: {error:#}", root.display()))?;
+    found.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(found)
+}
+
+/// The `node_fingerprint` text of one registry pin record, as the record
+/// stores it: the signature line removed, nothing verified.
+fn peek_registry_pin_fingerprint(bytes: &[u8]) -> std::result::Result<String, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8".to_owned())?;
+    let body = lillux::signature::strip_signature_lines_with_envelope(text, "#", None);
+    let document: serde_yaml::Value =
+        serde_yaml::from_str(&body).map_err(|error| format!("is not YAML ({error})"))?;
+    document
+        .get("node_fingerprint")
+        .and_then(serde_yaml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "has no `node_fingerprint` text".to_owned())
 }
 
 /// Observe the node. `drift` runs the two detectors that compare the node
@@ -6165,6 +6242,47 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
 
     fn kinds_found(found: &[StoredRecordFinding]) -> Vec<&'static str> {
         found.iter().map(|record| record.record_kind).collect()
+    }
+
+    fn plant_registry_pin(app: &Path, name: &str, fingerprint: &str) {
+        let dir = ryeos_api::registry_pin::registry_pins_dir(app);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.yaml")),
+            format!(
+                "# ryeos:signed:x\nschema: ryeos/registry-pin/v1\nname: {name}\nurl: https://example.invalid\nnode_fingerprint: {fingerprint}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_lowercase_registry_pin_gives_no_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant_registry_pin(app.path(), "main", &"ab".repeat(32));
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn an_uppercase_registry_pin_fingerprint_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let upper = "AB".repeat(32);
+        plant_registry_pin(app.path(), "main", &upper);
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["registry pin"]);
+        assert!(found[0].found.contains(&upper), "{:?}", found[0]);
+        assert!(found[0].expected.contains("64 lowercase hex"));
+        assert!(found[0].file.ends_with("main.yaml"));
+        assert!(found[0].cure.contains("ryeos registry add"));
+    }
+
+    #[test]
+    fn a_registry_pin_without_a_fingerprint_is_damaged() {
+        let app = tempfile::tempdir().unwrap();
+        let dir = ryeos_api::registry_pin::registry_pins_dir(app.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.yaml"), "schema: ryeos/registry-pin/v1\n").unwrap();
+        assert!(detect_stored_records(app.path()).is_err());
     }
 
     #[test]
