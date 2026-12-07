@@ -443,8 +443,8 @@ fn imports_load_snapshot(production: &str) -> bool {
             .any(|(offset, _)| {
                 let end = offset + "load_snapshot".len();
                 let decl = declaration.as_bytes();
-                !(offset > 0 && word_byte(decl[offset - 1]))
-                    && !(end < decl.len() && word_byte(decl[end]))
+                !((offset > 0 && word_byte(decl[offset - 1]))
+                    || (end < decl.len() && word_byte(decl[end])))
             });
         if names_it {
             return true;
