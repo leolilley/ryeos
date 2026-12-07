@@ -1,0 +1,134 @@
+name: Clean host first run
+
+# The first five steps of a first run on a machine that has nothing of this
+# repository: no checkout, no toolchain, only the archives another run staged.
+# The result is one pass or fail line per step in the job summary. The job
+# reads one other run's artifacts and writes nothing anywhere: no secrets, no
+# repository access.
+#
+# Dispatched with a run id, or, before this workflow exists on the default
+# branch, by pushing the qualification branch with "rehearsal-run: <id>" as a
+# line of the head commit message.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id of a publish-ryeosd rehearsal whose staged archives are checked
+        required: true
+        type: string
+  push:
+    branches: [qualification/clean-host-first-run]
+
+permissions:
+  contents: none
+  actions: read
+
+concurrency:
+  group: clean-host-first-run-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  steps-1-to-5:
+    name: Steps 1 to 5 on a clean host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Read the rehearsal run id
+        id: run
+        env:
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          id="$INPUT_RUN_ID"
+          if [ -z "$id" ]; then
+            id="$(printf '%s\n' "$HEAD_MESSAGE" | sed -n 's/^rehearsal-run: \([0-9]\{1,20\}\)$/\1/p' | head -n 1)"
+          fi
+          case "$id" in
+            ''|*[!0-9]*) echo "::error::no rehearsal run id: pass run_id or put 'rehearsal-run: <id>' on a line of the head commit message"; exit 1 ;;
+          esac
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Download the run's artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/archives
+
+      - name: Record steps 1 to 5
+        env:
+          RUN_ID: ${{ steps.run.outputs.id }}
+          ARCHIVES: ${{ runner.temp }}/archives
+        run: |
+          set -u
+          fail=0
+          line() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          pass() { line "step $1: PASS $2"; }
+          bad() { line "step $1: FAIL $2"; fail=1; }
+
+          line "### Clean host first run, steps 1 to 5 (rehearsal run $RUN_ID)"
+
+          # 1. Find the release: the staged archives of the named run.
+          bundles="$(find "$ARCHIVES" -name 'ryeos-bundles-*.tar.gz' | head -n 1)"
+          if [ -n "$bundles" ]; then
+            pass 1 "release archives found: $(cd "$ARCHIVES" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')"
+          else
+            bad 1 "no ryeos-bundles-*.tar.gz in the run's artifacts: $(cd "$ARCHIVES" && find . -type f | sort | tr '\n' ' ')"
+          fi
+
+          # 2. Both archives present and their checksums verify.
+          node="$(find "$ARCHIVES" -type f \( -name 'ryeosd*' -o -name 'ryeos-node*' \) | head -n 1)"
+          sums_ok=1
+          checked=0
+          while IFS= read -r sumfile; do
+            checked=$((checked + 1))
+            if ! (cd "$(dirname "$sumfile")" && sha256sum -c "$(basename "$sumfile")" >/dev/null 2>&1); then
+              sums_ok=0
+            fi
+          done < <(find "$ARCHIVES" -name '*.sha256')
+          if [ -n "$bundles" ] && [ -n "$node" ] && [ "$checked" -gt 0 ] && [ "$sums_ok" = 1 ]; then
+            pass 2 "bundles archive and node binaries present, $checked checksum file(s) verified"
+          else
+            bad 2 "bundles archive: ${bundles:-missing}; node binaries: ${node:-missing}; checksum files: $checked; all verified: $sums_ok"
+          fi
+          line "step 2 note: where a host without the AUR package places the bundles archive is not stated by the archive; recorded as found"
+
+          # 3. Linux 6.9+ on x86-64 with glibc.
+          kernel="$(uname -r)"
+          arch="$(uname -m)"
+          glibc="$(ldd --version 2>&1 | head -n 1)"
+          major="${kernel%%.*}"; rest="${kernel#*.}"; minor="${rest%%[!0-9]*}"
+          if [ "$arch" = x86_64 ] && { [ "$major" -gt 6 ] || { [ "$major" -eq 6 ] && [ "$minor" -ge 9 ]; }; }; then
+            pass 3 "kernel $kernel, $arch, $glibc"
+          else
+            bad 3 "kernel $kernel, $arch, $glibc: the first run needs Linux 6.9 or later on x86-64"
+          fi
+
+          # 4. python3 on PATH.
+          if py="$(command -v python3)"; then
+            pass 4 "$py: $(python3 --version 2>&1)"
+          else
+            bad 4 "python3 is not on PATH"
+          fi
+
+          # 5. A terminal of at least 40x12 and unprivileged user, mount and pid namespaces.
+          size="$(script -qec 'stty cols 40 rows 12; stty size' /dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+          if [ "$size" = "12 40" ] && [ "$(id -u)" -ne 0 ]; then
+            term=ok
+          else
+            term="terminal at 40x12 reports '${size:-none}', uid $(id -u)"
+          fi
+          if unshare --user --map-root-user --mount --pid --fork true 2>/dev/null; then
+            ns=ok
+          else
+            ns="unprivileged user, mount and pid namespaces refused"
+          fi
+          if [ "$term" = ok ] && [ "$ns" = ok ]; then
+            pass 5 "pty at 40x12, unprivileged user, user/mount/pid namespaces; the new mount API is probed by the archive's own init at step 6"
+          else
+            bad 5 "terminal: $term; namespaces: $ns"
+          fi
+
+          line "steps 6 to 12 are not run here"
+          exit "$fail"
