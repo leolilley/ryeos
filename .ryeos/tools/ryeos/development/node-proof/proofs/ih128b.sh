@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T22:49:35Z:c7b6aa1b914db847efc368b9b2d071b8748f06fe1bed377f84b3b13b0cc3c2ee:FTMdobz0TBfAqm7tj4txIpHqNlLY6Tzh0yrBFvCOB6OOjqFk9JF0DFCktu/K5PlCuK17eEkvcGiGMrybakqNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T05:03:27Z:0ce1e20963adde11fa56ef20816ce0b9fc5984bc71b2994dbfd6b9f3f0bdb4a6:OH1pvuv0LgX8646L/JV8lu9loVw+5TmDtTd8O1ux9ThAp0Lf+UFL2tEaFrTcJYu+ggn5INQ8a55xzl0CFAkmAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -73,7 +73,7 @@ bind_host="${NODE_PROOF_BIND_HOST:-127.0.0.1}"
 ryeos_real="${NODE_PROOF_RYEOS_BIN:?NODE_PROOF_RYEOS_BIN is not set}"
 ryeosd_real="${NODE_PROOF_RYEOSD_BIN:?NODE_PROOF_RYEOSD_BIN is not set}"
 [[ -x "$ryeos_real" && -x "$ryeosd_real" ]] || { printf 'no ryeos or ryeosd binary under test\n' >&2; exit 2; }
-command -v script >/dev/null || { printf 'util-linux `script` is not on this runner; the proof types passwords through a pty and cannot run\n' >&2; exit 2; }
+command -v python3 >/dev/null || { printf 'python3 is not on this runner; the proof types passwords through a pty and cannot run\n' >&2; exit 2; }
 command -v python3 >/dev/null || { printf 'python3 is not on this runner\n' >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
@@ -286,19 +286,51 @@ start_withheld() {
 
 # pty_run PASSWORD OUT CMD...: run CMD with a pty as its controlling terminal
 # and as its stdin, stdout and stderr (a command that draws its prompt on the
-# terminal needs all three), typing PASSWORD to it. What the pty showed is in
-# OUT with the control sequences removed. The password is sent again a few
-# times because a prompt flushes input that arrived before it; whatever is
-# unread is discarded when the command ends. Sets PTY_RC to CMD's exit
-# status.
+# terminal needs all three), typing PASSWORD to it once the prompt has drawn.
+# What the pty showed is in OUT with the control sequences removed. Sets
+# PTY_RC to CMD's exit status.
 pty_run() {
-    local pw="$1" out="$2" cmd
+    local pw="$1" out="$2"
     shift 2
-    cmd="stty rows 40 cols 120 2>/dev/null; $(printf '%q ' "$@")"
     set +e
-    { for delay in 1 2 2 3; do sleep "$delay"; printf '%s\n' "$pw"; done; } 2>/dev/null \
-        | timeout 120 script -qec "$cmd" "$out.raw" >/dev/null 2>&1
-    PTY_RC="${PIPESTATUS[1]}"
+    # A real pty as the controlling terminal. The prompt is a raw-mode field
+    # that submits on Enter (a carriage return), so the password is typed
+    # once, after the prompt has drawn, followed by \r.
+    PTY_PASSWORD="$pw" timeout 120 python3 -I -B - "$out.raw" "$@" <<'PY'
+import os, pty, select, sys, time
+raw_path, argv = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ.setdefault("TERM", "xterm")
+    os.execvp(argv[0], argv)
+try:
+    import fcntl, struct, termios
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+except OSError:
+    pass
+seen = b""
+typed = False
+deadline = time.monotonic() + 110
+with open(raw_path, "wb") as log:
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.5)
+        if ready:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            log.write(chunk)
+            seen += chunk
+        if not typed and b"input hidden" in seen:
+            time.sleep(0.3)
+            os.write(fd, os.environ["PTY_PASSWORD"].encode() + b"\r")
+            typed = True
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+PY
+    PTY_RC=$?
     set -e
     sed -e 's/\x1b\[[0-9;?]*[a-zA-Z]//g' -e 's/\x1b[()][0-9A-B]//g' -e 's/\r//g' "$out.raw" 2>/dev/null | tr -d '\000-\010\013-\037' >"$out" || true
 }
