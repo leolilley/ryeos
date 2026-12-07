@@ -112,18 +112,15 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
             "Core initialization is preserved; optional provider setup was not changed.",
         );
     }
-    let host_service_ready = journal.contains(Phase::HostServiceReady)
-        || ryeos_node::supervision::InstalledService::discover_app_root(&options.init.app_root)?
+    // The host itself is the truth about whether the service exists; the
+    // journal is never consulted for it.
+    let service_found =
+        ryeos_node::supervision::InstalledService::discover_app_root(&options.init.app_root)?
             .is_some();
-    let needs_host_service =
-        !host_service_ready && ryeos_node::init_needs_host_service(&options.init)?;
-    if first_run_steps(needs_host_service, host_service_ready).contains(&FirstRunStep::HostService)
-    {
+    let needs_host_service = !service_found && ryeos_node::init_needs_host_service(&options.init)?;
+    if first_run_steps(needs_host_service, service_found).contains(&FirstRunStep::HostService) {
         match host_service_step(&mut ui, &options.init).await? {
-            HostServiceOutcome::Ready => {
-                journal.mark(Phase::HostServiceReady);
-                journal.save(&options.init.app_root)?;
-            }
+            HostServiceOutcome::Ready => {}
             HostServiceOutcome::Stopped { reason, next } => {
                 let detail = format!(
                     "The node was not started: {reason}. Initialization is preserved.\n{}",

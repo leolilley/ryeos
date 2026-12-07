@@ -26,15 +26,12 @@ pub(crate) enum FirstRunStep {
 ///
 /// `needs_host_service` is true when the chosen host class requires process
 /// scopes (a class that runs without them has no ceilings to confirm and no
-/// service to provision). `host_service_ready` is true when the journal or the
-/// host already shows a service for this app root; the ceilings and the
+/// service to provision). `service_found` is true when the host already has a service
+/// for this app root (never the journal); the ceilings and the
 /// provisioning are then skipped.
-pub(crate) fn first_run_steps(
-    needs_host_service: bool,
-    host_service_ready: bool,
-) -> Vec<FirstRunStep> {
+pub(crate) fn first_run_steps(needs_host_service: bool, service_found: bool) -> Vec<FirstRunStep> {
     let mut steps = vec![FirstRunStep::Identity];
-    if needs_host_service && !host_service_ready {
+    if needs_host_service && !service_found {
         steps.push(FirstRunStep::Ceilings);
         steps.push(FirstRunStep::HostService);
     }
@@ -149,6 +146,14 @@ mod tests {
         assert_eq!(position(&steps, FirstRunStep::Ceilings), None);
         assert_eq!(position(&steps, FirstRunStep::HostService), None);
         assert!(position(&steps, FirstRunStep::Start).is_some());
+    }
+
+    #[test]
+    fn a_service_that_is_not_found_reruns_the_step_whatever_the_journal_said() {
+        // The journal is not an input: a node whose journal said the service
+        // was ready but whose host has none is asked again.
+        let steps = first_run_steps(true, false);
+        assert!(position(&steps, FirstRunStep::HostService).is_some());
     }
 
     #[test]

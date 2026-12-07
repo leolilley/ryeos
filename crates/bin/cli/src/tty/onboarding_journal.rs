@@ -14,7 +14,6 @@ pub(crate) enum Phase {
     WelcomeSeen,
     OperatorCreated,
     CoreInitialized,
-    HostServiceReady,
     NodeStarted,
     ProviderSelected,
     CredentialStored,
