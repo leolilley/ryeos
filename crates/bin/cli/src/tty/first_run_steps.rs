@@ -11,8 +11,10 @@ pub(crate) enum FirstRunStep {
     /// Initialize the node: layout, keys, install.
     Identity,
     /// Protect the keys the identity step created: the wallet password and
-    /// the recovery words, shown once. The step itself is supplied by the key
-    /// wallet work; this names where it runs and keeps the order tested.
+    /// the recovery words, shown once. When the identity came from a web
+    /// sign-up the same step offers to replace and revoke the web-made words
+    /// key with words made on this machine. The step itself is supplied by the
+    /// key wallet work; this names where it runs and keeps the order tested.
     KeyCustody,
     /// Show and confirm the node's resource ceilings.
     Ceilings,

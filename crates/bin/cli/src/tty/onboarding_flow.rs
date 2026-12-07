@@ -395,8 +395,10 @@ async fn run_core_initialization(
 }
 
 /// The slot for the key wallet's first-run step (the password and the
-/// recovery words, shown once). Nothing runs here until that step exists, and
-/// a first run that still writes a plain private key is not accepted.
+/// recovery words, shown once; for an identity that came from a web sign-up,
+/// also the offer to replace and revoke the web-made words key, whose outcome
+/// the flow can show). Nothing runs here until that step exists, and a first
+/// run that still writes a plain private key is not accepted.
 async fn key_custody_step(_ui: &mut FlowUi, _init: &InitOptions) -> Result<()> {
     Ok(())
 }
