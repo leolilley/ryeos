@@ -2137,9 +2137,9 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// and reads no more than the store's own bounds allow without following a
 /// link. An absent store has no finding; a record whose schema cannot be told
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
-/// the calibration platform evidence (4), the accounting ledger's header (5)
-/// and the operator-authored provider configs' tariff and charge-cap
-/// documents (6).
+/// the calibration platform evidence (4), the accounting ledger's header (5),
+/// the operator-authored provider configs' tariff and charge-cap documents
+/// (6) and the registry pin records' node fingerprints (7).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
