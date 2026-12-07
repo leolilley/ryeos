@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T15:40:49Z:ffe63bcb45fa826ed36b2f85a1086c1896ebd4380edace76cf09b98fcc5dc789:6doIK5qjGRZjqSU/RLoADqiFIerBITUvbZ1SpbyL3kPaaiW9bI6HHz3WDTep3S78XfsZ+iOozxAcSI6TaXy6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:14:41Z:59c662f23a10f14d1657c36a3b78591a83d225e728cf1996369aaa193b30ab3b:xym8TqKimTcnQR2IT5sk4nsBGSoM91MTO/VEVik7gJhYXWEiC91KBsbgY7ywj3GyjBM6bRVkh+m9OQk2hWdXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -32,6 +32,11 @@ transaction directory, which may hold originals that were never restored (see
 `stale_publication` row lists `publish_ready` hosted candidates whose base HEAD
 has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
+
+The `upgrade` row runs the check `ryeos node upgrade --dry-run` makes: `ok` when
+no step would change the node and nothing blocks it, `warn` with the first
+finding and the fix `ryeos node upgrade --app-root <app> --dry-run` otherwise,
+and `n/a` when the node is not initialized. Unlike the start check, it also reports installed bundles that differ from the new bundle tree and a policy generation built from a node profile whose shipped content has changed; a node that recorded no profile digest is listed as not checked, and one whose record does not verify is refused with `node_upgrade_check_failed`.
 
 The `accounting_ledger` row reads the ledger file's header (it does not open
 the database): `current`, `absent`, an open write-ahead log (a warning, never a failure: a
@@ -152,6 +157,10 @@ Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 
 Operator note for the turn metrics cut, epoch 155.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` on its next upgrade (a node at epoch 154 uses `--schema-cut-from 154`). The thread snapshot is now schema 16: a terminal snapshot records the run's turn metrics, the daemon's own elapsed time, paused time, step count and compaction count. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
+
+Operator note for the spend unit cut, epoch 156.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 156` on its next upgrade; the reset accepts any earlier epoch in one step. The admitted launch capsule is now schema 44: the sealed financial authority names the unit of its spend bound, where schema 43 named a currency. Capsules sealed earlier are refused rather than read, so the reset clears them.
 
 Operator note for the settled recording depth cut, epoch 154.
 

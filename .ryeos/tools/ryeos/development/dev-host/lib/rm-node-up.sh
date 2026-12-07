@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:19:08Z:557824333338acda31ac2b929eba079586a5988e779b9a09f0a99bcbc83a9b74:ZtASl6xKzzYONKTAwDCcCuL+cepKTBBnfh+3yMOxVTHAoYPEtjDpRW1lmWZ0cOrAmqBJj+1ghaSQAePGm+rqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T02:25:57Z:8698e46539863374a2cc9dd0ab84526eb92084f39417b82871d6432001563419:ChH/8W7J8gD+nbIaET2LPzQKZ+DIJMo63T+eJ6m76hUzttV2McgWVpIVlmdnigo7rXxUDDxS3THavBbXh/sbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -258,16 +258,11 @@ PY
         printf '%s trust-file %s sha256 %s\n' "$(date -u +%FT%TZ)" "$dev_trust" "$(sha256sum "$dev_trust" | cut -d' ' -f1)" >> "$log"
     fi
     # A fresh node binds to the substrate it runs on. For a native install that is
-    # the same measurement scripts/pkg/install-local-direct.sh makes: sha256 over
-    # the protocol line and the sha256 of each required binary, protocol 1.
-    substrate_digest="$({
-        printf '%s\n' 'ryeos/native-substrate/v1'
-        for binary in ryeosd ryeos; do
-            [[ -f "$prefix/bin/$binary" && ! -L "$prefix/bin/$binary" ]] || { echo "rm-node-up: $prefix/bin/$binary is missing" >&2; exit 1; }
-            printf '%s %s\n' "$binary" "$(sha256sum -- "$prefix/bin/$binary" | cut -d' ' -f1)"
-        done
-    } | sha256sum | cut -d' ' -f1)"
-    printf '%s substrate-digest sha256:%s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
+    # the digest the installed ryeos computes over the ryeosd and ryeos binaries
+    # in the prefix, offered with protocol 1.
+    substrate_digest="$("$prefix/bin/ryeos" node substrate-digest --bin-dir "$prefix/bin")" \
+        || { echo "rm-node-up: cannot measure the native substrate in $prefix/bin" >&2; exit 1; }
+    printf '%s substrate-digest %s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
     operator_args=()
     if [[ -n $operator_keys_dir ]]; then
         # The thread-held roadmap operator key, created once and never replaced.
@@ -283,7 +278,7 @@ PY
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
         "${operator_args[@]}" \
-        --substrate-image-digest "sha256:$substrate_digest" --substrate-protocol 1 \
+        --substrate-image-digest "$substrate_digest" --substrate-protocol 1 \
         --node-profile "$profile" --host-class "$class" \
         --bind "$bind" --app-root "$app_root" </dev/null
     if [[ -n $operator_keys_dir ]]; then
