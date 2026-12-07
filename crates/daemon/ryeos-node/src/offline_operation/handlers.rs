@@ -3060,6 +3060,10 @@ managed_activation:
         let state = tmp.path().to_path_buf();
         let node =
             NodeIdentity::create(&RuntimeRoot::new(state.clone()).node_signing_key_path()).unwrap();
+        // Recompose holds the opened node key, checked against the node's
+        // public identity, so the fixture writes that identity too.
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(&state))
+            .unwrap();
         let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
         let request = |bindings: serde_json::Value| RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
