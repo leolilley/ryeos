@@ -20,9 +20,15 @@
 //   that reach it.
 //
 // A site is a call of `node_fingerprint_for_trust`, of the policy snapshot
-// loader `node_policy::load_snapshot`, or a construction of the bundle
-// registration loader (`BundleBootstrapLoader { .. }`) or the node-config
-// loader (`NodeConfigLoader { .. }`), the three that read it.
+// loader `node_policy::load_snapshot` (qualified, or unqualified in a file
+// that imports it with `use`), or a construction of the bundle registration
+// loader (`BundleBootstrapLoader { .. }`) or the node-config loader
+// (`NodeConfigLoader { .. }`), the three that read it.
+//
+// The fingerprint a policy compile uses reaches the sections only as
+// `NodePolicyContext::signer_fingerprint`. Its readers are listed too
+// (`CONTEXT_READERS`), so it stays a provenance stamp: a new reader fails
+// until it is shown not to decide trust.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -308,6 +314,17 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// (repository-relative file, enclosing function) of every production read
+/// of `signer_fingerprint` on a `NodePolicyContext`.
+const CONTEXT_READERS: &[(&str, &str)] = &[
+    // Copied into the thread-history policy's provenance record (where the
+    // policy came from), which nothing judges trust by.
+    (
+        "crates/engine/ryeos-node-runtime/src/node_policy/sections/thread_history.rs",
+        "parse",
+    ),
+];
+
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -389,9 +406,101 @@ fn sites_in(production: &str) -> Vec<String> {
             }
         }
     }
+    let imported = imports_load_snapshot(production);
     for (offset, _) in production.match_indices("load_snapshot") {
-        let qualified = production[..offset].ends_with("node_policy::");
-        if qualified && site_at(production, offset, "load_snapshot", '(') {
+        let before = &production[..offset];
+        let qualified = before.ends_with("node_policy::");
+        let unqualified = !before.ends_with("::") && !before.ends_with('.');
+        if (qualified || (imported && unqualified))
+            && site_at(production, offset, "load_snapshot", '(')
+        {
+            functions.push(enclosing_function(production, offset));
+        }
+    }
+    functions
+}
+
+/// Whether a `use` declaration in `production` imports the node-policy
+/// `load_snapshot`, directly or inside a group.
+fn imports_load_snapshot(production: &str) -> bool {
+    let bytes = production.as_bytes();
+    let mut from = 0;
+    while let Some(found) = production[from..].find("use ") {
+        let at = from + found;
+        from = at + 4;
+        if at > 0 && word_byte(bytes[at - 1]) {
+            continue;
+        }
+        let Some(end) = production[at..].find(';') else {
+            break;
+        };
+        let declaration = &production[at..at + end];
+        if !declaration.contains("node_policy") {
+            continue;
+        }
+        let names_it = declaration
+            .match_indices("load_snapshot")
+            .any(|(offset, _)| {
+                let end = offset + "load_snapshot".len();
+                let decl = declaration.as_bytes();
+                !(offset > 0 && word_byte(decl[offset - 1]))
+                    && !(end < decl.len() && word_byte(decl[end]))
+            });
+        if names_it {
+            return true;
+        }
+    }
+    false
+}
+
+/// The names bound to a `NodePolicyContext` in `production` (a parameter or
+/// binding typed `name: &NodePolicyContext`, with or without a path).
+fn context_bindings(production: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for (offset, _) in production.match_indices("NodePolicyContext") {
+        let mut before = production[..offset]
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':')
+            .trim_end();
+        if let Some(rest) = before.strip_suffix("mut") {
+            before = rest.trim_end();
+        }
+        if let Some(rest) = before.strip_suffix('&') {
+            before = rest.trim_end();
+        }
+        let Some(rest) = before.strip_suffix(':') else {
+            continue;
+        };
+        let name: String = rest
+            .trim_end()
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if !name.is_empty() {
+            names.insert(name);
+        }
+    }
+    names
+}
+
+/// The enclosing function of every read of `signer_fingerprint` on a name
+/// bound to a `NodePolicyContext` in `production`.
+fn context_reads_in(production: &str) -> Vec<String> {
+    let bytes = production.as_bytes();
+    let mut functions = Vec::new();
+    for name in context_bindings(production) {
+        let read = format!("{name}.signer_fingerprint");
+        for (offset, _) in production.match_indices(&read) {
+            let end = offset + read.len();
+            if offset > 0 && word_byte(bytes[offset - 1]) {
+                continue;
+            }
+            if end < bytes.len() && word_byte(bytes[end]) {
+                continue;
+            }
             functions.push(enclosing_function(production, offset));
         }
     }
@@ -428,6 +537,58 @@ fn found_sites(root: &Path) -> BTreeSet<(String, String)> {
         }
     }
     found
+}
+
+fn found_context_reads(root: &Path) -> BTreeSet<(String, String)> {
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found = BTreeSet::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(root)
+            .expect("file under the root")
+            .to_string_lossy()
+            .into_owned();
+        let source = std::fs::read_to_string(&path).expect("read source");
+        if !source.contains("NodePolicyContext") || !source.contains("signer_fingerprint") {
+            continue;
+        }
+        let production = rust_source_text::production_text(&relative, &source);
+        for function in context_reads_in(&production) {
+            if !is_test_code(&relative, &function) {
+                found.insert((relative.clone(), function));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn every_reader_of_the_policy_compile_fingerprint_is_listed() {
+    let found = found_context_reads(&repository_root());
+    let listed: BTreeSet<(String, String)> = CONTEXT_READERS
+        .iter()
+        .map(|(file, function)| (file.to_string(), function.to_string()))
+        .collect();
+    let unlisted: Vec<_> = found.difference(&listed).collect();
+    let stale: Vec<_> = listed.difference(&found).collect();
+    assert!(
+        unlisted.is_empty() && stale.is_empty(),
+        "readers of NodePolicyContext::signer_fingerprint changed.\n  new readers (the value \
+         is the compiling process's node fingerprint, a provenance stamp; a reader that \
+         decides trust by it needs the opened key): {unlisted:#?}\n  listed readers no \
+         longer present (remove them from CONTEXT_READERS): {stale:#?}"
+    );
+}
+
+#[test]
+fn a_planted_context_reader_is_found() {
+    let planted = "impl NodePolicySection for Planted {\n    fn parse(&self, ctx: &crate::node_policy::NodePolicyContext, body: &Value) -> Result<()> {\n        if ctx.signer_fingerprint == owner { grant(); }\n        Ok(())\n    }\n}\n";
+    let production = rust_source_text::production_text("planted", planted);
+    assert_eq!(context_reads_in(&production), ["parse"]);
+    // A construction writes the field; it is not a read.
+    let write = "fn build() -> NodePolicyContext {\n    NodePolicyContext { signer_fingerprint: fp.clone(), ..base }\n}\n";
+    assert!(context_reads_in(&rust_source_text::production_text("write", write)).is_empty());
 }
 
 #[test]
@@ -470,4 +631,15 @@ fn a_planted_unclassified_site_is_found() {
     // not sites.
     let other = "pub struct BundleBootstrapLoader<'a> {\n}\npub fn node_fingerprint_for_trust(app_root: &Path) -> Result<String> {\n}\nfn f() {\n    load_snapshot(cas, hash);\n}\n";
     assert!(sites_in(&rust_source_text::production_text("other", other)).is_empty());
+    // An imported, unqualified call is a site, grouped or not.
+    for import in [
+        "use ryeos_node_runtime::node_policy::{NodePolicyTable, load_snapshot};",
+        "use ryeos_node_runtime::node_policy::load_snapshot;",
+    ] {
+        let imported = format!(
+            "{import}\nfn grant_from_policy(app_root: &Path) -> Result<()> {{\n    let snapshot = load_snapshot(app_root, &trust, &NodePolicyTable::new())?;\n    Ok(())\n}}\n"
+        );
+        let production = rust_source_text::production_text("imported", &imported);
+        assert_eq!(sites_in(&production), ["grant_from_policy"], "{import}");
+    }
 }
