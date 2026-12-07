@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T07:48:50Z:2c5d79749c0a4517df877a2c68191c53ac68b4289a564fbe670d0ba4439fe751:TMGrx0PtOz9Ue/fMwLe5dVqQILozYSUl9Jczj6QGqCxEcIiRvLxARuQ4q9LSQm5Yu7DkRwUBR7/XHHSVa1yODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T07:12:40Z:682aa9588efe03166ce731e3bbfb09e3b92d0bb31861e5e529a31edc3e4eb46e:816tAnFiZHDO0SeAhhdzHsqXw2wIWWTTwQuAdNT49V0kbeWgJ+tNOseHoN8X1MK9I6Cad+Rg5YObnCya0j6mCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-development"
@@ -763,6 +763,8 @@ Ordinary Cargo builds only embed and validate the checked-in asset generation.
 - bypassing the single FIFO reducer/effect commit path;
 - importing daemon endpoints from visual components;
 - restoring predecessor module names or fallback logic;
-- using an incomplete asset directory with `RYEOS_UI_ASSET_DIR`;
+- using an incomplete asset directory with `RYEOS_UI_ASSET_DIR`, or expecting a
+  release daemon to read it (only a daemon built with the `dev-ui-assets`
+  feature does; every other build serves its embedded, manifest-pinned assets);
 - accepting a build produced by ambient host tool versions as deterministic
   release evidence.
