@@ -14277,4 +14277,69 @@ mod integration_admission_tests {
         assert_eq!(body["worker_instance_id"], "T-worker");
         assert_eq!(body["missing_proof"], "its process identity cannot be read");
     }
+
+    /// The worker-session approval services are served to the configured
+    /// operator and to no one else, whatever scope a caller holds: a member
+    /// seat carrying the same scope is refused at the handler, before any
+    /// session is looked up, and the operator's seat passes the gate.
+    #[tokio::test]
+    async fn the_operator_lists_and_resolves_approvals_and_a_member_with_the_scope_is_refused() {
+        use crate::handler_error::HandlerError;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let state = std::sync::Arc::new(state);
+        let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
+            &state.config.app_root,
+        )
+        .expect("the test node has a configured operator");
+        let scopes = vec![
+            "ryeos.execute.service.worker-executions/approvals".to_owned(),
+            "ryeos.execute.service.worker-executions/resolve-approval".to_owned(),
+        ];
+        let seat = |fingerprint: String| {
+            crate::handler_context::HandlerContext::new_with_authority(
+                fingerprint,
+                scopes.clone(),
+                true,
+                Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+                None,
+            )
+        };
+        let list = || -> super::ApprovalListRequest {
+            serde_json::from_value(json!({ "chain_root_id": "T-no-such-chain" })).unwrap()
+        };
+        let resolve = || -> super::ApprovalResolveRequest {
+            serde_json::from_value(json!({
+                "chain_root_id": "T-no-such-chain",
+                "approval_id": "A-1",
+                "request_digest": "a".repeat(64),
+                "option_set_digest": "b".repeat(64),
+                "accept": false,
+            }))
+            .unwrap()
+        };
+        let member = format!("fp:{}", "1".repeat(64));
+
+        // The operator passes the gate and reaches the session lookup, which
+        // finds nothing for a chain that does not exist.
+        let listed = super::approvals(list(), seat(operator.principal_id()), state.clone()).await;
+        assert!(matches!(listed, Err(HandlerError::NotFound)), "{listed:?}");
+        let resolved =
+            super::resolve_approval(resolve(), seat(operator.principal_id()), state.clone()).await;
+        assert!(
+            matches!(resolved, Err(HandlerError::NotFound)),
+            "{resolved:?}"
+        );
+
+        // A member holding the same scopes is refused at the handler.
+        let listed = super::approvals(list(), seat(member.clone()), state.clone()).await;
+        assert!(
+            matches!(&listed, Err(HandlerError::Forbidden(message)) if message == "admitted operator required"),
+            "{listed:?}"
+        );
+        let resolved = super::resolve_approval(resolve(), seat(member), state.clone()).await;
+        assert!(
+            matches!(&resolved, Err(HandlerError::Forbidden(message)) if message == "admitted operator required"),
+            "{resolved:?}"
+        );
+    }
 }
