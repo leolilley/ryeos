@@ -71,7 +71,7 @@ pub fn admit_live_project_path(
         Err(error) => {
             return Err(if operator {
                 BadPath(format!(
-                    "live project_path '{}' cannot be resolved for the selected execution policy: {error}",
+                    "live project_path '{}' cannot be resolved for the selected execution policy: {error}; the project directory must already exist on this node: create it, or bind a different remote project path (`--remote-project`)",
                     requested.display()
                 ))
             } else {

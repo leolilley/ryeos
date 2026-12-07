@@ -107,6 +107,12 @@ Known gaps in this release: the start failure for old bundles does not name this
 
 The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shipped binary needs, which the release build now checks both ways. The kernel floor is unchanged at Linux 6.9 and is usually the one that binds. Tested and promised: Debian 13+, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void; any other host that meets both floors runs without that promise. Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc and still need a newer kernel. Existing nodes need no step.
 
+## Remote worker run help and project-path refusal
+
+`ryeos remote worker run` now states in its help that the bound project path must already exist on the target. When it does not, the target's `method_invalid_arg` refusal names the path and the cure: create the directory on the target, or bind a different remote project path with `ryeos remote bind-project --remote-project`. A new ryeos-docs knowledge page, `remote-worker-run`, covers the verb and its `status`, `resume` and `pull-result` siblings, and marks what has not been exercised end to end. Existing nodes need no step.
+
+Detector: none: help and refusal wording and a docs page; nothing stored changes
+
 ## Signing refusal
 
 Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.

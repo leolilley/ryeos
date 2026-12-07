@@ -1590,7 +1590,7 @@ mod tests {
             command: ryeos_runtime::CommandDef {
                 name: "remote-worker-run".into(),
                 tokens: vec!["remote".into(), "worker".into(), "run".into()],
-                description: "Run a remote worker".into(),
+                description: "Launch a source-owned workflow on a remote node; the bound project path must already exist there".into(),
                 aliases: vec![],
                 help: None,
                 arguments: vec![],
@@ -1627,7 +1627,7 @@ mod tests {
                 provenance: ryeos_runtime::CommandProvenance::default(),
             },
             tokens: vec!["remote".into(), "worker".into(), "run".into()],
-            description: "Run a remote worker".into(),
+            description: "Launch a source-owned workflow on a remote node; the bound project path must already exist there".into(),
         };
         command
             .command
