@@ -144,8 +144,8 @@ body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream
       credential_authority_generation: g
       pricing_contract_subject: s
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: t
         input_per_million: "1"
         output_per_million: "5"

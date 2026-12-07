@@ -1270,6 +1270,24 @@ impl ControllerBootstrap {
         self.controller.ensure_path_binding_fixed().map_err(display)
     }
 
+    /// Set `memory.min` to the controller reserve on the delegation and its
+    /// controller leaf, reading each back. Ancestors above the delegation are
+    /// the host's and are never written.
+    pub(crate) fn install_controller_reserve(&self, reserve_bytes: u64) -> Result<(), String> {
+        let value = reserve_bytes.to_string();
+        for directory in [&self.parent, &self.controller] {
+            directory.ensure_path_binding_fixed().map_err(display)?;
+            let fd = directory.try_clone_descriptor().map_err(display)?;
+            let control = open_control(&fd, c"memory.min", libc::O_WRONLY)?;
+            write_control(&control, value.as_bytes())?;
+            let readback = open_control(&fd, c"memory.min", libc::O_RDONLY)?;
+            if read_control(&readback)?.trim() != value {
+                return Err("memory.min did not retain the controller reserve".to_owned());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn configure_command(
         &self,
         command: &mut std::process::Command,
@@ -1465,6 +1483,33 @@ impl DelegatedCgroup {
         self.directory.identity().map_err(display)
     }
 
+    /// The delegation's own limits on how many job scopes and tasks it can
+    /// hold: `cgroup.max.descendants` and `pids.max`, each None when `max`.
+    pub fn scope_budgets(&self) -> Result<(Option<u64>, Option<u64>), String> {
+        let fd = self.directory.try_clone_descriptor().map_err(display)?;
+        let read = |name: &CStr| -> Result<Option<u64>, String> {
+            let control = open_control(&fd, name, libc::O_RDONLY)?;
+            let raw = read_control(&control)?;
+            let value = raw.trim();
+            if value == "max" {
+                return Ok(None);
+            }
+            value
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| format!("{name:?} {value:?} is not a count"))
+        };
+        Ok((read(c"cgroup.max.descendants")?, read(c"pids.max")?))
+    }
+
+    /// The delegation's own `memory.max`, where host setup installed the node
+    /// envelope: None when it reads `max` (no envelope is in force here).
+    pub fn memory_max(&self) -> Result<Option<u64>, String> {
+        let fd = self.directory.try_clone_descriptor().map_err(display)?;
+        let control = open_control(&fd, c"memory.max", libc::O_RDONLY)?;
+        parse_memory_max(&read_control(&control)?)
+    }
+
     /// Reserve a new exact execution child. Existing children are never
     /// adopted. The caller supplies its existing execution allocation name.
     pub fn create(&self, name: &str, timeout: Duration) -> Result<Arc<ProcessCgroup>, String> {
@@ -1521,28 +1566,66 @@ impl DelegatedCgroup {
         identity: &CgroupIdentity,
         timeout: Duration,
     ) -> Result<Arc<ProcessCgroup>, String> {
+        match self.reopen_or_retired(identity, timeout)? {
+            ReopenOutcome::Present(cgroup) => Ok(cgroup),
+            ReopenOutcome::RetiredAbsent => Err(RETAINED_CGROUP_ABSENT.to_owned()),
+        }
+    }
+
+    /// Like `reopen`, but reports one absence as a typed outcome: the parent
+    /// is the recorded delegation and the kernel answers ENOENT for the leaf.
+    /// Every other failure, including a leaf that exists with another
+    /// identity, stays an error.
+    pub fn reopen_or_retired(
+        &self,
+        identity: &CgroupIdentity,
+        timeout: Duration,
+    ) -> Result<ReopenOutcome, String> {
         let deadline = control_deadline(timeout)?;
-        child_name(&identity.name)?;
+        let name = child_name(&identity.name)?;
         if self.directory.identity().map_err(display)? != identity.parent {
             return Err("execution cgroup names another delegation".to_owned());
         }
-        let directory = self
+        let Some(directory) = self
             .directory
             .open_child_directory(identity.name.as_ref())
             .map_err(display)?
-            .ok_or_else(|| "retained execution cgroup is absent; cleanup is unproved".to_owned())?;
+        else {
+            // `None` also covers a non-directory entry, so absence is proved
+            // only by the kernel answering ENOENT for the name itself.
+            let parent = self.directory.try_clone_descriptor().map_err(display)?;
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            let probe = if unsafe {
+                libc::fstatat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    &mut stat,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } == 0
+            {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            };
+            classify_absence_probe(probe)?;
+            return Ok(ReopenOutcome::RetiredAbsent);
+        };
         if directory.identity().map_err(display)? != identity.directory {
             return Err("retained execution cgroup directory was replaced".to_owned());
         }
-        Ok(Arc::new(ProcessCgroup::from_directory(
-            directory,
-            identity.clone(),
-            deadline,
-        )?))
+        Ok(ReopenOutcome::Present(Arc::new(
+            ProcessCgroup::from_directory(directory, identity.clone(), deadline)?,
+        )))
     }
 
     /// The higher owner must first settle attachment/workspace authority and
     /// exclude further placement. No Drop automatically destroys replay proof.
+    /// A retired leaf's absence under the identical, identity-checked parent
+    /// is itself the replay proof that it was empty: the kernel refuses to
+    /// remove a populated cgroup and a removed one can never hold a process
+    /// again. Only `wait_empty` and `terminate_and_wait` on the retained
+    /// recovery read absence that way; every other reopen still refuses it.
     pub fn retire_empty(&self, identity: &CgroupIdentity, timeout: Duration) -> Result<(), String> {
         let retained = self.reopen(identity, timeout)?;
         if retained.events()?.populated {
@@ -1568,6 +1651,67 @@ impl DelegatedCgroup {
         else {
             return Ok(());
         };
+        let identity = CgroupIdentity {
+            parent: self.directory.identity().map_err(display)?,
+            directory: directory.identity().map_err(display)?,
+            name: name.to_owned(),
+        };
+        self.remove_child(&identity, true)
+    }
+
+    /// Immediate child directories of the delegation with the facts a sweep
+    /// needs. Nothing is followed and no child is entered beyond listing its
+    /// own subdirectories. A child that vanishes mid-walk is skipped.
+    pub fn child_leaves(&self) -> Result<Vec<super::scope::StrandedLeafFacts>, String> {
+        let mut leaves = Vec::new();
+        for entry in self
+            .directory
+            .entries_no_follow_present()
+            .map_err(display)?
+        {
+            if entry.entry_type != crate::PinnedEntryType::Directory {
+                continue;
+            }
+            let Some(name) = entry.name.to_str() else {
+                continue;
+            };
+            let Some(child) = self
+                .directory
+                .open_child_directory(entry.name.as_os_str())
+                .map_err(display)?
+            else {
+                continue;
+            };
+            let descriptor = child.try_clone_descriptor().map_err(display)?;
+            let events = open_control(&descriptor, c"cgroup.events", libc::O_RDONLY)?;
+            let populated = parse_events(&read_control(&events)?)?.populated;
+            let has_child_cgroups = directory_has_subdirectory(&child)?;
+            leaves.push(super::scope::StrandedLeafFacts {
+                name: name.to_owned(),
+                populated,
+                has_child_cgroups,
+            });
+        }
+        Ok(leaves)
+    }
+
+    /// Remove one empty leaf nothing owns any more. The caller must already
+    /// have proved that no live owner names this leaf and have read any
+    /// evidence it needs from it. This is a kernel leaf removal, never
+    /// recursive deletion: a populated leaf, or one with child cgroups, is
+    /// refused and kept.
+    pub fn retire_stranded_leaf(&self, name: &str) -> Result<(), String> {
+        child_name(name)?;
+        let Some(directory) = self
+            .directory
+            .open_child_directory(name.as_ref())
+            .map_err(display)?
+        else {
+            return Ok(());
+        };
+        if directory_has_subdirectory(&directory)? {
+            return Err("stranded leaf has child cgroups; kept".to_owned());
+        }
         let identity = CgroupIdentity {
             parent: self.directory.identity().map_err(display)?,
             directory: directory.identity().map_err(display)?,
@@ -1628,6 +1772,27 @@ impl DelegatedCgroup {
     }
 }
 
+const RETAINED_CGROUP_ABSENT: &str = "retained execution cgroup is absent; cleanup is unproved";
+
+/// What reopening a retained execution cgroup found.
+#[derive(Debug)]
+pub enum ReopenOutcome {
+    /// The leaf is present with the recorded identity.
+    Present(Arc<ProcessCgroup>),
+    /// The recorded parent is intact and the leaf name is absent (ENOENT).
+    RetiredAbsent,
+}
+
+/// Absence is proved only by ENOENT; any other probe result, including the
+/// name still existing, is an error and the scope stays unproved.
+fn classify_absence_probe(probe: io::Result<()>) -> Result<(), String> {
+    match probe {
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+        Ok(()) => Err(RETAINED_CGROUP_ABSENT.to_owned()),
+        Err(error) => Err(format!("{RETAINED_CGROUP_ABSENT}: {error}")),
+    }
+}
+
 /// Retained kernel controls. These descriptors belong to the process owner,
 /// never to the workload's admitted mount or inherited-channel collection.
 #[derive(Debug)]
@@ -1667,6 +1832,13 @@ impl ProcessCgroup {
         let directory = self.directory.try_clone_descriptor().map_err(display)?;
         let events = open_control(&directory, c"memory.events", libc::O_RDONLY)?;
         parse_memory_events(&read_control(&events)?)
+    }
+
+    /// This scope's own `memory.max`: None when it reads `max`.
+    pub(crate) fn memory_max(&self) -> Result<Option<u64>, String> {
+        let directory = self.directory.try_clone_descriptor().map_err(display)?;
+        let control = open_control(&directory, c"memory.max", libc::O_RDONLY)?;
+        parse_memory_max(&read_control(&control)?)
     }
 
     pub(crate) fn clone_kill_descriptor(&self) -> Result<File, String> {
@@ -2249,6 +2421,14 @@ fn require_domain(directory: &File) -> Result<(), String> {
     Ok(())
 }
 
+fn directory_has_subdirectory(directory: &PinnedDirectory) -> Result<bool, String> {
+    Ok(directory
+        .entries_no_follow_present()
+        .map_err(display)?
+        .iter()
+        .any(|entry| entry.entry_type == crate::PinnedEntryType::Directory))
+}
+
 fn child_name(name: &str) -> Result<CString, String> {
     super::scope::validate_allocation_name(name)?;
     CString::new(name).map_err(display)
@@ -2592,6 +2772,19 @@ fn enable_node_resource_controllers(
     Ok(())
 }
 
+/// One `memory.max` value: `max`, or a positive byte count.
+fn parse_memory_max(raw: &str) -> Result<Option<u64>, String> {
+    let value = raw.trim();
+    if value == "max" {
+        return Ok(None);
+    }
+    match value.parse::<u64>() {
+        Ok(0) => Err("memory.max is zero".to_owned()),
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(_) => Err(format!("memory.max {value:?} is not a byte count")),
+    }
+}
+
 fn effective_oci_node_limits(
     directory: &File,
     requested: super::scope::ProcessScopeResourceLimits,
@@ -2668,6 +2861,21 @@ pub(super) mod tests {
     use super::*;
 
     #[test]
+    fn only_enoent_proves_a_retired_leaf_absent() {
+        classify_absence_probe(Err(io::Error::from_raw_os_error(libc::ENOENT))).unwrap();
+        for errno in [libc::EACCES, libc::ENOTDIR, libc::EIO, libc::ELOOP] {
+            let error = classify_absence_probe(Err(io::Error::from_raw_os_error(errno)))
+                .expect_err("only ENOENT proves absence");
+            assert!(error.starts_with(RETAINED_CGROUP_ABSENT), "{error}");
+        }
+        // The name still existing proves nothing.
+        assert_eq!(
+            classify_absence_probe(Ok(())).unwrap_err(),
+            RETAINED_CGROUP_ABSENT
+        );
+    }
+
+    #[test]
     fn memory_events_read_the_kill_counters_and_pass_other_fields() {
         let events =
             parse_memory_events("low 0\nhigh 0\nmax 12\noom 2\noom_kill 3\noom_group_kill 1\n")
@@ -2697,6 +2905,15 @@ pub(super) mod tests {
         assert!(parse_memory_events("max zero\noom 0\noom_kill 0\n").is_err());
         assert!(parse_memory_events("max 0 extra\noom 0\noom_kill 0\n").is_err());
         assert!(parse_memory_events("max\noom 0\noom_kill 0\n").is_err());
+    }
+
+    #[test]
+    fn memory_max_reads_max_or_a_positive_count() {
+        assert_eq!(parse_memory_max("max\n"), Ok(None));
+        assert_eq!(parse_memory_max("1073741824\n"), Ok(Some(1073741824)));
+        assert!(parse_memory_max("0\n").is_err());
+        assert!(parse_memory_max("12k\n").is_err());
+        assert!(parse_memory_max("").is_err());
     }
 
     #[test]

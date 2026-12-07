@@ -132,8 +132,8 @@ pub fn refuse_member_launch_capability(
 }
 
 /// Whether `grant` is judged by membership: issued by an admission token, not
-/// a peer node's, and not the operator's own key. A key linked to the operator's owner is judged
-/// by membership like any other.
+/// a peer node's, and not the operator's own key. Another key of the
+/// operator's principal is judged by membership like any other.
 fn judged_by_membership(
     state: &AppState,
     grant: &VerifiedAuthorizedKeyGrant,
@@ -311,7 +311,7 @@ pub fn admit_member_launch(
     // Only a key's fingerprint can name a grant. A route invoker's principal
     // holds no grant, so membership has nothing to judge, but a launch sealed
     // for a member must still act for a key. Any other principal is refused.
-    if !lillux::valid_hash(fingerprint) {
+    if lillux::crypto::Fingerprint::parse(fingerprint).is_err() {
         if !is_route_invoker_principal(acting_fingerprint) {
             return Err(MembershipJudgementError::Refused(
                 MembershipRefusal::PrincipalUnrecognised {

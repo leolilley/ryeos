@@ -4638,6 +4638,8 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                     ("high".to_string(), json!("high")),
                     ("max".to_string(), json!("max")),
                 ]),
+                default: None,
+                order: None,
             }),
             capture: Vec::new(),
             replay: None,
@@ -4661,6 +4663,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Disabled,
                 effort: None,
+                max_effort: None,
             }),
         )
         .unwrap();
@@ -4677,11 +4680,42 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             Some(&ReasoningConfig {
                 mode: ReasoningMode::ProviderDefault,
                 effort: Some("max".to_string()),
+                max_effort: None,
             }),
         )
         .unwrap();
         assert_eq!(body["thinking"]["type"], "provider-default");
         assert_eq!(body["reasoning_effort"], "max");
+    }
+
+    #[test]
+    fn a_sealed_default_effort_is_written_on_the_wire() {
+        // The launch seals the declared provider default as the effort of the
+        // reasoning it records; the wire writer sends exactly that value.
+        let mut body = json!({});
+        apply_declared_reasoning(
+            &mut body,
+            Some(&reasoning_schema()),
+            Some(&ReasoningConfig {
+                mode: ReasoningMode::Enabled,
+                effort: Some("high".to_string()),
+                max_effort: None,
+            }),
+        )
+        .unwrap();
+        assert_eq!(body["thinking"]["type"], "on");
+        assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn a_binding_with_no_reasoning_block_sends_no_effort_field() {
+        // No reasoning block means nothing is judged, sealed or sent: the
+        // provider's own default applies and the request body is untouched.
+        let mut body = json!({});
+        apply_declared_reasoning(&mut body, Some(&reasoning_schema()), None).unwrap();
+        assert_eq!(body, json!({}));
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("thinking").is_none());
     }
 
     #[test]
@@ -4693,6 +4727,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             Some(&ReasoningConfig {
                 mode: ReasoningMode::Enabled,
                 effort: None,
+                max_effort: None,
             }),
         )
         .expect_err("invalid provider template shape must fail closed");

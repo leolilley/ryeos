@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:01:27Z:a93eb6f9ad6a839babca3866adb0a25888b94718910b78dd38893b73dfed22f1:DlZQK8z8OcGdkFmXNv9mvQl6pgHY1E9Vmtba8D6+RoTeqjMkqj+N0TsGLPq5Tb0sB9KGs+Gw1NHOjSNWrJdtCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T20:01:46Z:3ae83f0bc242c7c37f7a0747ae03ea6bace2604c7f547cbbbda7ad54ed7328e8:UUfiMg1mPMpEB+N/nq+uBfY2k7IY2j7PXxxiH4K/Bci0jZA7xmqwSgsPkMopSJDQ5ue8PKouY+L+dKQggNsIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]
@@ -130,6 +130,57 @@ honored under the daemon's project-config policy (e.g.
 `RYEOS_ALLOW_PROJECT_PROVIDER_CONFIG=1`); otherwise sign the override into
 the active bundle.
 
+## Effort ceilings and variants
+
+A provider config's `schemas.reasoning.effort` declares the efforts it accepts
+as `values`. Two optional keys make effort data a binding can be judged
+against:
+
+- `default`: the effort a request runs at when the binding names none. It must
+  be one of the `values` keys. It is judged against a ceiling, sealed with the
+  launch as the thread's effort, and sent on the wire. It applies to a binding
+  that declares a `reasoning` block (and not when its mode is `disabled`); a
+  binding with no `reasoning` block sends no effort, and the provider's own
+  default applies, which the node neither judges nor caps.
+  Without a `default` the provider applies its own default on the wire, which
+  nothing here can judge.
+- `order`: the efforts from lowest to highest. It must name every `values` key
+  exactly once, with no extras and no repeats; a config that does not is
+  refused when it loads. Order never comes from the `values` map or from the
+  order of keys in the file.
+
+A model binding's `reasoning` block may set `max_effort`, the highest effort
+that binding may run at. The launch judges it before any provider contact:
+
+- the effective effort is the binding's `effort`, else the provider's
+  `default`;
+- a binding that sets `max_effort` against a provider that declares no `order`
+  is refused with `effort_order_absent`. The refusal is on the binding, and
+  names the provider;
+- an effective effort above `max_effort` by `order` is refused with
+  `effort_above_ceiling`, carrying the `requested` effort, the `ceiling` and
+  the `order`. A provider `default` above the ceiling is refused the same way,
+  at admission. Nothing is clamped: an effort is run as written or refused;
+- a `max_effort` or an effort that is not in `order` is refused as an unknown
+  effort (`model_reasoning_unsupported`);
+- a binding with no `max_effort` is not judged and needs no `order`.
+
+`max_effort` is judged and then dropped: the reasoning sealed with a thread
+keeps its `{mode, effort}` shape, so a thread launched under a ceiling seals
+the same snapshot as one without. When the effort came from the provider's
+`default`, that effort is what is sealed, so what was judged is what runs. A thread's effort is fixed by its sealed
+binding and the hash-pinned provider config, so changing a provider's `default`
+later never moves a running thread or a plain continuation; only a new launch,
+or an operator rebind, judges the current config again.
+
+An effort variant of a model is its own signed binding item (for example one
+binding for a tier at `high` and another at `max`). Each is a separate option
+with its own opaque `option_id`, so each is one sealable configuration and a
+rebind is judged per option. There is no variant field on a row.
+
+A node older than this change refuses a provider config that carries `default`
+or `order`, and a binding that carries `max_effort`, as unknown keys.
+
 ## Reading the model choices
 
 `models.options` reads the model a thread or an item runs with and the model
@@ -148,9 +199,23 @@ reference is refused with `model_options_item_ref_invalid`. It needs the capabil
   operator rebind. Each row has an opaque `option_id`, `tier`, `provider`,
   `model`, `context_window` and `enabled`. A disabled row carries a `reason`:
   `rebind_operator_only` (every row, for a caller who is not the operator),
-  `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable` or
-  `context_window_below_carry_minimum` (the window is under `carry_minimum`,
-  the signed floor for a rebind). A runtime whose binding is signed
+  `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable`,
+  `model_target_invalid` or `model_context_window_invalid` (the binding's
+  `model` block carries a value the launch refuses: a `reasoning` block with an
+  unknown key, a blank or over-long provider or model name, a model name with
+  a control character, or a context window of zero; the code is the launch's
+  own, for explicit and routed-tier blocks alike),
+  `binding_untrusted` (the binding is installed but the launch would refuse it
+  at the model binding: its kind, source space or trust class is not one the
+  runtime's contract admits, judged by the launch's own function),
+  `effort_order_absent` or `effort_above_ceiling` (the binding sets a
+  `max_effort` that the launch would refuse, judged over the provider's signed
+  effort schema by the launch's own function: the row is listed disabled and
+  carries `reason_detail` with the same fields the launch refusal carries,
+  `provider_id`, `requested`, `ceiling` and `order`, never an enabled row that
+  the launch then refuses; a disabled row for any other reason carries no
+  detail) or `context_window_below_carry_minimum` (the window is under
+  `carry_minimum`, the signed floor for a rebind). A runtime whose binding is signed
   `continuation_rebind: never` (the default when the field is absent) lets no
   one replace the model, the operator included: the read says
   `rebindable: false` and lists no choices, and the judgement behind that is
@@ -162,6 +227,35 @@ The provider and model names are copied from the signed routing. A routing
 that is absent or invalid is refused with `model_routing_missing` or
 `model_routing_invalid`, never answered with an empty list. A thread you do not
 own is not found. No cost or spend is returned.
+
+### Rebinding the model of a continuation
+
+A continuation that names a different model at the `model` ref binding is
+checked before any successor thread exists, and refused with a typed code:
+
+- `rebind_operator_only` (HTTP 403): the caller is not the operator. It is
+  judged on the names the request asks to replace, before anything about their
+  values is read: what the thread's sealed runtime contract declares as
+  `continuation_rebind` for each name decides. `operator` means only the
+  operator may replace it, so any other caller is refused this way, whatever
+  the value is (an offered choice, the current binding, a malformed reference).
+  `never`, or a name the contract does not declare, means no one may replace
+  it, and the refusal is `continuation_rebind_never` (HTTP 403) for everyone,
+  the operator included. The refusal says nothing about the thread or the
+  choices.
+- `model_choice_not_offered` (HTTP 409): the model named is not an enabled
+  choice in the `models.options` list for that thread. The check is made over
+  the same list, with the same reasons, as that read gives the operator, so a
+  choice shown as disabled there is refused here. The refusal carries the
+  opaque `option_id` of what was named (never the reference) and a `reason`:
+  the disabled reason when the choice is listed but disabled, `not_listed`
+  when it is not listed or the thread has no sealed model binding, and
+  `continuation_rebind_never` when the runtime lets no one replace the model.
+
+A retry of a rebind that already produced its successor is answered from that
+successor. It is still judged by name first (the operator and `never` checks
+above apply to the retry too); only the membership check, that the model named
+is an enabled choice in the list, is skipped.
 
 ## API Keys
 

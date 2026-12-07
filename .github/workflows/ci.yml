@@ -1243,8 +1243,14 @@ jobs:
 
   test-shard:
     name: Workspace tests shard ${{ matrix.shard }}/8
-    if: ${{ needs.reuse.outputs.skip != 'true' }}
-    needs: [reuse, bundles, workspace-archive, classify]
+    # The shards start after the workspace archive (about 30 minutes), when the
+    # cheap policy jobs (5 to 8 minutes) are long done, so waiting on them adds
+    # no time to a green run and spares the shards' hour when one of them failed.
+    # A status function in the condition turns off the implicit "every need
+    # succeeded", so each original need is checked here; a skipped policy job
+    # does not stop the shards.
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.reuse.result == 'success' && needs.bundles.result == 'success' && needs.workspace-archive.result == 'success' && needs.classify.result == 'success' && needs.static-policy.result != 'failure' && needs.rust-policy.result != 'failure' }}
+    needs: [reuse, bundles, workspace-archive, classify, static-policy, rust-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -2113,11 +2119,13 @@ jobs:
 
   e2e-shard:
     name: Daemon e2e shard ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: [reuse, classify, e2e-archive]
+    # Held for the cheap policy jobs the same way as the workspace shards (see
+    # test-shard): the e2e archive takes far longer than they do.
+    needs: [reuse, classify, e2e-archive, static-policy, rust-policy]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.reuse.result == 'success' && needs.classify.result == 'success' && needs.e2e-archive.result == 'success' && needs.static-policy.result != 'failure' && needs.rust-policy.result != 'failure' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -2919,11 +2927,15 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 4 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 8 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
             process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
-            process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence
+            process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence \
+            process_control::scope::tests::scope_native_retired_leaf_absent_under_its_parent_proves_the_scope_empty \
+            process_control::scope::tests::scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling \
+            process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit \
+            process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit
 
       - name: Group 4 - root
         run: |
@@ -2991,7 +3003,7 @@ jobs:
           LILLUX_PRIVATE_SOURCE_NATIVE: "1"
         run: |
           "$RUNNER_TEMP/run-probe" private_source_owner \
-            cargo test -p lillux --locked --test private_source_owner
+            cargo test -p lillux --locked --features test-support --test private_source_owner
 
       - name: Native probe - root overlay (root)
         env:
