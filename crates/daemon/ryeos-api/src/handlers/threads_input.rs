@@ -62,48 +62,12 @@ pub struct Request {
     pub title: Option<String>,
 }
 
-use ryeos_app::thread_lifecycle::TITLE_FACET_KEY;
-/// Longest accepted title, in Unicode scalar values.
-const TITLE_MAX_SCALARS: usize = 160;
-/// Longest stretch of `input` a derived title keeps, in Unicode scalar values.
-const DERIVED_TITLE_MAX_SCALARS: usize = 80;
+use ryeos_app::thread_lifecycle::{TITLE_FACET_KEY, derive_title};
 
-/// An explicit title: trimmed, 1..=160 Unicode scalars, no control characters.
+/// An explicit title: trimmed, 1..=160 Unicode scalars, no control
+/// characters. The check is the one `threads.set_facet` runs for a rename.
 fn validate_title(raw: &str) -> Result<String, HandlerError> {
-    let title = raw.trim();
-    let scalars = title.chars().count();
-    if scalars == 0 || scalars > TITLE_MAX_SCALARS {
-        return Err(HandlerError::BadRequest(format!(
-            "title must be 1..={TITLE_MAX_SCALARS} characters after trimming; got {scalars}"
-        )));
-    }
-    if title.chars().any(char::is_control) {
-        return Err(HandlerError::BadRequest(
-            "title must not contain control characters".to_string(),
-        ));
-    }
-    Ok(title.to_string())
-}
-
-/// The default title for operator `input`: its first non-empty line with
-/// whitespace and control characters collapsed to single spaces, cut to at
-/// most 80 Unicode scalar values on a scalar boundary, with a single `…`
-/// appended only when something was cut. `None` when no line has any text.
-fn derive_title(input: &str) -> Option<String> {
-    let line = input.split(['\n', '\r']).find_map(|line| {
-        let collapsed = line
-            .split(|c: char| c.is_whitespace() || c.is_control())
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        (!collapsed.is_empty()).then_some(collapsed)
-    })?;
-    let mut scalars = line.chars();
-    let kept: String = scalars.by_ref().take(DERIVED_TITLE_MAX_SCALARS).collect();
-    if scalars.next().is_none() {
-        return Some(kept);
-    }
-    Some(format!("{}…", kept.trim_end()))
+    ryeos_app::thread_lifecycle::validate_title(raw).map_err(HandlerError::BadRequest)
 }
 
 #[derive(serde::Deserialize)]
@@ -1328,6 +1292,7 @@ mod tests {
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     ) -> ryeos_app::state_store::ThreadDetail {
         ryeos_app::state_store::ThreadDetail {
+            title: None,
             thread_id: "T-identity".to_string(),
             chain_root_id: "T-identity".to_string(),
             kind: "directive_run".to_string(),

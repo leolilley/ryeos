@@ -2569,6 +2569,34 @@ pub fn thread_facet_value_bytes(
     })
 }
 
+/// One facet's text, or `None` when the thread has no such facet, the value is
+/// over `max_value_bytes`, or it is not UTF-8. The length is judged in SQL
+/// before the BLOB is read.
+pub fn thread_facet_text(
+    db: &ProjectionDb,
+    thread_id: &str,
+    key: &str,
+    max_value_bytes: usize,
+) -> anyhow::Result<Option<String>> {
+    db.with_sql(|connection| {
+        let value: Option<Option<Vec<u8>>> = connection
+            .query_row(
+                "SELECT CASE WHEN length(value) <= ?3 THEN value ELSE NULL END \
+                 FROM thread_facets WHERE thread_id = ?1 AND key = ?2",
+                rusqlite::params![
+                    thread_id,
+                    key,
+                    i64::try_from(max_value_bytes).unwrap_or(i64::MAX)
+                ],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?;
+        Ok(value
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok()))
+    })
+}
+
 /// Aggregate facet cardinality/content for selected threads without selecting
 /// any value BLOBs. Callers use this as a preflight before the guarded fetch.
 pub fn thread_facet_stats_many(

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T07:48:25Z:a19159242cde8a1e79d1c5b12de52dd104b1c555306604ca4cad427e63e586d4:plvsR55a9Xvstaxj1ZJOY4hbSTyNWWhrBtWnvd3DAaW21O6624/LODH3N8KKaDgqCLwBSaXOaJnSWSpJIYFWBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T03:40:29Z:87508a4993a62b54b06a77418e0858076dcb597491715930443dcc1e02755521:6vQO19is5BJVGsbtCmPIMfFvtK0BOthdzqWB7jXm6S6qjt9yLQKDaH5ln7c4FOogqY/AjG/sIn4VyqpoHT0rBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -47,6 +47,7 @@ disclosure:
     - "/artifacts/*/artifact_type"
     - "/artifacts/*/content_hash"
   free_text:
+    - "/thread/title"
     - "/thread/requested_by"
     - "/thread/project_root"
     - "/thread/project/path"

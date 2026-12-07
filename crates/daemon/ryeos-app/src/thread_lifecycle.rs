@@ -475,6 +475,76 @@ pub struct ThreadView {
 /// The facet key under which a thread's title is stored.
 pub const TITLE_FACET_KEY: &str = "title";
 
+/// Longest accepted stated title (and rename), in Unicode scalar values.
+pub const TITLE_MAX_SCALARS: usize = 160;
+
+/// Longest stretch of text a derived title keeps, in Unicode scalar values.
+pub const DERIVED_TITLE_MAX_SCALARS: usize = 80;
+
+/// A stated title or rename: trimmed, `1..=TITLE_MAX_SCALARS` Unicode scalars,
+/// no control characters. The refusal is the sentence a caller reads. This is
+/// the one check every path that stores a stated title runs.
+pub fn validate_title(raw: &str) -> Result<String, String> {
+    let title = raw.trim();
+    let scalars = title.chars().count();
+    if scalars == 0 || scalars > TITLE_MAX_SCALARS {
+        return Err(format!(
+            "title must be 1..={TITLE_MAX_SCALARS} characters after trimming; got {scalars}"
+        ));
+    }
+    if title.chars().any(char::is_control) {
+        return Err("title must not contain control characters".to_string());
+    }
+    Ok(title.to_string())
+}
+
+/// The default title for `text`: its first non-empty line with whitespace and
+/// control characters collapsed to single spaces, cut to at most
+/// `DERIVED_TITLE_MAX_SCALARS` Unicode scalar values on a scalar boundary, with
+/// a single `…` appended only when something was cut. `None` when no line has
+/// any text.
+pub fn derive_title(text: &str) -> Option<String> {
+    let line = text.split(['\n', '\r']).find_map(|line| {
+        let collapsed = line
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!collapsed.is_empty()).then_some(collapsed)
+    })?;
+    let mut scalars = line.chars();
+    let kept: String = scalars.by_ref().take(DERIVED_TITLE_MAX_SCALARS).collect();
+    if scalars.next().is_none() {
+        return Some(kept);
+    }
+    Some(format!("{}…", kept.trim_end()))
+}
+
+/// The title a launch with no stated title and no input text gets: the last
+/// segment of its item ref (`directive:a/b/plan` titles `plan`), cleaned as
+/// [`derive_title`] cleans text. Reads the item ref and nothing else.
+pub fn item_ref_title(item_ref: &str) -> Option<String> {
+    let segment = item_ref
+        .rsplit(['/', ':'])
+        .find(|segment| !segment.trim().is_empty())?;
+    derive_title(segment)
+}
+
+/// `facets` with a title added from `item_ref` when none is stated. A stated
+/// title (a caller's, a schedule's, or one derived from input) always wins.
+pub fn facets_with_default_title(
+    facets: &BTreeMap<String, String>,
+    item_ref: &str,
+) -> BTreeMap<String, String> {
+    let mut out = facets.clone();
+    if !out.contains_key(TITLE_FACET_KEY)
+        && let Some(title) = item_ref_title(item_ref)
+    {
+        out.insert(TITLE_FACET_KEY.to_string(), title);
+    }
+    out
+}
+
 /// A `ThreadListItem` projection decorated with daemon-authored
 /// [`ExecutionFacts`], follow lineage, and staged-input depth — the list-row
 /// analogue of [`ThreadView`].
@@ -8991,6 +9061,61 @@ mod tests {
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
+
+    #[test]
+    fn a_stated_title_is_trimmed_bounded_and_free_of_control_characters() {
+        assert_eq!(
+            validate_title("  Plan the move  ").unwrap(),
+            "Plan the move"
+        );
+        assert_eq!(
+            validate_title(&"x".repeat(TITLE_MAX_SCALARS))
+                .unwrap()
+                .chars()
+                .count(),
+            TITLE_MAX_SCALARS
+        );
+        for bad in [
+            String::new(),
+            "   ".to_string(),
+            "x".repeat(TITLE_MAX_SCALARS + 1),
+            "a\nb".to_string(),
+            "a\u{7}b".to_string(),
+        ] {
+            assert!(validate_title(&bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn an_item_ref_titles_a_thread_by_its_last_segment_and_never_exceeds_80() {
+        assert_eq!(
+            item_ref_title("directive:team/plans/weekly_review").as_deref(),
+            Some("weekly_review")
+        );
+        assert_eq!(item_ref_title("tool:solo").as_deref(), Some("solo"));
+        assert_eq!(item_ref_title("directive:a/b/").as_deref(), Some("b"));
+        assert_eq!(item_ref_title(""), None);
+        let long = format!("directive:a/{}", "n".repeat(500));
+        let title = item_ref_title(&long).unwrap();
+        assert!(title.chars().count() <= DERIVED_TITLE_MAX_SCALARS + 1);
+        assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn a_default_title_never_replaces_a_stated_one() {
+        let none = BTreeMap::new();
+        let defaulted = facets_with_default_title(&none, "directive:a/review");
+        assert_eq!(
+            defaulted.get(TITLE_FACET_KEY).map(String::as_str),
+            Some("review")
+        );
+        let stated = BTreeMap::from([(TITLE_FACET_KEY.to_string(), "Mine".to_string())]);
+        let kept = facets_with_default_title(&stated, "directive:a/review");
+        assert_eq!(kept.get(TITLE_FACET_KEY).map(String::as_str), Some("Mine"));
+        let other = BTreeMap::from([("fleet".to_string(), "r1".to_string())]);
+        let both = facets_with_default_title(&other, "directive:a/review");
+        assert_eq!(both.len(), 2);
+    }
 
     #[test]
     fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {

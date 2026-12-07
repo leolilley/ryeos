@@ -1,6 +1,10 @@
 //! Thread lists, details, results, usage and execution trees.
 use super::*;
 
+/// Largest stored title the exact thread read returns, in bytes; the stated
+/// bound is 160 scalars, so a longer stored value is not a title.
+const MAX_THREAD_TITLE_FACET_BYTES: usize = 4096;
+
 pub(super) fn thread_detail_from_committed_snapshot(
     snapshot: ThreadSnapshot,
     runtime: RuntimeInfo,
@@ -18,6 +22,8 @@ pub(super) fn thread_detail_from_committed_snapshot(
         }
     });
     ThreadDetail {
+        // Only the exact thread read carries a title.
+        title: None,
         thread_id: snapshot.thread_id,
         chain_root_id: snapshot.chain_root_id,
         kind: snapshot.kind_name,
@@ -118,7 +124,17 @@ impl StateStore {
             None
         };
 
+        // The title is the stored `title` facet, read as stored; nothing is
+        // derived here.
+        let title = queries::thread_facet_text(
+            g.state_db.projection(),
+            thread_id,
+            crate::thread_lifecycle::TITLE_FACET_KEY,
+            MAX_THREAD_TITLE_FACET_BYTES,
+        )?;
+
         Ok(Some(ThreadDetail {
+            title,
             thread_id: thread_row.thread_id,
             chain_root_id: thread_row.chain_root_id,
             kind: thread_row.kind,
@@ -1148,6 +1164,7 @@ impl StateStore {
                 None
             };
             children.push(ThreadDetail {
+                title: None,
                 // Display projection, like the other list fields. Exact get
                 // and retained-result import perform immutable verification.
                 result_project_snapshot_hash: row.result_project_snapshot_hash,
@@ -1201,6 +1218,7 @@ impl StateStore {
                 None
             };
             threads.push(ThreadDetail {
+                title: None,
                 // Do not reread/revalidate the complete chain head per row.
                 // List data is not retained-result import authority.
                 result_project_snapshot_hash: row.result_project_snapshot_hash,
@@ -1405,6 +1423,7 @@ impl StateStore {
                 None
             };
             details.push(ThreadDetail {
+                title: None,
                 // Reconciliation enumerates projected rows; exact authority
                 // remains with the operation that consumes the coordinate.
                 result_project_snapshot_hash: row.result_project_snapshot_hash,
