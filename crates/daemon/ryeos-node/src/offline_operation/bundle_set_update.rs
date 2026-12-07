@@ -38,8 +38,8 @@ pub struct ExactCoordinate {
     pub set_hash: String,
 }
 
-/// Whether a signed update may roll the catalog back. The two values are the
-/// strings a grant can bind.
+/// Whether a signed update may roll the catalog back. `Allowed` is accepted
+/// only from the local operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CatalogRollback {
@@ -61,8 +61,8 @@ pub struct BundleSetUpdateArguments {
     /// Whether the coordinate may sit below the node's catalog high-water. The
     /// head rolled back to is exactly
     /// `coordinate.catalog_publication_attestation_hash`; applying never lowers
-    /// the stored high-water. A string, not a boolean, because a grant binds an
-    /// argument by string equality; always stated, never defaulted.
+    /// the stored high-water. Always stated, never defaulted; who may sign
+    /// `"allowed"` is judged by the signer class (the local operator only).
     pub catalog_rollback: CatalogRollback,
 }
 
