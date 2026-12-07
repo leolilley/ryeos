@@ -2426,6 +2426,13 @@ pub(crate) fn seal_current_init_completion(
         .join("node/identity/private_key.pem");
     let node_key = lillux::crypto::load_signing_key(&node_key_path)?;
     let node_fingerprint = compute_fingerprint(&node_key.verifying_key());
+    // The policy read below judges against the key opened here, held for
+    // this process once its header and public identity agree with it.
+    ryeos_node_runtime::identity::establish_opened_node_identity(
+        app_root,
+        &ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key.clone())?,
+    )
+    .context("the node identity sources disagree; the init completion is not sealed")?;
 
     let vault_path = app_root
         .join(ryeos_engine::AI_DIR)
@@ -6568,7 +6575,7 @@ mod tests {
         operator_applies_native_capacity(state, lock, operator_body.clone());
         let in_force = crate::native_capacity::load_existing_capacity_binding(
             state,
-            &ryeos_node_runtime::identity::node_identity_fingerprint(state).unwrap(),
+            &ryeos_node_runtime::identity::node_identity_fingerprint_unopened(state).unwrap(),
             &as_capacity_policy(&operator_body),
         )
         .expect("the binding in force");

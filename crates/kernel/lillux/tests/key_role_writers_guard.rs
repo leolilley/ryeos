@@ -50,6 +50,13 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "<no function>",
         "write_authorized_key_toml",
     ),
+    // The daemon's start writes an absent public identity from the node key
+    // it just opened, before checking the two agree, as repair does.
+    (
+        "crates/bin/daemon/src/bootstrap.rs",
+        "establish_node_identity",
+        "write_public_identity",
+    ),
     (
         "crates/bin/daemon/src/bootstrap.rs",
         "repair_daemon_local",

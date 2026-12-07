@@ -296,7 +296,7 @@ impl<'a> BundleBootstrapLoader<'a> {
         // Registrations are node state, written only with the node key
         // (`bundle_transaction`). A registration signed by any other pinned
         // key, a publisher's included, is refused.
-        let node_fingerprint = crate::identity::node_identity_fingerprint(self.app_root)?;
+        let node_fingerprint = crate::identity::node_fingerprint_for_trust(self.app_root)?;
         for path in files {
             let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)?;
             ryeos_engine::trust::require_document_signer(
@@ -476,6 +476,9 @@ mod tests {
                 &root.path().join(".ryeos/node/identity/private_key.pem"),
             )
             .unwrap();
+            identity
+                .write_public_identity(&ryeos_engine::trust::node_public_identity_path(root.path()))
+                .unwrap();
             let publisher = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
             let trust = TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
@@ -782,6 +785,25 @@ mod tests {
         let loaded = node.loader().load_bundle_section().unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].name, "core");
+    }
+
+    #[test]
+    fn a_swapped_key_file_header_refuses_the_registrations_typed() {
+        let node = Node::new();
+        node.register("core");
+        // The header now names the publisher's key: registrations it signed
+        // must not be judged node-owned, and the read is refused outright.
+        crate::identity::swap_node_key_file_header_for_tests(
+            node.root.path(),
+            &node.publisher.verifying_key(),
+        );
+        let refused = node.loader().load_registrations().unwrap_err();
+        assert_eq!(
+            crate::identity::NodeIdentityRefusal::find(&refused)
+                .map(crate::identity::NodeIdentityRefusal::code),
+            Some(crate::identity::NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
     }
 
     #[test]

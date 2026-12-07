@@ -41,6 +41,8 @@ pub(crate) fn load_signed_maintenance_snapshot(
     config: &Config,
     identity: &NodeIdentity,
 ) -> Result<NodePolicySnapshot> {
+    ryeos_node_runtime::identity::establish_opened_node_identity(&config.app_root, identity)
+        .context("the node identity sources disagree; offline maintenance does not run")?;
     let trust =
         ryeos_engine::trust::TrustStore::from_registry(*identity.verifying_key(), Vec::new())
             .context("build node-only trust for offline maintenance")?;

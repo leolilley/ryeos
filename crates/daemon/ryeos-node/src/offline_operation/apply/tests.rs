@@ -330,6 +330,71 @@ fn a_local_operators_request_is_applied_and_receipted() {
     );
 }
 
+/// Replace the node public identity with `other`'s self-signed one.
+fn swap_public_identity(root: &Path, other: &SigningKey) {
+    NodeIdentity::from_signing_key(other.clone())
+        .unwrap()
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(root))
+        .unwrap();
+}
+
+/// Replace the public key in the node key file's clear header with
+/// `other`'s, leaving the sealed body as it is.
+fn swap_key_file_header(root: &Path, other: &SigningKey) {
+    let key_path = RuntimeRoot::new(root.to_path_buf()).node_signing_key_path();
+    let mut document: Value = serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+    document["public"] = Value::String(format!(
+        "ed25519:{}",
+        base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+    ));
+    std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+}
+
+#[test]
+fn an_identity_only_swap_applies_nothing_and_leaves_the_request_queued() {
+    let fx = fixture();
+    let name = fx.drop_request(&fx.sign(fx.restart_body()));
+    swap_public_identity(fx.path(), &SigningKey::from_bytes(&[61u8; 32]));
+    let report = fx.run();
+    match &report.skipped {
+        Some(Skipped::NodeIdentityRefused(detail)) => assert!(
+            detail.contains(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{detail}"
+        ),
+        other => panic!("expected a refused node identity, got {other:?}"),
+    }
+    assert!(report.applied.is_empty());
+    assert_eq!(fx.inbox_names(), [format!("{name}.json")]);
+    assert_eq!(fx.ledger().last_sequence, 0);
+}
+
+#[test]
+fn a_header_and_public_identity_swap_applies_nothing_and_leaves_the_request_queued() {
+    let fx = fixture();
+    let name = fx.drop_request(&fx.sign(fx.restart_body()));
+    let other = SigningKey::from_bytes(&[62u8; 32]);
+    swap_key_file_header(fx.path(), &other);
+    swap_public_identity(fx.path(), &other);
+    // The two unopened sources agree, which is all a stopped-node read sees.
+    assert_eq!(
+        ryeos_node_runtime::identity::node_identity_fingerprint_unopened(fx.path()).unwrap(),
+        fingerprint(&other)
+    );
+    // Application judges only against the opened key, which is not that
+    // key (the swapped header no longer opens the sealed key at all).
+    let report = fx.run();
+    assert!(
+        matches!(
+            report.skipped,
+            Some(Skipped::NodeIdentityUnreadable(_) | Skipped::NodeIdentityRefused(_))
+        ),
+        "{:?}",
+        report.skipped
+    );
+    assert!(report.applied.is_empty());
+    assert_eq!(fx.inbox_names(), [format!("{name}.json")]);
+}
+
 #[test]
 fn startup_reports_every_fact_and_the_ledger_head() {
     let fx = fixture();

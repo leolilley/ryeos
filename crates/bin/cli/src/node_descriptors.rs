@@ -114,6 +114,46 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// A node root holding a key file and its self-signed public identity,
+    /// whose key file header has then been swapped to name another key.
+    fn node_with_a_swapped_key_file_header() -> tempfile::TempDir {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let key_path = ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
+            .node_signing_key_path();
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(root.path()))
+            .unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[47u8; 32]);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+        document["public"] = serde_json::Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        root
+    }
+
+    /// The pre-launch policy read (`ryeos start`'s upgrade check compiles the
+    /// policy through it) refuses a swapped key file header typed.
+    #[test]
+    fn the_pre_launch_policy_read_refuses_a_swapped_key_file_header_typed() {
+        let root = node_with_a_swapped_key_file_header();
+        let refused = load_verified_policy_snapshot_with_trust(
+            root.path(),
+            &ryeos_engine::trust::TrustStore::empty(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            ryeos_node_runtime::identity::NodeIdentityRefusal::find(&refused)
+                .map(ryeos_node_runtime::identity::NodeIdentityRefusal::code),
+            Some(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
+    }
+
     fn source_command(bundle: &str, file: &str) -> ryeos_runtime::CommandDef {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../bundles")
