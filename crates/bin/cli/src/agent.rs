@@ -817,14 +817,17 @@ mod tests {
         let signed = state.handle(request(Some(b"pw")), &peer(), now).0.unwrap();
         let bytes = B64.decode(signed["signature"].as_str().unwrap()).unwrap();
         let signature = lillux::crypto::Signature::from_slice(&bytes).unwrap();
+        // Event signatures cover the bare hex of the event digest, the text
+        // the record reader verifies; the tagged form names the event.
         let digest = body.digest().unwrap();
-        lillux::crypto::verify_ed25519(&fx.key.verifying_key(), digest.as_bytes(), &signature)
+        let signed_text = digest.strip_prefix("sha256:").unwrap();
+        lillux::crypto::verify_ed25519(&fx.key.verifying_key(), signed_text.as_bytes(), &signature)
             .unwrap();
         let (status, _) = state.handle(Request::Status, &peer(), now);
         let status = status.unwrap();
         let entry = &status["recent_signatures"][0];
         assert_eq!(entry["domain"], PRINCIPAL_EVENT_DOMAIN);
-        assert_eq!(entry["signed_digest"], digest);
+        assert_eq!(entry["signed_digest"], signed_text);
     }
 
     #[test]
