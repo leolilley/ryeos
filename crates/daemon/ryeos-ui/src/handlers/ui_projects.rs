@@ -1876,7 +1876,7 @@ fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<Pri
         return PrincipalStore::resolve_with(&resolver, &user_principal_id);
     }
     require_local_store_principal(ctx, state)?;
-    PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)
+    PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)
 }
 
 async fn locked_principal_store(
@@ -1891,7 +1891,7 @@ async fn locked_principal_store(
         return PrincipalStore::locked_with(&resolver, &user_principal_id).await;
     }
     require_local_store_principal(ctx, state)?;
-    PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await
+    PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await
 }
 
 fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
@@ -2049,7 +2049,7 @@ pub(crate) fn authorize_launch_project(
     let requested = canonical_project_root(requested_root, &state.config.app_root)?;
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
-    let store = PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)?;
+    let store = PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)?;
     let registered_project_id = store
         .load_projects()?
         .projects
@@ -2070,7 +2070,7 @@ pub(crate) async fn lock_launch_project_registration(
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
     let store = if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-        PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await?
+        PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await?
     } else {
         let resolver = HostedPrincipalResolver::for_app_root(
             &state.config.app_root,
@@ -2100,6 +2100,15 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
     left == right
 }
 
+/// Registering a project root writes the owner's project registry at a path
+/// the caller names, so every alias of projects/add declares live-project
+/// write beside its own execute capability (ruling 1.254 item 7). The signed
+/// items carry the same pair; a test pins them equal.
+const PROJECTS_ADD_CAPS: &[&str] = &[
+    "ryeos.execute.service.projects/add",
+    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
+];
+
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
         descriptor!($name, $service_ref, $endpoint, $handler, &[]);
@@ -2128,7 +2137,7 @@ descriptor!(
     "service:projects/add",
     "projects.add",
     handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    PROJECTS_ADD_CAPS
 );
 descriptor!(
     PROJECTS_FORGET_DESCRIPTOR,
@@ -2160,7 +2169,7 @@ descriptor!(
     "service:ui/projects/add",
     "ui.projects.add",
     handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    PROJECTS_ADD_CAPS
 );
 descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2185,7 +2194,7 @@ descriptor!(
     "service:ui/ryeos-ui/projects/add",
     "ui.ryeos.projects.add",
     handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    PROJECTS_ADD_CAPS
 );
 descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2306,9 +2315,19 @@ mod tests {
             ),
         ] {
             let cap = format!("ryeos.execute.service.{operation}");
+            // Registering a project root also declares live-project write
+            // (ruling 1.254 item 7).
+            let expected: Vec<&str> = if operation == "projects/add" {
+                vec![
+                    cap.as_str(),
+                    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
+                ]
+            } else {
+                vec![cap.as_str()]
+            };
             assert_eq!(
                 descriptor.required_caps,
-                &[cap.as_str()],
+                expected.as_slice(),
                 "{}",
                 descriptor.service_ref
             );

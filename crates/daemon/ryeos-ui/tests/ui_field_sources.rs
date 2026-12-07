@@ -35,6 +35,7 @@ fn surface_attachment(
 
 #[tokio::test]
 async fn field_sources_use_the_authenticated_ui_read_lane() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     exercise_field_sources(state, true).await;
 }

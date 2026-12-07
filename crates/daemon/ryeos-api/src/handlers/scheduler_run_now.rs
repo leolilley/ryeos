@@ -11,7 +11,8 @@
 //! schedule (`schedule_paused`), a `skip` overlap policy with a fire still
 //! running (`schedule_overlap_skip`), and a same-millisecond collision
 //! (`run_now_collision`). A schedule whose authority cannot hold is refused
-//! where every fire is, at admission, and says so on the fire record.
+//! before the claim too, with the `authority_*` code a timed fire would
+//! record: no fire row is written and the schedule is not paused.
 
 use std::sync::Arc;
 

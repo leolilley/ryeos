@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use lillux::{InheritedReadonlyDocument, PinnedDirectory, PinnedDirectoryIdentity};
 use serde::{Deserialize, Serialize};
 
-pub const HOST_RUNTIME_BINDING_SCHEMA_VERSION: u32 = 2;
+pub const HOST_RUNTIME_BINDING_SCHEMA_VERSION: u32 = 3;
 /// Provider id of a binding the native host service installed and placed.
 pub const HOST_SERVICE_PROVIDER: &str = "host_service";
 /// Provider id of a binding an external supervisor prepared and handed in,
@@ -31,6 +31,9 @@ pub struct SelectedHostRuntime<'a> {
 }
 pub const HOST_RUNTIME_AUTHORITY_FD_ENV: &str = "RYEOS_HOST_RUNTIME_AUTHORITY_FD";
 const MAX_HOST_RUNTIME_DOCUMENT_BYTES: u64 = 64 * 1024;
+/// A host runtime binding with neither an OCI lifecycle nor a controller
+/// reserve: an edited null cannot drop a provisioned node's job ceiling.
+pub const HOST_RUNTIME_RESERVE_ABSENT: &str = "host_runtime_reserve_absent";
 
 /// Administrator-selected host runtime for one exact node incarnation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +45,12 @@ pub struct HostRuntimeBinding {
     pub node_fingerprint: String,
     pub account: lillux::ControllerAccount,
     pub node_resources: lillux::ProcessScopeResourceLimits,
+    /// Memory kept for the daemon, from the administrator's node resources.
+    /// A job's own ceiling is the envelope less this. Always written: null
+    /// only on a binding an OCI hook captured, whose generation carries no
+    /// reserve, and there no job ceiling exists.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub controller_reserve_bytes: Option<u64>,
     pub process_scopes: lillux::ProcessScopeConfiguration,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oci_lifecycle: Option<lillux::OciLifecycleGeneration>,
@@ -90,30 +99,67 @@ impl HostRuntimeBinding {
             node_fingerprint: identity.verified_fingerprint()?,
             account,
             node_resources,
+            controller_reserve_bytes: None,
             process_scopes,
             oci_lifecycle: Some(oci_lifecycle),
         })
     }
 
+    /// A binding for a node whose administrator set its resources: the
+    /// envelope and the controller reserve come from the one record, so the
+    /// reserve here always equals the host service's.
     pub fn capture(
         app_root: &PinnedDirectory,
         node_fingerprint: String,
         account: lillux::ControllerAccount,
-        node_resources: lillux::ProcessScopeResourceLimits,
+        node_resources: &lillux::NodeHostResources,
         process_scopes: lillux::ProcessScopeConfiguration,
     ) -> Result<Self> {
-        let binding = Self {
+        node_resources
+            .validate()
+            .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
+        let binding = Self::unchecked(
+            app_root,
+            node_fingerprint,
+            account,
+            node_resources.envelope(),
+            Some(node_resources.controller_reserve_bytes),
+            process_scopes,
+        )?;
+        binding.validate(app_root.path())?;
+        Ok(binding)
+    }
+
+    fn unchecked(
+        app_root: &PinnedDirectory,
+        node_fingerprint: String,
+        account: lillux::ControllerAccount,
+        node_resources: lillux::ProcessScopeResourceLimits,
+        controller_reserve_bytes: Option<u64>,
+        process_scopes: lillux::ProcessScopeConfiguration,
+    ) -> Result<Self> {
+        Ok(Self {
             schema_version: HOST_RUNTIME_BINDING_SCHEMA_VERSION,
             app_root: app_root.path().to_path_buf(),
             app_root_identity: app_root.identity()?,
             node_fingerprint,
             account,
             node_resources,
+            controller_reserve_bytes,
             process_scopes,
             oci_lifecycle: None,
-        };
-        binding.validate(app_root.path())?;
-        Ok(binding)
+        })
+    }
+
+    /// The memory one job may be given: the envelope less the controller
+    /// reserve. None where the binding carries no reserve (an OCI-captured
+    /// node), and then no job has a ceiling of its own.
+    pub fn job_memory_ceiling(&self) -> Option<u64> {
+        self.controller_reserve_bytes.map(|reserve| {
+            self.node_resources
+                .maximum_memory_bytes
+                .saturating_sub(reserve)
+        })
     }
 
     /// Validate the complete protected binding and return the exact pinned app
@@ -152,6 +198,22 @@ impl HostRuntimeBinding {
         }
         self.account.validate().map_err(anyhow::Error::msg)?;
         self.node_resources.validate().map_err(anyhow::Error::msg)?;
+        match (self.controller_reserve_bytes, &self.oci_lifecycle) {
+            (None, None) => bail!(
+                "{HOST_RUNTIME_RESERVE_ABSENT}: a host runtime without an OCI lifecycle must \
+                 carry the controller reserve its administrator set"
+            ),
+            (Some(reserve), _)
+                if reserve == 0 || reserve >= self.node_resources.maximum_memory_bytes =>
+            {
+                bail!(
+                    "node_resources_reserve_outside_envelope: the controller reserve ({reserve} \
+                     bytes) must be positive and below the node memory ceiling ({} bytes)",
+                    self.node_resources.maximum_memory_bytes
+                )
+            }
+            _ => {}
+        }
         if let Some(lifecycle) = &self.oci_lifecycle {
             lifecycle.validate().map_err(anyhow::Error::msg)?;
             anyhow::ensure!(
@@ -192,11 +254,12 @@ impl HostRuntimeBinding {
         process_scopes: lillux::ProcessScopeConfiguration,
         oci_lifecycle: lillux::OciLifecycleGeneration,
     ) -> Result<Self> {
-        let mut binding = Self::capture(
+        let mut binding = Self::unchecked(
             app_root,
             node_fingerprint,
             account,
             node_resources,
+            None,
             process_scopes,
         )?;
         binding.oci_lifecycle = Some(oci_lifecycle);
@@ -461,6 +524,7 @@ mod tests {
             "node_fingerprint": "a".repeat(64),
             "account": {"implementation": "unix", "uid": 1000, "gid": 1000},
             "node_resources": {"maximum_memory_bytes": 268435456, "maximum_processes": 64},
+            "controller_reserve_bytes": 67108864,
             "process_scopes": {
                 "version": 3,
                 "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
@@ -527,6 +591,70 @@ mod tests {
         assert!(no_capacity.validate().is_err());
     }
 
+    #[test]
+    fn controller_reserve_is_always_written_and_judged_at_load() {
+        // The field is required: an absent reserve is a malformed binding,
+        // never read as "no reserve".
+        let mut absent = binding_value();
+        absent
+            .as_object_mut()
+            .unwrap()
+            .remove("controller_reserve_bytes");
+        assert!(serde_json::from_value::<HostRuntimeBinding>(absent).is_err());
+
+        let binding: HostRuntimeBinding = serde_json::from_value(binding_value()).unwrap();
+        assert_eq!(binding.job_memory_ceiling(), Some(268435456 - 67108864));
+        assert!(
+            serde_json::to_value(&binding).unwrap()["controller_reserve_bytes"]
+                == serde_json::json!(67108864)
+        );
+
+        // An edited null on a binding with no OCI lifecycle is refused typed
+        // before anything else is read.
+        let mut null = binding_value();
+        null["controller_reserve_bytes"] = serde_json::Value::Null;
+        let null: HostRuntimeBinding = serde_json::from_value(null).unwrap();
+        assert_eq!(null.job_memory_ceiling(), None);
+        assert!(
+            serde_json::to_value(&null).unwrap()["controller_reserve_bytes"].is_null(),
+            "null is written explicitly"
+        );
+        let refused = format!("{:#}", null.validate(Path::new("/node")).unwrap_err());
+        assert!(refused.contains(HOST_RUNTIME_RESERVE_ABSENT), "{refused}");
+
+        for reserve in [0_u64, 268435456, 268435457] {
+            let mut outside = binding_value();
+            outside["controller_reserve_bytes"] = reserve.into();
+            let outside: HostRuntimeBinding = serde_json::from_value(outside).unwrap();
+            let refused = format!("{:#}", outside.validate(Path::new("/node")).unwrap_err());
+            assert!(
+                refused.contains("node_resources_reserve_outside_envelope"),
+                "{reserve}: {refused}"
+            );
+        }
+
+        // The reserve is part of the authority identity.
+        let mut changed = binding_value();
+        changed["controller_reserve_bytes"] = 33554432_u64.into();
+        let changed: HostRuntimeBinding = serde_json::from_value(changed).unwrap();
+        assert_ne!(
+            binding.identity_digest().unwrap(),
+            changed.identity_digest().unwrap()
+        );
+    }
+
+    #[test]
+    fn version_two_binding_is_refused() {
+        let mut predecessor = binding_value();
+        predecessor["schema_version"] = 2.into();
+        let predecessor: HostRuntimeBinding = serde_json::from_value(predecessor).unwrap();
+        let refused = format!(
+            "{:#}",
+            predecessor.validate(Path::new("/node")).unwrap_err()
+        );
+        assert!(refused.contains("wrong epoch"), "{refused}");
+    }
+
     #[cfg(unix)]
     fn binding_for_directory(path: &Path, uid: u32, gid: u32) -> HostRuntimeBinding {
         let directory = PinnedDirectory::open(path).unwrap().unwrap();
@@ -537,6 +665,7 @@ mod tests {
             "node_fingerprint": "a".repeat(64),
             "account": {"implementation": "unix", "uid": uid, "gid": gid},
             "node_resources": {"maximum_memory_bytes": 268435456, "maximum_processes": 64},
+            "controller_reserve_bytes": 67108864,
             "process_scopes": {
                 "version": 3,
                 "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}

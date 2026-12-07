@@ -157,7 +157,8 @@ async fn serve_run_now<Ctx: SchedulerContext>(
 /// `trigger_reason` `manual`, which the planner, the cursor and fire
 /// retention's watermark never read, so the schedule's own boundaries,
 /// `max_fires` and next fire are unchanged. The overlap policy applies as it
-/// does to a timed fire.
+/// does to a timed fire. An authority that cannot hold is refused before the
+/// claim: no fire row, no auto-pause.
 pub async fn run_now<Ctx: SchedulerContext>(
     ctx: &Arc<Ctx>,
     spec: &ScheduleSpecRecord,

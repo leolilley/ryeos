@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T20:29:33Z:f13186fd942cda8212eefefd365d5a8c5c717a4c15b19b8fe2420b37e276cb35:UpxW/DYceilp+j4DZ9tpuz1CfDa2MhDuP4EWV4i0jlzMapdDKHOKxfgvea9HGrmpyTwJEo4jCan671Mr3U+oDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T03:49:12Z:7706193bf409668a28ebf8fc11cff29c99f07978c0d08d5dfb0bbad69f3d8363:GcyyVIFTmisSQyRlvkGknORgFK9PnSnAVaurCxCTkNZCt1/UHafx83bo+aCMHY0/CVDiEpEQo7t+SQyNzGJbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -67,10 +67,12 @@ in `total_fires` and in `manual_fires`. The overlap policy applies as for a
 timed fire. Refusals are typed and claim nothing: `schedule_paused` for a
 paused or disabled schedule, `schedule_overlap_skip` when the policy is `skip`
 and a fire is still running, and `run_now_collision` when another fire holds
-the same millisecond (press again). A schedule whose grant has lapsed is
-refused where every fire is, at admission: the manual fire is recorded
-failed with the same code, and the schedule pauses as it would for a timed
-fire.
+the same millisecond (press again). A schedule whose authority no longer
+holds is refused before anything is claimed: the answer is the same code a
+timed fire would record (`authority_revoked`, `authority_expired`,
+`authority_changed` or `authority_narrowed`), no fire row is written and the
+schedule is not paused. Pressing Run now never pauses a schedule; only the next
+timed fire does.
 
 Each schedule `scheduler/list` returns carries `node`: `site_id`, the origin
 site its signed execution authority was sealed for (`site:local` on a single

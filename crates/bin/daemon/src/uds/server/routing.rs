@@ -17,13 +17,28 @@ pub(crate) async fn dispatch_on(
     surface: super::SocketSurface,
 ) -> RpcResponse {
     let lifecycle = super::ready_lifecycle_response(state);
-    dispatch_with_state(request, Some(state), None, &lifecycle, peer, surface).await
+    dispatch_with_state(request, Some(state), None, &lifecycle, peer, None, surface).await
 }
 
+/// The dynamic server's routing without peer credentials, as the tests drive
+/// it; the transport always passes the credentials it read.
+#[cfg(test)]
 pub(super) async fn dispatch_dynamic(
     request: RpcRequest,
     state: &super::DynamicServerState,
     peer: Option<&super::AuthenticatedUnixPeer>,
+    surface: super::SocketSurface,
+) -> RpcResponse {
+    dispatch_dynamic_with_credentials(request, state, peer, None, surface).await
+}
+
+/// Route one request on the dynamic server, with the peer credentials the
+/// transport read; `lifecycle.identity_proof` names them in what it signs.
+pub(super) async fn dispatch_dynamic_with_credentials(
+    request: RpcRequest,
+    state: &super::DynamicServerState,
+    peer: Option<&super::AuthenticatedUnixPeer>,
+    credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
     let lifecycle = state.lifecycle();
@@ -37,6 +52,7 @@ pub(super) async fn dispatch_dynamic(
         application.as_deref(),
         &lifecycle,
         peer,
+        credentials,
         surface,
     )
     .await;
@@ -50,6 +66,7 @@ async fn dispatch_with_state(
     publication: Option<&ryeos_executor::SelectedApplicationPublication>,
     lifecycle: &ryeos_node::LifecycleResponse,
     peer: Option<&super::AuthenticatedUnixPeer>,
+    credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
     // The surface gate precedes routing for both sockets. A refused method is
@@ -61,6 +78,13 @@ async fn dispatch_with_state(
     match request.method.as_str() {
         // Local lifecycle control has no public HTTP surface.
         "lifecycle.status" => lifecycle_status(request.request_id, lifecycle, state),
+
+        // A signed answer to a challenge, proving to a pinned local client
+        // that this process holds the node key. The control socket only: the
+        // callback-only socket admits `runtime.*` alone.
+        "lifecycle.identity_proof" => {
+            identity_proof(request.request_id, &request.params, credentials, state).await
+        }
 
         // The UDS-only health read remains available to ready clients, but it
         // is not a bootstrap alias for lifecycle.status. Before Ready,
@@ -95,6 +119,80 @@ async fn dispatch_with_state(
             }
         }
         other => unknown_method(request.request_id, other),
+    }
+}
+
+/// SHA-256 of this process's own executable image, computed at most once.
+///
+/// A digest taken once stays true for the life of the process: the kernel
+/// refuses writes to the file of an executing image (ETXTBSY), and replacing
+/// that file on disk by rename or unlink, as an upgrade does, leaves
+/// `/proc/self/exe` pointing at the original inode. The bytes of the running
+/// image therefore never change after start. Hashing a large binary on every
+/// proof made a proof slower than a caller's deadline on a loaded host.
+static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<std::result::Result<String, String>> =
+    std::sync::OnceLock::new();
+
+/// The cached digest of this process's own executable image; the first call
+/// computes it, later calls clone it. A failure to read the image is cached
+/// and reported on every call.
+pub(crate) fn own_executable_sha256() -> Result<String> {
+    OWN_EXECUTABLE_SHA256
+        .get_or_init(|| lillux::current_executable_sha256().map_err(|error| format!("{error:#}")))
+        .clone()
+        .map_err(|message| anyhow::anyhow!("{message}"))
+}
+
+/// Compute the executable digest now, so the first identity proof does not
+/// pay for it. A failure is logged and does not stop the daemon: proofs then
+/// report it as unavailable.
+pub fn prime_own_executable_sha256() {
+    if let Err(error) = own_executable_sha256() {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "cannot digest the daemon executable; identity proofs will be unavailable"
+        );
+    }
+}
+
+/// Answer `lifecycle.identity_proof`. The daemon builds the whole signed body
+/// itself from the kernel's peer credentials, its own pid and image, and the
+/// caller's challenge; nothing else of the request is signed. Before the node
+/// signing key is available (no application published yet) the answer is the
+/// unsigned `locked` form.
+async fn identity_proof(
+    request_id: u64,
+    params: &serde_json::Value,
+    credentials: Option<lillux::PeerCredentials>,
+    state: Option<&AppState>,
+) -> RpcResponse {
+    let Some(client) = credentials else {
+        return RpcResponse::err(
+            request_id,
+            ryeos_node::daemon_identity::CODE_PROOF_UNAVAILABLE,
+            "the connection's peer credentials are unavailable",
+        );
+    };
+    let signer = state.map(|state| state.identity.clone());
+    let params = params.clone();
+    let answered = tokio::task::spawn_blocking(move || {
+        ryeos_node::daemon_identity::answer_identity_proof(
+            &params,
+            client,
+            lillux::current_process_credentials().pid,
+            signer.as_deref(),
+            own_executable_sha256,
+        )
+    })
+    .await;
+    match answered {
+        Ok(Ok(response)) => RpcResponse::ok(request_id, json!(response)),
+        Ok(Err(refusal)) => RpcResponse::err(request_id, refusal.code, refusal.message),
+        Err(error) => RpcResponse::err(
+            request_id,
+            ryeos_node::daemon_identity::CODE_PROOF_UNAVAILABLE,
+            format!("identity proof task failed: {error}"),
+        ),
     }
 }
 
@@ -309,6 +407,18 @@ fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_executable_digest_is_computed_once_and_repeated() {
+        let first = own_executable_sha256().unwrap();
+        let second = own_executable_sha256().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 64);
+        let cached = OWN_EXECUTABLE_SHA256
+            .get()
+            .expect("the first call fills the cache");
+        assert_eq!(cached.as_ref().unwrap(), &first);
+    }
 
     #[test]
     fn unknown_method_preserves_code_message_and_request_id() {

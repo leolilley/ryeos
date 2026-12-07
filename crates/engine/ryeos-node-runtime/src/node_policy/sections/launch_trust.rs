@@ -211,8 +211,16 @@ pub fn widens(shipped: &Value, node: &Value) -> bool {
     let (Some(shipped), Some(node)) = (read_current(shipped), read_current(node)) else {
         return true;
     };
-    node.admit.iter().any(|(kind, classes)| {
-        let Some(admitted) = shipped.admit.get(kind) else {
+    // Every field is named, so a field added to the policy is a compile
+    // error here until it is given a rule or stated to grant nothing.
+    let NodeLaunchTrustPolicy {
+        // Checked on reading; grants nothing.
+        schema: _,
+        admit: shipped_admit,
+    } = &shipped;
+    let NodeLaunchTrustPolicy { schema: _, admit } = &node;
+    admit.iter().any(|(kind, classes)| {
+        let Some(admitted) = shipped_admit.get(kind) else {
             return true;
         };
         classes.iter().any(|class| !admitted.contains(class))
