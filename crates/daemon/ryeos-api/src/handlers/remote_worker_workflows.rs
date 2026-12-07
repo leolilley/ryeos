@@ -1560,7 +1560,9 @@ async fn verify_target_launch(
             workspace_outputs: None,
             environment,
             capability_ceiling: _,
-            child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit,
+            child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy::PinAtSpawn {
+                realization: ryeos_state::objects::PinnedChildProjectRealization::CowRetainResult,
+            },
             signer_project: _,
         } if stable_project_identity == &expected_project_identity
             && display_path == Path::new(&operation.target_project_path)
@@ -3048,6 +3050,12 @@ fn exact_snapshot_execution_policy(
         bail!("the local pinned-capture policy does not use a project overlay");
     };
     *include_operator_vault = false;
+    // The driver graph follows a worker turn, and a worker session starts
+    // only on a private copy-on-write project whose result is retained. A
+    // child that merely inherits its parent's realization gets one that
+    // discards its result and the target refuses the session, so the child
+    // is pinned with a retained result.
+    let policy = policy.retain_child_results()?;
     policy.validate()?;
     Ok(policy)
 }
@@ -3209,8 +3217,9 @@ mod tests {
         );
         assert!(plain.environment.exposes_operator_vault());
         // Nothing else differs from the local pinned capture except the
-        // named snapshot source and the overlay's vault flag.
-        let mut expected = plain.clone();
+        // named snapshot source, the overlay's vault flag and the retained
+        // child results.
+        let mut expected = plain.clone().retain_child_results().unwrap();
         if let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { source, .. } =
             &mut expected.project
         {

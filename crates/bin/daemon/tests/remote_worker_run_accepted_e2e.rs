@@ -662,21 +662,152 @@ async fn resume_until_complete(pair: &Pair, source_work_id: &str) -> Result<Valu
             json!({"source_work_id": source_work_id}),
         )
         .await?;
-        ensure!(status.is_success(), "resume refused: {status} {text}");
+        if !status.is_success() {
+            dump_target_diagnostics(&pair.hosted, &format!("resume refused: {status} {text}"))
+                .await;
+            anyhow::bail!("resume refused: {status} {text}");
+        }
         let result = value.get("result").unwrap_or(&value).clone();
         if result["allowed_next_action"] == "pull_result" {
             return Ok(result);
         }
-        ensure!(
-            result["state"] != "failed",
-            "the workflow settled as failed: {text}"
-        );
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "the target's turn did not complete in time: {text}"
-        );
+        if result["state"] == "failed" || std::time::Instant::now() >= deadline {
+            dump_target_diagnostics(&pair.hosted, &format!("resume did not complete: {text}"))
+                .await;
+            anyhow::bail!("the workflow did not complete (failed or timed out): {text}");
+        }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
+}
+
+fn clip(text: &str, limit: usize) -> String {
+    let clipped: String = text.chars().take(limit).collect();
+    if clipped.len() < text.len() {
+        format!("{clipped} ...[clipped]")
+    } else {
+        clipped
+    }
+}
+
+/// `text` without ANSI CSI sequences, such as the colour codes on the
+/// daemon's log level column.
+fn strip_ansi_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.next() == Some('[') {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Print, for a failed run, what the TARGET recorded: every thread it knows
+/// with its record, every chain's events, the worker-execution status of each
+/// worker thread, the thread directories on disk and the filtered tail of the
+/// daemon log. It reads through the harness's own operator key on the target,
+/// never through the delegated grant, and prints no environment values.
+async fn dump_target_diagnostics(target: &DaemonHarness, why: &str) {
+    eprintln!("=== target diagnostics ({why}) ===");
+    let threads = match target.list_threads(500).await {
+        Ok(threads) => threads,
+        Err(error) => {
+            eprintln!("list_threads failed: {error:#}");
+            Vec::new()
+        }
+    };
+    let mut chains = std::collections::BTreeSet::new();
+    for thread in &threads {
+        eprintln!(
+            "thread {} chain {} kind {} status {} item {} requested_by {:?} upstream {:?} successor {:?}",
+            thread.thread_id,
+            thread.chain_root_id,
+            thread.kind,
+            thread.status,
+            thread.item_ref,
+            thread.requested_by,
+            thread.upstream_thread_id,
+            thread.successor_thread_id,
+        );
+        chains.insert(thread.chain_root_id.clone());
+        match target.get_thread(&thread.thread_id).await {
+            Ok(record) => eprintln!("  record: {}", clip(&format!("{record:?}"), 6000)),
+            Err(error) => eprintln!("  get_thread failed: {error:#}"),
+        }
+        if thread.item_ref.starts_with("worker_execution:") {
+            match target
+                .post_execute(
+                    "service:worker-executions/status",
+                    ".",
+                    json!({"chain_root_id": thread.chain_root_id}),
+                )
+                .await
+            {
+                Ok((status, body)) => eprintln!(
+                    "  worker-executions/status: {status} {}",
+                    clip(&body.to_string(), 4000)
+                ),
+                Err(error) => eprintln!("  worker-executions/status failed: {error:#}"),
+            }
+        }
+    }
+    for chain in &chains {
+        match target.chain_events(chain).await {
+            Ok(Some(events)) => {
+                eprintln!("--- chain {chain}: {} events ---", events.len());
+                for (thread, kind, payload) in events {
+                    eprintln!("  {thread} {kind} {}", clip(&payload.to_string(), 1500));
+                }
+            }
+            Ok(None) => eprintln!("--- chain {chain}: unknown to the target ---"),
+            Err(error) => eprintln!("--- chain {chain}: events failed: {error:#}"),
+        }
+    }
+    let threads_dir = target.state_path.join("threads");
+    if let Ok(entries) = std::fs::read_dir(&threads_dir) {
+        for entry in entries.flatten() {
+            let names: Vec<String> = std::fs::read_dir(entry.path())
+                .map(|inner| {
+                    inner
+                        .flatten()
+                        .map(|file| file.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            eprintln!("thread dir {:?}: {names:?}", entry.file_name());
+        }
+    }
+    eprintln!(
+        "stub turn records: {:?}",
+        stub_turn_records(&target.state_path)
+    );
+    let log = strip_ansi_escapes(&target.stderr_so_far());
+    let relevant: Vec<&str> = log
+        .lines()
+        .filter(|line| {
+            line.contains(" WARN ")
+                || line.contains(" ERROR ")
+                || line.contains("dedicated")
+                || line.contains("persistent_session")
+                || line.contains("isolation")
+                || line.contains("worker")
+        })
+        .filter(|line| !line.contains("contention summary"))
+        .collect();
+    let tail = &relevant[relevant.len().saturating_sub(150)..];
+    eprintln!(
+        "--- target daemon log (filtered, last {}) ---\n{}",
+        tail.len(),
+        tail.join("\n")
+    );
 }
 
 /// Read the retained operation back through `status` (the local projection).
@@ -882,7 +1013,10 @@ async fn remote_worker_run_completes_and_reads_back_with_testimony() -> Result<(
             "the receipt names {field}: {receipt}"
         );
     }
-    verify_testimony(&pair, &receipt)?;
+    if let Err(error) = verify_testimony(&pair, &receipt) {
+        dump_target_diagnostics(&pair.hosted, &format!("testimony not verified: {error:#}")).await;
+        return Err(error);
+    }
 
     // The same receipt reads back through `status`.
     let status = status_of(&pair, &source_work_id).await?;

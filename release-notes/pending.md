@@ -131,7 +131,7 @@ A node started with `--app-root` and no matching `RYEOS_APP_ROOT` could write it
 
 ## Remote worker start without the operator vault
 
-`ryeos remote worker run` now asks the target to launch the workflow with the project overlay that does not expose the target's operator vault, so the delegated principal needs no `ryeos.use.vault.operator` grant on the target. The worker still takes its credential from the target's own profile. A workflow operation started by an earlier build and not yet finished carries a launch contact computed over the old policy; the source refuses to continue it with the typed `remote_worker_retained_contact_differs` (HTTP 409).
+`ryeos remote worker run` now asks the target to launch the workflow with the project overlay that does not expose the target's operator vault, so the delegated principal needs no `ryeos.use.vault.operator` grant on the target. The worker still takes its credential from the target's own profile. The driver graph's worker turn now runs on a private copy of the project that retains its result: before, the target refused to start the worker session and the workflow settled as failed. A workflow operation started by an earlier build and not yet finished carries a launch contact computed over the old policy; the source refuses to continue it with the typed `remote_worker_retained_contact_differs` (HTTP 409).
 
 Detector: none: runtime remote-worker operations are rows of the node's sync-job store that no upgrade detector reads; only `resume` of an unfinished operation meets the refusal.
 Operator steps:
