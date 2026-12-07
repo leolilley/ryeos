@@ -2421,6 +2421,15 @@ fn extract_remote_wait_result(response: Value) -> Result<Value> {
     let result = envelope
         .remove("result")
         .ok_or_else(|| anyhow::anyhow!("remote wait response omitted its service result"))?;
+    // A node that trusts a publicly known key tells every caller so. The line
+    // is for a person; this caller is a node and reads no notice, but a text
+    // notice never makes the answer unknown.
+    if envelope
+        .get("trust_notice")
+        .is_some_and(serde_json::Value::is_string)
+    {
+        envelope.remove("trust_notice");
+    }
     if !envelope.is_empty() {
         anyhow::bail!(
             "remote wait response has unknown top-level fields: {}",
@@ -5306,9 +5315,38 @@ mod tests {
                 "result": {},
                 "unexpected": true
             }),
+            // Only a text notice is tolerated, never another shape under its name.
+            serde_json::json!({
+                "thread": {"thread_id": "svc-1787790000000-deadbeef", "status": "completed"},
+                "result": {},
+                "trust_notice": {"text": "x"}
+            }),
+            serde_json::json!({
+                "thread": {"thread_id": "svc-1787790000000-deadbeef", "status": "completed"},
+                "result": {},
+                "trust_notice": "x",
+                "unexpected": true
+            }),
         ] {
             assert!(extract_remote_wait_result(invalid).is_err());
         }
+    }
+
+    /// A node that trusts a publicly known key adds a text `trust_notice` to
+    /// its `/execute` answers; another node reading that answer still unwraps
+    /// the result.
+    #[test]
+    fn a_wait_answer_from_a_node_with_a_trust_notice_still_unwraps() {
+        let result = serde_json::json!({"receipt": "ok"});
+        let envelope = serde_json::json!({
+            "thread": {
+                "thread_id": "svc-1787790000000-deadbeef",
+                "status": "completed"
+            },
+            "result": result,
+            "trust_notice": "this node runs code signed by a publicly known key: anyone can sign code it will load"
+        });
+        assert_eq!(extract_remote_wait_result(envelope).unwrap(), result);
     }
 
     #[test]
