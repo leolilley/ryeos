@@ -292,7 +292,6 @@ mod tests {
 
     fn good_request(keys: &Keys) -> SignedRequest {
         signed_request(
-            keys,
             &keys.operator,
             &keys.operator_fingerprint,
             OPERATION_ID,
