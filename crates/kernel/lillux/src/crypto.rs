@@ -6,6 +6,7 @@ pub mod agreement;
 pub mod key;
 pub mod key_file;
 pub mod platform_unlock;
+pub mod recovery_words;
 pub mod roles;
 mod signing;
 #[cfg(any(test, feature = "test-support"))]
