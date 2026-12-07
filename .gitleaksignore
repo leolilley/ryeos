@@ -1,0 +1,5 @@
+# A test fixture's PEM armour, not key material: a #[cfg(test)] block in
+# lillux key_file.rs whose body is the text "not even base64 !!". The current
+# tree builds that armour from pieces; this ignores only the one historical
+# finding in the commit that introduced it.
+025cde3d7590f2bb7c90672579f5201ef0fd501b:crates/kernel/lillux/src/crypto/key_file.rs:private-key:1565
