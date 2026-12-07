@@ -262,6 +262,12 @@ pub struct NodeBundleSelection {
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub expected_active_selection: Option<String>,
     pub migration_decision: MigrationDecision,
+    /// The digest of the operator-signed request this selection was issued
+    /// under. Present exactly when the node key, not the operator, issued the
+    /// selection's authorization; absent (and not serialised) for the
+    /// operator-signed form, whose bytes and hash are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorizing_request: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,6 +695,7 @@ impl NodeBundleSelection {
             "curated set attestation",
         )?;
         optional_hash(&self.expected_active_selection, "expected active selection")?;
+        optional_hash(&self.authorizing_request, "authorizing request")?;
         ensure_encoded_bound(self)
     }
 }

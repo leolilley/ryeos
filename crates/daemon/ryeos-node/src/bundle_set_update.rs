@@ -254,6 +254,7 @@ pub fn prepare_offline_deployment_selection(
         node_policy_generation_digest: input.node_policy_generation_digest,
         expected_active_selection: input.expected_active_selection,
         migration_decision: MigrationDecision::None,
+        authorizing_request: None,
     };
     selection.validate()?;
     let selection_value = selection.to_value()?;

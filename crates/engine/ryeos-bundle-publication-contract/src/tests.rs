@@ -269,6 +269,31 @@ fn unknown_fields_and_old_schemas_fail_closed() {
 }
 
 #[test]
+fn the_authorizing_request_is_optional_and_absent_bytes_are_unchanged() {
+    // Absent: the document is the operator-signed form and carries no key.
+    let absent = NodeBundleSelection::from_current_value(&selection_value()).unwrap();
+    assert!(absent.authorizing_request.is_none());
+    assert!(
+        absent
+            .to_value()
+            .unwrap()
+            .get("authorizing_request")
+            .is_none()
+    );
+    // Present: it round-trips and must be a lowercase SHA-256.
+    let mut value = selection_value();
+    value["authorizing_request"] = json!(h('7'));
+    let present = NodeBundleSelection::from_current_value(&value).unwrap();
+    assert_eq!(
+        present.authorizing_request.as_deref(),
+        Some(h('7').as_str())
+    );
+    assert_eq!(present.to_value().unwrap(), value);
+    value["authorizing_request"] = json!("not-a-digest");
+    assert!(NodeBundleSelection::from_current_value(&value).is_err());
+}
+
+#[test]
 fn required_nullable_fields_must_be_present() {
     let mut generation = generation_value();
     generation
