@@ -172,10 +172,9 @@ Operator steps:
 
 The terminal client now reads the node's operator genesis record (`<app>/.ryeos/node/operator/genesis.json`, schema `ryeos/operator-genesis/v1`) to decide whether its signer is the configured operator: it mints the operator's local seat only when it is linked to this app root's own daemon and its key is the operator key the record names, and otherwise asks for a hosted-lane seat. This constant is the client's copy of the schema id the node already writes and reads; no format changes, and no record is written by the client.
 
+Detector: none: a reader of an existing record whose schema id is unchanged; a record of any other schema, larger than 64 KiB or naming another key leaves the client on the hosted lane.
 Operator steps:
 - None: the client only reads the record `ryeos init` already writes. A non-operator key that asks the terminal for the operator's local seat is now refused at the mint ("configured local operator required").
-
-Detector: none: a reader of an existing record whose schema id is unchanged; a record of any other schema, larger than 64 KiB or naming another key leaves the client on the hosted lane.
 
 ### version crates/engine/ryeos-engine/src/authority/trust/principal_record.rs::PRINCIPAL_EVENT_SCHEMA
 
