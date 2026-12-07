@@ -15,7 +15,7 @@ use ryeos_engine::trust::TrustStore;
 
 use crate::manifest::{
     BundleManifestSource, MAX_BUNDLE_ITEM_FILE_BYTES, MAX_BUNDLE_MANIFEST_BYTES,
-    derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
+    bundle_file_refusal, derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
     read_bundle_file_bounded, read_bundle_text_bounded, yaml_signature_envelope,
 };
 
@@ -738,6 +738,12 @@ fn preflight_verify_bundle_in_context_inner(
             let content = match read_bundle_text_bounded(&file_path, MAX_BUNDLE_ITEM_FILE_BYTES) {
                 Ok(c) => c,
                 Err(e) => {
+                    // An oversized item is fatal: return the typed refusal so
+                    // its code, path and limit reach the caller as fields
+                    // instead of being flattened into the failure text.
+                    if bundle_file_refusal(&e).is_some() {
+                        return Err(e);
+                    }
                     failures.push(format!("{}: read failed: {e:#}", rel.display()));
                     continue;
                 }
@@ -3096,6 +3102,35 @@ optional: {}
         );
         assert!(msg.contains("items/demo.yaml"), "item path: {msg}");
         assert!(msg.contains("mode"), "field path: {msg}");
+    }
+
+    #[test]
+    fn preflight_returns_the_typed_refusal_for_an_oversized_item_file() {
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(
+            &layout,
+            IDENTITY_COMPOSER,
+            "root_type: mapping\nrequired: {}\noptional: {}\n",
+            serde_json::json!({}),
+        );
+        fs::write(
+            layout.ai_dir.join("items/demo.yaml"),
+            unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES + 1),
+        )
+        .unwrap();
+
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err();
+
+        let typed = bundle_file_refusal(&err).expect("typed refusal reaches the caller");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
+        assert!(typed.path.ends_with("items/demo.yaml"));
     }
 
     #[test]
