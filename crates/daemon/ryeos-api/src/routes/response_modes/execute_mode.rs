@@ -1458,6 +1458,9 @@ impl CompiledResponseMode for CompiledExecuteMode {
         // built once, before the run: a caller that is not the operator
         // receives the outcome only when it holds none of the node's secrets.
         let floor = caller_floor(&ctx.state, Some(&ctx.principal))?;
+        // Read before the state moves into admission: while the node trusts a
+        // publicly known key, every answer tells the caller so.
+        let trust_notice = ryeos_app::known_public_admission::trust_notice(&ctx.state);
         let admitted = admit_execution_with_publication(
             request,
             ctx.principal.handler_context(),
@@ -1468,6 +1471,12 @@ impl CompiledResponseMode for CompiledExecuteMode {
         )
         .await;
         let mut outcome = floor_admission(floor.as_deref(), admitted)?;
+        // Before any attestation, so a signed answer covers the notice too.
+        if let (Some(notice), Some(body)) = (trust_notice, outcome.body.as_object_mut())
+            && outcome.status.is_success()
+        {
+            body.insert("trust_notice".to_owned(), Value::from(notice));
+        }
         if let Some((request_digest, item_ref)) = attestation_binding
             && outcome.status.is_success()
         {

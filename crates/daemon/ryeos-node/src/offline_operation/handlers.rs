@@ -1169,6 +1169,30 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     } else {
         None
     };
+    // A section whose absence has a stated meaning may be added, not only
+    // replaced. Adding one is judged against what its absence grants, and the
+    // receipt says whether it widens the node's policy.
+    let added = !ryeos_node_runtime::node_policy::generation::load_policy_generation(
+        ctx.app_root,
+        &trust_store,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    )
+    .context("read the installed node policy generation")?
+    .policies()
+    .contains_key(&arguments.section);
+    let added_widens = if added {
+        let body = update
+            .generation()
+            .policies()
+            .get(&arguments.section)
+            .context("the prepared policy generation lacks the added section")?;
+        Some(
+            ryeos_node_runtime::node_policy::sections::section_judge(&arguments.section)
+                .is_none_or(|judge| (judge.widens)(&(judge.grants_nothing)(), body)),
+        )
+    } else {
+        None
+    };
     ryeos_node_runtime::node_policy::generation::publish_policy_update(
         ctx.app_root,
         &update,
@@ -1186,14 +1210,19 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     .context("commit updated node policy generation into initialized state")?;
     // The generation replaced is the one the request was checked against;
     // a receipt reader sees the pair without re-deriving either.
-    Ok(json!({
+    let mut receipt = json!({
         "section": arguments.section,
         "signer_fingerprint": ctx.node.fingerprint(),
         "policy_generation": expected,
         "capacity_amendment": capacity_amendment,
         "before_ref": ctx.request.precondition.get(super::facts::FACT_POLICY_GENERATION),
         "after_ref": expected,
-    }))
+    });
+    if let (Some(receipt), Some(widens)) = (receipt.as_object_mut(), added_widens) {
+        receipt.insert("added".to_owned(), json!(true));
+        receipt.insert("widens".to_owned(), json!(widens));
+    }
+    Ok(receipt)
 }
 
 // ── Composition ──────────────────────────────────────────────────────────
