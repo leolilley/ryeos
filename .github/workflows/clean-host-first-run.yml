@@ -89,9 +89,9 @@ jobs:
 
           # 2. Each archive has its own .sha256 and it verifies. This is
           # transfer integrity only; signatures are checked at step 6.
-          bundles=""; node=""; archives=0; unverified=""
+          bundles=""; node=""; n_archives=0; unverified=""
           while IFS= read -r f; do
-            archives=$((archives + 1))
+            n_archives=$((n_archives + 1))
             case "$f" in *ryeos-bundles-*) bundles="$f" ;; esac
             case "$f" in *ryeosd*|*ryeos-node*) node="$f" ;; esac
             if [ ! -f "$f.sha256" ] || ! (cd "$(dirname "$f")" && sha256sum -c "$(basename "$f").sha256" >/dev/null 2>&1); then
@@ -99,9 +99,9 @@ jobs:
             fi
           done < <(find "$ARCHIVES" -type f \( -name '*.tar.gz' -o -name '*.tar.zst' -o -name '*.tgz' \) | sort)
           if [ -n "$bundles" ] && [ -n "$node" ] && [ -z "$unverified" ]; then
-            pass 2 "$archives archive(s), each verified against its own .sha256 (transfer integrity only; signatures are checked at step 6)"
+            pass 2 "$n_archives archive(s), each verified against its own .sha256 (transfer integrity only; signatures are checked at step 6)"
           else
-            bad 2 "bundles archive: ${bundles:-missing}; node archive: ${node:-missing}; archives: $archives; without a verifying .sha256:${unverified:- none}"
+            bad 2 "bundles archive: ${bundles:-missing}; node archive: ${node:-missing}; archives: $n_archives; without a verifying .sha256:${unverified:- none}"
           fi
           line "step 2 note: where a host without the AUR package places the bundles archive is not stated by the archive; recorded as found"
 
