@@ -752,6 +752,14 @@ fn write_steps(
 /// retires: everything it signed that the node holds now ([`held_by`]),
 /// signed by the node key like every registry record, mode 0600.
 fn write_retired_holdings(app_root: &Path, node_key: &SigningKey, fingerprint: &str) -> Result<()> {
+    // The registrations read below are judged node-signed against the key
+    // this step signs with, held for the process once its header and public
+    // identity agree with it.
+    ryeos_node_runtime::identity::establish_opened_node_identity(
+        app_root,
+        &ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key.clone())?,
+    )
+    .context("the node identity sources disagree; the retirement is not recorded")?;
     let digests = held_by(app_root, fingerprint)
         .with_context(|| format!("record what retired signer {fingerprint} still verifies"))?;
     let holdings = RetiredHoldings::new(fingerprint, digests);

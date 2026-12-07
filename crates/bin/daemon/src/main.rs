@@ -4060,6 +4060,15 @@ async fn run(
     let process_started_at = lillux::time::iso8601_now();
     // The publisher's launch data, read before `cli` is consumed below.
     let bundle_publisher = cli.bundle_publisher_launch();
+    // The node controller is the daemon from its first step: a trust decision
+    // for an app root whose opened node key this process has not established
+    // is refused, never read from a file. Offline application establishes the
+    // key before it judges anything, and the start establishes it right after
+    // the locked-start wait; nothing between reads the node fingerprint. The
+    // standalone subcommands are not marked.
+    if cli.command.is_none() {
+        ryeos_node_runtime::identity::mark_daemon_process();
+    }
 
     #[cfg(feature = "handoff-test-support")]
     let handoff_phase_gate = build_handoff_phase_gate(&cli)?;
@@ -4337,12 +4346,9 @@ async fn run(
     };
 
     // The node key now opens (it was not locked, or an unlock completed the
-    // start). This process is the daemon from here on: a trust decision for
-    // an app root whose opened key it does not hold is refused, never read
-    // from a file. Before any recovery, check or serving, the opened key, the
-    // key file's header and the public identity must agree, and every later
+    // start). Before any recovery, check or serving, the opened key, the key
+    // file's header and the public identity must agree, and every later
     // trust decision in this process uses the opened key's fingerprint.
-    ryeos_node_runtime::identity::mark_daemon_process();
     let opened_identity = match bootstrap::establish_node_identity(&config) {
         Ok(opened) => opened,
         Err(error) => {

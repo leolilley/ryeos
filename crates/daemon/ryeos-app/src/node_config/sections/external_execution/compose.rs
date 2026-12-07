@@ -950,15 +950,21 @@ pub(crate) fn validate_document_id(id: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Open the node key and establish it for this process before anything is
+/// judged node-owned or signed with it: the opened key, the key file's header
+/// and the verified public identity must name one key.
 pub(crate) fn load_node_identity(
     app_root: &Path,
 ) -> Result<ryeos_node_runtime::identity::NodeIdentity> {
-    ryeos_node_runtime::identity::NodeIdentity::load(
+    let identity = ryeos_node_runtime::identity::NodeIdentity::load(
         &app_root
             .join(ryeos_engine::AI_DIR)
             .join("node/identity/private_key.pem"),
     )
-    .context("load node identity")
+    .context("load node identity")?;
+    ryeos_node_runtime::identity::establish_opened_node_identity(app_root, &identity)
+        .context("the node identity sources disagree")?;
+    Ok(identity)
 }
 
 /// Sign `yaml` with the node identity and bound the result.
