@@ -1094,7 +1094,6 @@ pub fn write_authorized_key_with_scopes(
         // expiry.
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
-            offline_constraints: Vec::new(),
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
                 None,

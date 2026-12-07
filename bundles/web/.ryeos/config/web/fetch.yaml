@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:30Z:0680af169ddd2d25847d8493901d7107daebb532f43785cafb1cb8d35dd79d8b:Ga3gpFUUN+5ew1AcME7fRwtVTsqx6puycAi2490j0ecX+myVXSpuVCS218LwN2JP+gdRj5bL6qUycyjO5UbnDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T21:48:19Z:27f99321c20c37cbc732e5228acb1c827d63f1d7805647a5477b2f94f53dba5f:0wQ9VFru6PQ3FsFvLz8ZTmePbq54mCysV6RQ14F8hPTIPgjfTyZuxPhinXrUqe6kC0xq0Bm4Plum1RCvoLM7BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Web fetch config — system defaults for tool:rye/web/fetch.
 # Override per-project at .ryeos/config/web/fetch.yaml.
 category: "web"
@@ -6,4 +6,11 @@ version: "1.0.0"
 schema_version: "1.0.0"
 # Private/local network targets are blocked by default. Setting this true lets
 # an individual tool call opt out with block_private_networks=false.
+# With blocking on, a fetch whose target an environment proxy (HTTP_PROXY,
+# HTTPS_PROXY, ALL_PROXY, minus NO_PROXY) would carry is refused with
+# fetch_proxy_unchecked and nothing is sent, because a proxy resolves the name
+# itself and the address check could not bind the connection. A host that can
+# only reach the network through a proxy needs both steps: the operator sets
+# allow_private_networks: true in $RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml,
+# and the tool call passes block_private_networks: false.
 allow_private_networks: false
