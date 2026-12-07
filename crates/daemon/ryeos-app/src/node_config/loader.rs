@@ -299,7 +299,7 @@ impl<'a> NodeConfigLoader<'a> {
         policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
     ) -> Result<NodeConfigSnapshot> {
         let node_fingerprint =
-            ryeos_node_runtime::identity::node_identity_fingerprint(self.app_root)?;
+            ryeos_node_runtime::identity::node_fingerprint_for_trust(self.app_root)?;
         let mut builder =
             NodeConfigSnapshotBuilder::new(bundles, command_registration_authority.clone())?;
         reject_disallowed_bundle_section_contributions(config_table, policy_table, bundles)?;
@@ -1575,6 +1575,46 @@ mod tests {
         assert!(snapshot.stale_bindings.is_empty());
     }
 
+    /// The full load refuses a node whose key file header names a key its
+    /// verified public identity does not, before it judges any item
+    /// node-owned.
+    #[test]
+    fn a_swapped_key_file_header_refuses_the_full_load_typed() {
+        use base64::Engine as _;
+        let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .find(|p| p.join("bundles").is_dir())
+            .expect("workspace root with bundles/ directory")
+            .to_path_buf();
+        let system = temp_system_with_command_registration_policy(&workspace);
+        let key_path = system.path().join(".ryeos/node/identity/private_key.pem");
+        let mut document: Value = serde_json::from_slice(&fs::read(&key_path).unwrap()).unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[43u8; 32]);
+        document["public"] = Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let trust_store = ryeos_engine::trust::TrustStore::empty();
+        let refused = NodeConfigLoader {
+            app_root: system.path(),
+            trust_store: &trust_store,
+        }
+        .load_full(
+            &NodeConfigTable::new(),
+            &[],
+            &command_policy([]),
+            &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            ryeos_node_runtime::identity::NodeIdentityRefusal::find(&refused)
+                .map(ryeos_node_runtime::identity::NodeIdentityRefusal::code),
+            Some(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
+    }
+
     fn temp_system_with_command_registration_policy(
         workspace: &std::path::Path,
     ) -> tempfile::TempDir {
@@ -1593,6 +1633,7 @@ mod tests {
             &dev,
         )
         .unwrap();
+        ryeos_engine::test_support::write_node_public_identity(dir.path(), &dev);
         dir
     }
 

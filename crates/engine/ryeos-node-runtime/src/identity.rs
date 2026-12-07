@@ -9,22 +9,240 @@ use serde::{Deserialize, Serialize};
 
 use crate::grant_revocation::MAX_REVOCATION_REASON_BYTES;
 
-/// The current node fingerprint, read from the clear header of the node's
-/// identity key file. The private key is never opened, so a node whose key
-/// unlock material is withheld (a locked node) still names its fingerprint.
-/// The value is the one [`NodeIdentity::fingerprint`] gives for the same key.
-pub fn node_identity_fingerprint(app_root: &Path) -> Result<String> {
-    let key_path = app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("node")
-        .join("identity")
-        .join("private_key.pem");
-    lillux::crypto::signing_key_file_fingerprint(&key_path).with_context(|| {
-        format!(
-            "read node identity fingerprint for node-owned command registration policy from {}",
-            key_path.display()
-        )
-    })
+/// The typed refusal code when the node's identity sources disagree: the
+/// opened node key, the public key in the key file's clear header, and the
+/// key the node's public identity document names.
+pub const NODE_IDENTITY_MISMATCH: &str = "node_identity_mismatch";
+
+/// The typed refusal code when the node's public identity document cannot be
+/// read or its self-signature does not verify.
+pub const NODE_PUBLIC_IDENTITY_UNVERIFIED: &str = "node_public_identity_unverified";
+
+/// The typed refusal code when a trust decision in the daemon names an app
+/// root whose opened node key this process has not established.
+pub const NODE_IDENTITY_NOT_ESTABLISHED: &str = "node_identity_not_established";
+
+/// A typed refusal naming which node identity source failed and why.
+#[derive(Debug, thiserror::Error)]
+#[error("{code}: {detail}")]
+pub struct NodeIdentityRefusal {
+    code: &'static str,
+    detail: String,
+}
+
+impl NodeIdentityRefusal {
+    fn mismatch(detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code: NODE_IDENTITY_MISMATCH,
+            detail: detail.into(),
+        })
+    }
+
+    fn unverified(detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code: NODE_PUBLIC_IDENTITY_UNVERIFIED,
+            detail: detail.into(),
+        })
+    }
+
+    fn not_established(detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code: NODE_IDENTITY_NOT_ESTABLISHED,
+            detail: detail.into(),
+        })
+    }
+
+    /// The stable refusal code.
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    /// The refusal anywhere in `error`'s chain.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+fn node_key_file_path(app_root: &Path) -> std::path::PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path()
+}
+
+/// The fingerprint of the public key in the node key file's clear header.
+/// Nothing is unsealed, and nothing vouches for the value on its own.
+fn key_file_header_fingerprint(app_root: &Path) -> Result<String> {
+    let key_path = node_key_file_path(app_root);
+    lillux::crypto::signing_key_file_fingerprint(&key_path)
+        .with_context(|| format!("read the node key file header at {}", key_path.display()))
+}
+
+/// The fingerprint of the key the node's public identity document names,
+/// after its self-signature verifies. A document that cannot be read, parsed
+/// or verified is refused `node_public_identity_unverified`.
+fn verified_public_identity_fingerprint(app_root: &Path) -> Result<String> {
+    let path = ryeos_engine::trust::node_public_identity_path(app_root);
+    NodeIdentity::load_public_identity(&path)
+        .and_then(|document| document.verified_fingerprint())
+        .map_err(|error| {
+            NodeIdentityRefusal::unverified(format!(
+                "the node public identity {} does not verify: {error:#}",
+                path.display()
+            ))
+        })
+}
+
+/// The node fingerprint WITHOUT opening the node key, for paths that grant
+/// nothing (a stopped-node check, a pre-launch check, a locked node's report)
+/// or that only refuse. The key file's clear header is cross-checked with the
+/// node's verified public identity document; when the two name different
+/// keys the read is refused `node_identity_mismatch`. A process that holds
+/// the opened node key decides trust with [`node_fingerprint_for_trust`].
+pub fn node_identity_fingerprint_unopened(app_root: &Path) -> Result<String> {
+    let header = key_file_header_fingerprint(app_root)?;
+    let public = verified_public_identity_fingerprint(app_root)?;
+    if header != public {
+        return Err(NodeIdentityRefusal::mismatch(format!(
+            "the node key file header names key {header} but the node public identity names {public}: restore the node's own key file and public identity"
+        )));
+    }
+    Ok(header)
+}
+
+/// Refuse `node_identity_mismatch` unless the opened node key, the key file's
+/// clear header and the node's verified public identity all name one key.
+/// The daemon runs this when it opens the node key at start (and when an
+/// unlock completes the start), before anything is served.
+pub fn verify_opened_node_identity(app_root: &Path, opened: &NodeIdentity) -> Result<()> {
+    let recorded = node_identity_fingerprint_unopened(app_root)?;
+    if opened.fingerprint() != recorded {
+        return Err(NodeIdentityRefusal::mismatch(format!(
+            "the opened node key is {} but the node key file header and public identity name {recorded}: restore the node's own key file and public identity",
+            opened.fingerprint()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse `node_identity_mismatch` unless `opened` is the key the node key
+/// file holds, by the public key in its clear header. A refusal-only check
+/// for a caller that already holds an opened key it is about to sign with:
+/// it names no fingerprint to trust.
+pub fn require_opened_is_node_key_file(app_root: &Path, opened: &NodeIdentity) -> Result<()> {
+    let header = key_file_header_fingerprint(app_root)?;
+    if opened.fingerprint() != header {
+        return Err(NodeIdentityRefusal::mismatch(format!(
+            "the opened key is {} but the node key file at {} holds {header}",
+            opened.fingerprint(),
+            node_key_file_path(app_root).display()
+        )));
+    }
+    Ok(())
+}
+
+/// Replace the public key in the node key file's clear header with `other`,
+/// leaving the sealed body as it is: the planted tamper the cross-checks
+/// refuse.
+#[cfg(test)]
+pub(crate) fn swap_node_key_file_header_for_tests(app_root: &Path, other: &VerifyingKey) {
+    let key_path = node_key_file_path(app_root);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+    document["public"] = serde_json::Value::String(format!(
+        "ed25519:{}",
+        base64::engine::general_purpose::STANDARD.encode(other.as_bytes())
+    ));
+    std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+}
+
+/// Opened node fingerprints this process holds, by app root (as given and,
+/// when it resolves, canonical).
+type OpenedNodeFingerprints =
+    std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, String>>;
+
+static OPENED_NODE_FINGERPRINTS: std::sync::LazyLock<OpenedNodeFingerprints> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::BTreeMap::new()));
+
+fn opened_fingerprint_keys(app_root: &Path) -> Vec<std::path::PathBuf> {
+    let mut keys = vec![app_root.to_path_buf()];
+    if let Ok(canonical) = std::fs::canonicalize(app_root)
+        && canonical.as_path() != app_root
+    {
+        keys.push(canonical);
+    }
+    keys
+}
+
+/// Verify the opened node key against the key file header and the public
+/// identity ([`verify_opened_node_identity`]) and hold its fingerprint for
+/// this process, so every later trust decision on `app_root` in this process
+/// uses the opened key and never reads a file. A second, different opened
+/// key for the same app root is refused `node_identity_mismatch`.
+pub fn establish_opened_node_identity(app_root: &Path, opened: &NodeIdentity) -> Result<()> {
+    verify_opened_node_identity(app_root, opened)?;
+    let mut held = OPENED_NODE_FINGERPRINTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let keys = opened_fingerprint_keys(app_root);
+    for key in &keys {
+        if let Some(existing) = held.get(key)
+            && existing.as_str() != opened.fingerprint()
+        {
+            return Err(NodeIdentityRefusal::mismatch(format!(
+                "this process already opened node key {existing} for {}, not {}",
+                app_root.display(),
+                opened.fingerprint()
+            )));
+        }
+    }
+    for key in keys {
+        held.insert(key, opened.fingerprint().to_owned());
+    }
+    Ok(())
+}
+
+fn held_opened_fingerprint(app_root: &Path) -> Option<String> {
+    let held = OPENED_NODE_FINGERPRINTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.is_empty() {
+        return None;
+    }
+    opened_fingerprint_keys(app_root)
+        .iter()
+        .find_map(|key| held.get(key).cloned())
+}
+
+/// Set once, never cleared: this process is the daemon.
+static DAEMON_PROCESS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Mark this process as the daemon, once and for good. The daemon calls it
+/// before it establishes its opened node key; from then on a trust decision
+/// for an app root whose opened key this process does not hold is refused
+/// `node_identity_not_established` and never falls back to a file read. Only
+/// the daemon's start calls it; unit tests in a shared test binary never do,
+/// since the mark cannot be undone.
+pub fn mark_daemon_process() {
+    let _ = DAEMON_PROCESS.set(());
+}
+
+/// The node fingerprint a trust decision uses (which items are node-owned,
+/// which registrations and policy the node wrote). In a process that opened
+/// the node key and established it ([`establish_opened_node_identity`]) it is
+/// that opened key's fingerprint, read from memory. In the daemon
+/// ([`mark_daemon_process`]) any other app root is refused
+/// `node_identity_not_established`. Elsewhere (a stopped-node command, a
+/// tool) the key is not open, and the value is the cross-checked unopened
+/// read ([`node_identity_fingerprint_unopened`]).
+pub fn node_fingerprint_for_trust(app_root: &Path) -> Result<String> {
+    if let Some(fingerprint) = held_opened_fingerprint(app_root) {
+        return Ok(fingerprint);
+    }
+    if DAEMON_PROCESS.get().is_some() {
+        return Err(NodeIdentityRefusal::not_established(format!(
+            "this daemon has not established an opened node key for {}",
+            app_root.display()
+        )));
+    }
+    node_identity_fingerprint_unopened(app_root)
 }
 
 #[derive(Clone)]
@@ -2043,22 +2261,49 @@ pub fn inspect_authorized_keys(
 mod tests {
     use super::*;
 
-    #[test]
-    fn node_identity_fingerprint_reads_a_locked_key_without_opening_it() {
+    /// A node root whose key file is sealed under a fresh supplied secret no
+    /// process unlock holds, with the matching self-signed public identity,
+    /// and the identity opened with that secret.
+    fn sealed_node(seed: u8) -> (tempfile::TempDir, NodeIdentity) {
         let app_root = tempfile::tempdir().unwrap();
-        let identity_dir = app_root
-            .path()
-            .join(ryeos_engine::AI_DIR)
-            .join("node")
-            .join("identity");
-        std::fs::create_dir_all(&identity_dir).unwrap();
-        let key_path = identity_dir.join("private_key.pem");
-        let key = SigningKey::from_bytes(&[31u8; 32]);
-        // Sealed under a fresh supplied secret that no process unlock holds.
+        let key_path = node_key_file_path(app_root.path());
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let key = SigningKey::from_bytes(&[seed; 32]);
         let unlock = lillux::crypto::write_test_key_file(&key_path, &key, "node").unwrap();
+        let opened = NodeIdentity::from_signing_key(
+            lillux::crypto::load_signing_key_with(&key_path, &unlock).unwrap(),
+        )
+        .unwrap();
+        opened
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(
+                app_root.path(),
+            ))
+            .unwrap();
+        (app_root, opened)
+    }
+
+    fn swap_key_file_header(app_root: &Path, other: &SigningKey) {
+        swap_node_key_file_header_for_tests(app_root, &other.verifying_key());
+    }
+
+    /// Replace the node public identity with `other`'s self-signed one.
+    fn swap_public_identity(app_root: &Path, other: &SigningKey) {
+        NodeIdentity::from_signing_key(other.clone())
+            .unwrap()
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(app_root))
+            .unwrap();
+    }
+
+    fn refusal_code(error: &anyhow::Error) -> Option<&'static str> {
+        NodeIdentityRefusal::find(error).map(NodeIdentityRefusal::code)
+    }
+
+    #[test]
+    fn the_unopened_fingerprint_reads_a_locked_key_and_equals_the_opened_one() {
+        let (app_root, opened) = sealed_node(31);
         // The key cannot be opened: no unlock material at all, or another
         // test's process unlock that opens none of its slots.
-        let locked = NodeIdentity::load(&key_path).unwrap_err();
+        let locked = NodeIdentity::load(&node_key_file_path(app_root.path())).unwrap_err();
         assert!(
             matches!(
                 lillux::crypto::key_file::refusal_code(&locked),
@@ -2066,34 +2311,193 @@ mod tests {
             ),
             "{locked:#}"
         );
-        let opened = NodeIdentity::from_signing_key(
-            lillux::crypto::load_signing_key_with(&key_path, &unlock).unwrap(),
-        )
-        .unwrap();
         assert_eq!(
-            node_identity_fingerprint(app_root.path()).unwrap(),
-            opened.fingerprint().to_string()
+            node_identity_fingerprint_unopened(app_root.path()).unwrap(),
+            opened.fingerprint()
+        );
+        verify_opened_node_identity(app_root.path(), &opened).unwrap();
+        require_opened_is_node_key_file(app_root.path(), &opened).unwrap();
+        // No process holds this root's opened key, so the trust value is the
+        // cross-checked unopened read: the same fingerprint.
+        assert_eq!(
+            node_fingerprint_for_trust(app_root.path()).unwrap(),
+            opened.fingerprint()
         );
     }
 
     #[test]
-    fn node_identity_fingerprint_refuses_a_file_that_is_not_a_key_file() {
-        let app_root = tempfile::tempdir().unwrap();
-        let identity_dir = app_root
-            .path()
-            .join(ryeos_engine::AI_DIR)
-            .join("node")
-            .join("identity");
-        std::fs::create_dir_all(&identity_dir).unwrap();
+    fn the_unopened_fingerprint_refuses_a_file_that_is_not_a_key_file() {
+        let (app_root, _opened) = sealed_node(32);
         std::fs::write(
-            identity_dir.join("private_key.pem"),
+            node_key_file_path(app_root.path()),
             b"{\"not\": \"a key file\"}",
         )
         .unwrap();
-        let refused = node_identity_fingerprint(app_root.path()).unwrap_err();
+        let refused = node_identity_fingerprint_unopened(app_root.path()).unwrap_err();
         assert_eq!(
             lillux::crypto::key_file::refusal_code(&refused),
             Some("key_file_malformed")
+        );
+    }
+
+    #[test]
+    fn a_header_only_swap_is_refused_unopened_and_at_daemon_start() {
+        let (app_root, opened) = sealed_node(33);
+        swap_key_file_header(app_root.path(), &SigningKey::from_bytes(&[34u8; 32]));
+        let unopened = node_identity_fingerprint_unopened(app_root.path()).unwrap_err();
+        assert_eq!(
+            refusal_code(&unopened),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{unopened:#}"
+        );
+        let for_trust = node_fingerprint_for_trust(app_root.path()).unwrap_err();
+        assert_eq!(
+            refusal_code(&for_trust),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{for_trust:#}"
+        );
+        let start = verify_opened_node_identity(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&start),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{start:#}"
+        );
+        let established = establish_opened_node_identity(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&established),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{established:#}"
+        );
+        let signer = require_opened_is_node_key_file(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&signer),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{signer:#}"
+        );
+    }
+
+    #[test]
+    fn a_header_and_public_identity_swap_agrees_unopened_but_is_refused_at_daemon_start() {
+        let (app_root, opened) = sealed_node(35);
+        let other = SigningKey::from_bytes(&[36u8; 32]);
+        swap_key_file_header(app_root.path(), &other);
+        swap_public_identity(app_root.path(), &other);
+        // The two unopened sources agree, so the grant-nothing read passes
+        // and names the other key ...
+        let other_fingerprint = lillux::crypto::fingerprint(&other.verifying_key());
+        assert_eq!(
+            node_identity_fingerprint_unopened(app_root.path()).unwrap(),
+            other_fingerprint
+        );
+        // ... but the opened key is not that key: the start refuses.
+        let start = verify_opened_node_identity(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&start),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{start:#}"
+        );
+        let established = establish_opened_node_identity(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&established),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{established:#}"
+        );
+    }
+
+    #[test]
+    fn a_public_identity_whose_signature_does_not_verify_is_refused_typed() {
+        let (app_root, _opened) = sealed_node(37);
+        let path = ryeos_engine::trust::node_public_identity_path(app_root.path());
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        document["created_at"] = serde_json::Value::String("2000-01-01T00:00:00Z".to_owned());
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let refused = node_identity_fingerprint_unopened(app_root.path()).unwrap_err();
+        assert_eq!(
+            refusal_code(&refused),
+            Some(NODE_PUBLIC_IDENTITY_UNVERIFIED),
+            "{refused:#}"
+        );
+        std::fs::remove_file(&path).unwrap();
+        let absent = node_identity_fingerprint_unopened(app_root.path()).unwrap_err();
+        assert_eq!(
+            refusal_code(&absent),
+            Some(NODE_PUBLIC_IDENTITY_UNVERIFIED),
+            "{absent:#}"
+        );
+    }
+
+    #[test]
+    fn an_identity_only_swap_is_refused_unopened_and_at_daemon_start() {
+        let (app_root, opened) = sealed_node(40);
+        swap_public_identity(app_root.path(), &SigningKey::from_bytes(&[41u8; 32]));
+        let unopened = node_identity_fingerprint_unopened(app_root.path()).unwrap_err();
+        assert_eq!(
+            refusal_code(&unopened),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{unopened:#}"
+        );
+        let start = verify_opened_node_identity(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&start),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{start:#}"
+        );
+        let established = establish_opened_node_identity(app_root.path(), &opened).unwrap_err();
+        assert_eq!(
+            refusal_code(&established),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{established:#}"
+        );
+    }
+
+    #[test]
+    fn a_second_different_opened_key_for_one_root_is_refused() {
+        let (app_root, first) = sealed_node(42);
+        establish_opened_node_identity(app_root.path(), &first).unwrap();
+        // The root's files now consistently name another key, which opens:
+        // the process still refuses to hold a second key for the root.
+        let key_path = node_key_file_path(app_root.path());
+        std::fs::remove_file(&key_path).unwrap();
+        let key = SigningKey::from_bytes(&[43u8; 32]);
+        let unlock = lillux::crypto::write_test_key_file(&key_path, &key, "node").unwrap();
+        let second = NodeIdentity::from_signing_key(
+            lillux::crypto::load_signing_key_with(&key_path, &unlock).unwrap(),
+        )
+        .unwrap();
+        swap_public_identity(app_root.path(), &key);
+        verify_opened_node_identity(app_root.path(), &second).unwrap();
+        let refused = establish_opened_node_identity(app_root.path(), &second).unwrap_err();
+        assert_eq!(
+            refusal_code(&refused),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
+        assert_eq!(
+            node_fingerprint_for_trust(app_root.path()).unwrap(),
+            first.fingerprint()
+        );
+    }
+
+    #[test]
+    fn an_established_opened_key_decides_trust_from_memory() {
+        let (app_root, opened) = sealed_node(38);
+        establish_opened_node_identity(app_root.path(), &opened).unwrap();
+        // Establishing the same key again is idempotent.
+        establish_opened_node_identity(app_root.path(), &opened).unwrap();
+        // A later header swap changes nothing for this process: the trust
+        // value is the opened key's, never a file read.
+        swap_key_file_header(app_root.path(), &SigningKey::from_bytes(&[39u8; 32]));
+        assert_eq!(
+            node_fingerprint_for_trust(app_root.path()).unwrap(),
+            opened.fingerprint()
+        );
+        // The grant-nothing read still sees the disagreement.
+        let unopened = node_identity_fingerprint_unopened(app_root.path()).unwrap_err();
+        assert_eq!(
+            refusal_code(&unopened),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{unopened:#}"
         );
     }
 

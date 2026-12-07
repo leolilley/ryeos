@@ -2927,6 +2927,9 @@ mod tests {
             &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
+        identity
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(tmp))
+            .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
             verifying_key: identity.signing_key().verifying_key(),
@@ -3053,6 +3056,9 @@ mod tests {
             &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
+        identity
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(tmp))
+            .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
             verifying_key: identity.signing_key().verifying_key(),

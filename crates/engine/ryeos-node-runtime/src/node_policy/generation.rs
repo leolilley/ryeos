@@ -1147,14 +1147,8 @@ pub fn publish_policy_update(
         .ensure_protects_app_root(app_root)
         .context("node policy publication requires this app root's state lock")?;
     let policy_table = NodePolicyTable::new();
-    let current_node_fingerprint = crate::identity::node_identity_fingerprint(app_root)?;
-    if identity.fingerprint() != current_node_fingerprint {
-        bail!(
-            "node policy signer {} is not the current node identity {}",
-            identity.fingerprint(),
-            current_node_fingerprint
-        );
-    }
+    crate::identity::require_opened_is_node_key_file(app_root, identity)
+        .context("node policy signer is not the current node identity")?;
     let node_root_path = app_root.join(ryeos_engine::AI_DIR).join("node");
     let node_root = lillux::PinnedDirectory::open_or_create(&node_root_path)
         .context("pin node root for policy publication")?;
