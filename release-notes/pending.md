@@ -1060,6 +1060,7 @@ Detector: none: a start behaviour; nothing is stored and no node state changes
 Operator steps:
 - None for a node whose keys are platform held with the secret supplied: it starts as before.
 - A node whose keys are sealed under a password starts locked after every restart (including a supervised host service's): run `ryeos node unlock` and type the password at your terminal.
+- A node started through an external host runtime (`RYEOS_HOST_RUNTIME_BINDING`, the entrypoint's `host-runtime --binding` route) is not handed a platform secret in this release, so it starts locked: run `ryeos node unlock` on it, or start it through the host-service binding, which carries the secret.
 
 ### every launch is exact
 Every program the daemon, the CLI's helpers or a sandbox launcher starts through Lillux now has every descriptor above stderr that its request does not name made close-on-exec before exec, and a kernel without `close_range` refuses the launch. Before this a descriptor left inheritable by the parent (a key file, a sealed memory file, a connected socket) could reach a spawned program unless the launch was one of the exact-inheritance ones. Launches name what they pass; nothing else crosses exec.
