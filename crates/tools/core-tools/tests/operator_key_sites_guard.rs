@@ -73,11 +73,11 @@ fn only_the_cli_loads_the_operator_signing_key() {
     );
 
     let expected: Vec<(String, usize)> = [
-        ("crates/bin/cli/src/client_handlers.rs", 747),
-        ("crates/bin/cli/src/client_handlers.rs", 843),
-        ("crates/bin/cli/src/client_handlers.rs", 878),
-        ("crates/bin/cli/src/client_handlers.rs", 930),
-        ("crates/bin/cli/src/client_key.rs", 111),
+        ("crates/bin/cli/src/client_handlers.rs", 780),
+        ("crates/bin/cli/src/client_handlers.rs", 876),
+        ("crates/bin/cli/src/client_handlers.rs", 911),
+        ("crates/bin/cli/src/client_handlers.rs", 963),
+        ("crates/bin/cli/src/client_key.rs", 124),
     ]
     .iter()
     .map(|(path, line)| ((*path).to_owned(), *line))

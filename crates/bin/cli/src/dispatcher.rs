@@ -107,6 +107,7 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
         if exhaustive && !help_tokens.is_empty() {
             return Some(Err(CliError::Local {
                 detail: "`ryeos help --all` cannot be combined with command tokens".to_string(),
+                fix: "run `ryeos help --all` alone, or `ryeos help <command>`".into(),
             }));
         }
         let help = crate::help_source::load_help_commands();
@@ -164,6 +165,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     ryeos_engine::control_directory::refuse_superseded_control_directory(&app_root).map_err(
         |refused| CliError::Local {
             detail: refused.to_string(),
+            fix: crate::error::fix::NODE.into(),
         },
     )?;
     let project_root = match &cli.project {
@@ -233,6 +235,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         Err(err) => {
             return Err(CliError::Local {
                 detail: format!("load verified node config: {err:#}"),
+                fix: crate::error::fix::NODE.into(),
             });
         }
     };
@@ -240,12 +243,14 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         crate::node_descriptors::load_verified_policy_snapshot(&app_root).map_err(|error| {
             CliError::Local {
                 detail: format!("load verified node policy: {error:#}"),
+                fix: crate::error::fix::NODE.into(),
             }
         })?;
     let command_registration = node_policy
         .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()
         .map_err(|error| CliError::Local {
             detail: format!("load command-registration policy: {error:#}"),
+            fix: crate::error::fix::NODE.into(),
         })?;
     let command_registration_policy = command_registration.runtime_policy();
 
@@ -354,6 +359,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
             detail: "--state-root is not supported with --stream (the override rides the \
                      buffered /execute route)"
                 .into(),
+            fix: "run it without --state-root, or without --stream".into(),
         });
     }
     let want_stream = resolved
@@ -409,7 +415,10 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
             let launch_id = launch_id.expect("guarded accepted launch id");
             return Err(CliError::Local {
                 detail: format!(
-                    "{error}; launch acknowledgement was not received. Retain request coordinate {launch_id}: the request may still be in flight or accepted. Query the authenticated owner route GET /launches/{launch_id}; a missing status while the original request is still in flight does not prove rejection, so do not relaunch from that observation"
+                    "{error}; launch acknowledgement was not received for request {launch_id}, which may still be in flight or accepted"
+                ),
+                fix: format!(
+                    "query the authenticated owner route GET /launches/{launch_id} before relaunching; a missing status while the request may still be in flight does not prove rejection"
                 ),
             });
         }
@@ -420,7 +429,10 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     {
         return Err(CliError::Local {
             detail: format!(
-                "accepted launch response did not echo caller-retained request coordinate {expected_launch_id}; query the authenticated owner route GET /launches/{expected_launch_id}. Do not relaunch unless that exact request is known not to have been accepted"
+                "accepted launch response did not echo caller-retained request coordinate {expected_launch_id}"
+            ),
+            fix: format!(
+                "query the authenticated owner route GET /launches/{expected_launch_id}; do not relaunch unless that exact request is known not to have been accepted"
             ),
         });
     }
@@ -568,8 +580,9 @@ pub(crate) async fn execute_verified_command_in(
             Err(error) if accepted_launch_delivery_is_uncertain(&error) => {
                 return Err(CliError::Local {
                     detail: format!(
-                        "{error}; launch acknowledgement was not received. Query GET /launches/{launch_id} before opening another session"
+                        "{error}; launch acknowledgement was not received for request {launch_id}"
                     ),
+                    fix: format!("query GET /launches/{launch_id} before opening another session"),
                 });
             }
             Err(error) => return Err(error),
@@ -577,15 +590,19 @@ pub(crate) async fn execute_verified_command_in(
         if acknowledgement.get("launch_id").and_then(Value::as_str) != Some(launch_id.as_str()) {
             return Err(CliError::Local {
                 detail: format!(
-                    "accepted launch response did not echo request coordinate {launch_id}; query GET /launches/{launch_id} before opening another session"
+                    "accepted launch response did not echo request coordinate {launch_id}"
                 ),
+                fix: format!("query GET /launches/{launch_id} before opening another session"),
             });
         }
         return Ok(acknowledgement);
     }
     let payload = post_to_daemon(app_root, "/execute", &body, |_| Ok(())).await?;
     if let Some(detail) = crate::tty::structured_result_failure(&payload) {
-        return Err(CliError::Local { detail });
+        return Err(CliError::Local {
+            detail,
+            fix: crate::error::fix::RESULT.into(),
+        });
     }
     Ok(payload.get("result").cloned().unwrap_or(payload))
 }
@@ -615,6 +632,7 @@ async fn try_dispatch_client_handler(
     let registry = CommandRegistry::from_records(&snapshot.commands, command_registration_policy)
         .map_err(|error| CliError::Local {
         detail: format!("load verified node commands: {error:#}"),
+        fix: crate::error::fix::NODE.into(),
     })?;
     let Ok(matched) = registry.resolve(rest) else {
         return Ok(None);
@@ -748,6 +766,7 @@ async fn try_dispatch_client_handler(
         }
         other => Err(CliError::Local {
             detail: format!("unknown verified local client handler `{other}`"),
+            fix: crate::error::fix::BUNDLE.into(),
         }),
     }
 }
@@ -763,6 +782,7 @@ fn authorize_exact_core_client_handler(
         .find(|bundle| bundle.name == "core")
         .ok_or_else(|| CliError::Local {
             detail: "node has no uniquely registered core bundle".to_string(),
+            fix: crate::error::fix::NODE.into(),
         })?;
     if snapshot
         .bundles
@@ -773,6 +793,7 @@ fn authorize_exact_core_client_handler(
     {
         return Err(CliError::Local {
             detail: "node has contradictory core bundle registrations".to_string(),
+            fix: crate::error::fix::NODE.into(),
         });
     }
     let expected = core.path.join(".ryeos/node/commands").join(source_name);
@@ -782,6 +803,7 @@ fn authorize_exact_core_client_handler(
         return Err(CliError::Local {
             detail: "local client handler authority is not the exact registered core command"
                 .to_string(),
+            fix: crate::error::fix::NODE.into(),
         });
     }
     Ok(())
@@ -933,10 +955,12 @@ fn stream_descriptor_path(response: &Value) -> Result<Option<(String, bool)>, Cl
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Local {
             detail: "stream descriptor missing 'transport'".into(),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
     if transport != "sse" {
         return Err(CliError::Local {
             detail: format!("unsupported stream transport '{transport}' (expected 'sse')"),
+            fix: crate::error::fix::BUNDLE.into(),
         });
     }
     let method = stream
@@ -944,10 +968,12 @@ fn stream_descriptor_path(response: &Value) -> Result<Option<(String, bool)>, Cl
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Local {
             detail: "stream descriptor missing 'method'".into(),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
     if !method.eq_ignore_ascii_case("GET") {
         return Err(CliError::Local {
             detail: format!("unsupported stream method '{method}' (expected 'GET')"),
+            fix: crate::error::fix::BUNDLE.into(),
         });
     }
     let path = stream
@@ -955,6 +981,7 @@ fn stream_descriptor_path(response: &Value) -> Result<Option<(String, bool)>, Cl
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Local {
             detail: "stream descriptor missing 'path'".into(),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
     validate_descriptor_path(path)?;
     // `follow` selects the completion policy: a single thread stops at its
@@ -968,6 +995,7 @@ fn stream_descriptor_path(response: &Value) -> Result<Option<(String, bool)>, Cl
                 detail: format!(
                     "unsupported stream follow mode '{other}' (expected 'thread' or 'chain')"
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             });
         }
     };
@@ -981,6 +1009,7 @@ fn validate_descriptor_path(path: &str) -> Result<(), CliError> {
     let reject = |why: &str| {
         Err(CliError::Local {
             detail: format!("unsafe stream descriptor path '{path}': {why}"),
+            fix: crate::error::fix::BUNDLE.into(),
         })
     };
     if !path.starts_with('/') {
@@ -1151,9 +1180,11 @@ fn resolve_command_for_daemon_with_commands(
     let registry =
         CommandRegistry::from_records(commands, policy).map_err(|error| CliError::Local {
             detail: format!("load verified node commands: {error:#}"),
+            fix: crate::error::fix::NODE.into(),
         })?;
     let matched = registry.resolve(rest).map_err(|error| CliError::Local {
         detail: error.to_string(),
+        fix: "run `ryeos help` to see the commands this node serves".into(),
     })?;
     let command_label = command_display_label(rest, &matched);
     let cwd =
@@ -1228,6 +1259,7 @@ fn command_compilation_error(
         CommandProjectPolicyError::ProjectRequired(detail) => CliError::ProjectRequired(detail),
         refusal @ CommandProjectPolicyError::ItemKindMismatch { .. } => CliError::Local {
             detail: refusal.to_string(),
+            fix: crate::error::fix::BUNDLE.into(),
         },
     }
 }
@@ -1320,8 +1352,12 @@ fn strip_declared_control_flags(
     tail: &mut Vec<String>,
     declared: &[ryeos_runtime::CommandControlFlag],
 ) -> Result<ResolvedControlFlags, CliError> {
-    ryeos_app::command_invocation::strip_declared_control_flags(tail, declared)
-        .map_err(|detail| CliError::Local { detail })
+    ryeos_app::command_invocation::strip_declared_control_flags(tail, declared).map_err(|detail| {
+        CliError::Local {
+            detail,
+            fix: crate::error::fix::USAGE.into(),
+        }
+    })
 }
 
 fn bind_command_parameters_for_daemon(
@@ -1373,6 +1409,7 @@ pub(crate) fn apply_project_policy(
                 ..
             } => CliError::Local {
                 detail: refusal.to_string(),
+                fix: crate::error::fix::BUNDLE.into(),
             },
         }
         })
@@ -1611,6 +1648,7 @@ async fn post_to_daemon_streaming(
         None => {
             return Err(CliError::Local {
                 detail: "execute stream ended before a terminal event".into(),
+                fix: "the run may still be going: follow it with `ryeos thread tail` and the thread printed above".into(),
             });
         }
         Some(Ok(())) => {}
@@ -1620,6 +1658,7 @@ async fn post_to_daemon_streaming(
     // Missing thread_id or a failed fetch is an error, not a silent exit-0.
     let tid = thread_id.ok_or_else(|| CliError::Local {
         detail: "execute stream completed but stream_started carried no thread_id".into(),
+        fix: crate::error::fix::BUG.into(),
     })?;
     let result_path = format!("/threads/{tid}");
     let headers = signer.sign("GET", &result_path, &[], &discovered.principal_id)?;
@@ -1630,6 +1669,7 @@ async fn post_to_daemon_streaming(
             detail: format!(
                 "execute stream completed but final result fetch failed for {tid}: {e}"
             ),
+            fix: format!("the run finished: see its record with `ryeos thread tail {tid}`"),
         })?;
     print_result(
         thread_get_payload_to_execute_result(payload),
@@ -1672,7 +1712,10 @@ fn print_result(
     match presenter.structured_result(&command, &payload, previous_lines)? {
         crate::presenter::StructuredPresentation::Rendered => return Ok(()),
         crate::presenter::StructuredPresentation::Failed(detail) => {
-            return Err(CliError::Local { detail });
+            return Err(CliError::Local {
+                detail,
+                fix: crate::error::fix::RESULT.into(),
+            });
         }
         crate::presenter::StructuredPresentation::Machine => {}
     }
@@ -1910,6 +1953,7 @@ mod tests {
         )));
         assert!(!accepted_launch_delivery_is_uncertain(&CliError::Local {
             detail: "request never submitted".to_string(),
+            fix: "".into(),
         }));
     }
 

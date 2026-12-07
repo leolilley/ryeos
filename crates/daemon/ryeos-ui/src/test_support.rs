@@ -856,6 +856,16 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
 /// Suitable for happy-path topology/session tests that need real kind schemas,
 /// verified item resolution, and effective-item composition.
 pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
+    build_test_state_with_live_bundles_and(|_| {})
+}
+
+/// [`build_test_state_with_live_bundles`] with `configure` applied to the
+/// engine before any service takes a handle to it, so a test that needs a
+/// different trust store (a second operator signer, say) gets one engine
+/// generation throughout.
+pub fn build_test_state_with_live_bundles_and(
+    configure: impl FnOnce(&mut ryeos_engine::engine::Engine),
+) -> (tempfile::TempDir, TestStateStore, AppState) {
     let tmpdir = tempfile::TempDir::new().unwrap();
     let native = NativeTestState::open(tmpdir.path()).expect("open native test state");
     let state_store = Arc::clone(native.store());
@@ -863,7 +873,9 @@ pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStor
     let (config, identity, write_barrier) = node.into_parts();
     let fixture_bundle = tmpdir.path().join(FIXTURE_BUNDLE_DIR);
     std::fs::create_dir_all(fixture_bundle.join(".ryeos")).expect("create fixture bundle root");
-    let engine = Arc::new(build_live_bundle_engine(fixture_bundle));
+    let mut engine = build_live_bundle_engine(fixture_bundle);
+    configure(&mut engine);
+    let engine = Arc::new(engine);
     // The seat profile comes from the signed surface kind, exactly as on a
     // node: nothing is injected here.
     let kind_profiles = Arc::new(ryeos_app::kind_profiles::KindProfileRegistry::build(Some(

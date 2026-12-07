@@ -8,6 +8,10 @@ description = "RyeOS UI/browser session handlers and session event substrate"
 [features]
 default = []
 scheduling = ["dep:ryeos-scheduler-service", "ryeos-api/scheduling"]
+# A development build serves browser assets from the directory named by
+# `RYEOS_UI_ASSET_DIR`. Never enabled in a release build: without it the
+# variable is ignored and only the embedded, manifest-pinned assets are served.
+dev-ui-assets = []
 # Exposes `ryeos_ui::test_support`, the shared state builder and presentation
 # fixtures used by this crate's tests.
 test-support = [

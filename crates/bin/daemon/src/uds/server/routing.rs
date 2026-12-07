@@ -217,27 +217,36 @@ async fn unlock(
 /// `/proc/self/exe` pointing at the original inode. The bytes of the running
 /// image therefore never change after start. Hashing a large binary on every
 /// proof made a proof slower than a caller's deadline on a loaded host.
-static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<std::result::Result<String, String>> =
-    std::sync::OnceLock::new();
+static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// The cached digest of this process's own executable image; the first call
-/// computes it, later calls clone it. A failure to read the image is cached
-/// and reported on every call.
+/// The cached digest of this process's own executable image. Only a
+/// successful read is kept: a failed read is reported to its caller and tried
+/// again on the next call, so a transient error at start does not leave every
+/// later proof unavailable.
 pub(crate) fn own_executable_sha256() -> Result<String> {
-    OWN_EXECUTABLE_SHA256
-        .get_or_init(|| lillux::current_executable_sha256().map_err(|error| format!("{error:#}")))
-        .clone()
-        .map_err(|message| anyhow::anyhow!("{message}"))
+    cache_successful_digest(&OWN_EXECUTABLE_SHA256, lillux::current_executable_sha256)
+}
+
+/// Return the cached value, or compute it and keep it only when it succeeds.
+fn cache_successful_digest(
+    cell: &std::sync::OnceLock<String>,
+    compute: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    if let Some(digest) = cell.get() {
+        return Ok(digest.clone());
+    }
+    let digest = compute()?;
+    Ok(cell.get_or_init(|| digest).clone())
 }
 
 /// Compute the executable digest now, so the first identity proof does not
-/// pay for it. A failure is logged and does not stop the daemon: proofs then
-/// report it as unavailable.
+/// pay for it. A failure is logged and does not stop the daemon: each proof
+/// tries the read again, and reports it unavailable while it still fails.
 pub fn prime_own_executable_sha256() {
     if let Err(error) = own_executable_sha256() {
         tracing::warn!(
             error = %format!("{error:#}"),
-            "cannot digest the daemon executable; identity proofs will be unavailable"
+            "cannot digest the daemon executable yet; each identity proof tries again"
         );
     }
 }
@@ -505,7 +514,22 @@ mod tests {
         let cached = OWN_EXECUTABLE_SHA256
             .get()
             .expect("the first call fills the cache");
-        assert_eq!(cached.as_ref().unwrap(), &first);
+        assert_eq!(cached, &first);
+    }
+
+    #[test]
+    fn a_failed_digest_read_is_not_cached_and_a_success_is() {
+        let cell = std::sync::OnceLock::new();
+        let failed = cache_successful_digest(&cell, || Err(anyhow::anyhow!("transient")));
+        assert!(failed.is_err());
+        assert!(cell.get().is_none(), "a failure must not fill the cache");
+        let read = cache_successful_digest(&cell, || Ok("a".repeat(64))).unwrap();
+        assert_eq!(read, "a".repeat(64));
+        let cached = cache_successful_digest(&cell, || -> Result<String> {
+            panic!("a cached digest is never recomputed")
+        })
+        .unwrap();
+        assert_eq!(cached, "a".repeat(64));
     }
 
     #[test]

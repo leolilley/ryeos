@@ -119,7 +119,9 @@ async fn cli_initialized_but_stopped_suggests_start() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("ryeos is initialized but not running. Run: ryeos start"),
+        stderr.contains(
+            "ERROR NODE NOT RUNNING: ryeos is initialized but not running - run `ryeos start`"
+        ),
         "expected lifecycle stopped guidance, got: {stderr}"
     );
 

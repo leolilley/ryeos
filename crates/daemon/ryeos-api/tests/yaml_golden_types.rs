@@ -110,11 +110,11 @@ fn typed_signed_documents_are_pinned() {
     // A remote descriptor: skipped `None` options and an empty list are
     // omitted, a present option is written as its struct.
     let descriptor = RemoteDescriptor {
-        version: 2,
+        version: 3,
         name: "home".into(),
         url: None,
         site_id: format!("site:{}", hex('a')),
-        vault_fingerprint: hex('b'),
+        vault_fingerprint: format!("sha256:{}", hex('b')),
         node: RemoteDescriptorNode {
             public_key: "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
             fingerprint: hex('c'),
@@ -125,17 +125,25 @@ fn typed_signed_documents_are_pinned() {
             mode: "open".into(),
         }),
         provider: None,
+        issued_at: 1,
+        protocol_versions: vec![2],
+        serves: vec!["publication".into()],
     };
     let descriptor_bytes = format!(
-        "version: 2\n\
+        "version: 3\n\
          name: home\n\
          site_id: site:{a}\n\
-         vault_fingerprint: {b}\n\
+         vault_fingerprint: sha256:{b}\n\
          node:\n  \
          public_key: ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n  \
          fingerprint: {c}\n\
          admission:\n  \
-         mode: open\n",
+         mode: open\n\
+         issued_at: 1\n\
+         protocol_versions:\n\
+         - 2\n\
+         serves:\n\
+         - publication\n",
         a = hex('a'),
         b = hex('b'),
         c = hex('c'),

@@ -2628,7 +2628,10 @@ impl PublicKeyResponse {
         if self.site_id != configured.site_id {
             mismatches.push("site_id");
         }
-        if self.vault_fingerprint != configured.vault_fingerprint {
+        if !super::descriptor::vault_fingerprints_match(
+            &self.vault_fingerprint,
+            &configured.vault_fingerprint,
+        ) {
             mismatches.push("vault_fingerprint");
         }
         if !mismatches.is_empty() {

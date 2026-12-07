@@ -13,6 +13,103 @@ use serde::{Deserialize, Serialize};
 /// signed manifests must be republished; this parser never upgrades in place.
 pub const CURRENT_BUNDLE_MANIFEST_FORMAT: &str = "ryeos.bundle-manifest/v1";
 
+/// Largest bundle manifest, manifest source or publisher trust document that
+/// is read: 1 MiB. These files are read, and YAML or TOML parsed, before the
+/// bundle's signature has been checked, and a verifier holds none of this
+/// node's policy to size them by, so the bound is a fixed protocol constant.
+/// A real manifest is a few kilobytes.
+pub const MAX_BUNDLE_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+/// Largest other file read from a staged bundle during preflight: 8 MiB. Same
+/// reason as [`MAX_BUNDLE_MANIFEST_BYTES`]: the file is read and parsed before
+/// the bundle is trusted, by a verifier with no node policy to size it by.
+pub const MAX_BUNDLE_ITEM_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The structured code of [`BundleFileTooLarge`].
+pub const BUNDLE_FILE_TOO_LARGE_CODE: &str = "bundle_file_too_large";
+
+/// A staged bundle file larger than its fixed read limit, refused before any
+/// of it was parsed. The code, the path and the limit are fields, so a caller
+/// judges the refusal from them and never from the message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleFileTooLarge {
+    /// Always [`BUNDLE_FILE_TOO_LARGE_CODE`].
+    pub code: &'static str,
+    /// The file that was over the limit.
+    pub path: PathBuf,
+    /// The limit it exceeded, in bytes.
+    pub limit_bytes: u64,
+}
+
+impl BundleFileTooLarge {
+    fn new(path: &Path, limit_bytes: u64) -> Self {
+        Self {
+            code: BUNDLE_FILE_TOO_LARGE_CODE,
+            path: path.to_path_buf(),
+            limit_bytes,
+        }
+    }
+}
+
+impl std::fmt::Display for BundleFileTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: bundle file {} is larger than the {}-byte limit",
+            self.code,
+            self.path.display(),
+            self.limit_bytes
+        )
+    }
+}
+
+impl std::error::Error for BundleFileTooLarge {}
+
+/// The too-large refusal in `error`'s cause chain, if it carries one. Found by
+/// type, never by message text.
+pub fn bundle_file_refusal(error: &anyhow::Error) -> Option<&BundleFileTooLarge> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<BundleFileTooLarge>())
+}
+
+/// Whether `path` is a regular file (not a symlink) longer than `max_bytes`.
+fn over_limit(path: &Path, max_bytes: u64) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_file() && metadata.len() > max_bytes)
+}
+
+/// Read a staged bundle file, refusing one larger than `max_bytes` before any
+/// of it is parsed. An over-limit file is a [`BundleFileTooLarge`]; a missing,
+/// unreadable, symlinked or non-regular file keeps a plain contextual error.
+///
+/// The size is checked from metadata first, then the bounded read enforces the
+/// limit again on the bytes actually read. If the file grows between the two,
+/// the read fails and a second metadata check raises the typed refusal when
+/// the file is then over the limit; a file that grows after both checks is
+/// still stopped by the bounded read, which reports a plain error.
+pub(crate) fn read_bundle_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    if over_limit(path, max_bytes) {
+        return Err(anyhow::Error::new(BundleFileTooLarge::new(path, max_bytes)));
+    }
+    lillux::read_regular_file_bounded_no_follow(path, max_bytes).map_err(|error| {
+        if over_limit(path, max_bytes) {
+            anyhow::Error::new(BundleFileTooLarge::new(path, max_bytes))
+        } else {
+            error.context(format!(
+                "bundle file {} could not be read (limit {max_bytes} bytes)",
+                path.display()
+            ))
+        }
+    })
+}
+
+/// UTF-8 text variant of [`read_bundle_file_bounded`].
+pub(crate) fn read_bundle_text_bounded(path: &Path, max_bytes: u64) -> Result<String> {
+    String::from_utf8(read_bundle_file_bounded(path, max_bytes)?)
+        .with_context(|| format!("bundle file {} is not UTF-8", path.display()))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BundleEventOperation {
@@ -561,7 +658,7 @@ pub fn load_verified_manifest(
         );
     }
 
-    let raw = fs::read_to_string(&manifest_path)
+    let raw = read_bundle_text_bounded(&manifest_path, MAX_BUNDLE_MANIFEST_BYTES)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
     let envelope = yaml_signature_envelope();
     let sig_header = ryeos_engine::item_resolution::parse_signature_header(&raw, &envelope)
@@ -672,7 +769,7 @@ pub fn verified_owned_namespaces(
 ) -> Result<(String, Vec<String>)> {
     let ai_dir = bundle_root.join(".ryeos");
     let manifest_path = ai_dir.join("manifest.yaml");
-    let raw = fs::read_to_string(&manifest_path)
+    let raw = read_bundle_text_bounded(&manifest_path, MAX_BUNDLE_MANIFEST_BYTES)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let value: serde_yaml::Value = serde_yaml::from_str(&body)
@@ -695,7 +792,7 @@ pub fn verified_sync_include(
 ) -> Result<(String, Vec<ryeos_state::project_sync::SyncIncludeDecl>)> {
     let ai_dir = bundle_root.join(".ryeos");
     let manifest_path = ai_dir.join("manifest.yaml");
-    let raw = fs::read_to_string(&manifest_path)
+    let raw = read_bundle_text_bounded(&manifest_path, MAX_BUNDLE_MANIFEST_BYTES)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let value: serde_yaml::Value = serde_yaml::from_str(&body)
@@ -786,7 +883,7 @@ pub fn parse_manifest(source: &Path, expected_name: &str) -> Result<BundleManife
         );
     }
 
-    let raw = fs::read_to_string(&manifest_path)
+    let raw = read_bundle_text_bounded(&manifest_path, MAX_BUNDLE_MANIFEST_BYTES)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
     parse_manifest_text(&raw, &manifest_path, expected_name)
 }
@@ -901,8 +998,7 @@ pub(crate) fn materialize_manifest_source(
         );
     }
 
-    let raw = fs::read_to_string(&source_path)
-        .with_context(|| format!("read manifest source {}", source_path.display()))?;
+    let raw = read_bundle_text_bounded(&source_path, MAX_BUNDLE_MANIFEST_BYTES)?;
     let src: BundleManifestSource = serde_yaml::from_str(&raw)
         .with_context(|| format!("parse manifest source {}", source_path.display()))?;
     materialize_manifest(src, &ai_dir, expected_name)
@@ -1337,6 +1433,91 @@ mod tests {
         fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         fs::write(bundle.join(".ryeos/manifest.yaml"), "not: [valid\nyaml").unwrap();
         assert!(parse_manifest(&bundle, "bad-manifest").is_err());
+    }
+
+    /// A body of `size` bytes that is not valid YAML, so any parse of it would
+    /// say so; a refusal that names only the limit proves nothing was parsed.
+    fn unparseable_body(size: u64) -> Vec<u8> {
+        let mut body = b"not: [valid\n".to_vec();
+        body.resize(usize::try_from(size).unwrap(), b'x');
+        body
+    }
+
+    #[test]
+    fn oversized_manifest_is_refused_before_any_parse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = tmp.path().join("big-manifest");
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES + 1),
+        )
+        .unwrap();
+        let refusal = parse_manifest(&bundle, "big-manifest").unwrap_err();
+        let typed = bundle_file_refusal(&refusal).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("manifest.yaml"));
+        let error = format!("{refusal:#}");
+        assert!(
+            error.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
+            "{error}"
+        );
+        assert!(!error.contains("parse"), "{error}");
+        assert!(!error.contains("did not find expected"), "{error}");
+    }
+
+    #[test]
+    fn manifest_exactly_at_the_limit_is_read_and_then_judged_on_content() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = tmp.path().join("limit-manifest");
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES),
+        )
+        .unwrap();
+        let error = format!(
+            "{:#}",
+            parse_manifest(&bundle, "limit-manifest").unwrap_err()
+        );
+        assert!(!error.contains("-byte limit"), "{error}");
+    }
+
+    #[test]
+    fn bounded_bundle_file_reader_accepts_the_limit_and_refuses_one_byte_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at_limit = tmp.path().join("at-limit");
+        let over_limit = tmp.path().join("over-limit");
+        fs::write(&at_limit, vec![b'a'; 16]).unwrap();
+        fs::write(&over_limit, vec![b'a'; 17]).unwrap();
+        assert_eq!(read_bundle_file_bounded(&at_limit, 16).unwrap().len(), 16);
+        assert_eq!(read_bundle_text_bounded(&at_limit, 16).unwrap().len(), 16);
+        let refusal = read_bundle_file_bounded(&over_limit, 16).unwrap_err();
+        let error = format!("{refusal:#}");
+        assert!(error.contains("16-byte limit"), "{error}");
+        let typed = bundle_file_refusal(&refusal).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, 16);
+        assert!(typed.path.ends_with("over-limit"));
+    }
+
+    #[test]
+    fn unreadable_bundle_files_do_not_carry_the_too_large_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = read_bundle_file_bounded(&tmp.path().join("missing"), 16).unwrap_err();
+        assert!(bundle_file_refusal(&missing).is_none(), "{missing:#}");
+        let directory = read_bundle_file_bounded(tmp.path(), 16).unwrap_err();
+        assert!(bundle_file_refusal(&directory).is_none(), "{directory:#}");
+        #[cfg(unix)]
+        {
+            let target = tmp.path().join("target");
+            fs::write(&target, vec![b'a'; 64]).unwrap();
+            let link = tmp.path().join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let symlinked = read_bundle_file_bounded(&link, 16).unwrap_err();
+            assert!(bundle_file_refusal(&symlinked).is_none(), "{symlinked:#}");
+        }
     }
 
     #[test]

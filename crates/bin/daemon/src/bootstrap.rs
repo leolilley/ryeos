@@ -338,7 +338,7 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
 /// general policy is disabled.
 /// Every optional Cargo feature of this daemon, with whether it is compiled
 /// in. The capability report lists the compiled ones.
-const COMPILED_FEATURES: [(&str, bool); 6] = [
+const COMPILED_FEATURES: [(&str, bool); 7] = [
     (
         "crash-qualification-test-support",
         cfg!(feature = "crash-qualification-test-support"),
@@ -347,6 +347,7 @@ const COMPILED_FEATURES: [(&str, bool); 6] = [
         "handoff-test-support",
         cfg!(feature = "handoff-test-support"),
     ),
+    ("dev-ui-assets", cfg!(feature = "dev-ui-assets")),
     ("latency-profiling", cfg!(feature = "latency-profiling")),
     ("test-support", cfg!(feature = "test-support")),
     (

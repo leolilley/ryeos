@@ -185,6 +185,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "project/snapshot-status",
     "projection/rebuild",
     "projection/verify",
+    "projects/add",
     "publication/freeze",
     "publication/list",
     "publication/publish",
@@ -205,6 +206,8 @@ const OPERATOR_ONLY: &[&str] = &[
     "threads/accounting/summary",
     "threads/diagnostics",
     "trust/show",
+    "ui/projects/add",
+    "ui/ryeos-ui/projects/add",
     "ui/sessions/list",
     "verify",
     "worker-executions/candidate-result",
@@ -2895,6 +2898,7 @@ const CODE_OTHER_SITES: &[(&str, &str, &str)] = &[
 const PUBLISHED_TABLE: &[&str] = &[
     "/published",
     "/published/index",
+    "/published/node",
     "/published/{id}",
     "/published/{id}/blob/{hash}",
 ];
