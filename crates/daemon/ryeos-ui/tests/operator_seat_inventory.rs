@@ -537,7 +537,7 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
     ("lens", "sources", "ui/ryeos-ui/work/list", "owner_filtered"),
     ("lens", "affordances", "commands/dispatch", "owner_filtered"),
     ("lens", "affordances", "commands/submit", "owner_filtered"),
-    ("lens", "affordances", "projects/add", "owner_filtered"),
+    ("lens", "affordances", "projects/add", "operator_only"),
     ("lens", "affordances", "projects/open", "owner_filtered"),
     ("lens", "affordances", "threads/input", "owner_filtered"),
     (
@@ -649,7 +649,7 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
     ),
     ("node", "sources", "ui/ryeos-ui/gc/status", "owner_filtered"),
     ("node", "affordances", "projects/open", "owner_filtered"),
-    ("node", "affordances", "projects/add", "owner_filtered"),
+    ("node", "affordances", "projects/add", "operator_only"),
     ("project", "sources", "items/effective", "owner_filtered"),
     ("project", "sources", "items/list", "owner_filtered"),
     ("project", "sources", "node/status", "node_public"),
@@ -809,7 +809,7 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "owner_filtered",
     ),
     ("thread", "affordances", "commands/submit", "owner_filtered"),
-    ("thread", "affordances", "projects/add", "owner_filtered"),
+    ("thread", "affordances", "projects/add", "operator_only"),
     ("thread", "affordances", "projects/open", "owner_filtered"),
     ("thread", "affordances", "threads/input", "owner_filtered"),
     (
@@ -880,7 +880,7 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "commands/submit",
         "owner_filtered",
     ),
-    ("workbench", "affordances", "projects/add", "owner_filtered"),
+    ("workbench", "affordances", "projects/add", "operator_only"),
     (
         "workbench",
         "affordances",

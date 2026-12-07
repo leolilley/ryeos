@@ -159,7 +159,7 @@ fn the_keyless_public_key_answer_is_exactly_the_nodes_own_five_fields() {
     assert_eq!(shaped["principal_id"], serde_json::json!(node_principal));
     assert_eq!(
         shaped["vault_fingerprint"],
-        "vault-fingerprint-of-this-node"
+        "sha256:vault-fingerprint-of-this-node"
     );
     assert!(full.get("version").is_some());
 }

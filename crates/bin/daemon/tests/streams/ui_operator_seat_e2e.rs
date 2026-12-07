@@ -9,9 +9,13 @@
 //! reaches the same read and is refused 403 `service_refused`, the answer a
 //! non-operator is given.
 //!
+//! The operator's own Node seat also registers a project over HTTP (decision
+//! 158), which the same key's hosted-lane seat may not.
+//!
 //! The in-process tests in `ryeos-ui` (operator_seat_class.rs) cover the
-//! rotation, linked-key, register-folder and planted-secret legs; this test is
-//! the one that shows the class through the HTTP routes and the signed mint.
+//! rotation, linked-key, member, register-folder refusal and planted-secret
+//! legs; this test is the one that shows the class through the HTTP routes
+//! and the signed mint.
 
 use ryeosd::test_support as common;
 
@@ -197,48 +201,72 @@ async fn the_operators_own_seat_passes_the_operator_check_over_http_and_its_host
 const ASSISTANT: &str = "surface:ryeos/ui/assistant";
 const ASSISTANT_SEAT_CONFIG: &str = "config:test/assistant-seat";
 
-/// A seat is opened from a shared presentation config: this one, in a
-/// publisher-signed fixture bundle, opens the assistant Surface, whose
-/// approvals view carries the Decline act (the shipped Home is observation
-/// only, so its acts compile out).
+/// A seat is opened from a shared presentation config, planted in a
+/// publisher-signed fixture bundle, that opens one Surface. The assistant's
+/// approvals view carries the Decline act and the Node Surface's projects view
+/// carries register-project (the shipped Home is observation only, so its
+/// acts compile out).
+fn plant_seat_config(
+    state_path: &std::path::Path,
+    fixture: &FastFixture,
+    bundle: &str,
+    config: &str,
+    surface: &str,
+) -> anyhow::Result<()> {
+    let id = config
+        .strip_prefix("config:test/")
+        .expect("a test seat config");
+    register_config_fixture_bundle(state_path, bundle, fixture, |root| {
+        let body = format!(
+            "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Seat\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: []\n    affordances: []\n  initial_surfaces:\n    - id: seat\n      title: Seat\n      surface: {}\n",
+            serde_json::to_string(surface)?
+        );
+        let path = root.join(format!(".ryeos/config/test/{id}.yaml"));
+        std::fs::create_dir_all(path.parent().expect("config parent"))?;
+        std::fs::write(
+            path,
+            lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
+        )?;
+        Ok(())
+    })
+}
+
 fn plant_assistant_seat_config(
     state_path: &std::path::Path,
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    register_config_fixture_bundle(
+    plant_seat_config(
         state_path,
-        "fixture-assistant-seat-config",
         fixture,
-        |root| {
-            let body = format!(
-                "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Assistant seat\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: []\n    affordances: []\n  initial_surfaces:\n    - id: assistant\n      title: Assistant\n      surface: {}\n",
-                serde_json::to_string(ASSISTANT)?
-            );
-            let path = root.join(".ryeos/config/test/assistant-seat.yaml");
-            std::fs::create_dir_all(path.parent().expect("config parent"))?;
-            std::fs::write(
-                path,
-                lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
-            )?;
-            Ok(())
-        },
+        "fixture-assistant-seat-config",
+        ASSISTANT_SEAT_CONFIG,
+        ASSISTANT,
     )
 }
 
-/// Mint the assistant seat with the operator's signed key (no hosted
-/// principal: the operator's own projectless seat), activate it, claim its
-/// producer, and Decline an approval of a chain that does not exist.
-async fn assistant_decline(harness: &DaemonHarness) -> anyhow::Result<(StatusCode, Value)> {
-    let (status, minted) = harness
-        .post_json(
-            "/ui/api/launch/mint",
-            json!({
-                "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
-                "root_ref": ASSISTANT_SEAT_CONFIG,
-            }),
-        )
-        .await?;
-    anyhow::ensure!(status == StatusCode::OK, "mint: {status} {minted}");
+/// Mint a seat from `config` with the operator's signed key (`hosted` names a
+/// hosted principal; none is the operator's own projectless seat), activate
+/// it, claim its producer and dispatch one act on `surface`. A refused mint is
+/// returned as the mint's own status and body.
+async fn seat_act(
+    harness: &DaemonHarness,
+    config: &str,
+    surface: &str,
+    hosted: Option<String>,
+    coordinate: Value,
+    payload: Value,
+) -> anyhow::Result<(StatusCode, Value)> {
+    let mut body = json!({
+        "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
+        "root_ref": config,
+    });
+    if let Some(principal) = hosted {
+        body["user_principal_id"] = json!(principal);
+    }
+    let (status, minted) = harness.post_json("/ui/api/launch/mint", body).await?;
+    if status != StatusCode::OK {
+        return Ok((status, minted));
+    }
     let root = json!({
         "binding_attachment_id": minted["attachment"]["binding_attachment_id"],
         "binding_generation": minted["attachment"]["binding_generation"],
@@ -256,13 +284,13 @@ async fn assistant_decline(harness: &DaemonHarness) -> anyhow::Result<(StatusCod
     .await?;
     anyhow::ensure!(status == StatusCode::OK, "session: {status} {current}");
     let current = current.get("result").cloned().unwrap_or(current);
-    let assistant = current["binding_attachments"]
+    let attachment = current["binding_attachments"]
         .as_array()
         .expect("session lists its attachments")
         .iter()
-        .find(|attachment| attachment["root_ref"] == ASSISTANT)
+        .find(|attachment| attachment["root_ref"] == surface)
         .cloned()
-        .expect("the seat opens the assistant Surface");
+        .unwrap_or_else(|| panic!("the seat opens {surface}"));
     cookie_request(
         harness,
         reqwest::Method::POST,
@@ -271,19 +299,33 @@ async fn assistant_decline(harness: &DaemonHarness) -> anyhow::Result<(StatusCod
         Some(json!({
             "producer": producer,
             "binding": {
-                "binding_attachment_id": assistant["binding_attachment_id"],
-                "binding_generation": assistant["binding_generation"],
-                "binding_digest": assistant["binding_digest"],
-                "coordinate": {"kind": "affordance", "view_ref": "view:ryeos/work/approvals", "affordance_id": "decline"},
-                "payload": {"kind": "selection", "record": {
-                    "chain_root_id": "T-no-such-chain",
-                    "approval_id": "no-such-approval",
-                    "request_digest": format!("sha256:{}", "00".repeat(32)),
-                    "option_set_digest": format!("sha256:{}", "00".repeat(32)),
-                    "state": "pending"
-                }},
+                "binding_attachment_id": attachment["binding_attachment_id"],
+                "binding_generation": attachment["binding_generation"],
+                "binding_digest": attachment["binding_digest"],
+                "coordinate": coordinate,
+                "payload": payload,
             },
         })),
+    )
+    .await
+}
+
+/// Decline, from the operator's own projectless assistant seat, an approval
+/// of a chain that does not exist.
+async fn assistant_decline(harness: &DaemonHarness) -> anyhow::Result<(StatusCode, Value)> {
+    seat_act(
+        harness,
+        ASSISTANT_SEAT_CONFIG,
+        ASSISTANT,
+        None,
+        json!({"kind": "affordance", "view_ref": "view:ryeos/work/approvals", "affordance_id": "decline"}),
+        json!({"kind": "selection", "record": {
+            "chain_root_id": "T-no-such-chain",
+            "approval_id": "no-such-approval",
+            "request_digest": format!("sha256:{}", "00".repeat(32)),
+            "option_set_digest": format!("sha256:{}", "00".repeat(32)),
+            "state": "pending"
+        }}),
     )
     .await
 }
@@ -318,6 +360,74 @@ async fn the_operators_projectless_decline_reaches_the_resolver_without_live_pro
     assert!(
         answer.to_string().contains("not_found"),
         "the Decline reached the resolver: {answer}"
+    );
+    Ok(())
+}
+
+const NODE: &str = "surface:ryeos/ui/node";
+const NODE_SEAT_CONFIG: &str = "config:test/node-seat";
+
+async fn node_register(
+    harness: &DaemonHarness,
+    hosted: Option<String>,
+    root: &std::path::Path,
+) -> anyhow::Result<(StatusCode, Value)> {
+    seat_act(
+        harness,
+        NODE_SEAT_CONFIG,
+        NODE,
+        hosted,
+        json!({"kind": "affordance", "view_ref": "view:ryeos/projects/list", "affordance_id": "register-project"}),
+        json!({"kind": "selection", "record": {"root": root}}),
+    )
+    .await
+}
+
+/// Ruling 1.254 item 8 with decision 158 (operator seat only): projects/add is
+/// signed operator_only and declares no live write. The same key's
+/// hosted-lane seat is refused before the act runs. The operator's own Node
+/// seat then registers the folder, and the answer says it is new, so the
+/// refused leg wrote nothing. The registration lands in the daemon's own app
+/// root (the harness's), never the machine's.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_operators_own_seat_registers_a_project_over_http() -> anyhow::Result<()> {
+    let (harness, fixture) = DaemonHarness::start_fast_with(
+        |state_path: &std::path::Path, _user: &std::path::Path, fixture: &FastFixture| {
+            plant_seat_config(
+                state_path,
+                fixture,
+                "fixture-node-seat-config",
+                NODE_SEAT_CONFIG,
+                NODE,
+            )
+        },
+        |_| {},
+    )
+    .await?;
+    let operator = format!("fp:{}", fixture.user_fp());
+    let folder = tempfile::TempDir::new()?;
+
+    let (status, answer) = node_register(&harness, Some(operator), folder.path()).await?;
+    assert!(
+        status == StatusCode::FORBIDDEN || status == StatusCode::CONFLICT,
+        "the hosted-lane seat is refused: {status} {answer}\n{}",
+        harness.stderr_tail(40)
+    );
+    assert!(
+        !answer.to_string().contains("\"created\""),
+        "the hosted-lane seat registered nothing: {answer}"
+    );
+
+    let (status, answer) = node_register(&harness, None, folder.path()).await?;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the operator's own seat registers: {answer}\n{}",
+        harness.stderr_tail(40)
+    );
+    assert!(
+        answer.to_string().contains("\"created\":true"),
+        "the registration is new, so the refused leg wrote nothing: {answer}"
     );
     Ok(())
 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T07:01:51Z:ecd618d00cb66593d1aa183253f843a79d6d81376ac48a837b19a83c4ef32d05:x1xS6gf7yRZYjDSKIz6PV4ugmFSOJQcbezMPntDz4c2l5s/W/lpw6dsNglqEzNj5W3YNfkRGk6cR3AkI48jZCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T23:38:29Z:7ffd600267ef93908e7a949ddd5f24532d9e38ad4734eccc78578586260cef0a:CS1fQrcRM2lpP2JjNsTHsIUU+mtab34OXAwlvdmDGjtrrLUZ+mMSdq17nBxCglowlAbDQp1PxiL1MsiiZvlpAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-lens
 title: Lens
 version: "1.1.0"
@@ -42,7 +42,6 @@ capabilities:
     - ryeos.execute.service.commands/dispatch
     - ryeos.execute.service.commands/submit
     - ryeos.execute.service.projects/add
-    - ryeos.write.project.live
     - ryeos.execute.service.projects/open
     - ryeos.execute.service.threads/input
     - ryeos.execute.service.worker-executions/resolve-approval

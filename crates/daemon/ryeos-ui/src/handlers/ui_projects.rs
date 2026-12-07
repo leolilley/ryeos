@@ -2269,15 +2269,6 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
     left == right
 }
 
-/// Registering a project root writes the owner's project registry at a path
-/// the caller names, so every alias of projects/add declares live-project
-/// write beside its own execute capability (ruling 1.254 item 7). The signed
-/// items carry the same pair; a test pins them equal.
-const PROJECTS_ADD_CAPS: &[&str] = &[
-    "ryeos.execute.service.projects/add",
-    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
-];
-
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
         descriptor!($name, $service_ref, $endpoint, $handler, &[]);
@@ -2306,7 +2297,7 @@ descriptor!(
     "service:projects/add",
     "projects.add",
     handle_projects_add,
-    PROJECTS_ADD_CAPS
+    &["ryeos.execute.service.projects/add"]
 );
 descriptor!(
     PROJECTS_FORGET_DESCRIPTOR,
@@ -2338,7 +2329,7 @@ descriptor!(
     "service:ui/projects/add",
     "ui.projects.add",
     handle_projects_add,
-    PROJECTS_ADD_CAPS
+    &["ryeos.execute.service.projects/add"]
 );
 descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2363,7 +2354,7 @@ descriptor!(
     "service:ui/ryeos-ui/projects/add",
     "ui.ryeos.projects.add",
     handle_projects_add,
-    PROJECTS_ADD_CAPS
+    &["ryeos.execute.service.projects/add"]
 );
 descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2484,19 +2475,9 @@ mod tests {
             ),
         ] {
             let cap = format!("ryeos.execute.service.{operation}");
-            // Registering a project root also declares live-project write
-            // (ruling 1.254 item 7).
-            let expected: Vec<&str> = if operation == "projects/add" {
-                vec![
-                    cap.as_str(),
-                    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
-                ]
-            } else {
-                vec![cap.as_str()]
-            };
             assert_eq!(
                 descriptor.required_caps,
-                expected.as_slice(),
+                &[cap.as_str()],
                 "{}",
                 descriptor.service_ref
             );
