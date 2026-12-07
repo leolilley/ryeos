@@ -226,19 +226,18 @@ async fn remote_worker_start_is_refused_with_a_scope_missing_and_names_it() -> R
     let (status, body) = start_workflow(&pair, project.path()).await?;
     let remote_status = assert_typed_remote_refusal(status, &body);
     assert_eq!(remote_status, 403, "response: {body}");
-    // The target's refusal names its own stable code; that code, not the
-    // message, is what the delegator's caller branches on.
-    let remote_code = body["remote"]["body"]["code"]
+    // The target's refusal names its own stable code and the refused
+    // capability as structured fields; those, not the message, are what the
+    // delegator's caller branches on.
+    let remote_body = &body["remote"]["body"];
+    assert_eq!(
+        remote_body["error_code"].as_str(),
+        Some("missing_required_capability"),
+        "response: {body}"
+    );
+    let required = remote_body["required_capability"]
         .as_str()
-        .unwrap_or_else(|| panic!("remote.body.code is a structured string; response: {body}"));
-    assert!(!remote_code.is_empty(), "response: {body}");
-    // The refused scope is carried as a structured field only if the
-    // target's refusal carries it; its body is kept whole under `remote`.
-    if let Some(required) = body["remote"]["body"]
-        .get("required")
-        .and_then(Value::as_str)
-    {
-        assert!(required.contains(NODE_STATUS), "response: {body}");
-    }
+        .unwrap_or_else(|| panic!("required_capability is a structured string; response: {body}"));
+    assert!(required.contains(NODE_STATUS), "response: {body}");
     Ok(())
 }
