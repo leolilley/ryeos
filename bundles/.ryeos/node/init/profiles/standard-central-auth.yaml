@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:5bee7bda7a7881b9f68f46440b72d0ab56aab2956aadb36dfdf762cf024d46cc:RyIOtaJkm8xAs6Un15xXyM+q2dtHCZ2MEBmxX9t7h7yG+u0ovPYOoL+d+aw9WxJbNlcDh7/msbqwsvQu30efCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:545b1f8d371d8e9f2baf910baf7f86c42986c922d415de7f9462f30dc26e9c40:DvVbyvMkJd/+QnUTXcW9cRrz0XJltkKfdisRk/XQOxzFlbK7+c7o+6NeIfeNnK8pfn0WCaQXRpnNxks32LQjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -613,7 +613,6 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
-      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

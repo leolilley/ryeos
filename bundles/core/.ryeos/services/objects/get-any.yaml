@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:2992d54b12d6f5a4673c30ec09c848b32eff6969059184b3fc07e51164bd9c51:apwvVZcpFMpYVKMoiAX6XCaJwTFrwUM0Z3ntIwufiK+ckTGqy4AlXV7DsbKiy4cb15y1eKxtDUzC6XLv5pL+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:28d09b4e2d57f6e8593d6ca6d47394216dc3b7759536b6c4e5e238e3632718be:nSTN5T7yQzdhHzLsVjDO2V3QzZtTQ5d4e8aq7xvuDNGU+Yf8nWfUCHoyZuAvY+KIbHL+RqPMHQQOQTvm3QxZDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.get-any
 class: operator_only
@@ -10,24 +10,5 @@ schema:
   blob_chunk: object?
   large_object_chunk: object?
 description: "Operator-only unscoped read of typed CAS object/blob batches or bounded chunks by hash, with no root. Never part of a recommended remote grant; the node operator uses it to read their own node"
-disclosure:
-  principal:
-    - "/entries/*/hash"
-    - "/entries/*/kind"
-    - "/blob_chunk/hash"
-    - "/blob_chunk/kind"
-    - "/blob_chunk/offset"
-    - "/blob_chunk/total_size"
-    - "/blob_chunk/eof"
-    - "/large_object_chunk/hash"
-    - "/large_object_chunk/kind"
-    - "/large_object_chunk/offset"
-    - "/large_object_chunk/total_size"
-    - "/large_object_chunk/eof"
-  interim_free_text:
-    - "/entries/*/value"  # removed by: m4
-    - "/entries/*/data"  # removed by: m4
-    - "/blob_chunk/data"  # removed by: m4
-    - "/large_object_chunk/data"  # removed by: m4
-  max_items: 4096
-  max_result_bytes: 8388608
+# Served only to the admitted operator (the handler requires it first).
+disclosure: {}

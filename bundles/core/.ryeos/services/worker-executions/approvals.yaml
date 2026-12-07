@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T12:49:52Z:0aa700fbcffdef50e4b2412037191f54d78019af35a454dcf4cc21aa3cdbf61f:pytlFTDR/AdN/hCDA2vsizZFkoSd4jEXrG5yPBH9d2Cnxh4kvjPWGLYVv6BET7uw+s7ykZd+/nkb+sUlgOgBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:8b87e52b4dfcfc5835db8eda50a6a0ebfc27e1e8a056b24079409f4fb2bb3be3:vZskknICHBtu/Kx3F39/9Wd33r7oBHFL23cCh6ARTueYjVr1NrytsrEQt8UwLp2hvSs7do1gkG5apq1uz+SiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: approvals
 kind: service
@@ -11,21 +11,5 @@ state_access: read_only_existing
 ui_read_only: true
 record_thread: false
 schema: {chain_root_id: string}
-disclosure:
-  principal:
-    - "/approvals/*/chain_root_id"
-    - "/approvals/*/placement_thread_id"
-    - "/approvals/*/approval_id"
-    - "/approvals/*/worker_boot_epoch"
-    - "/approvals/*/request_digest"
-    - "/approvals/*/option_set_digest"
-    - "/approvals/*/replies"
-    - "/approvals/*/operation_class"
-    - "/approvals/*/requested_authority/accept_allowed"
-    - "/approvals/*/state"
-    - "/approvals/*/expires_at_ms"
-    - "/approvals/*/created_at_ms"
-  interim_free_text:
-    - "/approvals/*/requested_authority/display"  # removed by: per-chain publication
-  max_items: 256
-  max_result_bytes: 262144
+# Worker sessions are served only to the admitted operator (the handler requires it first, through the session owner check).
+disclosure: {}

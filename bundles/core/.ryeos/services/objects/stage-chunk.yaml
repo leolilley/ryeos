@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:9073033e18119d1c93d1841e2a47d745350a0e4d6ab90b00445d4f2148b4e170:INjpWG5hqvfdtfU40AbA7qTH8jPgcMGsPePL2nKrbuVTtrmLzpy5FhS/5ea7vIFKdvDUb9iM+lBxsVcMcgh7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:40add39c72105058245056d0c92b4d314cafbb5de81eaa1cdc36879af4a2d747:magdNg1GyefN1FPUbFt04YPjo2oXuHgqVExbQvt2WQcrUza6s3+xGPtUS4FD3cMzrhk4HSv9s7nKIHT1rttWBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.stage-chunk
 class: operator_only
@@ -13,10 +13,5 @@ schema:
   data: string
   manifest_hash: string?
 description: "Stage one bounded chunk (base64, at most 512 KiB decoded) of a blob or a large object into an owned durable stage; resumable, and returns {staging_id, namespace, hash, staged_bytes, complete}"
-disclosure:
-  principal:
-    - "/staging_id"
-    - "/namespace"
-    - "/hash"
-    - "/staged_bytes"
-    - "/complete"
+# Served only to the admitted operator (the handler requires it first).
+disclosure: {}

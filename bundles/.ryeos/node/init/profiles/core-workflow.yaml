@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:df46be9ee820b7c133103c0a51fa7952ed6c54571e4aa350c03ea090226c851a:N+LG9KyvKEo38DR4eweNfJ07l+6r61XejwRekzr+0HDqSQYm1j90Q3MVf9XvQpQvAFv0SUS11xucr0ULnmciBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:0be591bb2deb0ae40b4d6f9dd97ae3e06f6d036ddb80fd6992e611f9471bb1a9:CYZeJWwoXRDROmZe+oImsxQTEq1WZxIplWjBf2ctElC1mFA062gSE0KJaG4tnhNlh5Y4zaNdQuPU04lmznOeCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -591,7 +591,6 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
-      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:62d1c5e20916ca2f83ca674b3c575f7ffd975a7e6913b1a8f2db94e43720a1de:8Ha9MPaDds7tXV54Y+XqNQUOEb1I2ye5hHHwlFfOb6o9JjtUkdLgeEsVR5uT8ZpuPWfAmXYE1BqUS+InB+rrAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:cef02701e9fb35be2620ef032a7ff9dadce6f5cef8bb677ef684ec17e1bec936:O+f1A3Q+N/x1lc4SoqLmk9x0365kW5SWFgDndt0Nz9GJA96XL5baAfO67jhhRrQHWN+mKdMZpldb8xpBnJPTBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -620,7 +620,6 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
-      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

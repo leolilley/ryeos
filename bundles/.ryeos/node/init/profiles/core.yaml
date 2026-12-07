@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:51fff790854a0cda55507e4e5574db6f5377424f1a4cdeccf22ea1fa6a7215ba:+XKYHiS6jv90bNHmV43adAb58Y2JyaUAaO0xpUbwLcvnJewN420CeEZ+ut5UanweXDsWGzcrZ3aC6uU4+Rc/Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:fd600b8233033c672653b31a79a62db805b79d1316dc4fa4420a0f762372bbff:r2lEr9ZzzLzQHlue7m+H4GiARtg0PGNnwTZehEZkyN15USTDtiJ9Hy7HyTWjFOcZM8QwjYLA4nCN5mYRS8OJAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -588,7 +588,6 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
-      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

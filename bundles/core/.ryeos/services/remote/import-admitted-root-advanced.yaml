@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:2473e4b8c69a0d023b146f4f464101d1d2eb3f509782a4408a47f60ca6364656:UNURIHuEtCPTIqWUiHS3evkySUkQNGfPTojlCmC3jVxNi/zLtzqRs6wUHXMRQ95aWVkb4rpyXrkl4BAdY9Q/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:0ce3c87c8d9c33f7e0ba4477805b176f1baf301994a4606b2e1bfbb763bc3b65:j/6BlqxjPMR6qnihWgMYx9f8frNSQ/AaK2yXXnvwrw38ARocRGVLXdm407VPyWWsCSeFS0y9H3WT6uPMMmLeAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.import-admitted-root-advanced
 class: operator_only
@@ -19,15 +19,5 @@ schema:
   max_response_bytes: number?
   max_links_per_object: number?
 description: "Advanced escape hatch: import a remotely admitted CAS root by hash within node object_closure policy using pinned trust; prefer remote.import-admitted-head"
-disclosure:
-  principal:
-    - "/job_id"
-    - "/attempt_id"
-    - "/subject_hash"
-    - "/policy"
-    - "/attestation_hash"
-    - "/imported"
-    - "/already_present"
-    - "/bytes_written"
-    - "/mirrored_objects"
-    - "/mirrored_blobs"
+# Served only to the admitted operator (the service's descriptor requires it before the request is read).
+disclosure: {}

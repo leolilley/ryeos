@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:c5d5d5fb9e1cc183db6a641f70e8b2f3e96fe14706e1967541981a2b12ad11d9:iGFskDjOBe39V+0JuUUCrFE2ROkfbNFY9flWv899XwdLg4XxBUvQp7Fm2RpoaoCiFM1qPHREpsNU+IfaCcWlBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:c15ba876a06024a2a27012a3b50ab884f9edc2acd14035f3288c6d376adbd778:FS+vS0Od/nvy7/ggV22rS3Vp18QqTBHQhyx7YRoeRKNph+TZKfUQjbbVkfr9QFdrAV0TpY6jeM+m9FI3jY3wCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.project-status
 class: operator_only
@@ -8,20 +8,5 @@ schema:
   remote: string?
   project: string
 description: "Report deployed status for a bound remote project"
-disclosure:
-  principal:
-    - "/remote"
-    - "/status/project_hash"
-    - "/status/deployed"
-    - "/status/deployed_snapshot_hash"
-    - "/status/deployed_at"
-    - "/status/project_sync_scope"
-    - "/status/project_tree_hash"
-    - "/status/effective_policy_hash"
-    - "/status/tree_entries"
-    - "/status/snapshot_created_at"
-  free_text:
-    - "/local_project_path"
-    - "/remote_project_path"
-    - "/status/project_path"
-    - "/status/snapshot_source"
+# Served only to the admitted operator (the service's descriptor requires it before the request is read).
+disclosure: {}

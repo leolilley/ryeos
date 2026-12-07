@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:e246d8fcb26cd96ac56a6b30731952381896876d8cb60dbee4192365507d4d4f:jGop7Em47dgbaZx4SEf4y3/CqRrCLOCuNdbOOUGZVdLs05x4PDMdg6QJyCC7B9gn/ZVo0gdE7dyj+3Kac4HiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:d3cdba4e7bd3131dafcd3639441b0b4e367b8dda1ec1ba6ecf412158fc403cc7:U5rKhHEJpxK/sepHUZX1RZ2Ii+ZXDgIqO8MgabSIwmZHj3MN/jJ5UZ24Ck+r7sXp42DNbaxsBYxJbmo4ju5VCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.descriptor
 class: operator_only
@@ -11,18 +11,5 @@ schema:
   admission_mode: string?
   provider_name: string?
 description: "Export this node's signed remote descriptor; read-only, signed by the node key inside the daemon"
-disclosure:
-  principal:
-    - "/descriptor/version"
-    - "/descriptor/name"
-    - "/descriptor/url"
-    - "/descriptor/site_id"
-    - "/descriptor/vault_fingerprint"
-    - "/descriptor/node/public_key"
-    - "/descriptor/node/fingerprint"
-    - "/descriptor/capabilities"
-    - "/descriptor/admission/mode"
-    - "/descriptor/provider/name"
-  free_text:
-    - "/descriptor/ingest_ignore"
-    - "/yaml"
+# Served only to the admitted operator (the service's descriptor requires it before the request is read).
+disclosure: {}

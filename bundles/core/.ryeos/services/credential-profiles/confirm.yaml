@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:edf23c154c1156a39a9c206d6f136923807e2597a440202aa321f3c622454107:vLv53i6npW4Ojyjam/dkmxwfYjaVAbn8JsEDi3W7sxmoJVihtRqrAwaOxOCFXmXQMoQKlSTe8KyzCV3vLs8zAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:7e754dbf3a2f0972979e9e612dd12ece7a5f64f50661451b792955eac113bd5f:7qqTMXC17MvJSrj/2GAG0yRQoEFhBZFxjNG1UVKKgMJtJneKeSaRiU3MeXseqhIGEl/3gtAPmrijejR0O9jCCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.confirm
 class: operator_only
@@ -9,9 +9,5 @@ schema:
   login_epoch: integer
   expected_account_digest: string
 description: "Confirm an observed account and activate its owner-bound credential generation"
-disclosure:
-  principal:
-    - "/profile_id"
-    - "/state"
-    - "/credential_generation"
-    - "/confirmed_account_digest"
+# Credential profiles are served only to the admitted operator (the handler requires it first).
+disclosure: {}

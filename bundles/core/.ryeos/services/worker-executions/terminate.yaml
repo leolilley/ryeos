@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:11452fded393700b0e8629db6a869ef6d32e32666df5f52e73cfd95d26c6ab9b:1z8N5gTe4XWP+Jweo62M8Lo2aWViAhJ0CQfoBZGi8bfIWiFcmjZFo3eiguTxrfE7Yu9wz6SGWC7qkSSYMgmABA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:cba37b4c8f519ae5241a7446b278001773ac68f0d9ef1d9c1ee65908f45963ee:Dmu4tQzcwhFkYwYUxTgg9L/Mt3xFiqZsxN9s728qvX8fUYg3yR761wVP5Ym4B2aFpq4h5SI4V+C/zp1hW+OaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: terminate
 kind: service
@@ -8,11 +8,5 @@ issues_authority: false
 description: Stop, reap, and settle one owner-authorized session worker execution.
 required_caps: ["ryeos.execute.service.worker-executions/terminate"]
 schema: {chain_root_id: string, reason: string, completion: object?}
-disclosure:
-  principal:
-    - "/chain_root_id"
-    - "/placement_thread_id"
-    - "/state"
-    - "/reason"
-    - "/idempotent"
-    - "/prior_outcome"
+# Worker sessions are served only to the admitted operator (the handler requires it first, through the session owner check).
+disclosure: {}

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:b0da7d17b0a91aecdf6e62c54555d3e134409c167bdc0111378d32dff7f9e54b:kpGBXSqfPubnYfZlqsV5UVV2MFxH24O9RC3CdlPpHVEDNhPh7HSSJlpsZ2HKG7gyXQ06MJcfCgMBzFVERC7vCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:dd048f9dd2ee17bd7989be810b2057b11dd19f9babe3a82964ec90ed32857e4a:IipD1mCz62CD1HGkan7DErs0WBiK6Cw94D2TwN/9udE9lS4cg4CEeP/49Y9M6Ikqd14qvUfnuyV4gbPh9fTpAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.revoke
 class: operator_only
@@ -8,10 +8,5 @@ schema:
   profile_id: string
   credential_generation: integer
 description: "Generation-fence a credential profile, reap bound workers, and remove its opaque private home"
-disclosure:
-  principal:
-    - "/profile_id"
-    - "/credential_generation"
-    - "/state"
-    - "/local_credentials_removed"
-    - "/upstream_revocation_observed"
+# Credential profiles are served only to the admitted operator (the handler requires it first).
+disclosure: {}

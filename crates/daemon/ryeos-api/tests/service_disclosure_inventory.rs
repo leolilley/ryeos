@@ -354,21 +354,12 @@ fn every_launch_refusal_code_an_owner_reads_is_classified_member_safe() {
 const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
     ("objects/closure/get", "/entries/*/value", "m4"),
     ("objects/closure/get", "/entries/*/data", "m4"),
-    ("objects/get-any", "/entries/*/value", "m4"),
-    ("objects/get-any", "/entries/*/data", "m4"),
-    ("objects/get-any", "/blob_chunk/data", "m4"),
-    ("objects/get-any", "/large_object_chunk/data", "m4"),
     ("objects/get", "/entries/*/value", "m4"),
     ("objects/get", "/entries/*/data", "m4"),
     ("objects/get", "/blob_chunk/data", "m4"),
     ("objects/get", "/large_object_chunk/data", "m4"),
     ("revisions/get", "/record/body/previous", "m4"),
     ("revisions/get", "/record/body/content", "m4"),
-    (
-        "worker-executions/approvals",
-        "/approvals/*/requested_authority/display",
-        "per-chain publication",
-    ),
     (
         "worker-placements/prepare",
         "/credential_reservation/profile_id",

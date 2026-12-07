@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T12:49:52Z:9dc38933755c88fc8b26c992f89689392170bf58d38bf7a2be327cacc583202a:o7Gyz8BBZcdsj6LCeBFgOEtKzF+LdkAln3HVTIQgbKGtxBocA/xQ25aYpe6hScnUzCux3huXMKBO9bQGar/oDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:43bf21909d540b01a5a03f49082b6eac4080d784c21ff871cf20a58113474b67:06ofSZcJzxiMuqSRGXmxOdsAUlbcIrnuK2cVN9p/k7Fa00ptzm7JuOdpdH9iTU2ycxMiJ3AxcixNy9IpF3i6CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.list
 class: operator_only
@@ -11,13 +11,5 @@ schema:
   limit: integer?
   after: string?
 description: "List sanitized credential-profile metadata for the authenticated operator only; defaults to 50 entries, maximum 200, with next_cursor for subsequent pages"
-disclosure:
-  principal:
-    - "/profiles/*/profile_id"
-    - "/profiles/*/state"
-    - "/profiles/*/credential_generation"
-    - "/profiles/*/in_use"
-    - "/profiles/*/created_at_ms"
-    - "/profiles/*/updated_at_ms"
-    - "/next_cursor"
-  max_items: 256
+# Credential profiles are served only to the admitted operator (the handler requires it first).
+disclosure: {}

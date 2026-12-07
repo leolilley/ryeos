@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:e184c47a1ee925fe841371dfe307adbd3f4ccf4ca61b6b238f347ad5038b1a0a:9YoQrGKZ7rsciVTxsaS61zfdcKDuMFPFG7f0jiXXOnKQTLTLjGoNyRJWqX2IyVUCSSqH72+BbPYuiWNpwZBHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:0bd6df6d35c0e48747d6b55b825b76feab89eb8285efe3b816a37fc97c2cdd52:O/58raE2L0e3/O7OGxrlNjEeV0xmC/T89BagyFPqnL/Eo4SuDtHBMnCs+NqV7fUhoRuSFYaNXa2rz63ZOEAvDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -591,7 +591,6 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
-      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

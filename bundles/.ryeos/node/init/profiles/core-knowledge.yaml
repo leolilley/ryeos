@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:c6c719a6aa377b9423e5f04eacc0bd90bdf2b0d362a7cf72d57319441b8b4d66:jseMr/MhFoBloBxIsf00jfSf+Jg4N7hAKxQ+B9YGVYq1DQUqjWKlFB0iAIm95sZlczmHUmktJbkL9gjd3vgqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:71f88641384f66aaa588b245336a761052eb7e65edb429b52739c90d5462aace:RFAcSUZu7TIZMwYJbY0x4X5SWZJuUEg0Abc6GH8HoiB7nZiPs44j7+qgVLltwZ060Ku1r3f7ls/Hwwz/d5yjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -590,7 +590,6 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
-      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

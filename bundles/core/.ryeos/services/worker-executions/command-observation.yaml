@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:690ef2c1ed3a6665d3871fb1ded1f5b052d84112232a8ce16c2d74b4fe1b9bd4:5GLUXrzFxiyr1E2ofyK30K4/D1S3YM5V1OjtoKvC7Yihi/Y06P7coUw8QpZ1ZO1PDwpIk97vqLwSd9+C3VkHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:c17a8d10b0de6982a2a95c03c582e54279b09a338e4f231e0020cae102a95aa5:ZmWuuqwGsiH4Da78PMC6OEbA3+p2qB3+xniN6QjNKEKBW8LhThnELdI4R3yde/oh+63+oKrd7hSD3+TDjMp0Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command-observation
 class: operator_only
@@ -8,42 +8,5 @@ state_access: read_only_existing
 ui_read_only: true
 schema: {chain_root_id: string, placement_thread_id: string, command_sequence: integer}
 description: Read one authoritatively settled command, its asynchronous turn observation, and every retained workload-client child execution of that exact command-started turn.
-disclosure:
-  principal:
-    - "/chain_root_id"
-    - "/placement_thread_id"
-    - "/admitted_capsule_hash"
-    - "/worker_boot_epoch"
-    - "/command_sequence"
-    - "/command_kind"
-    - "/idempotency_key"
-    - "/route_id"
-    - "/request_digest"
-    - "/command_state"
-    - "/response_digest"
-    - "/operation/kind"
-    - "/operation/id"
-    - "/operation/state"
-    - "/operation/start_operation_id"
-    - "/operation/completion_operation_id"
-    - "/completion_fence/placement_thread_id"
-    - "/completion_fence/admitted_capsule_hash"
-    - "/completion_fence/worker_boot_epoch"
-    - "/completion_fence/command_sequence"
-    - "/completion_fence/request_digest"
-    - "/completion_fence/turn_id"
-    - "/completion_fence/completion_operation_id"
-    - "/child_executions/*/operation_id"
-    - "/child_executions/*/mode"
-    - "/child_executions/*/child_thread_id"
-    - "/child_executions/*/created_at_ms"
-    - "/child_executions/*/item_ref"
-    - "/child_executions/*/status"
-    - "/child_executions/*/outcome_code"
-    - "/child_executions/*/finished_at"
-    - "/child_executions/*/admitted_launch_capsule_hash"
-  free_text:
-    - "/operation/completion_source"
-    - "/child_executions/*/invocation"
-    - "/child_executions/*/error"
-    - "/child_executions/*/result"
+# Worker sessions are served only to the admitted operator (the handler requires it first, through the session owner check).
+disclosure: {}

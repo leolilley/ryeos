@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:4523024ec8e561db2700905d91eeb618c8b37b59837c5f7aa5c145ecbb4ca951:CHLab/tZFnXScBAAw0tB0QI0P387FCvtbyFw1oTFVCKqfBGxWEkSbh5Lt5hah1gEfAX3lHY2RsSNt47U1fI9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:6e9ab95158acc6bccb87b559bc956a581e1c66760dfdf5dfc4bbe7098579c220:krBdHFGmo2WF6sZP6hbqfjFSoV1l/GnIBG5XIIZD1cYO4VXAR48ryumVA+pvmNZWf/YxQOSsnULPdmV9+PxIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.handoff-preflight
 class: operator_only
@@ -9,14 +9,5 @@ schema:
   remote: string
   target_credential_profile_id: string
 description: Obtain and durably retain a target-signed non-final preflight after the source worker is frozen, reaped, and checkpoint-published.
-disclosure:
-  principal:
-    - "/preflight_id"
-    - "/preflight_attestation_hash"
-    - "/chain_root_id"
-    - "/source_placement_thread_id"
-    - "/successor_placement_thread_id"
-    - "/target_site_id"
-    - "/target_project_head_hash"
-    - "/target_credential_generation"
-    - "/status"
+# Worker sessions are served only to the admitted operator (the handler requires it first, through the session owner check).
+disclosure: {}

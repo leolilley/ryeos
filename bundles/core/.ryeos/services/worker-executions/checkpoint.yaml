@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:2f5ae33ab46d92ef8f28065a6164ad75ba23306272d7063f3d4bdf2e027c2c45:ZmxdHJsw0RHWVb3IMlLne98SKDYT8LoyW2NyNUIYcbK3ZnKgKnad6X/1EmzRsegzIYJSK91Z2iGejkeeuDX2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:4ce62c290820e76b1882cfe7e00c4c2def48ad39a33f2583c92b6b4bccb0f0b0:5rEuqtWb1JHjuWAI1YvkvJ2fUnLTbRaOVcmwpi2bS9x7uuF+p8ImZYPNq3MID0qQI15rQAR0+uk+pFl2AZr5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.checkpoint
 class: operator_only
@@ -6,11 +6,5 @@ issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/checkpoint"]
 schema: {chain_root_id: string}
 description: Publish one quiesced portable-state checkpoint for an owner-bound worker execution.
-disclosure:
-  principal:
-    - "/chain_root_id"
-    - "/placement_thread_id"
-    - "/manifest_ref"
-    - "/state_digest"
-    - "/state_anchor_event_hash"
-    - "/portable_state_tree_hash"
+# Worker sessions are served only to the admitted operator (the handler requires it first, through the session owner check).
+disclosure: {}

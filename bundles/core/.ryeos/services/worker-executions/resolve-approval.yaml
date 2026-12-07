@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T00:43:27Z:bbacd1145afd608a4313e694ac410cd4490e83ff2276f88a295f8675251e3702:lsfx/+jNua62dRlDIUprYIiTqkT6d7PQSOgIEi5ogn0LGpzvB6OsYkXDHZPrqlQ6ZhouETFqwLmJowGohdQUBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:2d4850a9309120d49b7c561a2943a30271700ad8d154903829d5b4a04df06573:6k1+1mr44JAedklGvVrJNLg3vPurISdZ74In+37vpgyLfa7ucuCow827o5OH+Lqb8nJR7mS/6WhAG8y6wLtUAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: resolve-approval
 kind: service
@@ -8,11 +8,5 @@ issues_authority: false
 description: Resolve one digest- and worker-epoch-fenced execution approval.
 required_caps: ["ryeos.execute.service.worker-executions/resolve-approval"]
 schema: {chain_root_id: string, approval_id: string, request_digest: string, option_set_digest: string, accept: boolean}
-disclosure:
-  principal:
-    - "/chain_root_id"
-    - "/placement_thread_id"
-    - "/decision"
-    - "/delivery_state"
-  free_text:
-    - "/delivery"
+# Worker sessions are served only to the admitted operator (the handler requires it first, through the session owner check).
+disclosure: {}

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:b34cf8f46710b7f7371de3d255c657fd3943aed27a231a28a0c6b0fba3c27ffd:mptCXVYE/NWN6NtUC0yaWCz4+ZEdejhEokMB64AFrY8ZmVAH8Qs9aEORXAYHkDjEwqWZHfk0zMTs7zFaD7NxCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:20:02Z:a3d308303b58df0360b86435bf21d3d72b2f295efe786b4bf42850b41f41601a:xQd0w9lbfnD9JdSRLz1+0yyFzyTKwbRI8ZG5BsWtZv0pQ3VhGUWYWx3dqO3ffYxfUQk0ce5n8rMG8qfi1PdbCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.sync-project-ai
 class: operator_only
@@ -9,29 +9,5 @@ schema:
   project: string
   expected_deployed_hash: string?
 description: "Sync managed project .ryeos content to a remote node and apply it"
-disclosure:
-  principal:
-    - "/remote"
-    - "/push/snapshot_hash"
-    - "/push/tree_hash"
-    - "/push/tree_entries"
-    - "/push/blobs_uploaded"
-    - "/push/blobs_skipped"
-    - "/expected_deployed_hash"
-    - "/apply/project_hash"
-    - "/apply/snapshot_hash"
-    - "/apply/previous_deployed_hash"
-    - "/apply/project_sync_scope"
-    - "/apply/tree_entries"
-    - "/apply/idempotent"
-    - "/apply/files_materialized"
-    - "/apply/surfaces_replaced"
-    - "/apply/surfaces_deleted"
-    - "/apply/schedules/declared"
-    - "/apply/schedules/created"
-    - "/apply/schedules/updated"
-    - "/apply/schedules/deleted"
-  free_text:
-    - "/local_project_path"
-    - "/remote_project_path"
-    - "/apply/project_path"
+# Served only to the admitted operator (the service's descriptor requires it before the request is read).
+disclosure: {}
