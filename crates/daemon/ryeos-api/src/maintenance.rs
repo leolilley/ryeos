@@ -654,6 +654,16 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     )
     .map_err(|error| anyhow::anyhow!("read the publication store before CAS sweep: {error}"))?
     .pinned_manifest_hashes(lillux::time::unix_secs_now());
+    // A queued bundle-set update's staged closure stays reachable until the
+    // update is applied or withdrawn. A staged record that cannot be verified
+    // fails the pass: its roots are unknown, so collecting around it is unsafe.
+    let staged_update_roots = ryeos_node::offline_operation::bundle_set_stage::staged_update_roots(
+        &state.config.app_root,
+        &state.identity.signing_key().verifying_key(),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!("read the staged bundle-set updates before CAS sweep: {error:#}")
+    })?;
     let release_records =
         ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
             &state.config.app_root,
@@ -887,6 +897,7 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
             .context("failed to collect active runtime snapshot roots")?,
     );
     operational_object_roots.extend(publication_manifest_roots);
+    operational_object_roots.extend(staged_update_roots.object_hashes);
     if let Some(scheduler) = scheduler.as_deref() {
         operational_object_roots.extend(
             scheduler
@@ -898,6 +909,7 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
         .with_state_db(|db| db.list_cas_entries_by_state(ryeos_state::CasEntryState::Mirrored))
         .context("read durable mirrored CAS roots before sweep")?;
     let mut operational_blob_roots = std::collections::BTreeSet::new();
+    operational_blob_roots.extend(staged_update_roots.blob_hashes);
     operational_blob_roots.extend(
         state_store
             .external_execution_blob_roots()
