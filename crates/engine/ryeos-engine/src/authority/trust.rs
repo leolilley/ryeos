@@ -975,9 +975,13 @@ impl TrustStore {
     /// Retirement of either kind (registry or principal record) stands for
     /// retained content: a retired key's holdings bind the content it may
     /// still verify live, and retained digests are not among them, so the
-    /// live standing rule would wrongly refuse a merely retired key here. An
-    /// owner-record conflict is not a revocation and passes. For acting
-    /// consumers only; evidence read to report needs no such check.
+    /// live standing rule would wrongly refuse a merely retired key here.
+    /// Pinned records of two principals naming the key are an owner-record
+    /// conflict and refuse, whichever record revokes it: the act cannot tell
+    /// which record to believe. For a key no record says is revoked, any
+    /// other ownership error is not a revocation and stands, as for live
+    /// verification. For acting consumers only; evidence read to report
+    /// needs no such check.
     pub fn refuse_retained_signer_revoked(
         &self,
         key: &str,
@@ -997,17 +1001,25 @@ impl TrustStore {
         let Some(graph) = self.succession.as_deref() else {
             return Ok(());
         };
-        let Some((principal, PrincipalKeyState::Revoked)) = graph.record_state_of(bare) else {
+        let Some((principal, state)) = graph.record_state_of(bare) else {
             return Ok(());
         };
+        let revoked = || RetainedSignerRevoked {
+            refusal: SignerStandingRefusal::PrincipalKeyRevoked {
+                fingerprint: bare.to_owned(),
+                principal: principal.as_text(),
+            },
+        };
         match graph.signing_principal_of(bare, Some(content_digest)) {
-            Ok(None) => Err(RetainedSignerRevoked {
-                refusal: SignerStandingRefusal::PrincipalKeyRevoked {
-                    fingerprint: bare.to_owned(),
-                    principal: principal.as_text(),
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(revoked()),
+            Err(refusal @ OwnerRefusal::RecordConflict { .. }) => Err(RetainedSignerRevoked {
+                refusal: SignerStandingRefusal::OwnerRecordConflict {
+                    reason: refusal.to_string(),
                 },
             }),
-            _ => Ok(()),
+            Err(_) if state == PrincipalKeyState::Revoked => Err(revoked()),
+            Err(_) => Ok(()),
         }
     }
 
@@ -2803,6 +2815,66 @@ mod tests {
         verdict(&[PrincipalEventKind::RetireKey], false).unwrap();
         // Registry-active and named only by an add: stands.
         verdict(&[], false).unwrap();
+    }
+
+    #[test]
+    fn retained_acts_refuse_a_key_two_principal_records_conflict_over() {
+        use crate::authority::trust::{PrincipalEventKind, principal_record_vouching_for_tests};
+        let (author_sk, author_vk, author_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let item = signed_with_header(&author_sk, &author_fp);
+        let pin_of = |root: &SigningKey, later: &[PrincipalEventKind], pin_id: &str| {
+            let mut events = vec![(PrincipalEventKind::AddKey, root, &author_sk)];
+            events.extend(later.iter().map(|kind| (*kind, root, &author_sk)));
+            let record = principal_record_vouching_for_tests(root, &events, &[])
+                .verify()
+                .unwrap();
+            PrincipalPinEntry {
+                principal: record.principal().clone(),
+                pin_id: pin_id.into(),
+                record,
+            }
+        };
+        let keeps = SigningKey::from_bytes(&[5u8; 32]);
+        let revokes = SigningKey::from_bytes(&[6u8; 32]);
+        let store_with = |pins: Vec<PrincipalPinEntry>| {
+            TrustStore::from_registry(
+                node_vk,
+                vec![record_for(
+                    &author_vk,
+                    SignerRole::ProjectAuthor,
+                    vec![SignerSpace::Project],
+                    &["*"],
+                    &["own:demo"],
+                    SignerStatus::Active,
+                )],
+            )
+            .unwrap()
+            .with_succession_chain(&[])
+            .with_principal_records(pins)
+        };
+        // The first pinned record keeps the key active and only the second
+        // revokes it; then the other order. Either way the act refuses.
+        for pins in [
+            vec![
+                pin_of(&keeps, &[], "keeps"),
+                pin_of(&revokes, &[PrincipalEventKind::RevokeKey], "revokes"),
+            ],
+            vec![
+                pin_of(&revokes, &[PrincipalEventKind::RevokeKey], "revokes"),
+                pin_of(&keeps, &[], "keeps"),
+            ],
+        ] {
+            let refusal = store_with(pins)
+                .refuse_retained_signer_revoked(&item.2.signer_fingerprint, &item.2.content_hash)
+                .unwrap_err();
+            assert_eq!(refusal.code(), "retained_signer_revoked");
+            assert_eq!(refusal.standing_code(), "owner_record_conflict");
+        }
+        // One record alone, keeping the key active: the act stands.
+        store_with(vec![pin_of(&keeps, &[], "keeps")])
+            .refuse_retained_signer_revoked(&item.2.signer_fingerprint, &item.2.content_hash)
+            .unwrap();
     }
 
     #[test]
