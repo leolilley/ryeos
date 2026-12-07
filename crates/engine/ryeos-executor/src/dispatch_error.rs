@@ -844,6 +844,8 @@ fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust
             TrustError::SignerRevoked { .. }
                 | TrustError::SignerRetired { .. }
                 | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
+                | TrustError::OwnerRecordConflict { .. }
         )
         .then_some(trust)
     })

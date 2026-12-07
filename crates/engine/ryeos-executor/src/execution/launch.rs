@@ -79,6 +79,15 @@ pub enum MaterializationError {
         executor_ref: String,
         detail: String,
     },
+    /// The executor manifest ref's signer is in the trust store but has no
+    /// standing for it (revoked, or retired without holding this content).
+    /// The trust store's typed refusal stays reachable as the error source.
+    #[error("executor '{executor_ref}' signer refused: {refusal}")]
+    ExecutorSignerRefused {
+        executor_ref: String,
+        #[source]
+        refusal: ryeos_engine::trust::TrustError,
+    },
     #[error("binary blob '{hash}' not found in system CAS")]
     BlobNotFound { hash: String },
     #[error("arch check failed for '{executor_ref}': {detail}")]
@@ -1308,6 +1317,16 @@ fn verify_native_executor_chain(
                         executor_ref: bare.to_string(),
                         trust_class: ryeos_engine::resolution::TrustClass::UntrustedProject,
                         fingerprint: Some(fingerprint),
+                    })
+                }
+                Err(
+                    ryeos_engine::executor_resolution::ExecutorResolutionError::ManifestSignerRefused {
+                        refusal,
+                    },
+                ) => {
+                    return Err(MaterializationError::ExecutorSignerRefused {
+                        executor_ref: bare.to_string(),
+                        refusal,
                     })
                 }
                 Err(error) => {
@@ -15583,6 +15602,22 @@ mod tests {
         ));
         assert_eq!(status("T-follow-refused"), "failed");
         drop(claim);
+    }
+
+    #[test]
+    fn a_refused_executor_signer_keeps_its_trust_error_as_the_source() {
+        let error = MaterializationError::ExecutorSignerRefused {
+            executor_ref: "native:demo".to_owned(),
+            refusal: ryeos_engine::trust::TrustError::SignerRevoked {
+                fingerprint: "f".repeat(64),
+                label: "demo".to_owned(),
+            },
+        };
+        let source = std::error::Error::source(&error).expect("typed source");
+        let trust = source
+            .downcast_ref::<ryeos_engine::trust::TrustError>()
+            .expect("the source is the trust error");
+        assert_eq!(trust.code(), "trust_signer_revoked");
     }
 
     #[test]
