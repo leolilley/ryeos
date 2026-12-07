@@ -29,6 +29,19 @@ fn prepared_core_fixture() -> (tempfile::TempDir, std::path::PathBuf, tempfile::
 fn fixture_capacity_issuance_is_real_and_reseal_preserves_its_account() {
     let (_node_dir, app_root, _user_dir) = prepared_core_fixture();
     common::fast_fixture::seal_initialized_state(&app_root).expect("first fixture seal");
+    // The seal records the signed validated isolation state a real init
+    // records, bound to the adapter and profile in place now.
+    let record =
+        ryeos_node::isolation_validation::SignedIsolationValidation::read_trusted(&app_root)
+            .expect("the fixture seal writes a trusted isolation validation record");
+    assert_eq!(
+        record.status,
+        ryeos_node::isolation_validation::ValidationStatus::Validated
+    );
+    assert_eq!(
+        record.binding,
+        ryeos_node::isolation_validation::current_binding(&app_root)
+    );
     let first = ryeos_node::init::verify_init_completion(&app_root)
         .expect("verify first completion")
         .expect("completion exists");

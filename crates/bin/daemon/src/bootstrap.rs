@@ -918,9 +918,12 @@ mod runtime_socket_pin_tests {
         let pinned = format!("Some(&config.{}()),", "runtime_uds_path");
         assert_eq!(source.matches(&pinned).count(), 2);
         let control = format!("Some(&config.{}),", "uds_path");
-        // The control path appears once: as the socket withheld from mounts.
-        assert_eq!(source.matches(&control).count(), 1);
+        // The control path appears once in each of the two daemon snapshot
+        // constructors, the resolved backend's and the refusing one's, and
+        // both withhold it from mounts.
+        assert_eq!(source.matches(&control).count(), 2);
         let withheld = format!("daemon_socket,{control}node_policy");
         assert!(source.contains(&withheld));
+        assert_eq!(source.matches(&withheld).count(), 2);
     }
 }

@@ -2635,7 +2635,20 @@ pub fn seal_test_fixture_init_completion(app_root: &Path, operator_key: &Signing
         crate::apply_authority::DocumentSigner::Operator(operator_key),
         None,
     )
-    .map_err(|error| issuance.retain_error(error))
+    .map_err(|error| issuance.retain_error(error))?;
+    // A real init records that its validators passed. A fixture node stands in
+    // for an init that passed them, so it records the same signed `validated`
+    // record, bound to what is installed now; without it every enforcing
+    // fixture daemon would run the installed validators at its first start.
+    crate::isolation_validation::IsolationValidationRecord::new(
+        node.fingerprint(),
+        crate::isolation_validation::ValidationStatus::Validated,
+        crate::isolation_validation::current_binding(app_root),
+    )
+    .sign(node.signing_key())?
+    .write(app_root)
+    .context("record the fixture's validated isolation state")?;
+    Ok(())
 }
 
 pub fn verify_init_completion(app_root: &Path) -> Result<Option<InitCompletionReport>> {
