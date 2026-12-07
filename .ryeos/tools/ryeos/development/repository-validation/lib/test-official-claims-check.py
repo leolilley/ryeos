@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T02:04:06Z:878b1b2785b1dc5a94f52582c4aecfc499e6df7aa915745beccd127598be6186:b9vqPwFARM7AnliF11jZGb7kgEsF0RF38Olc8WiNLA8ZYzcSLzl5nxl0+B68J4Q+3rQGfoC7Zu+MhuQB9VCnBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:04:38Z:1bfbc1e4487943c0594a919dd45d35628d326cb09334a378fc081a74149256cb:aC8rdL6UtYkpKcRZRdidtxSSaoPpyKgiP+suWyCba3/EPydR9kSIazi3LHbmFRisBg5c45hdVs9NG+XO84PICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -169,6 +169,8 @@ class Planted(unittest.TestCase):
 
     def test_a_prose_mention_of_the_official_fingerprint_does_not_require_the_document(self):
         self.not_required()
+        dev = Ed25519PrivateKey.generate()
+        self.plant_item("core/.ryeos/tools/dev.py", key=dev, fp=hashlib.sha256(raw_public(dev)).hexdigest())
         page = self.bundles / "docs/.ryeos/knowledge/operator-init.md"
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text(
@@ -217,6 +219,13 @@ class Planted(unittest.TestCase):
         if os.access(item, os.R_OK):
             self.skipTest("running with privileges that read a mode-0 file")
         self.refused("cannot read to look for an official signature")
+
+    def test_a_tree_with_files_but_no_recognised_envelope_is_refused(self):
+        self.not_required()
+        page = self.bundles / "docs/.ryeos/knowledge/unsigned.md"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("no envelope here\n")
+        self.refused("no signature envelope recognised")
 
     def test_the_official_fingerprint_list_missing_is_refused(self):
         self.not_required()

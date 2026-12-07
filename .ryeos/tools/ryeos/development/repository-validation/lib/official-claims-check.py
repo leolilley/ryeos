@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T02:04:06Z:8f0a1702e17c624867c093a219374010aa54645d9cb63b18f04b4133968f0573:fT9bvrexfuxKNE7cmz5YVAfjrHkiCTYoFttLg6ahVen7T6Xioece5VGunV6iqFMsohIsxYmvdqajmEN9uJeWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:04:38Z:2b59249f3d5c4788a6096228ed69731a1da0ffdeeff5dde72796d648d1a2e05b:fP/bpvdjHpedn9CBKEwfSXM5atyIUpirc0VP+VKfdDNsfTS48yu3x6RO2IkdBDYlU2wagu8IC1siuRGkGtEeBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -108,8 +108,15 @@ def official_fingerprints(root: Path) -> set[str]:
 
 
 def official_signed_item(tree: Path, official: set[str]) -> Path | None:
-    """The first file under `tree` whose head carries an official envelope."""
+    """The first file under `tree` whose head carries an official envelope.
+
+    As a positive control, a tree that holds regular files but in which no
+    head envelope of any signer is recognised is refused: the envelope format
+    may have changed, and this check must then be updated, not pass blind.
+    """
     claims = tree / CLAIMS_DIR
+    saw_file = False
+    saw_envelope = False
     for dirpath, dirs, files in os.walk(tree, followlinks=False):
         dirs.sort()
         here = Path(dirpath)
@@ -127,10 +134,17 @@ def official_signed_item(tree: Path, official: set[str]) -> Path | None:
             except OSError as err:
                 # A file that cannot be read might carry an official envelope.
                 raise Refusal(f"{path}: cannot read to look for an official signature ({err})")
+            saw_file = True
             for line in head:
                 match = ANY_ENVELOPE.match(line)
-                if match and match.group(1).decode("ascii") in official:
-                    return path
+                if match:
+                    saw_envelope = True
+                    if match.group(1).decode("ascii") in official:
+                        return path
+    if saw_file and not saw_envelope:
+        raise Refusal(
+            f"{tree}: no signature envelope recognised in any file; the envelope format may have changed"
+        )
     return None
 
 
