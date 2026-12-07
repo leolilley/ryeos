@@ -102,10 +102,10 @@ proc_identity() {
   printf '%s:%s\n' "$1" "$(awk '{print $20}' <<<"$stat")"
 }
 
-# The workload this test launched: the one process in the node's controller
-# cgroup whose command line carries the fixture's own mark, as a
-# pid:start-time identity. The launch shims the daemon spawned sit in the same
-# cgroup and may end with the daemon, so they are never taken for the job.
+# The workload this test launched: the one process in the node's delegation
+# (the controller leaf or a job's own scope) whose command line carries the
+# fixture's own mark, as a pid:start-time identity. The launch shims the
+# daemon spawned may end with the daemon, so they are never taken for the job.
 workload_identity() {
   local delegation="$1" pid
   while read -r pid; do
@@ -113,7 +113,7 @@ workload_identity() {
     if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "$WORKLOAD_MARK"; then
       proc_identity "$pid" || true
     fi
-  done < <(sudo -n cat "$delegation/controller/cgroup.procs")
+  done < <(sudo -n sh -c 'cat "$1"/*/cgroup.procs' _ "$delegation")
 }
 
 # The daemon's own environment as the service manager started it: exactly the
@@ -299,7 +299,7 @@ killed_daemon_check() {
       return 1
     }
     echo "start after a killed daemon is refused: the controller leaf is occupied"
-    sudo -n sh -c 'echo 1 >"$1/controller/cgroup.kill"' _ "$delegation"
+    sudo -n sh -c 'for leaf in "$1"/*/; do [ "$leaf" = "$1/controller/" ] || echo 1 >"$leaf/cgroup.kill"; done; echo 1 >"$1/controller/cgroup.kill"' _ "$delegation"
     deadline=$((SECONDS + 30))
     while [[ -n "$(proc_identity "${workload%%:*}")" ]] && ((SECONDS < deadline)); do
       sleep 0.5
@@ -760,9 +760,9 @@ print("" if pid is None else pid)' <<<"$STATUS_JSON")"
   }
   daemon_environment_check "$DAEMON_PID"
   WORKLOADS="$(workload_identity "$DELEGATION")"
-  echo "--- daemon pid $DAEMON_PID; controller cgroup.procs: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' '); the workload (mark $WORKLOAD_MARK): $WORKLOADS" >&2
+  echo "--- daemon pid $DAEMON_PID; delegation cgroup.procs: $(sudo -n sh -c 'cat "$1"/*/cgroup.procs' _ "$DELEGATION" | tr '\n' ' '); the workload (mark $WORKLOAD_MARK): $WORKLOADS" >&2
   [[ "$(wc -w <<<"$WORKLOADS")" == 1 ]] || {
-    ryeos_term_fail "expected exactly one workload carrying the mark $WORKLOAD_MARK in $DELEGATION/controller, found: ${WORKLOADS:-none}"
+    ryeos_term_fail "expected exactly one workload carrying the mark $WORKLOAD_MARK in $DELEGATION, found: ${WORKLOADS:-none}"
     exit 1
   }
 fi
