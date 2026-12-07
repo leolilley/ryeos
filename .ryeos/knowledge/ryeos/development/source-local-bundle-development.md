@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T09:39:03Z:acf5eecd43f91a1dd7b5dfab145152558282d48e06290ad0d89b8ffac21721f9:c7n9g4NqGigFL4Tpb3GWWqH1/T7csV9Dl8tLvrvvU+4bycdySSX+Jb2Cj+hI4eyFP8p6Y71MLqqfbNPuIesYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T11:06:49Z:bb07398cbf44e14948816e708ecdff5f9666e84d5dbbfa621cd7f4fd6d1a008f:e9j4KBVJJ5XvYYyJGfDf/FxU1nQnnm8m+85TDgSCU3R5+o4Q2WcLd2ROm4W8XtD5GKbbWvxBpeM04k6DpLweCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -1499,13 +1499,13 @@ refuses any other source. The browser renderer, whose Rune dependencies come
 from git, is therefore its own Cargo workspace with its own lock
 (`crates/clients/rune`), outside what the release chain vendors.
 
-Current release-authority acquisition (2026-12-07) used this entry and the
-crates.io-only root lock (sha256 `66dbaff1a53c7e6507506bcc120604085c480060ff482a33b25fef231aa4fd57`,
-437 locked registry entries). A node import under a declared `release-imports`
-root measured 1,199 entries, 75,087,660 bytes and manifest
-`6e1612da6f9dad50f6926fb3127086709f466370bcf723495380cd3fba88ed97`
-(request `08d40ba72a72624aa7a8133b9f6df9a4df649a17087540d1223520fd098557cf`,
-staging `upload-18eeef319eaa8d52-7ae5-1`). The signed registry-production Tool
+Current release-authority acquisition (2026-12-08) used this entry and the
+crates.io-only root lock (sha256 `2203b4ac1ecdb5899cbd3c892cc44a2ddb4359137b688ebe648a8ea5832ffd67`,
+439 locked registry entries). A node import under a declared `release-imports`
+root measured 1,205 entries, 75,166,409 bytes and manifest
+`6b9fc070a1734a186724dca643e3ec4070c0cbb15958641accef0c46bfad6494`
+(request `093698dbb3e850ba153c6f0ceef77ba8fe4b52e291bdfe4d8b314bac35af1570`,
+staging `upload-18eef401221ce1ee-1321-1`). The signed registry-production Tool
 pins this measured input, and records the lock it was acquired for in a
 `# registry-inputs lock_sha256:` line below its header. Any change to the root
 lock's registry packages needs a new acquisition, import and pin.
