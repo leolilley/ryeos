@@ -239,14 +239,11 @@ pub fn installed_generation_map(
 /// from publisher authorization: only the explicitly supplied operator key
 /// can authorize a published set for this node and policy generation.
 pub fn prepare_offline_deployment_selection(
-    operator_key_path: &Path,
+    deployment_signer: &DeploymentSigner<'_>,
     coordinate: &ResolvedSetCoordinate,
     input: OfflineDeploymentSelectionInput,
 ) -> anyhow::Result<OfflineDeploymentSelection> {
-    require_explicit_private_key(operator_key_path)?;
-    let signer = ryeos_node_runtime::identity::NodeIdentity::load(operator_key_path)
-        .context("load explicit offline deployment-selection signer")?;
-    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&signer);
+    let signer = deployment_signer.attestation_signer()?;
     let selection = NodeBundleSelection {
         schema: NODE_BUNDLE_SELECTION_SCHEMA.to_owned(),
         kind: NODE_BUNDLE_SELECTION_KIND.to_owned(),
@@ -259,7 +256,7 @@ pub fn prepare_offline_deployment_selection(
         node_policy_generation_digest: input.node_policy_generation_digest,
         expected_active_selection: input.expected_active_selection,
         migration_decision: MigrationDecision::None,
-        authorizing_request: None,
+        authorizing_request: deployment_signer.authorizing_request()?,
     };
     selection.validate()?;
     let selection_value = selection.to_value()?;
@@ -769,16 +766,79 @@ mod catalog_rollback_tests {
 /// Who vouches for the deployment selection, its authorization and the init
 /// completion. The seam is closed on purpose: no caller supplies a signer of
 /// its own.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum DeploymentSigner<'a> {
     /// The explicit operator key the verb was given.
     Operator { key_path: &'a Path },
+    /// The node key, under the operator-signed request being applied.
+    NodeUnderRequest(NodeUnderRequest<'a>),
+}
+
+/// The node key vouching under one verified operator-signed request. It can be
+/// built only inside this crate, by the offline apply from the request it is
+/// applying; nothing outside constructs one.
+#[derive(Clone, Copy)]
+pub struct NodeUnderRequest<'a> {
+    node: &'a ryeos_node_runtime::identity::NodeIdentity,
+    operator_fingerprint: &'a str,
+    request: &'a crate::offline_operation::contract::SignedRequest,
+}
+
+impl<'a> NodeUnderRequest<'a> {
+    pub(crate) fn new(
+        node: &'a ryeos_node_runtime::identity::NodeIdentity,
+        operator_fingerprint: &'a str,
+        request: &'a crate::offline_operation::contract::SignedRequest,
+    ) -> Self {
+        Self {
+            node,
+            operator_fingerprint,
+            request,
+        }
+    }
 }
 
 impl DeploymentSigner<'_> {
-    fn key_path(&self) -> &Path {
+    /// The signer of the deployment authorization attestation.
+    fn attestation_signer(&self) -> anyhow::Result<ryeos_app::state_store::NodeIdentitySigner> {
         match self {
-            Self::Operator { key_path } => key_path,
+            Self::Operator { key_path } => {
+                require_explicit_private_key(key_path)?;
+                let identity = ryeos_node_runtime::identity::NodeIdentity::load(key_path)
+                    .context("load explicit offline deployment-selection signer")?;
+                Ok(ryeos_app::state_store::NodeIdentitySigner::from_identity(
+                    &identity,
+                ))
+            }
+            Self::NodeUnderRequest(under) => Ok(
+                ryeos_app::state_store::NodeIdentitySigner::from_identity(under.node),
+            ),
+        }
+    }
+
+    /// The request digest the selection must name: present exactly when the
+    /// node key, not the operator, signs.
+    fn authorizing_request(&self) -> anyhow::Result<Option<String>> {
+        match self {
+            Self::Operator { .. } => Ok(None),
+            Self::NodeUnderRequest(under) => Ok(Some(under.request.digest()?)),
+        }
+    }
+
+    /// The signer of the prospective init completion.
+    fn completion_signer(&self) -> anyhow::Result<crate::OfflineInitCompletionSigner> {
+        match self {
+            Self::Operator { key_path } => {
+                let pem = lillux::read_regular_file_bounded_no_follow(key_path, 64 * 1024)?;
+                crate::OfflineInitCompletionSigner::from_pkcs8_pem(std::str::from_utf8(&pem)?)
+            }
+            Self::NodeUnderRequest(under) => {
+                Ok(crate::OfflineInitCompletionSigner::node_under_request(
+                    under.node.signing_key().clone(),
+                    under.operator_fingerprint.to_owned(),
+                    under.request.clone(),
+                ))
+            }
         }
     }
 }
@@ -873,7 +933,7 @@ pub fn prepare_from_cas(
         .as_ref()
         .map(|(value, _, _)| value.selection_hash.clone());
     let offline = prepare_offline_deployment_selection(
-        inputs.signer.key_path(),
+        &inputs.signer,
         &coordinate,
         OfflineDeploymentSelectionInput {
             target_identity: inputs.completion.node_fingerprint.clone(),
@@ -1027,10 +1087,7 @@ pub fn prepare_from_cas(
     }
     let new_installed_set_digest =
         ryeos_app::bundle_set_transaction::installed_set_digest(future.values().cloned())?;
-    let operator_pem =
-        lillux::read_regular_file_bounded_no_follow(inputs.signer.key_path(), 64 * 1024)?;
-    let signer =
-        crate::OfflineInitCompletionSigner::from_pkcs8_pem(std::str::from_utf8(&operator_pem)?)?;
+    let signer = inputs.signer.completion_signer()?;
     let next_completion = crate::prepare_bundle_set_init_completion(
         app_root,
         &signer,
@@ -1156,6 +1213,181 @@ mod target_tests {
             assert!(admit_substrate_target(&target, 1, 1, host).is_ok());
             assert!(admit_substrate_target(&target, 2, 1, host).is_err());
             assert!(admit_substrate_target(&target, 0, 0, host).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod node_signed_tests {
+    use std::sync::Arc;
+
+    use ryeos_app::bundle_publication::consumer::{
+        NodeDeploymentIssuer, OperatorRequestEvidence, judge_deployment_attestation,
+    };
+
+    use super::*;
+    use crate::offline_operation::bundle_set_update::{
+        BundleSetUpdateArguments, CatalogRollback as RollbackMode, ExactCoordinate,
+        InFlightEvidence, OPERATION_ID,
+    };
+    use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
+
+    fn h(byte: char) -> String {
+        std::iter::repeat_n(byte, 64).collect()
+    }
+
+    fn coordinate() -> ResolvedSetCoordinate {
+        ResolvedSetCoordinate {
+            catalog_publication_attestation_hash: h('1'),
+            catalog_publication_hash: h('2'),
+            catalog_snapshot_hash: h('3'),
+            set_attestation_hash: h('4'),
+            set_hash: h('5'),
+        }
+    }
+
+    fn input() -> OfflineDeploymentSelectionInput {
+        OfflineDeploymentSelectionInput {
+            target_identity: h('c'),
+            substrate_image_digest: format!("sha256:{}", h('8')),
+            substrate_protocol: 1,
+            bundle_publication_policy_section_digest: h('a'),
+            node_policy_generation_digest: h('b'),
+            expected_active_selection: None,
+            catalog_publication_sequence: 7,
+            catalog_rollback: None,
+            issued_at: "2026-12-08T00:00:00Z".to_owned(),
+        }
+    }
+
+    fn request(operator: &lillux::crypto::SigningKey) -> SignedRequest {
+        let arguments = BundleSetUpdateArguments {
+            catalog_remote: "registry".to_owned(),
+            catalog_namespace: "official".to_owned(),
+            coordinate: ExactCoordinate {
+                catalog_publication_attestation_hash: h('1'),
+                catalog_publication_hash: h('2'),
+                catalog_snapshot_hash: h('3'),
+                set_attestation_hash: h('4'),
+                set_hash: h('5'),
+            },
+            expected_bundle_set: h('6'),
+            catalog_rollback: RollbackMode::Refused,
+            staged_record: h('7'),
+        };
+        SignedRequest::sign(
+            RequestBody {
+                schema: REQUEST_SCHEMA.to_owned(),
+                node_fingerprint: h('c'),
+                signer_fingerprint: lillux::crypto::fingerprint(&operator.verifying_key()),
+                signer_grant_digest: None,
+                signer_origin_site_id: None,
+                operation: OPERATION_ID.to_owned(),
+                arguments: serde_json::to_value(arguments).unwrap(),
+                inputs: Default::default(),
+                expected_result: Default::default(),
+                precondition: Default::default(),
+                issued_at: "2026-12-08T00:00:00Z".to_owned(),
+                not_after: "2026-12-09T00:00:00Z".to_owned(),
+            },
+            operator,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_node_signed_selection_names_its_request_and_stands_only_on_that_request() {
+        let operator = lillux::crypto::SigningKey::from_bytes(&[93; 32]);
+        let operator_fingerprint = lillux::crypto::fingerprint(&operator.verifying_key());
+        let node = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(
+            lillux::crypto::SigningKey::from_bytes(&[94; 32]),
+        )
+        .unwrap();
+        let request = request(&operator);
+        let digest = request.digest().unwrap();
+        let signer = DeploymentSigner::NodeUnderRequest(NodeUnderRequest::new(
+            &node,
+            &operator_fingerprint,
+            &request,
+        ));
+        let offline =
+            prepare_offline_deployment_selection(&signer, &coordinate(), input()).unwrap();
+        assert_eq!(
+            offline.selection.authorizing_request.as_deref(),
+            Some(digest.as_str())
+        );
+        assert_eq!(
+            offline.authorization.issuer_fingerprint().unwrap(),
+            node.fingerprint()
+        );
+        // It is accepted with the request behind it...
+        let issuer = NodeDeploymentIssuer {
+            fingerprint: node.fingerprint().to_owned(),
+            key: node.signing_key().verifying_key(),
+            evidence: Arc::new(OwnedEvidence {
+                request: request.clone(),
+                operator_fingerprint: operator_fingerprint.clone(),
+                operator_key: operator.verifying_key(),
+            }),
+        };
+        judge_deployment_attestation(
+            &operator_fingerprint,
+            &operator.verifying_key(),
+            Some(&issuer),
+            &offline.authorization,
+            &offline.selection,
+        )
+        .unwrap();
+        // ...and refused with no node issuer at all (authority is never the
+        // node key alone).
+        assert!(
+            judge_deployment_attestation(
+                &operator_fingerprint,
+                &operator.verifying_key(),
+                None,
+                &offline.authorization,
+                &offline.selection,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_operator_signed_selection_names_no_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("operator.pem");
+        let identity = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+        let signer = DeploymentSigner::Operator {
+            key_path: &key_path,
+        };
+        let offline =
+            prepare_offline_deployment_selection(&signer, &coordinate(), input()).unwrap();
+        assert!(offline.selection.authorizing_request.is_none());
+        assert_eq!(
+            offline.authorization.issuer_fingerprint().unwrap(),
+            identity.fingerprint()
+        );
+    }
+
+    /// Evidence that owns the request, for a policy that outlives the call.
+    struct OwnedEvidence {
+        request: SignedRequest,
+        operator_fingerprint: String,
+        operator_key: lillux::crypto::VerifyingKey,
+    }
+
+    impl OperatorRequestEvidence for OwnedEvidence {
+        fn confirm(
+            &self,
+            request_digest: &str,
+            selection: &NodeBundleSelection,
+        ) -> anyhow::Result<()> {
+            InFlightEvidence {
+                request: &self.request,
+                operator_fingerprint: &self.operator_fingerprint,
+                operator_key: &self.operator_key,
+            }
+            .confirm(request_digest, selection)
         }
     }
 }
