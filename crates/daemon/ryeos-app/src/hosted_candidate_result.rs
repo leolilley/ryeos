@@ -141,8 +141,8 @@ impl HostedCandidateResultEvidence {
             .owner_principal
             .strip_prefix("fp:")
             .context("hosted candidate result owner is not canonical")?;
-        if !canonical_hash(owner) {
-            bail!("hosted candidate result owner is not canonical");
+        if let Err(error) = lillux::crypto::Fingerprint::parse(owner) {
+            bail!("hosted candidate result owner is not canonical: {error}");
         }
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.source_site_id)?;
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.target_site_id)?;
@@ -385,6 +385,19 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn an_uppercase_owner_fingerprint_is_refused() {
+        let mut evidence = evidence();
+        evidence.validate().unwrap();
+        evidence.owner_principal = format!("fp:{}", "A".repeat(64));
+        let error = evidence.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("hosted candidate result owner is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 
     #[test]

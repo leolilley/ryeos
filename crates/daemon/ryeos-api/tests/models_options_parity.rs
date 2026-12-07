@@ -7,8 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
-use ryeos_api::handlers::models_options::{Reason, Routing, resolve_block};
+use ryeos_api::handlers::models_options::{
+    BindingScope, OptionsSource, Reason, RebindRule, Routing, Sealed, effort_reason,
+    effort_refusal_json, judge_target_effort, resolve_block,
+};
+use ryeos_app::handler_error::HandlerError;
 use ryeos_directive_definition::{ModelSpec, resolve_model_target};
+use ryeos_runtime::model_target::{EffortSchemaFacts, ProviderEffortInputs};
 use serde_json::Value;
 
 fn bundle_root() -> PathBuf {
@@ -65,6 +70,7 @@ fn category_of_launch_error(code: &str) -> Reason {
         }
         "model_target_invalid" => Reason::Invalid("model_target_invalid"),
         "model_context_window_invalid" => Reason::Invalid("model_context_window_invalid"),
+        "provider_id_invalid" => Reason::Invalid("provider_id_invalid"),
         other => panic!("launch refusal {other} has no counterpart in the options reasons"),
     }
 }
@@ -304,6 +310,10 @@ fn a_block_with_an_unknown_key_or_bad_sampling_is_refused_model_target_invalid_b
         serde_json::json!({"tier": tier, "extra": 1}),
         serde_json::json!({"tier": tier, "sampling": {"temp": 1}}),
         serde_json::json!({"tier": tier, "sampling": {"temperature": "hot"}}),
+        serde_json::json!({"provider": "p", "name": "m", "context_window": 1000, "extra": 1}),
+        serde_json::json!({
+            "provider": "p", "name": "m", "context_window": 1000, "sampling": {"temp": 1}
+        }),
     ] {
         assert_both_refuse(&block, &routing_value, &routing, "model_target_invalid");
     }
@@ -346,4 +356,384 @@ fn a_malformed_explicit_target_is_refused_the_same_way_by_both() {
     ] {
         assert_both_refuse(&block, &routing_value, &routing, code);
     }
+}
+
+#[test]
+fn an_invalid_provider_id_is_refused_the_same_way_by_both() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let long_id = "p".repeat(129);
+    for provider in [
+        "a b",
+        "a/b",
+        "a:b",
+        ".p",
+        "_p",
+        "-p",
+        "p\u{e9}",
+        long_id.as_str(),
+    ] {
+        let block = serde_json::json!({"provider": provider, "name": "m", "context_window": 1000});
+        assert_both_refuse(&block, &routing_value, &routing, "provider_id_invalid");
+    }
+    // Valid ids still resolve on both sides.
+    for provider in ["p", "p.q_r-s", "P9"] {
+        let block = serde_json::json!({"provider": provider, "name": "m", "context_window": 1000});
+        compare("planted-valid-provider", &block, &routing_value, &routing);
+        assert!(resolve_block(&block, &routing).is_ok());
+    }
+    // A routed tier whose provider id is invalid.
+    let routing_value = serde_json::json!({"tiers": {
+        "bad": {"provider": "a b", "model": "m", "context_window": 1000}
+    }});
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    let block = serde_json::json!({"tier": "bad"});
+    assert_both_refuse(&block, &routing_value, &routing, "provider_id_invalid");
+}
+
+#[test]
+fn a_max_effort_ceiling_is_read_the_same_way_by_both() {
+    let routing_value = shipped_routing();
+    let routing: Routing = serde_json::from_value(routing_value.clone()).unwrap();
+    // A well-formed ceiling parses on both sides, and neither side's
+    // `{mode, effort}` form carries it: the ceiling is judged against the
+    // provider's order at launch and never sealed.
+    let block = serde_json::json!({
+        "provider": "p", "name": "m", "context_window": 1000,
+        "reasoning": {"mode": "enabled", "effort": "high", "max_effort": "high"}
+    });
+    compare("ceiling", &block, &routing_value, &routing);
+    let options = resolve_block(&block, &routing).unwrap();
+    assert_eq!(
+        options.reasoning,
+        serde_json::json!({"mode": "enabled", "effort": "high"})
+    );
+    // A malformed ceiling is refused by both.
+    let block = serde_json::json!({
+        "provider": "p", "name": "m", "context_window": 1000,
+        "reasoning": {"mode": "enabled", "max_effort": 3}
+    });
+    assert_both_refuse(&block, &routing_value, &routing, "model_target_invalid");
+}
+
+/// The shared judgement itself, in the launch's own refusal vocabulary: the
+/// function both the launch and the options read call.
+#[test]
+fn the_shared_ceiling_judgement_uses_the_launchs_codes() {
+    use ryeos_runtime::model_target::judge_effort_ceiling;
+    let order: Vec<String> = ["high", "max"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        judge_effort_ceiling("p", Some("max"), Some("high"), Some(order.as_slice()))
+            .unwrap_err()
+            .code,
+        "effort_above_ceiling"
+    );
+    assert_eq!(
+        judge_effort_ceiling("p", Some("max"), Some("high"), None)
+            .unwrap_err()
+            .code,
+        "effort_order_absent"
+    );
+    assert!(judge_effort_ceiling("p", Some("max"), None, None).is_ok());
+}
+
+/// A provider config with the effort keys under test.
+fn effort_provider_json(effort_keys: Value) -> Value {
+    let mut effort = serde_json::json!({
+        "path": "reasoning_effort",
+        "values": {"high": "high", "max": "max"}
+    });
+    for (key, value) in effort_keys.as_object().unwrap() {
+        effort[key] = value.clone();
+    }
+    serde_json::json!({
+        "family": "chat_completions",
+        "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
+        "schemas": {
+            "streaming": {"mode": "delta_merge"},
+            "output_limit": {
+                "path": "max_tokens",
+                "semantics": "provider_native_output_tokens"
+            },
+            "reasoning": {
+                "mode": {
+                    "path": "thinking.type",
+                    "values": {"enabled": "on", "disabled": "off"}
+                },
+                "effort": effort
+            }
+        },
+        "pricing": {"explicitly_free": true},
+        "body_template": {"model": "{model}", "messages": "{messages}", "stream": "{stream}"}
+    })
+}
+
+/// An options source that serves one provider's effort schema, resolved from
+/// the provider config's JSON the way the daemon's source resolves it.
+struct EffortSource {
+    provider_id: String,
+    inputs: ProviderEffortInputs,
+}
+
+impl OptionsSource for EffortSource {
+    fn routing(&self) -> Result<Routing, HandlerError> {
+        Ok(serde_json::from_value(serde_json::json!({"tiers": {}})).unwrap())
+    }
+    fn binding_refs(&self) -> Result<Vec<String>, HandlerError> {
+        Ok(Vec::new())
+    }
+    fn model_block(&self, _item_ref: &str) -> Result<Option<Value>, HandlerError> {
+        Ok(None)
+    }
+    fn is_trusted(&self, _item_ref: &str, _scope: BindingScope<'_>) -> Result<bool, HandlerError> {
+        Ok(true)
+    }
+    fn runtime_rule(&self, _kind: &str) -> Result<RebindRule, HandlerError> {
+        Ok(RebindRule::default())
+    }
+    fn sealed(&self, _thread_id: &str) -> Result<Option<Sealed>, HandlerError> {
+        Ok(None)
+    }
+    fn effort_schema(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> Result<Option<EffortSchemaFacts>, HandlerError> {
+        // Keyed by the provider id, as the daemon's source is.
+        if provider_id != self.provider_id {
+            return Ok(None);
+        }
+        Ok(self.inputs.effective_effort_schema(model))
+    }
+}
+
+/// Run the launch's preparation over a provider config and a binding block.
+fn launch_effort(
+    provider_json: &Value,
+    block: &Value,
+) -> Result<(), ryeos_directive_definition::DirectivePreparationError> {
+    launch_effort_as("fixture", provider_json, block)
+}
+
+/// `launch_effort` with the provider config filed under `provider_id`.
+fn launch_effort_as(
+    provider_id: &str,
+    provider_json: &Value,
+    block: &Value,
+) -> Result<(), ryeos_directive_definition::DirectivePreparationError> {
+    use ryeos_directive_definition::{
+        DirectiveLaunchPreparationInput, ProviderConfigSource, SnapshotItemSpace,
+        SnapshotTrustClass, VerifiedConfigItem, prepare_directive_launch,
+    };
+    let composed = serde_json::json!({ "model": block });
+    let config_id = format!("ryeos-runtime/model-providers/{provider_id}");
+    let catalog = std::collections::BTreeMap::from([(
+        config_id.clone(),
+        VerifiedConfigItem {
+            value: provider_json.clone(),
+            value_digest: "0".repeat(64),
+            contributors: vec![ProviderConfigSource {
+                space: SnapshotItemSpace::Bundle,
+                root_label: "bundle:fixture".to_string(),
+                canonical_id: config_id,
+                content_digest: "1".repeat(64),
+                trust_class: SnapshotTrustClass::TrustedBundle,
+            }],
+        },
+    )]);
+    prepare_directive_launch(DirectiveLaunchPreparationInput {
+        primary_ref: "directive:test/model",
+        primary_composed: &composed,
+        model_ref: "directive:test/model",
+        model_composed: &composed,
+        model_routing: None,
+        provider_catalog: &catalog,
+        execution: None,
+    })
+    .map(|_| ())
+}
+
+/// The options read's judgement of the same block over the same provider
+/// config: `None` when the row stays enabled, else its reason code and facts.
+fn options_effort(provider_json: &Value, block: &Value) -> Option<(&'static str, Value)> {
+    options_effort_as("fixture", provider_json, block)
+}
+
+/// `options_effort` with the provider inputs keyed by `provider_id`.
+fn options_effort_as(
+    provider_id: &str,
+    provider_json: &Value,
+    block: &Value,
+) -> Option<(&'static str, Value)> {
+    let routing: Routing = serde_json::from_value(shipped_routing()).unwrap();
+    let target = resolve_block(block, &routing).expect("the block resolves");
+    let source = EffortSource {
+        provider_id: provider_id.to_string(),
+        inputs: serde_json::from_value(provider_json.clone()).unwrap(),
+    };
+    judge_target_effort(&source, &target)
+        .unwrap()
+        .map(|refusal| {
+            (
+                effort_reason(&refusal).code(),
+                effort_refusal_json(&refusal),
+            )
+        })
+}
+
+fn effort_block(reasoning: Value) -> Value {
+    serde_json::json!({
+        "provider": "fixture", "name": "fixture-model", "context_window": 16384,
+        "reasoning": reasoning
+    })
+}
+
+/// The launch and the options read refuse with the same code and the same
+/// facts; returns the code.
+fn assert_effort_refused_the_same(provider_json: &Value, reasoning: Value) -> String {
+    use ryeos_directive_definition::DirectiveDiagnosticScalar;
+    let block = effort_block(reasoning);
+    let launch = launch_effort(provider_json, &block).expect_err("the launch refuses");
+    let (code, detail) = options_effort(provider_json, &block).expect("the options read refuses");
+    assert_eq!(launch.code, code, "the same code");
+    let launch_detail = |key: &str| match launch.details.get(key) {
+        Some(DirectiveDiagnosticScalar::String(value)) => value.clone(),
+        other => panic!("launch detail {key}: {other:?}"),
+    };
+    assert_eq!(
+        launch_detail("provider_id"),
+        detail["provider_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        launch_detail("ceiling"),
+        detail["ceiling"].as_str().unwrap()
+    );
+    match detail["requested"].as_str() {
+        Some(requested) => assert_eq!(launch_detail("requested"), requested),
+        None => assert!(!launch.details.contains_key("requested")),
+    }
+    let order: Vec<&str> = detail["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    assert_eq!(launch_detail("order"), order.join(","));
+    code.to_string()
+}
+
+#[test]
+fn a_provider_default_above_the_ceiling_is_refused_the_same_way_by_both() {
+    let provider =
+        effort_provider_json(serde_json::json!({"order": ["high", "max"], "default": "max"}));
+    // No effort on the binding: the provider's default is the effective one.
+    let code = assert_effort_refused_the_same(
+        &provider,
+        serde_json::json!({"mode": "enabled", "max_effort": "high"}),
+    );
+    assert_eq!(code, "effort_above_ceiling");
+    let (_, detail) = options_effort(
+        &provider,
+        &effort_block(serde_json::json!({"mode": "enabled", "max_effort": "high"})),
+    )
+    .unwrap();
+    assert_eq!(
+        detail,
+        serde_json::json!({
+            "provider_id": "fixture", "requested": "max", "ceiling": "high",
+            "order": ["high", "max"]
+        })
+    );
+    // An explicit effort above the ceiling is refused alike.
+    let code = assert_effort_refused_the_same(
+        &provider,
+        serde_json::json!({"mode": "enabled", "effort": "max", "max_effort": "high"}),
+    );
+    assert_eq!(code, "effort_above_ceiling");
+}
+
+#[test]
+fn a_ceiling_against_a_provider_without_an_order_is_refused_the_same_way_by_both() {
+    let provider = effort_provider_json(serde_json::json!({"default": "high"}));
+    let code = assert_effort_refused_the_same(
+        &provider,
+        serde_json::json!({"mode": "enabled", "effort": "high", "max_effort": "high"}),
+    );
+    assert_eq!(code, "effort_order_absent");
+    let (reason, detail) = options_effort(
+        &provider,
+        &effort_block(serde_json::json!({"mode": "enabled", "max_effort": "high"})),
+    )
+    .unwrap();
+    assert_eq!(reason, "effort_order_absent");
+    assert_eq!(detail["provider_id"], "fixture");
+    assert_eq!(detail["order"], serde_json::json!([]));
+}
+
+#[test]
+fn a_provider_id_with_a_dot_is_admitted_the_same_way_by_both() {
+    // `acme.eu` is a valid config identity segment, so the launch admits it;
+    // the options read must not list it disabled on a hand-copied alphabet.
+    let provider =
+        effort_provider_json(serde_json::json!({"order": ["high", "max"], "default": "high"}));
+    let mut block = effort_block(serde_json::json!({"mode": "enabled", "max_effort": "max"}));
+    block["provider"] = serde_json::json!("acme.eu");
+    launch_effort_as("acme.eu", &provider, &block).expect("the launch admits");
+    assert_eq!(options_effort_as("acme.eu", &provider, &block), None);
+
+    // An id outside the shared rule is refused by both before any effort.
+    let mut bad = block.clone();
+    bad["provider"] = serde_json::json!("a b");
+    let launch = launch_effort_as("a b", &provider, &bad).expect_err("the launch refuses");
+    assert_eq!(launch.code, "provider_id_invalid");
+    let routing: Routing = serde_json::from_value(shipped_routing()).unwrap();
+    assert!(resolve_block(&bad, &routing).is_err());
+}
+
+#[test]
+fn an_effort_within_the_ceiling_is_admitted_by_both() {
+    let provider =
+        effort_provider_json(serde_json::json!({"order": ["high", "max"], "default": "high"}));
+    for reasoning in [
+        serde_json::json!({"mode": "enabled", "max_effort": "high"}),
+        serde_json::json!({"mode": "enabled", "effort": "high", "max_effort": "max"}),
+        // Disabled reasoning sends no effort, so a default above the ceiling is not in play.
+        serde_json::json!({"mode": "disabled", "max_effort": "high"}),
+        serde_json::json!({"mode": "enabled"}),
+    ] {
+        let block = effort_block(reasoning);
+        launch_effort(&provider, &block).expect("the launch admits");
+        assert_eq!(options_effort(&provider, &block), None);
+    }
+}
+
+#[test]
+fn a_profile_override_of_the_effort_schema_is_resolved_the_same_way_by_both() {
+    // The profile's `schemas` replaces the config's whole: for `fixture-model`
+    // it declares an order and a default of its own.
+    let mut provider = effort_provider_json(serde_json::json!({}));
+    provider["profiles"] = serde_json::json!([{
+        "name": "fixture-profile",
+        "match": ["fixture-*"],
+        "schemas": effort_provider_json(
+            serde_json::json!({"order": ["high", "max"], "default": "max"})
+        )["schemas"].clone()
+    }]);
+    let code = assert_effort_refused_the_same(
+        &provider,
+        serde_json::json!({"mode": "enabled", "max_effort": "high"}),
+    );
+    assert_eq!(code, "effort_above_ceiling");
+    // The shared resolution is one function over the same config.
+    let config: ryeos_directive_definition::ProviderConfig =
+        serde_json::from_value(provider.clone()).unwrap();
+    let launch_facts = config
+        .effort_inputs()
+        .unwrap()
+        .effective_effort_schema("fixture-model");
+    let options_facts = serde_json::from_value::<ProviderEffortInputs>(provider)
+        .unwrap()
+        .effective_effort_schema("fixture-model");
+    assert_eq!(launch_facts, options_facts);
+    assert_eq!(options_facts.unwrap().default.as_deref(), Some("max"));
 }
