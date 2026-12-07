@@ -311,8 +311,7 @@ mod tests {
             ApprovalCeilingPolicySection.accepted_schemas(),
             &body,
         )
-        .err()
-        .expect("schema 1 is refused");
+        .expect_err("schema 1 is refused");
         let stale = error
             .chain()
             .find_map(|cause| {
