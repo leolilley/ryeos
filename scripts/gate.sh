@@ -365,12 +365,14 @@ if [[ -n "$crash_archive" ]]; then
     "$CARGO" nextest archive -p ryeosd --features "$crash_features" \
         "${crash_tests[@]}" "${cargo_jobs_args[@]}" --archive-file "$crash_archive"
     gate_info "building the crash-qualification ryeos CLI for scheduler reset cuts"
+    # Lillux's test-support lets this CLI adopt the harness's test unlock (the
+    # fixture's operator key is sealed under it); see the local build below.
     cli_jobs_args=()
     [[ "$build_jobs" != "0" ]] && cli_jobs_args=(-j "$build_jobs")
     crash_cli_target="$(gate_target_dir)/crash-qualification"
     "$CARGO" build -p ryeos-cli \
         --target-dir "$crash_cli_target" \
-        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
+        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support,lillux/test-support \
         "${cli_jobs_args[@]}"
     gate_pack_extras "${crash_archive}.extras.tar" crash-qualification/debug/ryeos
     zstd -q -T0 --rm -f "${crash_archive}.extras.tar"
@@ -612,14 +614,18 @@ if [[ "$refresh_bundles" == "1" \
     # carry the selected scheduler participant and its reset crash cuts. It is
     # built into its own target directory so the normal CLI beside ryeosd is
     # not replaced, and the tests are pointed at it explicitly. The schedule
-    # deploy phase also names it: its doctor reader runs the real CLI.
+    # deploy phase also names it: its doctor reader runs the real CLI. It also
+    # carries Lillux's test-support so it adopts the harness's test unlock, as
+    # the CLI beside ryeosd does: the fixture's operator key is sealed under
+    # that unlock, and a CLI without it would ask for a password it has no
+    # terminal to read.
     gate_info "building the crash-qualification ryeos CLI for scheduler reset cuts"
     cli_jobs_args=()
     [[ "$build_jobs" != "0" ]] && cli_jobs_args=(-j "$build_jobs")
     crash_cli_target="$ROOT/target/crash-qualification"
     "$CARGO" build -p ryeos-cli \
         --target-dir "$crash_cli_target" \
-        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
+        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support,lillux/test-support \
         "${cli_jobs_args[@]}"
     gate_info "qualifying project schedule deploy crash cuts"
     RYEOS_TEST_CLI_BINARY="$crash_cli_target/debug/ryeos" "$CARGO" nextest run -p ryeosd \

@@ -2,11 +2,12 @@
 //! execution-history reset, driven through the real `ryeos node reset
 //! execution-history` command.
 //!
-//! The CLI under test is built with the scheduler participant selected and
-//! the crash-qualification cut compiled in:
+//! The CLI under test is built with the scheduler participant selected, the
+//! crash-qualification cut compiled in, and Lillux's test-support so it adopts
+//! the harness's test unlock (the fixture's operator key is sealed under it):
 //!
 //! ```text
-//! cargo build -p ryeos-cli --features scheduling,ryeos-scheduler-service/crash-qualification-test-support
+//! cargo build -p ryeos-cli --features scheduling,ryeos-scheduler-service/crash-qualification-test-support,lillux/test-support
 //! ```
 //!
 //! Each case parks the reset at one armed stage transition of one scheduler

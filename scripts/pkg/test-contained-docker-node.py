@@ -34,11 +34,14 @@ class SetupTests(unittest.TestCase):
         record = {"image": "sha256:" + "a" * 64, "port": 8001}
         state = Path("/var/lib/ryeos/contained-nodes/test")
         container = {"Image": record["image"], "Config": {"Entrypoint": SETUP.ENTRY, "Cmd": None,
-                    "User": "0:0", "Labels": {SETUP.LABEL: str(state)}},
+                    "User": "0:0", "Labels": {SETUP.LABEL: str(state)},
+                    "Env": [f"RYEOS_PLATFORM_UNLOCK_FILE={SETUP.UNLOCK_DESTINATION}"]},
                     "HostConfig": {"Runtime": "ryeos-contained", "Privileged": False, "NetworkMode": "bridge",
                     "PortBindings": {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8001"}]}},
                     "Mounts": [{"Type": "bind", "Source": str(state / name), "Destination": destination, "RW": True}
-                               for name, destination in [("app", "/data/app"), ("projects", "/projects")]]}
+                               for name, destination in [("app", "/data/app"), ("projects", "/projects")]]
+                    + [{"Type": "bind", "Source": str(state / SETUP.UNLOCK_NAME),
+                        "Destination": SETUP.UNLOCK_DESTINATION, "RW": False}]}
         self.assertTrue(SETUP.container_matches(container, record, state))
         for field, value in [("Runtime", "runc"), ("Privileged", True), ("PidMode", "host"), ("NetworkMode", "host")]:
             changed = copy.deepcopy(container)
@@ -46,6 +49,12 @@ class SetupTests(unittest.TestCase):
             self.assertFalse(SETUP.container_matches(changed, record, state))
         changed = copy.deepcopy(container)
         changed["Mounts"][0]["Source"] = "/another-node"
+        self.assertFalse(SETUP.container_matches(changed, record, state))
+        changed = copy.deepcopy(container)
+        changed["Mounts"][2]["RW"] = True
+        self.assertFalse(SETUP.container_matches(changed, record, state))
+        changed = copy.deepcopy(container)
+        changed["Config"]["Env"] = []
         self.assertFalse(SETUP.container_matches(changed, record, state))
 
 

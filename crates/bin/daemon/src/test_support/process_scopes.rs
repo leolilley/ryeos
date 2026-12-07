@@ -281,7 +281,14 @@ pub fn launch_command(state_path: &Path) -> Result<Option<tokio::process::Comman
         return Ok(None);
     };
     if registration.placement == Placement::Enclosure {
-        return Ok(Some(enclosure_command(&registration.daemon, state_path)));
+        let mut command = enclosure_command(&registration.daemon, state_path);
+        // The fixture's key files are sealed under this process's unlock.
+        // `unshare` and `tini` keep inherited descriptors, so the node finds
+        // the sealed hand-off at its reserved number, as a direct child does.
+        lillux::crypto::test_unlock::attach_to_command(command.as_std_mut())
+            .map_err(anyhow::Error::msg)
+            .context("hand the test unlock to the enclosed node")?;
+        return Ok(Some(command));
     }
     let (uid, gid) = account()?;
     chown_tree(&registration.owned, uid, gid)?;
@@ -297,6 +304,14 @@ pub fn launch_command(state_path: &Path) -> Result<Option<tokio::process::Comman
         let occupants = controller_leaf_occupants(&registration.binding);
         error.context(format!("controller leaf occupants: {occupants}"))
     })?;
+    let mut command = command;
+    // The fixture's key files are sealed under this process's unlock. The
+    // controller launch keeps inherited descriptors (it clears only the
+    // environment), so the node adopts the sealed hand-off at its reserved
+    // number after the credential drop, as a direct child does.
+    lillux::crypto::test_unlock::attach_to_command(&mut command)
+        .map_err(anyhow::Error::msg)
+        .context("hand the test unlock to the controller node")?;
     let mut command = tokio::process::Command::from(command);
     // The controller launch clears the environment; a diagnostic log filter
     // the test run asks for reaches the node explicitly.
