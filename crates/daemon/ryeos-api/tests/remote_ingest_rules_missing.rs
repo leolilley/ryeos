@@ -44,6 +44,9 @@ async fn push_to_a_remote_pinned_without_ingest_rules_is_refused_before_any_netw
         capabilities: vec![],
         admission: None,
         provider: None,
+        issued_at: 1,
+        protocol_versions: vec![2],
+        serves: vec![],
     }
     .render_signed(&remote_key)
     .unwrap();

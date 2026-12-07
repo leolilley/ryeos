@@ -1474,7 +1474,7 @@ mod tests {
     fn descriptor_requires_canonical_bound_fields() {
         let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
         let mut descriptor = RemoteDescriptor {
-            version: 2,
+            version: 3,
             name: "hosted-prod".into(),
             url: Some("https://node.example.com".into()),
             ingest_ignore: None,
@@ -1487,6 +1487,9 @@ mod tests {
             capabilities: vec![],
             admission: None,
             provider: None,
+            issued_at: 1,
+            protocol_versions: vec![2],
+            serves: vec![],
         };
         let signed = descriptor.render_signed(&key).unwrap();
         let parsed = RemoteDescriptor::parse_signed(&signed).unwrap();
@@ -1496,11 +1499,11 @@ mod tests {
         assert!(RemoteDescriptor::parse_signed(&mismatch).is_err());
     }
 
-    /// A version 2 descriptor of the node whose key is `seed`, signed by that
+    /// A version 3 descriptor of the node whose key is `seed`, signed by that
     /// node key.
     fn signed_descriptor(seed: u8, url: Option<&str>, ingest: bool) -> String {
         RemoteDescriptor {
-            version: 2,
+            version: 3,
             name: "origin".into(),
             url: url.map(str::to_owned),
             ingest_ignore: ingest.then(|| ryeos_app::ignore::IgnoreConfig {
@@ -1515,6 +1518,9 @@ mod tests {
             capabilities: vec![],
             admission: None,
             provider: None,
+            issued_at: 1,
+            protocol_versions: vec![2],
+            serves: vec![],
         }
         .render_signed(&lillux::crypto::SigningKey::from_bytes(&[seed; 32]))
         .unwrap()
