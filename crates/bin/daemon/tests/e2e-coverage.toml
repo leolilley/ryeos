@@ -597,7 +597,11 @@ paths = ["crates/daemon/ryeos-api/src/handlers/**", "crates/daemon/ryeos-api/src
 
 # Process-scope job only (isolation): a Development, non-hosted node under the
 # Controller placement as the target. Hosted placement (the trusted
-# process-group lane) is not covered.
+# process-group lane) is not covered. The forwarded principal is pinned as an
+# Operator signer in the target's registry: the test proves the operator's own
+# delegation to its second node, not a member path, and the grant holds no
+# operator or credential-write scope. The non-signer refusal
+# (principal_vault_unavailable) is covered by vault_name_ceiling_e2e.
 [tests.remote_worker_run_accepted_e2e]
 covers = ["ryeos-api", "ryeos-claude-code-adapter", "ryeos-graph-runtime", "ryeos-node", "ryeos-node-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/vault.rs"]
