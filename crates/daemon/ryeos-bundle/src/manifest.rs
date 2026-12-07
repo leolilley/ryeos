@@ -25,14 +25,82 @@ pub const MAX_BUNDLE_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// the bundle is trusted, by a verifier with no node policy to size it by.
 pub const MAX_BUNDLE_ITEM_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Read a staged bundle file, refusing one larger than `max_bytes` before any
-/// of it is parsed. The error names the file and the limit.
-pub(crate) fn read_bundle_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
-    lillux::read_regular_file_bounded_no_follow(path, max_bytes).with_context(|| {
-        format!(
-            "bundle file {} is unreadable or larger than the {max_bytes}-byte limit",
-            path.display()
+/// The structured code of [`BundleFileTooLarge`].
+pub const BUNDLE_FILE_TOO_LARGE_CODE: &str = "bundle_file_too_large";
+
+/// A staged bundle file larger than its fixed read limit, refused before any
+/// of it was parsed. The code, the path and the limit are fields, so a caller
+/// judges the refusal from them and never from the message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleFileTooLarge {
+    /// Always [`BUNDLE_FILE_TOO_LARGE_CODE`].
+    pub code: &'static str,
+    /// The file that was over the limit.
+    pub path: PathBuf,
+    /// The limit it exceeded, in bytes.
+    pub limit_bytes: u64,
+}
+
+impl BundleFileTooLarge {
+    fn new(path: &Path, limit_bytes: u64) -> Self {
+        Self {
+            code: BUNDLE_FILE_TOO_LARGE_CODE,
+            path: path.to_path_buf(),
+            limit_bytes,
+        }
+    }
+}
+
+impl std::fmt::Display for BundleFileTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: bundle file {} is larger than the {}-byte limit",
+            self.code,
+            self.path.display(),
+            self.limit_bytes
         )
+    }
+}
+
+impl std::error::Error for BundleFileTooLarge {}
+
+/// The too-large refusal in `error`'s cause chain, if it carries one. Found by
+/// type, never by message text.
+pub fn bundle_file_refusal(error: &anyhow::Error) -> Option<&BundleFileTooLarge> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<BundleFileTooLarge>())
+}
+
+/// Whether `path` is a regular file (not a symlink) longer than `max_bytes`.
+fn over_limit(path: &Path, max_bytes: u64) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_file() && metadata.len() > max_bytes)
+}
+
+/// Read a staged bundle file, refusing one larger than `max_bytes` before any
+/// of it is parsed. An over-limit file is a [`BundleFileTooLarge`]; a missing,
+/// unreadable, symlinked or non-regular file keeps a plain contextual error.
+///
+/// The size is checked from metadata first, then the bounded read enforces the
+/// limit again on the bytes actually read. If the file grows between the two,
+/// the read fails and a second metadata check raises the typed refusal when
+/// the file is then over the limit; a file that grows after both checks is
+/// still stopped by the bounded read, which reports a plain error.
+pub(crate) fn read_bundle_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    if over_limit(path, max_bytes) {
+        return Err(anyhow::Error::new(BundleFileTooLarge::new(path, max_bytes)));
+    }
+    lillux::read_regular_file_bounded_no_follow(path, max_bytes).map_err(|error| {
+        if over_limit(path, max_bytes) {
+            anyhow::Error::new(BundleFileTooLarge::new(path, max_bytes))
+        } else {
+            error.context(format!(
+                "bundle file {} could not be read (limit {max_bytes} bytes)",
+                path.display()
+            ))
+        }
     })
 }
 
@@ -1385,7 +1453,12 @@ mod tests {
             unparseable_body(MAX_BUNDLE_MANIFEST_BYTES + 1),
         )
         .unwrap();
-        let error = format!("{:#}", parse_manifest(&bundle, "big-manifest").unwrap_err());
+        let refusal = parse_manifest(&bundle, "big-manifest").unwrap_err();
+        let typed = bundle_file_refusal(&refusal).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("manifest.yaml"));
+        let error = format!("{refusal:#}");
         assert!(
             error.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
             "{error}"
@@ -1420,12 +1493,31 @@ mod tests {
         fs::write(&over_limit, vec![b'a'; 17]).unwrap();
         assert_eq!(read_bundle_file_bounded(&at_limit, 16).unwrap().len(), 16);
         assert_eq!(read_bundle_text_bounded(&at_limit, 16).unwrap().len(), 16);
-        let error = format!(
-            "{:#}",
-            read_bundle_file_bounded(&over_limit, 16).unwrap_err()
-        );
+        let refusal = read_bundle_file_bounded(&over_limit, 16).unwrap_err();
+        let error = format!("{refusal:#}");
         assert!(error.contains("16-byte limit"), "{error}");
-        assert!(error.contains("over-limit"), "{error}");
+        let typed = bundle_file_refusal(&refusal).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, 16);
+        assert!(typed.path.ends_with("over-limit"));
+    }
+
+    #[test]
+    fn unreadable_bundle_files_do_not_carry_the_too_large_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = read_bundle_file_bounded(&tmp.path().join("missing"), 16).unwrap_err();
+        assert!(bundle_file_refusal(&missing).is_none(), "{missing:#}");
+        let directory = read_bundle_file_bounded(tmp.path(), 16).unwrap_err();
+        assert!(bundle_file_refusal(&directory).is_none(), "{directory:#}");
+        #[cfg(unix)]
+        {
+            let target = tmp.path().join("target");
+            fs::write(&target, vec![b'a'; 64]).unwrap();
+            let link = tmp.path().join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let symlinked = read_bundle_file_bounded(&link, 16).unwrap_err();
+            assert!(bundle_file_refusal(&symlinked).is_none(), "{symlinked:#}");
+        }
     }
 
     #[test]

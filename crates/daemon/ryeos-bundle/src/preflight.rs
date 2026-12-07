@@ -2966,6 +2966,10 @@ allow_loopback_http: true
         .unwrap();
         let ts = layout.trust_store();
         let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("manifest.yaml"));
         let msg = format!("{error:#}");
         assert!(
             msg.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
@@ -3003,6 +3007,10 @@ allow_loopback_http: true
         .unwrap();
         let ts = layout.trust_store();
         let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("PUBLISHER_TRUST.toml"));
         let msg = format!("{error:#}");
         assert!(
             msg.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
@@ -3026,6 +3034,10 @@ allow_loopback_http: true
         let over = tmp.path().join("over.yaml");
         fs::write(&over, unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES + 1)).unwrap();
         let error = take_signed_file(&over, &envelope, "fingerprint", &mut held).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
+        assert!(typed.path.ends_with("over.yaml"));
         let msg = format!("{error:#}");
         assert!(
             msg.contains(&format!("{MAX_BUNDLE_ITEM_FILE_BYTES}-byte limit")),
