@@ -103,6 +103,7 @@ use worker_handoff::*;
 pub use workspaces::remove_exact_workspace_root_if_present;
 mod remote_adoption;
 pub use remote_adoption::*;
+mod chain_owner;
 mod thread_create;
 use thread_create::*;
 mod thread_finalize;

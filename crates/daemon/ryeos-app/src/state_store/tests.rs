@@ -9,6 +9,7 @@ mod birth_tests;
 mod core_tests;
 mod launch_tests;
 mod lineage_tests;
+mod owner_inherit_tests;
 mod turn_metrics_tests;
 mod workspace_handoff_tests;
 mod workspace_input_roots_tests;

@@ -1069,14 +1069,18 @@ impl StateStore {
             }
         }
 
+        let mut successor_payload = json!({
+            "kind": &successor.kind,
+            "item_ref": &successor.item_ref,
+            "continuation_from": source_thread_id,
+        });
+        if let Some(owner) = chain_owner::chain_root_owner_locked(&g, chain_root_id)? {
+            ryeos_state::owner_stamp::stamp(&mut successor_payload, &owner)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
-            payload: json!({
-                "kind": &successor.kind,
-                "item_ref": &successor.item_ref,
-                "continuation_from": source_thread_id,
-            }),
+            payload: successor_payload,
         };
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
