@@ -61,7 +61,7 @@ impl Error for ResponseTooLarge {}
 
 /// The too-large refusal in `error`'s cause chain (the error itself included),
 /// if it carries one. Found by type, never by message text.
-pub fn response_refusal(error: &(dyn Error + 'static)) -> Option<&ResponseTooLarge> {
+pub fn response_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a ResponseTooLarge> {
     let mut current: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(cause) = current {
         if let Some(refusal) = cause.downcast_ref::<ResponseTooLarge>() {
