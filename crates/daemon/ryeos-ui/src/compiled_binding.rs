@@ -3594,8 +3594,7 @@ mod tests {
             {"id": "a", "primary": true}, {"id": "b", "primary": true}
         ]);
         let error = try_compile_under_reads(&authored, &reads_policy(vec![]))
-            .err()
-            .expect("the compile refuses the view");
+            .expect_err("the compile refuses the view");
         let mapped = view_shape_refusal_to_handler(error);
         match mapped.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
             Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
