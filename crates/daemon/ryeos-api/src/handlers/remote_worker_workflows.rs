@@ -2940,12 +2940,21 @@ fn completion_pending_response(operation: &Operation, progress: &Progress) -> Va
 }
 
 fn workflow_error_is_retryable(error: &anyhow::Error) -> bool {
-    !error.chain().any(|cause| {
-        cause.downcast_ref::<TargetLaunchTerminal>().is_some()
-            || cause
-                .downcast_ref::<TargetWorkflowTerminalInvalid>()
-                .is_some()
-    })
+    // A retained launch contact over another digest repeats on every retry:
+    // only starting the workflow again cures it. Judged by the structured
+    // code, never by message text.
+    let contact_differs = matches!(
+        crate::handler_error::extract_handler_error(error),
+        Some(crate::handler_error::HandlerError::Structured { code, .. })
+            if code == RETAINED_CONTACT_DIFFERS_CODE
+    );
+    !contact_differs
+        && !error.chain().any(|cause| {
+            cause.downcast_ref::<TargetLaunchTerminal>().is_some()
+                || cause
+                    .downcast_ref::<TargetWorkflowTerminalInvalid>()
+                    .is_some()
+        })
 }
 
 fn bounded_error(value: &str) -> String {
@@ -3167,6 +3176,24 @@ mod tests {
             }
             other => panic!("unexpected extraction: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_retained_contact_mismatch_settles_the_job_as_not_retryable() {
+        let refused = ensure_retained_contact_matches(Some("old"), "new").unwrap_err();
+        assert!(!workflow_error_is_retryable(&refused));
+        // The typed code is still found under added context.
+        assert!(!workflow_error_is_retryable(
+            &refused.context("drive remote-worker workflow")
+        ));
+        // Controls: an ordinary transient failure stays retryable, and a
+        // terminal target launch is still not.
+        assert!(workflow_error_is_retryable(&anyhow::anyhow!(
+            "target launch contact timed out"
+        )));
+        assert!(!workflow_error_is_retryable(&anyhow::Error::new(
+            TargetLaunchTerminal("failed".to_owned())
+        )));
     }
 
     #[test]
