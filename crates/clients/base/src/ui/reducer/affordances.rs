@@ -130,6 +130,7 @@ impl RyeosCore {
             super::content::Producer::Selection,
             &payload,
         ) {
+            Some(super::content::AffordanceInvoke::Step { forward }) => self.step_view_set(forward),
             Some(super::content::AffordanceInvoke::OpenSavedViewSet { template }) => {
                 self.open_view_set_record(instance_key, template)
             }
