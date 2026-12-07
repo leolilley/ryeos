@@ -7501,7 +7501,7 @@ async fn upgrade_check(
 
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
-    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    use ryeos_core_tools::actions::doctor::FAIL;
     match crate::node_descriptors::load_verified_policy_snapshot(app_root) {
         Ok(snapshot) => {
             let mut detail =
