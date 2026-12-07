@@ -2821,10 +2821,9 @@ pub fn preflight_host_service_adapter(
         "ryeos-official".to_owned(),
     )];
     for trust_file in &opts.trust_files {
-        publisher_pins.push(
-            read_trust_file(trust_file)
-                .with_context(|| format!("read trust file {}", trust_file.display()))?,
-        );
+        let (key, owner, _, _) = read_trust_file(trust_file)
+            .with_context(|| format!("read trust file {}", trust_file.display()))?;
+        publisher_pins.push((key, owner));
     }
     let existing_registry = load_existing_registry(&opts.app_root)?;
     let trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
@@ -3197,7 +3196,9 @@ pub struct PublisherClaimsReceipt {
 }
 
 fn source_official_claims_path(source_dir: &Path) -> PathBuf {
-    source_node_init_dir(source_dir)
+    source_dir
+        .join(ryeos_engine::AI_DIR)
+        .join("node/init")
         .join(OFFICIAL_CLAIMS_DIR)
         .join(OFFICIAL_CLAIMS_FILE)
 }
@@ -4402,7 +4403,10 @@ mod tests {
                 SigningKey::generate(&mut OsRng).verifying_key(),
                 "official".to_owned(),
             ),
-            read_trust_file(&dev_trust_file()).unwrap(),
+            {
+                let (key, owner, _, _) = read_trust_file(&dev_trust_file()).unwrap();
+                (key, owner)
+            },
         ]
     }
 

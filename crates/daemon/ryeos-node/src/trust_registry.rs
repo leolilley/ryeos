@@ -351,6 +351,7 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
 struct Step {
     kind: TrustEventKind,
     record: SignerRecord,
