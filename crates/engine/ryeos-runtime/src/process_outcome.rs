@@ -75,7 +75,47 @@ pub fn recovery_required_in_chain(error: &anyhow::Error) -> Option<&RuntimeRecov
         .find_map(|cause| cause.downcast_ref::<RuntimeRecoveryRequired>())
 }
 
-pub fn decode_runtime_process_stdout(stdout: &str) -> anyhow::Result<RuntimeProcessOutcome> {
+/// The structured code of [`RuntimeStdoutTooLarge`].
+pub const RUNTIME_STDOUT_TOO_LARGE_CODE: &str = "runtime_stdout_too_large";
+
+/// A runtime's stdout larger than the capture limit the daemon spawned it
+/// with, refused before any of it was parsed. The code and both sizes are
+/// fields; judge the refusal from them, never from the message text.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{code}: runtime stdout is {observed_bytes} bytes, larger than the {limit_bytes}-byte capture limit"
+)]
+pub struct RuntimeStdoutTooLarge {
+    /// Always [`RUNTIME_STDOUT_TOO_LARGE_CODE`].
+    pub code: &'static str,
+    /// The size of the stdout that was offered.
+    pub observed_bytes: u64,
+    /// The limit it exceeded.
+    pub limit_bytes: u64,
+}
+
+/// The too-large refusal in `error`'s cause chain, if it carries one. Found by
+/// type, never by message text.
+pub fn runtime_stdout_refusal(error: &anyhow::Error) -> Option<&RuntimeStdoutTooLarge> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<RuntimeStdoutTooLarge>())
+}
+
+/// Decode a runtime's stdout into its process outcome. `max_bytes` is the
+/// capture limit the process was spawned with: stdout longer than it is refused
+/// as [`RuntimeStdoutTooLarge`] before any of it is parsed.
+pub fn decode_runtime_process_stdout(
+    stdout: &str,
+    max_bytes: usize,
+) -> anyhow::Result<RuntimeProcessOutcome> {
+    if stdout.len() > max_bytes {
+        return Err(anyhow::Error::new(RuntimeStdoutTooLarge {
+            code: RUNTIME_STDOUT_TOO_LARGE_CODE,
+            observed_bytes: u64::try_from(stdout.len()).unwrap_or(u64::MAX),
+            limit_bytes: u64::try_from(max_bytes).unwrap_or(u64::MAX),
+        }));
+    }
     let value: serde_json::Value = serde_json::from_str(stdout)
         .map_err(|error| anyhow::anyhow!("failed to parse runtime stdout as JSON: {error}"))?;
     if value.get("process_outcome").is_some() {
@@ -113,7 +153,7 @@ mod tests {
     fn recovery_control_is_distinct_from_the_terminal_domain() {
         let error = RuntimeRecoveryRequired::retained_progress_outcome_unknown("T-runtime");
         let encoded = serde_json::to_string(&error.control()).unwrap();
-        match decode_runtime_process_stdout(&encoded).unwrap() {
+        match decode_runtime_process_stdout(&encoded, usize::MAX).unwrap() {
             RuntimeProcessOutcome::RecoveryRequired { thread_id, reason } => {
                 assert_eq!(thread_id, "T-runtime");
                 assert_eq!(
@@ -138,9 +178,42 @@ mod tests {
         };
         let encoded = serde_json::to_string(&terminal).unwrap();
         assert!(matches!(
-            decode_runtime_process_stdout(&encoded).unwrap(),
+            decode_runtime_process_stdout(&encoded, usize::MAX).unwrap(),
             RuntimeProcessOutcome::Terminal(_)
         ));
+    }
+
+    #[test]
+    fn stdout_over_the_capture_limit_is_refused_before_any_parse() {
+        // Not JSON: a refusal that names only the limit proves nothing was parsed.
+        let stdout = "x".repeat(17);
+        let error = decode_runtime_process_stdout(&stdout, 16).unwrap_err();
+        let refusal = runtime_stdout_refusal(&error).expect("typed refusal");
+        assert_eq!(refusal.code, "runtime_stdout_too_large");
+        assert_eq!(refusal.observed_bytes, 17);
+        assert_eq!(refusal.limit_bytes, 16);
+        assert!(!error.to_string().contains("parse"), "{error}");
+    }
+
+    #[test]
+    fn stdout_exactly_at_the_capture_limit_is_parsed() {
+        let terminal = RuntimeResult {
+            success: true,
+            status: RuntimeResultStatus::Completed,
+            thread_id: "T-runtime".to_string(),
+            result: None,
+            outputs: json!({}),
+            cost: None,
+            warnings: vec![],
+        };
+        let encoded = serde_json::to_string(&terminal).unwrap();
+        assert!(matches!(
+            decode_runtime_process_stdout(&encoded, encoded.len()).unwrap(),
+            RuntimeProcessOutcome::Terminal(_)
+        ));
+        // One byte under the length is refused, not parsed.
+        let error = decode_runtime_process_stdout(&encoded, encoded.len() - 1).unwrap_err();
+        assert!(runtime_stdout_refusal(&error).is_some());
     }
 
     #[test]
@@ -154,7 +227,7 @@ mod tests {
                 "reason":"retained_progress_outcome_unknown"
             }),
         ] {
-            assert!(decode_runtime_process_stdout(&value.to_string()).is_err());
+            assert!(decode_runtime_process_stdout(&value.to_string(), usize::MAX).is_err());
         }
     }
 }

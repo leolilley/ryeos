@@ -1,3 +1,6 @@
+use crate::bounded::{
+    BoundedReadError, MAX_DISCOVERY_RESPONSE_BYTES, read_body_bounded, read_error_excerpt,
+};
 use crate::error::TransportError;
 
 /// Result of audience discovery: the remote's signing audience plus the exact
@@ -26,7 +29,7 @@ pub async fn discover_audience(daemon_url: &str) -> Result<DiscoveredAudience, T
             detail: format!("client build: {e}"),
         })?;
 
-    let resp = client
+    let mut resp = client
         .get(&url)
         .header("accept", "application/json")
         .send()
@@ -37,23 +40,29 @@ pub async fn discover_audience(daemon_url: &str) -> Result<DiscoveredAudience, T
         })?;
 
     let status = resp.status();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| TransportError::AudienceDiscoveryFailed {
-            url: url.clone(),
-            detail: format!("read body: {e}"),
-        })?;
-
     if !status.is_success() {
+        let body = read_error_excerpt(&mut resp).await;
         return Err(TransportError::AudienceDiscoveryFailed {
             url,
             detail: format!("HTTP {}: {}", status, body.trim()),
         });
     }
 
+    let body = match read_body_bounded(&mut resp, MAX_DISCOVERY_RESPONSE_BYTES).await {
+        Ok(body) => body,
+        Err(BoundedReadError::TooLarge(refusal)) => {
+            return Err(TransportError::ResponseTooLarge(refusal));
+        }
+        Err(BoundedReadError::Read(detail)) => {
+            return Err(TransportError::AudienceDiscoveryFailed {
+                url,
+                detail: format!("read body: {detail}"),
+            });
+        }
+    };
+
     let value: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| TransportError::AudienceDiscoveryFailed {
+        serde_json::from_slice(&body).map_err(|e| TransportError::AudienceDiscoveryFailed {
             url: url.clone(),
             detail: format!("JSON decode: {e}"),
         })?;

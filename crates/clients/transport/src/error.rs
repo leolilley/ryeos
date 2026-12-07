@@ -32,6 +32,12 @@ pub enum TransportError {
     )]
     ClientKeyUnreadable { path: PathBuf, detail: String },
 
+    /// A response body over its fixed read limit, refused before it was
+    /// parsed. The refusal is the error's source, so a caller finds its code
+    /// and fields with [`crate::bounded::response_refusal`].
+    #[error("{0}")]
+    ResponseTooLarge(#[source] crate::bounded::ResponseTooLarge),
+
     #[error("audience discovery failed for {url}: {detail}")]
     AudienceDiscoveryFailed { url: String, detail: String },
 }

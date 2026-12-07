@@ -4,6 +4,7 @@
 //! and the signed HTTP/SSE calls. It carries no node, engine, or presentation
 //! code, so a client that only talks to a daemon compiles none of them.
 
+pub mod bounded;
 pub mod discovery;
 pub mod error;
 pub mod http;

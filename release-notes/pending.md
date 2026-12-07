@@ -140,6 +140,14 @@ Operator steps:
 - If `ryeos node upgrade` or `ryeos node doctor` reports a registry pin whose `node_fingerprint` is not 64 lowercase hex, remove the file it names, then pin the registry again with `ryeos registry add`, giving the fingerprint in lowercase. A pin written with an uppercase fingerprint never matched its node, so no pull that worked before is lost.
 - In your own scripts and hand-written node files, write fingerprints in lowercase, and sign again any file you change.
 
+## Client responses are read with a size limit
+
+The command line, terminal and web clients now read a node's answers under fixed size limits and refuse a larger one before parsing it: 16 MiB for a JSON answer or text answer, 64 KiB for audience discovery, 16 MiB for one unfinished event of a stream, and 64 KiB of an error body (the rest of an error body is cut, not refused). A refused answer fails with the code `response_too_large`, carrying the URL or path and the limit as fields. The publisher client the node uses reads at most 256 KiB of a publisher answer the same way. A runtime process whose stdout is longer than the capture limit it was spawned with now fails with `runtime_stdout_too_large` instead of a parse error. No real answer comes near these limits.
+
+Detector: none: client and daemon read limits; nothing stored changes
+
+Operator steps: None: a node answer over a limit is refused with `response_too_large`, which only a hostile or broken node sends.
+
 ## Cuts
 
 ### clean-cut

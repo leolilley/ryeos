@@ -1,5 +1,8 @@
 use serde_json::Value;
 
+use crate::bounded::{
+    MAX_JSON_RESPONSE_BYTES, MAX_SSE_EVENT_BYTES, read_body_bounded, read_error_excerpt, too_large,
+};
 use crate::error::TransportError;
 use crate::signing::SignHeaders;
 
@@ -38,18 +41,17 @@ pub fn signed_client() -> Result<reqwest::Client, TransportError> {
 
 /// Read a response body, mapping a non-2xx status to a typed `HttpError` and a
 /// 2xx body to parsed JSON.
-async fn read_json(resp: reqwest::Response) -> Result<Value, TransportError> {
+async fn read_json(mut resp: reqwest::Response) -> Result<Value, TransportError> {
     let status = resp.status();
-    let body = resp.text().await.map_err(|e| TransportError::BodyDecode {
-        detail: format!("read body: {e}"),
-    })?;
     if !status.is_success() {
+        let body = read_error_excerpt(&mut resp).await;
         return Err(TransportError::HttpError {
             status: status.as_u16(),
             body,
         });
     }
-    serde_json::from_str(&body).map_err(|e| TransportError::BodyDecode {
+    let body = read_body_bounded(&mut resp, MAX_JSON_RESPONSE_BYTES).await?;
+    serde_json::from_slice(&body).map_err(|e| TransportError::BodyDecode {
         detail: format!("{e}"),
     })
 }
@@ -193,7 +195,7 @@ async fn read_sse_stream(
         .map(|ct| ct.starts_with("text/event-stream"))
         .unwrap_or(false);
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = read_error_excerpt(&mut resp).await;
         return Err(TransportError::HttpError {
             status: status.as_u16(),
             body,
@@ -202,7 +204,7 @@ async fn read_sse_stream(
     // A 2xx that is not an event stream (e.g. a JSON error body) would otherwise
     // be consumed with zero frames and exit success — surface it instead.
     if !is_event_stream {
-        let body = resp.text().await.unwrap_or_default();
+        let body = read_error_excerpt(&mut resp).await;
         return Err(TransportError::BodyDecode {
             detail: format!("expected text/event-stream, got non-SSE 2xx response: {body}"),
         });
@@ -227,6 +229,14 @@ async fn read_sse_stream(
             {
                 return Ok(());
             }
+        }
+        // What is left is one event that has not ended yet; an event that
+        // never ends must not grow the buffer without limit.
+        if buf.len() > MAX_SSE_EVENT_BYTES {
+            return Err(TransportError::ResponseTooLarge(too_large(
+                &resp,
+                MAX_SSE_EVENT_BYTES,
+            )));
         }
     }
     // Tolerate a final event not terminated by a blank line at EOF.

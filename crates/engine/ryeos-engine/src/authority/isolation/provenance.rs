@@ -249,6 +249,15 @@ impl IsolationRequestAwaitingAttachment {
         }
     }
 
+    /// The subprocess limits this held request will spawn with, after
+    /// isolation has applied its own bounds. The executor sizes what it will
+    /// accept from the child's stdout by the stdout limit named here.
+    pub fn subprocess_limits(&self) -> Option<&lillux::SubprocessLimits> {
+        self.request
+            .as_ref()
+            .and_then(|request| request.limits.as_ref())
+    }
+
     pub(crate) fn take_original_backend_capture(
         &mut self,
     ) -> Option<std::sync::Arc<super::VerifiedIsolationBackendCapture>> {

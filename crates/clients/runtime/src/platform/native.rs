@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rand::RngCore;
 use ryeos_client_transport::TransportError;
+use ryeos_client_transport::bounded::{BoundedReadError, read_body_bounded, read_error_excerpt};
 use ryeos_client_transport::discovery::discover_audience;
 use ryeos_client_transport::http::{resolve_daemon_url, signed_client};
 use ryeos_client_transport::signing::{SignHeaders, Signer};
@@ -27,8 +28,8 @@ use crate::api::{LAUNCH_MINT_PATH, SESSION_CURRENT_PATH};
 use crate::codec::{decode_strict, encode_exact};
 use crate::error::RuntimeError;
 use crate::platform::{
-    Auth, ByteSource, Clock, Elapsed, EstablishMode, EstablishedSession, Platform, ReplacementMode,
-    Spawner, Store, TaskHandle, Transport,
+    Auth, ByteSource, Clock, Elapsed, EstablishMode, EstablishedSession, MAX_TEXT_RESPONSE_BYTES,
+    Platform, ReplacementMode, Spawner, Store, TaskHandle, Transport,
 };
 
 /// The most a single activation of a launch URL is retried for. Activation is
@@ -109,6 +110,37 @@ fn network(path: &str, what: &str, error: impl std::fmt::Display) -> RuntimeErro
         path: path.to_owned(),
         message: format!("{what}: {error}"),
     }
+}
+
+/// The body of `response` as text, refused before any of it is decoded when it
+/// is longer than `limit` bytes. A declared Content-Length over the limit is
+/// refused without reading the body.
+async fn bounded_text(
+    path: &str,
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<String, RuntimeError> {
+    let bytes = bounded_bytes(path, response, limit).await?;
+    String::from_utf8(bytes).map_err(|_| RuntimeError::UnreadableResponse {
+        path: path.to_owned(),
+    })
+}
+
+async fn bounded_bytes(
+    path: &str,
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, RuntimeError> {
+    read_body_bounded(&mut response, limit)
+        .await
+        .map_err(|error| match error {
+            BoundedReadError::TooLarge(_) => {
+                RuntimeError::response_too_large(path, u64::try_from(limit).unwrap_or(u64::MAX))
+            }
+            BoundedReadError::Read(_) => RuntimeError::UnreadableResponse {
+                path: path.to_owned(),
+            },
+        })
 }
 
 fn bounded_token(value: &str) -> bool {
@@ -240,12 +272,11 @@ impl Link {
     }
 
     /// The daemon's own message for a non-2xx answer.
-    async fn refusal(path: &str, response: reqwest::Response) -> RuntimeError {
+    async fn refusal(path: &str, mut response: reqwest::Response) -> RuntimeError {
         let status = response.status().as_u16();
-        let message = match response.bytes().await {
-            Ok(body) => super::daemon_error_message(&body),
-            Err(_) => String::new(),
-        };
+        // Only an excerpt of an error body is ever shown, so only that is read.
+        let message =
+            super::daemon_error_message(read_error_excerpt(&mut response).await.as_bytes());
         RuntimeError::Daemon {
             path: path.to_owned(),
             status,
@@ -258,15 +289,7 @@ impl Link {
         if !response.status().is_success() {
             return Err(Self::refusal(path, response).await);
         }
-        let body = response
-            .bytes()
-            .await
-            .map_err(|_| RuntimeError::UnreadableResponse {
-                path: path.to_owned(),
-            })?;
-        String::from_utf8(body.to_vec()).map_err(|_| RuntimeError::UnreadableResponse {
-            path: path.to_owned(),
-        })
+        bounded_text(path, response, MAX_TEXT_RESPONSE_BYTES).await
     }
 
     fn adopt(&self, session_id: &str) -> Result<(), RuntimeError> {
@@ -391,14 +414,7 @@ impl Transport for NativeTransport {
         if !response.status().is_success() {
             return Err(Link::refusal(path, response).await);
         }
-        let unreadable = || RuntimeError::UnreadableResponse {
-            path: path.to_owned(),
-        };
-        let body = response.bytes().await.map_err(|_| unreadable())?;
-        if body.len() > max_bytes {
-            return Err(unreadable());
-        }
-        Ok(body.to_vec())
+        bounded_bytes(path, response, max_bytes).await
     }
 
     async fn post_encoded(&self, path: &str, body: String) -> Result<String, RuntimeError> {
@@ -835,6 +851,94 @@ impl Platform for NativePlatform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A local server that answers once with `body`. `declared` is the
+    /// Content-Length to send (`None` for none, closing the connection to end
+    /// the body); a declared length longer than the body is then held open.
+    async fn serve_body(body: Vec<u8>, declared: Option<u64>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut request = vec![0u8; 4096];
+            let _ = stream.read(&mut request).await;
+            let length = declared
+                .map(|declared| format!("content-length: {declared}\r\n"))
+                .unwrap_or_default();
+            let head = format!("HTTP/1.1 200 OK\r\n{length}connection: close\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.flush().await;
+            if declared.is_some_and(|declared| declared > body.len() as u64) {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+        format!("http://127.0.0.1:{port}/answer")
+    }
+
+    async fn fetch(url: &str) -> reqwest::Response {
+        signed_client().unwrap().get(url).send().await.unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_oversized_text_body_is_refused_before_it_is_decoded() {
+        // Not UTF-8, so any decode would fail as unreadable instead.
+        let body = vec![0xff_u8; 17];
+        let url = serve_body(body, None).await;
+        let error = bounded_text("/answer", fetch(&url).await, 16)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            RuntimeError::ResponseTooLarge {
+                code: "response_too_large",
+                path: "/answer".to_owned(),
+                limit_bytes: 16,
+            }
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_text_body_exactly_at_the_limit_is_accepted() {
+        let url = serve_body(vec![b'a'; 16], None).await;
+        let text = bounded_text("/answer", fetch(&url).await, 16)
+            .await
+            .unwrap();
+        assert_eq!(text.len(), 16);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_declared_length_over_the_limit_is_refused_without_reading_the_body() {
+        let url = serve_body(b"{".to_vec(), Some(17)).await;
+        let error = tokio::time::timeout(
+            Duration::from_secs(30),
+            bounded_bytes("/answer", fetch(&url).await, 16),
+        )
+        .await
+        .expect("the declared length is refused without waiting for the body")
+        .unwrap_err();
+        assert_eq!(error, RuntimeError::response_too_large("/answer", 16));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bytes_body_over_its_limit_is_a_typed_refusal_and_at_the_limit_is_read() {
+        let over = serve_body(vec![1u8; 9], Some(9)).await;
+        let error = bounded_bytes("/answer", fetch(&over).await, 8)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RuntimeError::ResponseTooLarge { limit_bytes: 8, .. }
+        ));
+        let at = serve_body(vec![1u8; 8], Some(8)).await;
+        assert_eq!(
+            bounded_bytes("/answer", fetch(&at).await, 8).await.unwrap(),
+            vec![1u8; 8]
+        );
+    }
 
     #[test]
     fn seat_history_requires_an_actual_sse_response() {

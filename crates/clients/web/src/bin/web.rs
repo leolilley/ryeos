@@ -13,6 +13,9 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use clap::Parser;
+use ryeos_client_transport::bounded::{
+    MAX_JSON_RESPONSE_BYTES, read_body_bounded, read_error_excerpt,
+};
 use ryeos_client_transport::discovery::discover_audience;
 use serde::Deserialize;
 
@@ -158,7 +161,7 @@ async fn main() -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .context("build signed HTTP client")?;
-    let resp = client
+    let mut resp = client
         .post(format!("{}{}", discovered.base_url, MINT_PATH))
         .header("Content-Type", "application/json")
         .header("x-ryeos-key-id", &sign_headers.key_id)
@@ -172,11 +175,17 @@ async fn main() -> Result<()> {
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_error_excerpt(&mut resp).await;
         bail!("mint request failed: {status} {text}");
     }
 
-    let mint_resp: MintResponse = resp.json().await.context("parse mint response")?;
+    // The answer comes from the node, which is not this launcher's policy
+    // author: read it under the transport's fixed bound before parsing it.
+    let mint_body = read_body_bounded(&mut resp, MAX_JSON_RESPONSE_BYTES)
+        .await
+        .map_err(ryeos_client_transport::TransportError::from)?;
+    let mint_resp: MintResponse =
+        serde_json::from_slice(&mint_body).context("parse mint response")?;
     if mint_resp.ui_binding_contract_revision != ryeos_client_base::UI_BINDING_CONTRACT_REVISION {
         anyhow::bail!(
             "UI binding contract mismatch: daemon advertised '{}', launcher requires '{}'",

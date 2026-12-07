@@ -22,6 +22,9 @@ ryeos-http-egress = { workspace = true }
 ryeos-client-transport = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"

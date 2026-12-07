@@ -26,7 +26,79 @@ use ryeos_state::objects::ExternalContentManifestObject;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_EVIDENCE_HASHES: usize = 64;
 
-pub type ProducerFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send + 'a>>;
+/// Largest answer read from the publisher authority: 256 KiB, the same bound
+/// as a request to it. The answer is one signed publisher result; a publisher
+/// that sends more is refused while it is read, before anything is parsed.
+const MAX_PUBLISHER_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// The structured code of [`PublisherResponseTooLarge`].
+pub const PUBLISHER_RESPONSE_TOO_LARGE_CODE: &str = "response_too_large";
+
+/// A publisher answer over its fixed read limit, refused before it was
+/// parsed. The code, the endpoint (without query or fragment) and the limit
+/// are fields; judge the refusal from them, never from the message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublisherResponseTooLarge {
+    /// Always [`PUBLISHER_RESPONSE_TOO_LARGE_CODE`].
+    pub code: &'static str,
+    /// The publisher endpoint that answered.
+    pub url: String,
+    /// The limit the answer exceeded, in bytes.
+    pub limit_bytes: u64,
+}
+
+impl std::fmt::Display for PublisherResponseTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: the publisher response from {} is larger than the {}-byte limit",
+            self.code, self.url, self.limit_bytes
+        )
+    }
+}
+
+impl std::error::Error for PublisherResponseTooLarge {}
+
+/// The too-large refusal in `error`'s cause chain, if it carries one. Found
+/// by type, never by message text.
+pub fn publisher_response_refusal(error: &anyhow::Error) -> Option<&PublisherResponseTooLarge> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<PublisherResponseTooLarge>())
+}
+
+/// The running body of a publisher answer, held under its limit.
+struct BoundedBody {
+    limit: usize,
+    body: Vec<u8>,
+}
+
+/// The answer is over its limit.
+#[derive(Debug, PartialEq, Eq)]
+struct OverLimit;
+
+impl BoundedBody {
+    /// Start a body of at most `limit` bytes. A declared length over the limit
+    /// is refused here, before any chunk is read.
+    fn new(declared: Option<u64>, limit: usize) -> Result<Self, OverLimit> {
+        if declared.is_some_and(|declared| declared > u64::try_from(limit).unwrap_or(u64::MAX)) {
+            return Err(OverLimit);
+        }
+        Ok(Self {
+            limit,
+            body: Vec::new(),
+        })
+    }
+
+    /// Add a chunk, refusing the one that takes the total past the limit.
+    fn push(&mut self, chunk: &[u8]) -> Result<(), OverLimit> {
+        if chunk.len() > self.limit.saturating_sub(self.body.len()) {
+            return Err(OverLimit);
+        }
+        self.body.extend_from_slice(chunk);
+        Ok(())
+    }
+}
 
 macro_rules! request {
     ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
@@ -784,7 +856,10 @@ impl AuthenticatedPublisherClient {
 
     async fn post<T: Serialize>(&self, path: &str, request: &T) -> anyhow::Result<Value> {
         let endpoint = self.endpoint.join(path)?;
-        let response = self
+        let mut shown = endpoint.clone();
+        shown.set_query(None);
+        shown.set_fragment(None);
+        let mut response = self
             .client
             .post(endpoint)
             .bearer_auth(self.bearer.as_str())
@@ -792,11 +867,19 @@ impl AuthenticatedPublisherClient {
             .send()
             .await?;
         let status = response.status();
-        let bytes = response.bytes().await?;
-        anyhow::ensure!(
-            bytes.len() <= MAX_REQUEST_BYTES,
-            "publisher response exceeds the bounded response size"
-        );
+        let too_large = || {
+            anyhow::Error::new(PublisherResponseTooLarge {
+                code: PUBLISHER_RESPONSE_TOO_LARGE_CODE,
+                url: shown.to_string(),
+                limit_bytes: MAX_PUBLISHER_RESPONSE_BYTES as u64,
+            })
+        };
+        let mut answer = BoundedBody::new(response.content_length(), MAX_PUBLISHER_RESPONSE_BYTES)
+            .map_err(|OverLimit| too_large())?;
+        while let Some(chunk) = response.chunk().await.context("read publisher response")? {
+            answer.push(&chunk).map_err(|OverLimit| too_large())?;
+        }
+        let bytes = answer.body;
         anyhow::ensure!(
             status.is_success(),
             "publisher authority rejected the request with status {status}"
@@ -2195,6 +2278,43 @@ impl BundleReleaseAuthorities {
 mod bootstrap_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_oversized_publisher_answer_is_refused_while_reading() {
+        // The bytes are not JSON: a refusal that names only the limit proves
+        // nothing was parsed.
+        let mut answer = BoundedBody::new(None, 8).unwrap();
+        answer.push(&[b'x'; 5]).unwrap();
+        assert_eq!(answer.push(&[b'x'; 4]), Err(OverLimit));
+    }
+
+    #[test]
+    fn a_publisher_answer_exactly_at_the_limit_is_read() {
+        let mut answer = BoundedBody::new(Some(8), 8).unwrap();
+        answer.push(&[b'x'; 5]).unwrap();
+        answer.push(&[b'x'; 3]).unwrap();
+        assert_eq!(answer.body.len(), 8);
+    }
+
+    #[test]
+    fn a_declared_length_over_the_limit_is_refused_before_any_chunk() {
+        assert!(matches!(BoundedBody::new(Some(9), 8), Err(OverLimit)));
+    }
+
+    #[test]
+    fn the_typed_publisher_refusal_is_found_by_downcast_through_context() {
+        let error = anyhow::Error::new(PublisherResponseTooLarge {
+            code: PUBLISHER_RESPONSE_TOO_LARGE_CODE,
+            url: "https://publisher.example/v1/x".to_owned(),
+            limit_bytes: 262_144,
+        })
+        .context("call the publisher");
+        let refusal = publisher_response_refusal(&error).expect("typed refusal");
+        assert_eq!(refusal.code, "response_too_large");
+        assert_eq!(refusal.url, "https://publisher.example/v1/x");
+        assert_eq!(refusal.limit_bytes, 262_144);
+        assert!(publisher_response_refusal(&anyhow::anyhow!("plain")).is_none());
+    }
 
     #[test]
     fn the_bootstrap_request_matches_the_bootstrap_graph_input_schema() {

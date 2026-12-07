@@ -507,10 +507,32 @@ impl WebTransport {
         Ok((response, in_flight))
     }
 
+    /// Refuse an answer whose declared Content-Length is over `limit` before
+    /// any of its body is read. A browser fetch gives no chunk loop to stop a
+    /// body that declares no length (chunked), so those are not bounded here.
+    fn refuse_declared_oversize(
+        path: &str,
+        response: &web_sys::Response,
+        limit: usize,
+    ) -> Result<(), RuntimeError> {
+        let declared = response
+            .headers()
+            .get("content-length")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u64>().ok());
+        let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+        if declared.is_some_and(|declared| declared > limit) {
+            return Err(RuntimeError::response_too_large(path, limit));
+        }
+        Ok(())
+    }
+
     async fn body_text(path: &str, response: &web_sys::Response) -> Result<String, RuntimeError> {
         let unreadable = || RuntimeError::UnreadableResponse {
             path: path.to_owned(),
         };
+        Self::refuse_declared_oversize(path, response, super::MAX_TEXT_RESPONSE_BYTES)?;
         let text = JsFuture::from(response.text().map_err(|_| unreadable())?)
             .await
             .map_err(|_| unreadable())?;
@@ -575,12 +597,13 @@ impl Transport for WebTransport {
         let unreadable = || RuntimeError::UnreadableResponse {
             path: path.to_owned(),
         };
+        Self::refuse_declared_oversize(path, &response, max_bytes)?;
         let buffer = JsFuture::from(response.array_buffer().map_err(|_| unreadable())?)
             .await
             .map_err(|_| unreadable())?;
         let bytes = js_sys::Uint8Array::new(&buffer);
         if bytes.length() as usize > max_bytes {
-            return Err(unreadable());
+            return Err(RuntimeError::response_too_large(path, max_bytes as u64));
         }
         Ok(bytes.to_vec())
     }

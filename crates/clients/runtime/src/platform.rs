@@ -24,6 +24,12 @@ pub mod native;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+/// Largest text answer read from the daemon: 16 MiB. The runtime has no node
+/// policy to size answers by and every real control-plane answer is far
+/// smaller; the bound only has to refuse a body that would exhaust memory
+/// before it is decoded.
+pub const MAX_TEXT_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Pull the daemon's `{code, error}` envelope into a readable line, falling
 /// back to the raw body.
 pub(crate) fn daemon_error_message(body: &[u8]) -> String {
@@ -122,7 +128,7 @@ pub trait Transport {
     /// [`RuntimeError::Daemon`].
     async fn get(&self, path: &str) -> Result<String, RuntimeError>;
 
-    /// GET; the body as bytes, refused as [`RuntimeError::UnreadableResponse`]
+    /// GET; the body as bytes, refused as [`RuntimeError::ResponseTooLarge`]
     /// when it is longer than `max_bytes`. A non-2xx answer is
     /// [`RuntimeError::Daemon`]. For binary resources such as pictures.
     async fn get_bytes(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, RuntimeError>;

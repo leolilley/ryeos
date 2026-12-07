@@ -38,6 +38,17 @@ pub enum RuntimeError {
     #[error("{path}: response outcome is unknown")]
     UnreadableResponse { path: String },
 
+    /// A 2xx answer whose body is larger than its fixed read limit, refused
+    /// before any of it was parsed. The request was delivered and its effect
+    /// is unknown. The code, the path and the limit are fields; judge the
+    /// refusal from them, never from the message text.
+    #[error("{code}: the response to {path} is larger than the {limit_bytes}-byte limit")]
+    ResponseTooLarge {
+        code: &'static str,
+        path: String,
+        limit_bytes: u64,
+    },
+
     /// JSON text was refused: a malformed or out-of-domain document on
     /// decode, or an unencodable value on encode. Decode failures read
     /// `invalid JSON at offset N: ...` with the offset in UTF-16 code units.
@@ -89,7 +100,19 @@ pub enum RuntimeError {
     Sign(String),
 }
 
+/// The structured code of [`RuntimeError::ResponseTooLarge`].
+pub const RESPONSE_TOO_LARGE_CODE: &str = "response_too_large";
+
 impl RuntimeError {
+    /// The refusal for a body over `limit_bytes` answering `path`.
+    pub fn response_too_large(path: &str, limit_bytes: u64) -> Self {
+        Self::ResponseTooLarge {
+            code: RESPONSE_TOO_LARGE_CODE,
+            path: path.to_owned(),
+            limit_bytes,
+        }
+    }
+
     /// HTTP status of a definite daemon answer.
     pub fn status(&self) -> Option<u16> {
         match self {
@@ -101,7 +124,10 @@ impl RuntimeError {
     /// True when a mutation that failed this way may nevertheless have been
     /// applied: nothing definite came back from the daemon.
     pub fn is_unknown_delivery(&self) -> bool {
-        matches!(self, Self::Network { .. } | Self::UnreadableResponse { .. })
+        matches!(
+            self,
+            Self::Network { .. } | Self::UnreadableResponse { .. } | Self::ResponseTooLarge { .. }
+        )
     }
 
     /// The presentation-layer error for an effect that failed with this error.

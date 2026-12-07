@@ -164,6 +164,7 @@ pub fn append_outcome_unknown(error: &RuntimeError) -> bool {
     match error {
         RuntimeError::Network { .. }
         | RuntimeError::UnreadableResponse { .. }
+        | RuntimeError::ResponseTooLarge { .. }
         | RuntimeError::Decode(_) => true,
         RuntimeError::Daemon { status, .. } => matches!(*status, 408 | 429 | 500..=599),
         _ => false,

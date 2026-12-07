@@ -98,6 +98,9 @@ pub(super) struct SpawnedRuntime {
     external_realizations: Option<super::super::external_content::BoundExternalRealizations>,
     source_closure: Option<super::super::source_closure::BoundSourceClosure>,
     immediate_result: Option<RuntimeResult>,
+    /// The stdout capture limit the runtime was spawned with. Stdout longer
+    /// than this was never captured whole, so it is never decoded.
+    max_stdout_bytes: usize,
 }
 
 pub(super) struct SpawnedRuntimeWaitResult {
@@ -184,7 +187,7 @@ impl SpawnedRuntime {
                 result.output_limit_exceeded.map(|limit| limit.as_str()),
             )))
         } else {
-            decode_runtime_stdout(&result.stdout)
+            decode_runtime_stdout(&result.stdout, self.max_stdout_bytes)
         };
         SpawnedRuntimeWaitResult {
             result: outcome,
@@ -511,6 +514,15 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
     };
     drop(workspace_view);
     let request = applied.request;
+    // The capture limit the child is spawned with: the explicit stdout limit
+    // isolation applied, else Lillux's default retained-output bound.
+    let max_stdout_bytes = usize::try_from(
+        request
+            .subprocess_limits()
+            .and_then(|limits| limits.max_stdout_bytes)
+            .unwrap_or(lillux::DEFAULT_MAX_CAPTURE_BYTES),
+    )
+    .unwrap_or(usize::MAX);
     if let Err(error) = state
         .state_store
         .seed_isolation_provenance(
@@ -595,6 +607,7 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
                     result.timed_out,
                     result.output_limit_exceeded.map(|limit| limit.as_str()),
                 )),
+                max_stdout_bytes,
             });
         }
     };
@@ -758,6 +771,7 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
         external_realizations,
         source_closure,
         immediate_result: None,
+        max_stdout_bytes,
     })
 }
 
@@ -1150,14 +1164,21 @@ fn runtime_failure_result(
     }
 }
 
-fn decode_runtime_stdout(stdout: &str) -> Result<RuntimeProcessOutcome> {
-    ryeos_runtime::process_outcome::decode_runtime_process_stdout(stdout).map_err(|error| {
-        anyhow::anyhow!(
-            "failed to parse runtime stdout: {}\nstdout: {}",
-            error,
-            stdout_prefix(stdout, 500)
-        )
-    })
+fn decode_runtime_stdout(stdout: &str, max_bytes: usize) -> Result<RuntimeProcessOutcome> {
+    ryeos_runtime::process_outcome::decode_runtime_process_stdout(stdout, max_bytes).map_err(
+        |error| {
+            // An oversize refusal is returned as it is, so its typed code and
+            // fields reach the caller instead of a flattened parse message.
+            if ryeos_runtime::process_outcome::runtime_stdout_refusal(&error).is_some() {
+                return error;
+            }
+            anyhow::anyhow!(
+                "failed to parse runtime stdout: {}\nstdout: {}",
+                error,
+                stdout_prefix(stdout, 500)
+            )
+        },
+    )
 }
 
 fn stdout_prefix(stdout: &str, max_bytes: usize) -> &str {
@@ -1250,6 +1271,7 @@ mod tests {
             external_realizations: None,
             source_closure: None,
             immediate_result: Some(runtime_failure_result("no PID (not proof)", false, None)),
+            max_stdout_bytes: TEST_STDOUT_LIMIT,
         };
         assert!(!runtime.wait().settled_attached_wait);
         assert_eq!(store.thread_workspace_binding(child).unwrap(), binding);
@@ -1293,6 +1315,7 @@ mod tests {
             external_realizations: None,
             source_closure: None,
             immediate_result: Some(runtime_failure_result("spawn failed", false, None)),
+            max_stdout_bytes: TEST_STDOUT_LIMIT,
         };
 
         let waited = runtime.wait();
@@ -1446,9 +1469,30 @@ mod tests {
         assert_eq!(result.result.as_ref().unwrap()["stream"], "stdout");
     }
 
+    /// A capture limit far above any stdout these tests decode.
+    const TEST_STDOUT_LIMIT: usize = 1024 * 1024;
+
+    #[test]
+    fn stdout_over_the_capture_limit_keeps_its_typed_refusal() {
+        let stdout = "x".repeat(17);
+        let error = decode_runtime_stdout(&stdout, 16).unwrap_err();
+        let refusal = ryeos_runtime::process_outcome::runtime_stdout_refusal(&error)
+            .expect("the typed refusal survives the decode wrapper");
+        assert_eq!(refusal.code, "runtime_stdout_too_large");
+        assert_eq!(refusal.observed_bytes, 17);
+        assert_eq!(refusal.limit_bytes, 16);
+        // Not flattened into the parse message.
+        assert!(!error.to_string().contains("failed to parse"), "{error}");
+        // At the limit it is parsed (and fails as the non-JSON it is).
+        let parsed = decode_runtime_stdout(&stdout, 17).unwrap_err();
+        assert!(ryeos_runtime::process_outcome::runtime_stdout_refusal(&parsed).is_none());
+    }
+
     #[test]
     fn stdout_decode_error_keeps_runtime_context() {
-        let error = decode_runtime_stdout("not-json").unwrap_err().to_string();
+        let error = decode_runtime_stdout("not-json", TEST_STDOUT_LIMIT)
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("failed to parse runtime stdout"));
         assert!(error.contains("stdout: not-json"));
@@ -1465,7 +1509,9 @@ mod tests {
         })
         .to_string();
 
-        let error = decode_runtime_stdout(&stdout).unwrap_err().to_string();
+        let error = decode_runtime_stdout(&stdout, TEST_STDOUT_LIMIT)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("failed to parse runtime stdout"));
         assert!(error.contains("contradicts `status` `completed`"));
     }
@@ -1474,7 +1520,9 @@ mod tests {
     fn stdout_decode_error_truncates_on_utf8_boundary() {
         let stdout = format!("{}é", "x".repeat(499));
 
-        let error = decode_runtime_stdout(&stdout).unwrap_err().to_string();
+        let error = decode_runtime_stdout(&stdout, TEST_STDOUT_LIMIT)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("failed to parse runtime stdout"));
         assert!(error.contains(&"x".repeat(499)));
     }
