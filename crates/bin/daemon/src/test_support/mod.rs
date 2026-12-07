@@ -716,6 +716,62 @@ pub fn populate_trusted_keys(app_root: &Path, bundle_names: &[String]) {
     }
 }
 
+/// Widen every fixture bundle publisher pinned under `app_root` (the fast
+/// fixture's own publisher and each fixture trusted signer) to claim the first
+/// segments of `bundle_names` too, with the runtime authority those
+/// workspace bundles declare, the way an operator's scope change does. A node
+/// that will pull or stage bundles outside its profile runs this from its
+/// `plant` step, before the daemon reads the registry. A key the registry
+/// does not hold is left alone.
+pub fn claim_bundles_for_fixture_publishers(
+    app_root: &Path,
+    fixture: &fast_fixture::FastFixture,
+    bundle_names: &[&str],
+) -> anyhow::Result<()> {
+    use lillux::crypto::DecodePublicKey as _;
+    let names: Vec<String> = bundle_names.iter().map(|name| (*name).to_owned()).collect();
+    let extra = publisher_scope_for_bundles(&names);
+    let mut keys = vec![fixture.publisher.verifying_key()];
+    for entry in std::fs::read_dir(fixture_trusted_signer_dir())? {
+        let text = std::fs::read_to_string(entry?.path())?;
+        let doc: toml::Value = toml::from_str(&text)?;
+        let pem = doc["public_key"]["pem"]
+            .as_str()
+            .context("fixture trusted signer public_key.pem")?;
+        keys.push(
+            lillux::crypto::VerifyingKey::from_public_key_pem(pem)
+                .map_err(|error| anyhow::anyhow!("decode fixture trusted signer key: {error}"))?,
+        );
+    }
+    let mut widened = std::collections::BTreeSet::new();
+    for key in keys {
+        let fingerprint = lillux::signature::compute_fingerprint(&key);
+        if !widened.insert(fingerprint.clone()) {
+            continue;
+        }
+        let registry = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let Some(record) = registry.signer(&fingerprint) else {
+            continue;
+        };
+        let mut scope = record.scope.clone();
+        for segment in &extra.namespaces {
+            if !scope.namespaces.contains(segment) {
+                scope.namespaces.push(segment.clone());
+            }
+        }
+        for (segment, kinds) in &extra.runtime_authority {
+            scope
+                .runtime_authority
+                .entry(segment.clone())
+                .or_default()
+                .extend(kinds.iter().copied());
+        }
+        ryeos_engine::test_support::set_signer_scope(app_root, &fingerprint, scope);
+    }
+    Ok(())
+}
+
 /// Trust store holding the fixture bundle signers, loaded from a fresh
 /// node signer registry in a leaked temporary app root.
 pub fn fixture_trust_store() -> ryeos_engine::trust::TrustStore {
@@ -2310,6 +2366,9 @@ impl StandaloneHarness {
                 for bundle_name in bundle_names {
                     fast_fixture::authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
                 }
+                // A bundle a test installs is signed by a fixture publisher,
+                // whose pin must claim its namespace to admit it.
+                claim_bundles_for_fixture_publishers(state_path, fixture, bundle_names)?;
                 Ok(())
             },
             |_| {},

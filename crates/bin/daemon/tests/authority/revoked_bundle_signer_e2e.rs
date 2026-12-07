@@ -77,7 +77,7 @@ fn plant_second_publisher_bundle(
         state_path,
         &key.verifying_key(),
         SignerRole::Publisher,
-        SignerScope::everywhere(),
+        SignerScope::everywhere().with_publisher_claims(&[BUNDLE], &[]),
     );
     let root = state_path.join(".ryeos/bundles").join(BUNDLE);
     std::fs::create_dir_all(root.join(".ryeos"))?;

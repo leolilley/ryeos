@@ -47,11 +47,16 @@ async fn start_publisher() -> (DaemonHarness, FastFixture) {
 }
 
 /// A second node with its own node and operator keys and only the
-/// Core-knowledge profile: it has never seen the published bundle and has no remote.
+/// Core-knowledge profile: it has never seen the published bundle and has no
+/// remote. Its publisher pins claim the published bundle's namespace, as an
+/// operator who means to install it would pin them.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
-    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         SigningKey::from_bytes(&[0x5b; 32]),
         SigningKey::from_bytes(&[0x5c; 32]),
+        |state_path, _, fixture| {
+            common::claim_bundles_for_fixture_publishers(state_path, fixture, &[BUNDLE])
+        },
     )
     .await
     .expect("start the pulling node")
@@ -522,7 +527,8 @@ async fn start_puller_pinning(
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         puller_node_key(),
         SigningKey::from_bytes(&[0x5c; 32]),
-        move |app_root, _, _| {
+        move |app_root, _, fixture| {
+            common::claim_bundles_for_fixture_publishers(app_root, fixture, &[BUNDLE])?;
             ryeos_api::registry_pin::write_registry_pin(
                 app_root,
                 &puller_node_key(),

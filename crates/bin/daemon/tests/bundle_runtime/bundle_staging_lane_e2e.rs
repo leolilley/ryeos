@@ -302,12 +302,27 @@ async fn pull(b: &DaemonHarness, publication: &Publication) -> (String, Value) {
     (digest, staged["result"].clone())
 }
 
+/// Every bundle a test here publishes: the puller's publisher pins claim
+/// their namespaces, so what the lane decides is the lane's own rule.
+fn published_bundle_names() -> Vec<&'static str> {
+    let mut names = vec![ITEMS_BUNDLE, NAMED_BUNDLE, TWIN_BUNDLE];
+    names.extend(LANE_REFUSALS.iter().map(|(name, ..)| *name));
+    names
+}
+
 /// A node with the Core-knowledge profile and the default shipped policy,
 /// under keys that other nodes in a test may share.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
-    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         SigningKey::from_bytes(&[0x5b; 32]),
         SigningKey::from_bytes(&[0x5c; 32]),
+        |state_path, _, fixture| {
+            common::claim_bundles_for_fixture_publishers(
+                state_path,
+                fixture,
+                &published_bundle_names(),
+            )
+        },
     )
     .await
     .expect("start the pulling node")
@@ -333,7 +348,11 @@ async fn start_puller_naming_a_bundle() -> (DaemonHarness, FastFixture) {
                     FAST_FIXTURE_TIME,
                 ),
             )?;
-            Ok(())
+            common::claim_bundles_for_fixture_publishers(
+                state_path,
+                fixture,
+                &published_bundle_names(),
+            )
         },
     )
     .await
