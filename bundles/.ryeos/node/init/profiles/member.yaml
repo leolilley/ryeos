@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T08:56:13Z:c9eb8e24b33ca52535403acabf23701207c90e159613fc732088fa1f1c737aa0:0RzR+eB8ciWl8uss2fC7jVLfaW3nBTZQ8O3ukmY9HTfj5DHlc8vOxDVSNqptv0Em0fOjTgwJvNO2+NdbjJV3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T10:50:59Z:95b728f38e61dd454d63d441e8abb71701651863569069f21741419a0f30f9b2:dYCLip/tDSEH5+VL4FAU1rfDm1Koaurw8VFszv2htQp2r3gSHFqxj7fFbRCuNI1wYeeTLvwGsjraNV+JQUK5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -631,6 +631,7 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
+      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T08:56:13Z:9ee560ab2c4066e076f243dc01ae4974315a233fb73e5d7f906aafd1887271a9:anANsAGmrN/2zvcBrULtTY2YbxQMlKlh2GuK9fJh0EDFmwBnEEGy4RmfmnVUovgIit+U7MNye/HXEPpFLUbIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T10:50:59Z:5a56aaf61068c508d64179252be04215018333724be311ac4d94be3b6bd59f25:Y+dA+/6aJSvxms4u0eaYOVpRR4Kuc4PqBvQAKwbux+nReOvFE7rEcXLJbX0dV0gJrCeZpgZdpbfmb3L/qz9SBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -676,6 +676,7 @@ policies:
         - /payload/change_set
         max_result_bytes: 4096
         max_items: 4
+      - target: service:worker-executions/approvals
       - target: service:revisions/list
         pin:
           project_path: '@session:project_root'
