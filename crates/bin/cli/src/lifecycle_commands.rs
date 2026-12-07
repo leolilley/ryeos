@@ -2653,7 +2653,9 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         && format!("{error:#}").starts_with("host_service_init_unsupported")
     {
         console.warning(&crate::tty::Diagnostic::warning(
-            format!("{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"),
+            format!(
+                "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
+            ),
             "init goes ahead; follow the fix it names before `ryeos node host setup` or \
              `ryeos start`",
         ))?;

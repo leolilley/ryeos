@@ -803,7 +803,7 @@ struct BundleSignParameters {
 /// file of its own.
 pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
     let params: BundleSignParameters = serde_json::from_value(parameters.clone())
-        .map_err(|error| local(format!("bundle sign parameters are invalid: {error}")))?;
+        .map_err(|error| usage(format!("bundle sign parameters are invalid: {error}")))?;
     let mut registry_roots = params.registry_roots;
     registry_roots.extend(params.registry_root);
     let app_root = app_root.to_path_buf();
@@ -817,9 +817,9 @@ pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<V
         )
     })
     .await
-    .map_err(|error| local(format!("bundle sign worker stopped: {error}")))?
-    .map_err(|error| local(format!("{error:#}")))?;
-    serde_json::to_value(report).map_err(local_error)
+    .map_err(|error| node_bug(format!("bundle sign worker stopped: {error}")))?
+    .map_err(|error| failed(format!("{error:#}")))?;
+    serde_json::to_value(report).map_err(bug_error)
 }
 
 #[derive(serde::Deserialize)]
