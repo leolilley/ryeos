@@ -488,6 +488,12 @@ fn reconcile_client_grant(
         bail!("remote grants require exact, non-wildcard scopes");
     }
     let fp = lillux::crypto::fingerprint(&params.public_key);
+    // A node that trusts an Active known-public key admits no key but its own
+    // and its configured operator's, unless it is a rehearsal node.
+    ryeos_node_runtime::known_public_admission::judge_stopped_node(
+        &params.app_root,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fp),
+    )?;
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.as_bytes());
 
     let now = lillux::time::iso8601_from_unix_secs(params.issued_at);

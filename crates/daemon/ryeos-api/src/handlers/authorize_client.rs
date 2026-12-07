@@ -36,6 +36,15 @@ pub async fn handle(
             super::grant_terms::operator_grant_refusal(),
         ));
     }
+    // A node that trusts an Active known-public key admits no key but its own
+    // and its configured operator's, unless it is a rehearsal node. Judged
+    // here so the refusal is typed; the shared writer judges it again.
+    let fingerprint = lillux::crypto::fingerprint(&params.public_key);
+    ryeos_app::known_public_admission::refuse_unless_admissible(
+        &state,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fingerprint),
+    )
+    .map_err(anyhow::Error::from)?;
     // The operation table decides which arguments a grant may bind.
     let policy = super::grant_terms::authorization_policy(&state)?;
     ryeos_node::offline_operation::table::validate_grant_constraints(

@@ -115,6 +115,52 @@ pub fn judge(
     })
 }
 
+/// The judgement on a stopped node, as the offline operations and the CLI
+/// read it: the node's signer registry and installed policy generation, from
+/// disk.
+pub fn judge_stopped_node(app_root: &Path, subject: AdmissionSubject<'_>) -> anyhow::Result<()> {
+    let trust = TrustStore::load_node_registry(app_root)?;
+    let policy = installed_policy(app_root, &trust)?;
+    judge(app_root, &trust, policy, subject).map_err(anyhow::Error::new)
+}
+
+/// What the installed policy generation says. A node with no generation at
+/// all is no rehearsal node; one whose generation cannot be read is an error.
+pub fn installed_policy(app_root: &Path, trust: &TrustStore) -> anyhow::Result<KnownPublicTrust> {
+    if lillux::inspect_optional_entry_no_follow(&crate::node_policy::generation::policy_directory(
+        app_root,
+    ))?
+    .is_none()
+    {
+        return Ok(KnownPublicTrust::Refuse);
+    }
+    let snapshot = crate::node_policy::load_snapshot(
+        app_root,
+        trust,
+        &crate::node_policy::NodePolicyTable::new(),
+    )?;
+    Ok(KnownPublicTrust::of(&snapshot))
+}
+
+/// The line shown when the node trusts no Active known-public key but its
+/// policy still declares a rehearsal node: the section is inert there and
+/// should go.
+pub const REHEARSAL_LEFT_BEHIND: &str = "this node no longer trusts an Active publicly known key, \
+                                         but its policy still declares `known_public_trust` \
+                                         with `mode: rehearsal`; the section is inert now: \
+                                         remove it with `node.policy-apply`";
+
+/// [`REHEARSAL_LEFT_BEHIND`] when it applies to the stopped node at
+/// `app_root`.
+pub fn rehearsal_left_behind(app_root: &Path) -> anyhow::Result<Option<&'static str>> {
+    let trust = TrustStore::load_node_registry(app_root)?;
+    let policy = installed_policy(app_root, &trust)?;
+    Ok(
+        (policy.is_rehearsal() && active_known_public(&trust).is_none())
+            .then_some(REHEARSAL_LEFT_BEHIND),
+    )
+}
+
 /// The configured operator's key or principal record, or this node's own key.
 /// An operator identity that cannot be read exempts nothing.
 fn is_exempt(app_root: &Path, trust: &TrustStore, subject: AdmissionSubject<'_>) -> bool {

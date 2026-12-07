@@ -807,6 +807,17 @@ fn run_trust_stop(
     if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
         receipt.extend(grants);
     }
+    // Stopping the last Active known-public key leaves a rehearsal declaration
+    // inert: name it and its cure in the receipt.
+    if let (Some(receipt), Some(left)) = (
+        receipt.as_object_mut(),
+        // A notice that cannot be read must not fail a change already applied.
+        ryeos_node_runtime::known_public_admission::rehearsal_left_behind(ctx.app_root)
+            .ok()
+            .flatten(),
+    ) {
+        receipt.insert("known_public_trust_left_behind".to_owned(), json!(left));
+    }
     Ok(receipt)
 }
 
@@ -832,6 +843,16 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let key = doc
         .decode_verifying_key()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
+    // An Operator-role signer is a person the operator admits, never the
+    // configured operator: on a node that trusts an Active known-public key it
+    // is refused unless the node is a rehearsal node.
+    if role == ryeos_engine::trust::SignerRole::Operator {
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key);
+        ryeos_node_runtime::known_public_admission::judge_stopped_node(
+            ctx.app_root,
+            ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fingerprint),
+        )?;
+    }
     run_trust_change(
         ctx,
         crate::trust_registry::Change::Pin {
@@ -1684,6 +1705,12 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
         "grant_is_operator: the configured operator's grant is managed by `ryeos init` and \
          `ryeos node reset authorization`; it cannot be written through node.authorize-client"
     );
+    // A node that trusts an Active known-public key admits no key but its own
+    // and its configured operator's, unless it is a rehearsal node.
+    ryeos_node_runtime::known_public_admission::judge_stopped_node(
+        ctx.app_root,
+        ryeos_node_runtime::known_public_admission::AdmissionSubject::Key(&fingerprint),
+    )?;
     let class = match arguments.class {
         GrantClass::RemoteNode => {
             ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
@@ -2151,6 +2178,24 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         .into_iter()
         .find(|entry| entry.principal == *verified.principal())
         .map(|entry| entry.record);
+    // A first pin admits the record's principal, and a re-pin that adds a key
+    // extends it. On a node that trusts an Active known-public key either is
+    // refused for anyone but the configured operator, unless it is a
+    // rehearsal node; a re-pin that only retires, revokes or vouches is not an
+    // admission.
+    let admits = previous.is_none()
+        || report
+            .added_events
+            .iter()
+            .any(|event| event.kind == ryeos_engine::trust::PrincipalEventKind::AddKey);
+    if admits {
+        ryeos_node_runtime::known_public_admission::judge_stopped_node(
+            ctx.app_root,
+            ryeos_node_runtime::known_public_admission::AdmissionSubject::Principal(
+                verified.principal(),
+            ),
+        )?;
+    }
     ryeos_engine::trust::write_principal_pin(
         ctx.app_root,
         ctx.node.signing_key(),
