@@ -795,3 +795,40 @@ async fn standing_tells_a_live_session_from_an_unknown_one() {
         ryeos_ui::browser_session::SessionStanding::Ended
     );
 }
+
+#[tokio::test]
+async fn a_session_that_expires_closes_a_quiet_stream_as_ended() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    // The test session's idle lifetime is one hour; the store's clock moves
+    // past it with nothing else touching the session.
+    ui.browser_sessions
+        .advance_clock_for_test(Duration::from_secs(2 * 3600));
+    let (name, payload) = next_frame(&mut stream)
+        .await
+        .expect("the idle check closes a stream whose session expired");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_ended", "{payload}");
+    assert!(next_frame(&mut stream).await.is_none());
+}
+
+#[tokio::test]
+async fn a_session_that_expires_sends_no_event_after_it_expires() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    ui.session_bus
+        .publish(&session_id, "thread.hint", hint("T-1"));
+    let (name, _) = next_frame(&mut stream).await.expect("a live frame");
+    assert_eq!(name, "thread.hint");
+    ui.browser_sessions
+        .advance_clock_for_test(Duration::from_secs(2 * 3600));
+    ui.session_bus
+        .publish(&session_id, "thread.hint", hint("T-2"));
+    let (name, payload) = next_frame(&mut stream).await.expect("a close frame");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_ended", "{payload}");
+    assert!(!payload.to_string().contains("T-2"), "{payload}");
+    assert!(next_frame(&mut stream).await.is_none());
+}

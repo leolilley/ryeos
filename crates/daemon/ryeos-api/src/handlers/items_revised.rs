@@ -87,12 +87,13 @@ fn require_direct_call(ctx: &HandlerContext) -> HandlerResult<()> {
                 .into(),
         ));
     }
-    ctx.fingerprint
-        .strip_prefix("fp:")
-        .filter(|value| lillux::valid_hash(value))
+    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint)
         .map(|_| ())
-        .ok_or_else(|| {
-            HandlerError::BadRequest("the caller is not a fingerprinted principal".into())
+        .map_err(|error| {
+            HandlerError::BadRequest(format!(
+                "the caller is not a fingerprinted principal: {error}"
+            ))
         })
 }
 
@@ -309,3 +310,25 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod caller_fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_caller_fingerprint_is_not_a_fingerprinted_principal() {
+        let lower = HandlerContext::new(format!("fp:{}", "ab".repeat(32)), vec![], true);
+        require_direct_call(&lower).unwrap();
+        let upper = HandlerContext::new(format!("fp:{}", "AB".repeat(32)), vec![], true);
+        match require_direct_call(&upper).unwrap_err() {
+            HandlerError::BadRequest(message) => {
+                assert!(
+                    message.contains("the caller is not a fingerprinted principal"),
+                    "{message}"
+                );
+                assert!(message.contains("64 lowercase hex"), "{message}");
+            }
+            other => panic!("expected a bad request, got {other:?}"),
+        }
+    }
+}

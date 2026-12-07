@@ -132,8 +132,8 @@ impl<'a> CurrentTrust<'a> {
 }
 
 fn validate_signer(label: &str, signer: &str) -> Result<()> {
-    if !lillux::valid_hash(signer) || signer.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        bail!("{label} carries a non-canonical signer fingerprint");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
+        bail!("{label} carries a non-canonical signer fingerprint: {error}");
     }
     Ok(())
 }
@@ -276,5 +276,23 @@ mod tests {
             error.to_string().contains("no longer node-trusted"),
             "{error:#}"
         );
+    }
+}
+
+#[cfg(test)]
+mod signer_case_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_signer_fingerprint_is_refused() {
+        validate_signer("hook", &"ab".repeat(32)).unwrap();
+        let error = validate_signer("hook", &"AB".repeat(32))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("hook carries a non-canonical signer fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 }

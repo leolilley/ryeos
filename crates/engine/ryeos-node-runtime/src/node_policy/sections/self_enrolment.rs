@@ -75,12 +75,27 @@ pub struct SelfEnrolmentPolicy {
 }
 
 fn is_principal_id(text: &str) -> bool {
-    text.strip_prefix("pid:v1:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
+    text.strip_prefix("pid:v1:")
+        .is_some_and(|hex| lillux::crypto::Fingerprint::parse(hex).is_ok())
+}
+
+/// The operator-facing reason `text` is not a principal id: the parser's
+/// reason, plus the lowercased form when only the case is wrong.
+fn principal_id_reason(text: &str) -> String {
+    let Some(hex) = text.strip_prefix("pid:v1:") else {
+        return "it does not start with `pid:v1:`".to_owned();
+    };
+    match lillux::crypto::Fingerprint::parse(hex) {
+        Ok(_) => "it is valid".to_owned(),
+        Err(error) => {
+            let lower = hex.to_ascii_lowercase();
+            if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+                format!("{error}; did you mean `pid:v1:{lower}`?")
+            } else {
+                error.to_string()
+            }
+        }
+    }
 }
 
 impl SelfEnrolmentPolicy {
@@ -106,7 +121,10 @@ impl SelfEnrolmentPolicy {
         let mut seen = std::collections::BTreeSet::new();
         for principal in &self.principals {
             if !is_principal_id(principal) {
-                bail!("self_enrolment principal `{principal}` is not a `pid:v1:<64 hex>` id");
+                bail!(
+                    "self_enrolment principal `{principal}` is not a `pid:v1:<64 lowercase hex>` id: {}",
+                    principal_id_reason(principal)
+                );
             }
             if !seen.insert(principal.as_str()) {
                 bail!("self_enrolment lists principal `{principal}` more than once");
@@ -656,6 +674,22 @@ mod tests {
     }
 
     const OPERATOR_SCOPES: &[&str] = &["*"];
+
+    #[test]
+    fn uppercase_principal_is_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let mut value = body();
+        value["principals"] = json!([format!("pid:v1:{upper}")]);
+        let error = parsed(&value).expect_err("refused").to_string();
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(
+            error.contains(&format!("did you mean `pid:v1:{lower}`?")),
+            "{error}"
+        );
+        assert!(!is_principal_id(&format!("pid:v1:{upper}")));
+        assert!(is_principal_id(&format!("pid:v1:{lower}")));
+    }
 
     fn operator_scopes() -> Vec<String> {
         OPERATOR_SCOPES.iter().map(|s| (*s).to_owned()).collect()
