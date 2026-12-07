@@ -119,7 +119,9 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         self.assertLess(request_offset, publish_offset)
         handler = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_catalog_publish.rs").read_text()
         self.assertIn("ctx.require_verified()", handler)
-        self.assertIn("authenticated_principal: ctx.fingerprint", handler)
+        # The uploader principal comes only from the authenticated context.
+        self.assertIn("caller_key_hex(&ctx)", handler)
+        self.assertIn("authenticated_principal: uploader", handler)
         self.assertNotIn("authenticated_principal: req.", handler)
         descriptor = ROOT / "bundles/bundle-source/.ryeos/services/bundle-catalog/publish.yaml"
         self.assertTrue(descriptor.is_file())

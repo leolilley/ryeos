@@ -34,16 +34,20 @@ pub struct Request {
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     ctx.require_verified().map_err(|error| anyhow!(error))?;
+    // The caller's key in the bare form the catalog policy names; a caller
+    // that is not a key is refused typed, never as an internal fault.
+    let uploader = super::bundle_catalog::caller_key_hex(&ctx)?;
     let outcome = publish_catalog(
         &state,
         CatalogPublicationRequest {
-            authenticated_principal: ctx.fingerprint,
+            authenticated_principal: uploader,
             catalog_namespace: req.catalog_namespace,
             candidate_attestation_hash: req.candidate_publication_attestation_hash,
             expected_current: req.expected_catalog_head.0,
             upload_session_id: req.upload_session_id,
         },
-    )?;
+    )
+    .map_err(super::bundle_catalog::uploader_refusal)?;
     Ok(serde_json::to_value(outcome)?)
 }
 

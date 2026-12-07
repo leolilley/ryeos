@@ -27,7 +27,7 @@ use crate::registry::ServiceDescriptor;
 /// use. The authenticated principal carries it `fp:`-tagged. A principal that
 /// is not a key (a webhook, a browser session) is refused, not an internal
 /// fault.
-fn caller_key_hex(ctx: &HandlerContext) -> Result<String> {
+pub(crate) fn caller_key_hex(ctx: &HandlerContext) -> Result<String> {
     let hex = ctx
         .fingerprint
         .strip_prefix("fp:")
@@ -45,7 +45,7 @@ fn caller_key_hex(ctx: &HandlerContext) -> Result<String> {
 
 /// Answer an uploader refusal with its typed code and status; any other error
 /// is a fault of the node and stays untyped.
-fn uploader_refusal(error: anyhow::Error) -> anyhow::Error {
+pub(crate) fn uploader_refusal(error: anyhow::Error) -> anyhow::Error {
     match error.downcast_ref::<CatalogUploaderRefusal>() {
         Some(refusal) => {
             let (code, status) = refusal.code_and_status();
@@ -267,7 +267,8 @@ pub async fn stage_local(
             candidate_attestation_hash: req.candidate_publication_attestation_hash.clone(),
             expected_current: expected_catalog_head.clone(),
         },
-    )?;
+    )
+    .map_err(uploader_refusal)?;
     Ok(serde_json::json!({
         "catalog_namespace": req.catalog_namespace,
         "candidate_publication_attestation_hash": req.candidate_publication_attestation_hash,
@@ -410,7 +411,8 @@ pub async fn restore_genesis(
             expected_current: None,
             upload_session_id: req.upload_session_id,
         },
-    )?;
+    )
+    .map_err(uploader_refusal)?;
     Ok(serde_json::to_value(outcome)?)
 }
 
