@@ -55,9 +55,10 @@ fn node_fingerprint(fixture: &FastFixture) -> String {
 
 /// A registry node whose policy authorizes the `official` catalog under the
 /// node's own key (the key a publishing node verifies catalogs against), with
-/// the operator as the authorized uploader.
+/// the operator as the authorized uploader. It runs the bundle-source
+/// composition, whose bundle provides the catalog upload and publish services.
 async fn start_registry() -> (DaemonHarness, FastFixture) {
-    DaemonHarness::start_fast_with(
+    DaemonHarness::start_fast_bundle_source_with(
         |state_path, _, fixture| {
             let operator = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
             let publisher = fixture.node.verifying_key();

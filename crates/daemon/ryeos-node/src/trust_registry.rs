@@ -976,8 +976,33 @@ pub fn apply_change_with<T>(
     Ok((write_steps(app_root, actor, view, steps)?, effect))
 }
 
-/// Record the signers a fresh or re-run `ryeos init` pins. Existing records
-/// for the same key are kept as they are; a revoked key is refused.
+/// The claims `requested` adds to an existing publisher scope: `existing`
+/// with every namespace and runtime-authority kind of `requested` it lacks
+/// added, or `None` when it already holds them all. Nothing is removed.
+fn widened_publisher_scope(existing: &SignerScope, requested: &SignerScope) -> Option<SignerScope> {
+    let mut next = existing.clone();
+    for segment in &requested.namespaces {
+        if !next.namespaces.contains(segment) {
+            next.namespaces.push(segment.clone());
+        }
+    }
+    for (segment, kinds) in &requested.runtime_authority {
+        next.runtime_authority
+            .entry(segment.clone())
+            .or_default()
+            .extend(kinds.iter().copied());
+    }
+    (next != *existing).then_some(next)
+}
+
+/// Record the signers a fresh or re-run `ryeos init` pins. A key with no
+/// record is pinned with its requested scope. An existing record is kept,
+/// except that an active publisher record gains the namespaces and
+/// runtime authority its requested scope (the claims of the trust documents
+/// this init installs) holds and the record lacks: a re-run init, a profile
+/// switch included, judges its seed bundles against the claims of the
+/// documents it installs. A record is never narrowed here. A revoked key is
+/// refused.
 pub fn record_init_signers(
     app_root: &Path,
     lock: &StateLock,
@@ -999,7 +1024,51 @@ pub fn record_init_signers(
                     label: existing.label.clone(),
                 }));
             }
-            combined.records.push(existing.clone());
+            let widened = (existing.status == SignerStatus::Active
+                && existing.role == SignerRole::Publisher
+                && *role == SignerRole::Publisher)
+                .then(|| widened_publisher_scope(&existing.scope, scope))
+                .flatten();
+            let Some(widened) = widened else {
+                combined.records.push(existing.clone());
+                continue;
+            };
+            let node_key = load_node_verifying_key(app_root)?;
+            let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
+            let steps = plan_claims(
+                &Change::Scope {
+                    fingerprint: fingerprint.clone(),
+                    scope: widened,
+                },
+                &view.records,
+                &superseded_records(&view.records, &view.chain),
+                &node_fingerprint,
+                &ryeos_engine::trust::load_principal_pins(app_root, &node_key)?,
+                &|| Ok(Vec::new()),
+                false,
+            )?;
+            // The init's own request digest already names this key's pin
+            // event; the widening is its own request, named by the init and
+            // the record it produces, so a rerun converges on it.
+            let widening_digest = lillux::sha256_hex(
+                format!(
+                    "ryeos/init-trust-widen/v1:{}:{}",
+                    actor.request_digest,
+                    steps
+                        .first()
+                        .map(|step| step.record.content_digest())
+                        .unwrap_or_default()
+                )
+                .as_bytes(),
+            );
+            let widening_actor = Actor {
+                node_key: actor.node_key,
+                operator: actor.operator,
+                request_digest: &widening_digest,
+            };
+            let outcome = write_steps(app_root, &widening_actor, view, steps)?;
+            combined.events_written += outcome.events_written;
+            combined.records.extend(outcome.records);
             continue;
         }
         let node_key = load_node_verifying_key(app_root)?;
@@ -2952,6 +3021,94 @@ composed_value_contract:
                 .downcast_ref::<TrustChangeError>()
                 .map(TrustChangeError::code),
             Some("trust_pin_narrows_installed")
+        );
+    }
+
+    #[test]
+    fn a_re_run_init_widens_a_publisher_to_the_claims_it_installs_and_never_narrows() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let key = SigningKey::from_bytes(&[33; 32]).verifying_key();
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key);
+        let init = |namespaces: &[&str]| {
+            record_init_signers(
+                root.path(),
+                &l,
+                &actor(&node, "init"),
+                &[(
+                    key,
+                    "publisher".into(),
+                    SignerRole::Publisher,
+                    SignerScope::publisher_default().with_publisher_claims(
+                        namespaces,
+                        &[("alpha", &[RuntimeAuthorityKind::StateHome])],
+                    ),
+                )],
+            )
+            .unwrap()
+        };
+        let namespaces_now = || {
+            find(&load_view(root.path()).unwrap().records, &fingerprint)
+                .unwrap()
+                .scope
+                .namespaces
+                .clone()
+        };
+        assert_eq!(init(&["alpha"]).events_written, 1);
+        assert_eq!(namespaces_now(), vec!["alpha"]);
+
+        // The installed documents now claim `beta` too: the record gains it
+        // in one scope change, and the same init again writes nothing.
+        assert_eq!(init(&["alpha", "beta"]).events_written, 1);
+        assert_eq!(namespaces_now(), vec!["alpha", "beta"]);
+        let event = load_view(root.path())
+            .unwrap()
+            .chain
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(event.kind, TrustEventKind::ScopeChanged);
+        assert_eq!(event.signer, fingerprint);
+        assert_eq!(init(&["alpha", "beta"]).events_written, 0);
+
+        // Documents that claim less never narrow the record.
+        assert_eq!(init(&["alpha"]).events_written, 0);
+        assert_eq!(namespaces_now(), vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_re_run_init_does_not_widen_a_publisher_into_a_segment_another_holds() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "other"),
+            &publisher_change(22, &["beta"], &[]),
+        )
+        .unwrap();
+        let key = SigningKey::from_bytes(&[21; 32]).verifying_key();
+        let init = |namespaces: &[&str]| {
+            record_init_signers(
+                root.path(),
+                &l,
+                &actor(&node, "init"),
+                &[(
+                    key,
+                    "publisher".into(),
+                    SignerRole::Publisher,
+                    SignerScope::publisher_default().with_publisher_claims(namespaces, &[]),
+                )],
+            )
+        };
+        init(&["alpha"]).unwrap();
+        let error = init(&["alpha", "beta"]).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("bundle_namespace_claimed_by_other"),
+            "{error:#}"
         );
     }
 

@@ -151,17 +151,17 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-node/src/trust_registry.rs",
-        "plan",
+        "plan_claims",
         "Change::Pin",
     ),
     (
         "crates/daemon/ryeos-node/src/trust_registry.rs",
-        "plan",
+        "plan_claims",
         "Change::Succeed",
     ),
     (
         "crates/daemon/ryeos-node/src/trust_registry.rs",
-        "plan",
+        "plan_claims",
         "SignerRecord::new",
     ),
     // Matches the writer by name but writes nothing: it destructures a

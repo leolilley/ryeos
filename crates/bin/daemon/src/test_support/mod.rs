@@ -693,10 +693,17 @@ fn workspace_bundle_names() -> Vec<String> {
 
 /// Pin the fixture bundle signers (the keys in `tests/fixtures/trusted_signers`)
 /// into the app root's signer registry so the core bundle's items verify
-/// under the daemon's trust store. Each is pinned for exactly the namespaces
-/// (and their declared runtime authority) of the bundles in `bundle_names`.
+/// under the daemon's trust store. Each is pinned the way a node pins a
+/// publisher from its trust document: for the namespaces (and their declared
+/// runtime authority) of every workspace bundle and of `bundle_names`, not
+/// only the selected profile's, so a later profile switch on the node judges
+/// its seed bundles against the claims the documents grant.
 pub fn populate_trusted_keys(app_root: &Path, bundle_names: &[String]) {
     use lillux::crypto::DecodePublicKey as _;
+    let mut claimed = workspace_bundle_names();
+    claimed.extend(bundle_names.iter().cloned());
+    claimed.sort();
+    claimed.dedup();
     for entry in
         std::fs::read_dir(fixture_trusted_signer_dir()).expect("read fixture trusted_signers")
     {
@@ -712,7 +719,7 @@ pub fn populate_trusted_keys(app_root: &Path, bundle_names: &[String]) {
             app_root,
             &vk,
             ryeos_engine::trust::SignerRole::Publisher,
-            publisher_scope_for_bundles(bundle_names),
+            publisher_scope_for_bundles(&claimed),
         );
     }
 }
