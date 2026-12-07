@@ -104,8 +104,10 @@ jobs:
           fi
           line "step 2 note: where a host without the AUR package places the bundles archive is not stated by the archive; recorded as found"
 
-          # 3. Linux 6.9 or later on x86-64, glibc at the node's floor (the
-          # lillux host floor: kernel 6.9, glibc 2.34).
+          # 3. Linux 6.9 or later on x86-64, glibc at the node's floor. The
+          # numbers below (kernel 6.9, glibc 2.34) are a copy of KERNEL_FLOOR
+          # and GLIBC_FLOOR in crates/kernel/lillux/src/host_floor.rs: change
+          # them together.
           kernel="$(uname -r)"
           arch="$(uname -m)"
           glibc="$(getconf GNU_LIBC_VERSION 2>&1)"
