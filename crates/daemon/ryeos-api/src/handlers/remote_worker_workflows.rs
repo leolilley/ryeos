@@ -1531,7 +1531,8 @@ async fn verify_target_launch(
                 .join(".env")
                 .display()
         ),
-        include_operator_vault: true,
+        // START's launch policy does not expose the operator vault.
+        include_operator_vault: false,
         recipient_principal: String::new(),
         recipient_scopes: Vec::new(),
         name_authority: ryeos_state::objects::EnvironmentNameAuthority::DeclaredRequired,
@@ -3014,6 +3015,18 @@ fn exact_snapshot_execution_policy(
     *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
         hash: snapshot_hash.to_owned(),
     };
+    // The workflow's worker takes its credential from the target's own
+    // profile, never from the target operator's vault, so the launch does not
+    // ask for operator-vault exposure (which would need the operator-vault
+    // capability from the delegated principal).
+    let ryeos_app::execution_policy::ExecutionEnvironmentPolicy::ProjectOverlay {
+        include_operator_vault,
+        ..
+    } = &mut policy.environment
+    else {
+        unreachable!("local pinned-capture constructor uses a project overlay")
+    };
+    *include_operator_vault = false;
     policy.validate()?;
     Ok(policy)
 }
@@ -3128,6 +3141,42 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn start_launch_policy_does_not_expose_the_operator_vault() {
+        let policy = exact_snapshot_execution_policy(&"a".repeat(64)).unwrap();
+        assert!(!policy.environment.exposes_operator_vault());
+        // A plain local pinned capture still exposes it: only START's policy
+        // changes.
+        let plain = ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+            ryeos_app::execution_policy::ExecutionResponse::Accepted,
+        );
+        assert!(plain.environment.exposes_operator_vault());
+        // Nothing else differs from the local pinned capture except the
+        // named snapshot source and the overlay's vault flag.
+        let mut expected = plain.clone();
+        if let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { source, .. } =
+            &mut expected.project
+        {
+            *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
+                hash: "a".repeat(64),
+            };
+        }
+        if let ryeos_app::execution_policy::ExecutionEnvironmentPolicy::ProjectOverlay {
+            include_operator_vault,
+            ..
+        } = &mut expected.environment
+        {
+            *include_operator_vault = false;
+        }
+        assert_eq!(
+            serde_json::to_value(&policy).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert_eq!(policy.response, plain.response);
+        assert_eq!(policy.ownership, plain.ownership);
+        assert_eq!(policy.recovery, plain.recovery);
+    }
+
     #[test]
     fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
         let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {
