@@ -210,13 +210,6 @@ pub enum TrustError {
     )]
     EndorsementRecordInvalid { path: PathBuf, reason: String },
 
-    #[error(
-        "key_link_record_invalid: {path} {reason}. Key-link documents are node-signed and \
-         named by their id; remove the file with the node stopped and link the key again \
-         with `ryeos node key link`"
-    )]
-    KeyLinkRecordInvalid { path: PathBuf, reason: String },
-
     #[error("{reason}")]
     PrincipalPinInvalid { reason: String },
 
@@ -232,7 +225,7 @@ pub enum TrustError {
     },
 
     /// A pinned principal record names the signing key for a principal other
-    /// than the one a lineage, a key link or another record gives it. `reason`
+    /// than the one a lineage or another record gives it. `reason`
     /// is the ownership refusal's own text.
     #[error("{reason}")]
     OwnerRecordConflict { reason: String },
@@ -251,7 +244,7 @@ pub enum SignerStandingRefusal {
         principal: String,
     },
     /// A pinned principal record names the key for a principal other than
-    /// the one its lineage or key links give it.
+    /// the one its lineage gives it.
     OwnerRecordConflict { reason: String },
 }
 
@@ -312,7 +305,6 @@ impl TrustError {
             TrustError::Unreadable { .. } => "trust_registry_unreadable",
             TrustError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
-            TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
             TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
             TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
             TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",

@@ -459,18 +459,18 @@ fn closure_is_served_only_while_a_live_record_names_it() {
         &catalog.publication,
         &catalog.snapshot,
     ] {
-        let refused = blob(&node.state, &record.id, hash)
-            .err()
-            .expect("a retired record's closure is not served");
+        let Err(refused) = blob(&node.state, &record.id, hash) else {
+            panic!("a retired record's closure is not served");
+        };
         assert_eq!(
             (refused.status, refused.code),
             (StatusCode::NOT_FOUND, "object_not_in_scope")
         );
     }
     // The record itself still says why it is gone.
-    let gone = describe(&node.state, &record.id)
-        .err()
-        .expect("a retired record is not described");
+    let Err(gone) = describe(&node.state, &record.id) else {
+        panic!("a retired record is not described");
+    };
     assert_eq!(
         (gone.status, gone.code),
         (StatusCode::GONE, "publication_retired")
