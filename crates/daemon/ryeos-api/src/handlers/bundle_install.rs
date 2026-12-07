@@ -1946,11 +1946,23 @@ mod tests {
             ryeos_engine::trust::SignerScope::everywhere(),
         );
         let bundle = root.path().join(".ryeos/bundles/core");
-        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        std::fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content(
+                "name: core\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: []\n",
+                &publisher,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
         let registrations = root.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
-        let yaml =
-            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
+        let yaml = serde_yaml::to_string(
+            &ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap(),
+        )
+        .unwrap();
         std::fs::write(
             registrations.join("core.yaml"),
             lillux::signature::sign_content(&yaml, &publisher, "#", None),
@@ -2019,8 +2031,11 @@ mod tests {
             )
             .unwrap();
 
-            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            let mut registration =
+                ryeos_node_runtime::bundle_tree::registration_body(&bundle).unwrap();
             if let Some(lane) = lane {
+                // The fixture's lane names its own publisher.
+                registration["publisher_fingerprint"] = lane.publisher_fingerprint.clone().into();
                 registration["lane"] = serde_json::to_value(lane).unwrap();
             }
             let yaml = serde_yaml::to_string(&registration).unwrap();
@@ -2287,6 +2302,7 @@ mod tests {
         fs::write(src.join("top.txt"), b"top").unwrap();
         fs::write(src.join("a/mid.txt"), b"mid").unwrap();
         fs::write(src.join("a/b/leaf.txt"), b"leaf").unwrap();
+        write_stub_manifest(&src);
 
         copy_dir_recursive(&src, &dst).unwrap();
 
@@ -2304,6 +2320,7 @@ mod tests {
         fs::create_dir_all(src.join("new")).unwrap();
         fs::create_dir_all(target.join("old")).unwrap();
         fs::write(src.join("new/file.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         fs::write(target.join("old/file.txt"), b"old").unwrap();
 
         replace_for_test(&src, &target, false);
@@ -2324,6 +2341,7 @@ mod tests {
         fs::create_dir_all(target.join(".ryeos/objects/blobs")).unwrap();
         fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
         fs::write(src.join(".ryeos/node/commands/web.yaml"), b"web").unwrap();
+        write_stub_manifest(&src);
         fs::write(
             target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
             b"bin",
@@ -2361,6 +2379,7 @@ mod tests {
         fs::create_dir_all(src.join(".ryeos/node/commands")).unwrap();
         fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
         fs::write(src.join(".ryeos/node/commands/new.yaml"), b"new").unwrap();
+        write_stub_manifest(&src);
         fs::write(target.join(".ryeos/refs/bundles/manifest"), b"preserved").unwrap();
         fs::write(target.join("old.txt"), b"old").unwrap();
         let registry_lock =
@@ -2406,6 +2425,7 @@ mod tests {
         fs::create_dir_all(src.join(".ryeos/config")).unwrap();
         fs::create_dir_all(&bundles).unwrap();
         fs::write(src.join(".ryeos/config/policy.yaml"), b"policy").unwrap();
+        write_stub_manifest(&src);
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
@@ -2506,6 +2526,23 @@ mod tests {
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         lillux::set_tree_directory_modes(&tree).unwrap();
         check(ApplyRefusalCode::TreeDigestMismatch).unwrap();
+    }
+
+    /// A signed manifest for a source tree a test builds by hand, so the
+    /// registration the install writes can bind the tree's manifest.
+    fn write_stub_manifest(root: &Path) {
+        let key = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
+        fs::create_dir_all(root.join(".ryeos")).unwrap();
+        fs::write(
+            root.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content(
+                "name: demo\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: []\n",
+                &key,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
     }
 
     fn atomic_fixture(tmp: &Path) -> (PathBuf, PathBuf, PathBuf, lillux::crypto::SigningKey) {
@@ -2706,6 +2743,7 @@ mod tests {
         fs::write(target.join("old.txt"), b"old").unwrap();
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("new.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         let registration = tmp.path().join(".ryeos/node/bundles/demo.yaml");
         fs::create_dir_all(registration.parent().unwrap()).unwrap();
         fs::write(&registration, b"previous registration").unwrap();
@@ -2746,6 +2784,7 @@ mod tests {
         fs::write(target.join("old.txt"), b"old").unwrap();
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("new.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = acquire(tmp.path(), &registry_lock);
@@ -2780,6 +2819,7 @@ mod tests {
         fs::write(target.join("old.txt"), b"old").unwrap();
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("new.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = acquire(tmp.path(), &registry_lock);
@@ -2936,8 +2976,11 @@ mod tests {
         }]);
         fs::create_dir_all(target).unwrap();
         fs::write(target.join("old.txt"), b"old").unwrap();
-        let yaml =
-            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": target })).unwrap();
+        write_manifest(target, "demo", &[], identity.signing_key());
+        let yaml = serde_yaml::to_string(
+            &ryeos_node_runtime::bundle_tree::registration_body(target).unwrap(),
+        )
+        .unwrap();
         fs::write(
             tmp.join(".ryeos/node/bundles/demo.yaml"),
             lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
@@ -2968,6 +3011,7 @@ mod tests {
         let (identity, trust) = node_with_a_native_demo(tmp.path(), &target);
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("new.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         let guard = |name: &str, laned: bool| replacement_guard(tmp.path(), &trust, name, laned);
         let seal = || Ok(());
 
@@ -3064,9 +3108,12 @@ mod tests {
             let target = tmp.join(".ryeos/bundles").join(name);
             write_manifest(&target, name, requires, identity.signing_key());
             fs::write(target.join("old.txt"), b"old").unwrap();
-            let mut registration = serde_json::json!({ "kind": "node", "path": target });
+            let mut registration =
+                ryeos_node_runtime::bundle_tree::registration_body(&target).unwrap();
             if *laned {
-                registration["lane"] = serde_json::to_value(lane_install().marker).unwrap();
+                let marker = lane_install().marker;
+                registration["publisher_fingerprint"] = marker.publisher_fingerprint.clone().into();
+                registration["lane"] = serde_json::to_value(marker).unwrap();
             }
             let yaml = serde_yaml::to_string(&registration).unwrap();
             fs::write(
@@ -3091,6 +3138,7 @@ mod tests {
         let src = tmp.join("src");
         write_manifest(&src, "demo", requires, identity.signing_key());
         fs::write(src.join("new.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         let guard = |staging: &Path, laned: bool| {
             lane_requirement_guard(tmp, trust, "demo", staging, laned, None)
         };
@@ -3263,6 +3311,7 @@ mod tests {
         fs::create_dir_all(src.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
         fs::create_dir_all(target.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
         fs::write(src.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"), b"new").unwrap();
+        write_stub_manifest(&src);
         fs::write(
             target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
             b"old",
@@ -3403,7 +3452,8 @@ mod tests {
             identity.signing_key(),
         );
         fs::write(target.join("old.txt"), b"old").unwrap();
-        let mut registration = serde_json::json!({ "kind": "node", "path": target });
+        let mut registration = ryeos_node_runtime::bundle_tree::registration_body(&target).unwrap();
+        registration["publisher_fingerprint"] = marker.publisher_fingerprint.clone().into();
         registration["lane"] = serde_json::to_value(marker).unwrap();
         let yaml = serde_yaml::to_string(&registration).unwrap();
         fs::write(
@@ -3478,6 +3528,7 @@ mod tests {
             identity.signing_key(),
         );
         fs::write(src.join("new.txt"), b"new").unwrap();
+        write_stub_manifest(&src);
         let judge = |name: &str, lane: &LaneInstall, allow: bool| {
             super::super::lane_update::judge_lane_update(tmp, trust, name, lane, allow)
         };
