@@ -4081,8 +4081,8 @@ fn install_target_project_head(
     target.verify_project_snapshot_closure(snapshot_hash)?;
     let name = ryeos_state::project_identity::ProjectDeclaration::declared_name(target_project)?
         .context("the target checkout declares a project name")?;
-    // The target resolves `owner_principal`'s key through its registry, where a
-    // pinned key link makes it the principal of the owner it is linked to.
+    // The target resolves `owner_principal`'s key through its registry and the
+    // principal records it has pinned.
     let target_trust = ryeos_engine::trust::TrustStore::load_node_registry(target_state_path)?;
     let head_owner = target_trust
         .owner_for(owner_principal)

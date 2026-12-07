@@ -148,8 +148,8 @@ pub struct Facts {
 pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
     /// `principal record`, `calibration platform evidence`,
-    /// `accounting ledger`, `provider config tariff` or
-    /// `provider config charge cap`.
+    /// `accounting ledger`, `provider config tariff`,
+    /// `provider config charge cap` or `key link`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2139,14 +2139,60 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
 /// the calibration platform evidence (4), the accounting ledger's header (5),
 /// the operator-authored provider configs' tariff and charge-cap documents
-/// (6), and the signed schedule specs' `spec_version` (7).
+/// (6), the files left in the removed key links directory (7) and the signed
+/// schedule specs' `spec_version` (8).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
     found.extend(detect_accounting_ledger(app_root)?);
     found.extend(detect_provider_config_spend_schemas(app_root)?);
+    found.extend(detect_retired_key_links(app_root)?);
     found.extend(detect_schedule_spec_versions(app_root)?);
     Ok(found)
+}
+
+/// Reader 7: every file left in `<app>/.ryeos/node/trust/links/`. Key links
+/// are removed and no schema of them is read any more, so each file there,
+/// a link, a withdrawal or one that cannot be read, is a finding: daemon
+/// start refuses `key_links_retired` while any remain. The engine's own
+/// display reader walks the directory with the trust store's bounds and
+/// verifies nothing; a directory too large to read is an unobserved check.
+fn detect_retired_key_links(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let directory = ryeos_engine::trust::retired_key_links_dir(app_root);
+    let links = ryeos_engine::trust::retired_key_links(app_root)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    // The same cure daemon start and doctor give, with the daemon's code so
+    // the operator can find the doctor row that lists every file.
+    let cure = format!(
+        "{} ({} in `ryeos node doctor` lists every file)",
+        ryeos_engine::trust::key_links_retired_cure(app_root),
+        ryeos_engine::trust::KEY_LINKS_RETIRED,
+    );
+    use ryeos_engine::trust::RetiredKeyLinkFile;
+    Ok(links
+        .iter()
+        .map(|link| StoredRecordFinding {
+            record_kind: "key link",
+            file: directory.join(&link.path).display().to_string(),
+            found: match &link.file {
+                RetiredKeyLinkFile::Link {
+                    key,
+                    principal,
+                    not_after,
+                } => format!(
+                    "the removed ryeos/key-link/v1 (key {key} joined to {principal}, until {not_after})"
+                ),
+                RetiredKeyLinkFile::Tombstone { link_id, .. } => {
+                    format!("the removed ryeos/key-link/v1 withdrawal (link {link_id})")
+                }
+                RetiredKeyLinkFile::Unreadable { reason } => {
+                    format!("an unreadable removed key link file ({reason})")
+                }
+            },
+            expected: "no key link records (key links are removed)".to_owned(),
+            cure: cure.clone(),
+        })
+        .collect())
 }
 
 /// Parse one stored document far enough to read its fields: a node-signed
@@ -2634,11 +2680,11 @@ fn detect_provider_config_spend_schemas(app_root: &Path) -> Observed<Vec<StoredR
 /// The signed schedule specs live in node space, at
 /// `<app>/.ryeos/node/schedules/<schedule id>.yaml`.
 const NODE_SCHEDULE_SPEC_DIR: &str = "node/schedules";
-/// Reader 7 reads at most this many schedule specs.
+/// Reader 8 reads at most this many schedule specs.
 const MAX_SCHEDULE_SPECS: usize = 4096;
-/// Reader 7 reads at most this many bytes of one schedule spec.
+/// Reader 8 reads at most this many bytes of one schedule spec.
 const MAX_SCHEDULE_SPEC_BYTES: u64 = 1024 * 1024;
-/// Reader 7 observes at most this many directory entries in the walk.
+/// Reader 8 observes at most this many directory entries in the walk.
 const MAX_SCHEDULE_SPEC_TRAVERSAL_ENTRIES: usize = MAX_SCHEDULE_SPECS * 2;
 
 /// The `managed_by.type` a node-generated maintenance schedule spec carries.
@@ -2657,7 +2703,7 @@ const SCHEDULE_SPEC_MANAGED_CURE: &str =
 /// and is now `spend`, a map from unit to amount.
 const SCHEDULE_SPEC_CURE: &str = "with the node stopped, move this spec file out of `.ryeos/node/schedules`, start the node, and register the schedule again with `ryeos scheduler register`, giving any per-fire spend ceiling as `limits.spend` (a map from unit to amount, for example `{usd: \"0.25\"}`) in place of `limits.spend_usd`";
 
-/// Reader 7 over one schedule spec: the `spec_version` it declares.
+/// Reader 8 over one schedule spec: the `spec_version` it declares.
 ///
 /// Mirrors `ScheduleSourceRecord::validate` in `ryeos-scheduler`: the typed
 /// spec requires `spec_version` as a `u32` and refuses any value other than
@@ -2692,7 +2738,7 @@ fn schedule_spec_finding(
     }))
 }
 
-/// Reader 7 over the signed schedule spec directory: a bounded no-follow walk
+/// Reader 8 over the signed schedule spec directory: a bounded no-follow walk
 /// (spec count, spec size, traversal entries), reading each `*.yaml` as a
 /// generic document. An absent directory has no finding. The fire context a
 /// schedule stamps on a launch is not a stored file: it travels in the
@@ -5976,6 +6022,68 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     }
 
     #[test]
+    fn each_file_left_in_the_retired_key_links_directory_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        let links = ryeos_engine::trust::retired_key_links_dir(app.path());
+        std::fs::create_dir_all(links.join("revoked")).unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        std::fs::write(
+            links.join("aa.json"),
+            "{\"link\":{\"body\":{\"key\":\"fp:11\",\"principal\":\"pid:v1:22\",\"not_after\":\"t\"}}}",
+        )
+        .unwrap();
+        std::fs::write(
+            links.join("revoked/bb.json"),
+            "{\"link_id\":\"bb\",\"revoked_at\":\"t\"}",
+        )
+        .unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["key link", "key link"]);
+        assert!(found[0].file.ends_with("aa.json"), "{:?}", found[0]);
+        assert!(
+            found[0].found.contains("key fp:11 joined to pid:v1:22"),
+            "{:?}",
+            found[0]
+        );
+        assert!(
+            found[1].found.contains("withdrawal (link bb)"),
+            "{:?}",
+            found[1]
+        );
+        assert!(
+            found[0].describe().starts_with("key link "),
+            "{}",
+            found[0].describe()
+        );
+        assert!(found[0].cure.contains("key_links_retired"));
+        assert!(found[0].cure.contains("ryeos trust principal pin"));
+        // The caveats the daemon's refusal gives come with this finding too:
+        // no command in this release writes the record event, and a grant
+        // gives scopes but not ownership.
+        assert_eq!(
+            found[0].cure,
+            format!(
+                "{} (key_links_retired in `ryeos node doctor` lists every file)",
+                ryeos_engine::trust::key_links_retired_cure(app.path())
+            )
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("This release has no command that writes that event"),
+            "{}",
+            found[0].cure
+        );
+        assert!(
+            found[0]
+                .cure
+                .contains("a grant gives the key scopes but not its owner"),
+            "{}",
+            found[0].cure
+        );
+    }
+
+    #[test]
     fn an_absent_principal_store_and_policy_give_no_finding() {
         let app = tempfile::tempdir().unwrap();
         assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
@@ -6521,7 +6629,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         assert!(plan.blockers[0].detail.contains("provider config tariff"));
     }
 
-    // ── D8 reader 7: signed schedule specs ──
+    // ── D8 reader 8: signed schedule specs ──
 
     fn plant_schedule(app: &Path, name: &str, text: &str) -> PathBuf {
         let dir = app.join(ryeos_engine::AI_DIR).join(NODE_SCHEDULE_SPEC_DIR);

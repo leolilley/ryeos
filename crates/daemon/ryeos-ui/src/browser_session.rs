@@ -27,6 +27,17 @@ pub mod surface_opening;
 pub mod transfer_reservation;
 pub use transfer_reservation::HiddenTransferReservationOutcome;
 
+/// What a session's standing is at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStanding {
+    /// The session is live.
+    Live,
+    /// An operator revoked it.
+    Revoked,
+    /// It ended on its own request, expired, or is unknown.
+    Ended,
+}
+
 /// Lifetimes of one minted session, read from the node's signed UI
 /// browser-session policy at mint time. There is no compiled-in default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1014,6 +1025,26 @@ impl BrowserSessionStore {
         } else {
             session.touch(now);
             Some(session.clone())
+        }
+    }
+
+    /// Whether a session still stands, read without touching it: asking never
+    /// extends its idle lifetime, so an open stream that polls cannot keep a
+    /// session alive. A session an operator revoked is told apart from one
+    /// that ended, expired or never was.
+    pub fn standing(&self, session_id: &str) -> SessionStanding {
+        let live = {
+            let sessions = self.sessions.lock().unwrap();
+            sessions
+                .get(session_id)
+                .is_some_and(|session| session.expires_at >= Instant::now())
+        };
+        if live {
+            SessionStanding::Live
+        } else if self.is_revoked(session_id) {
+            SessionStanding::Revoked
+        } else {
+            SessionStanding::Ended
         }
     }
 

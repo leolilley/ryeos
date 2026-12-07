@@ -61,8 +61,8 @@ fn u2_key() -> SigningKey {
     SigningKey::from_bytes(&[173_u8; 32])
 }
 
-/// A key linked to the origin operator's owner that holds no signer entry.
-fn linked_key() -> SigningKey {
+/// A key the origin operator's principal record adds, holding no signer entry.
+fn added_key() -> SigningKey {
     SigningKey::from_bytes(&[174_u8; 32])
 }
 
@@ -198,28 +198,21 @@ async fn start_pair() -> Result<Pair> {
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
             )?;
-            // A key joined to the operator's owner by a link the operator
-            // signs; it is not a signer, so it is not the operator.
+            // A key the operator's principal record adds; it is not a signer,
+            // so it is not the operator.
             authorize_local_client(
                 state_path,
                 fixture,
-                &linked_key(),
+                &added_key(),
                 &["ryeos.execute.service.remote/pull"],
             )?;
-            let owner = ryeos_engine::trust::SuccessionGraph::default()
-                .ownership_of(&fingerprint(&fixture.user))
-                .expect("the operator owns a principal")
-                .principal
-                .to_string();
-            ryeos_engine::trust::pin_link_for_tests(
+            ryeos_engine::trust::pin_principal_record_for_tests(
                 state_path,
                 &fixture.node,
                 &fixture.user,
-                &linked_key(),
-                &owner,
-                3600,
+                &[&added_key()],
             )
-            .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
             Ok(())
         },
         |_| {},
@@ -702,11 +695,11 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_linked_to_the_operators_owner_may_not_pull() -> Result<()> {
+async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
     let pair = start_pair().await?;
     let (status, body) = pair
         .origin_service(
-            &linked_key(),
+            &added_key(),
             "service:remote/pull",
             json!({
                 "remote": HOSTED_REMOTE,
@@ -723,7 +716,7 @@ async fn a_key_linked_to_the_operators_owner_may_not_pull() -> Result<()> {
     );
     assert!(
         body.to_string().contains("operator_key_required"),
-        "a linked key is not the operator: {body}"
+        "a key the record adds is not the operator: {body}"
     );
     Ok(())
 }

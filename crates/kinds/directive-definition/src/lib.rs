@@ -85,32 +85,10 @@ pub struct ModelSpec {
     pub reasoning: Option<ReasoningConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SamplingConfig {
-    #[serde(default)]
-    pub temperature: Option<f64>,
-    #[serde(default)]
-    pub seed: Option<u64>,
-}
-
-/// Provider-neutral reasoning policy authored on a signed model directive.
-/// Absence preserves the provider descriptor's existing request shape.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ReasoningConfig {
-    pub mode: ReasoningMode,
-    #[serde(default)]
-    pub effort: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReasoningMode {
-    ProviderDefault,
-    Enabled,
-    Disabled,
-}
+pub use ryeos_runtime::model_target::{ReasoningConfig, ReasoningMode, SamplingConfig};
+use ryeos_runtime::model_target::{
+    validate_context_window, validate_model_name, validate_nonempty,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2724,6 +2702,12 @@ pub struct DirectivePreparationError {
     pub details: BTreeMap<String, DirectiveDiagnosticScalar>,
 }
 
+impl From<ryeos_runtime::model_target::ModelTargetRefusal> for DirectivePreparationError {
+    fn from(refusal: ryeos_runtime::model_target::ModelTargetRefusal) -> Self {
+        Self::configuration(refusal.code, refusal.message)
+    }
+}
+
 impl DirectivePreparationError {
     fn configuration(code: &'static str, message: impl Into<String>) -> Self {
         Self {
@@ -2990,8 +2974,8 @@ pub struct ModelTarget {
 /// It shares the launch's checks, including `validate_nonempty` on the
 /// provider, `validate_model_name` on the model name and
 /// `validate_context_window` on the window, for routed tiers and explicit
-/// targets alike. Readers that do not run them (the options resolver) accept
-/// a malformed routed tier that the launch refuses.
+/// targets alike. These live in `ryeos_runtime::model_target`, shared with the
+/// options read.
 pub fn resolve_model_target(
     model: &ModelSpec,
     routing: Option<&Value>,
@@ -3112,32 +3096,6 @@ fn validate_provider_id(value: &str) -> std::result::Result<(), DirectivePrepara
         return Err(DirectivePreparationError::configuration(
             "provider_id_invalid",
             format!("provider id {value:?} is not a valid config identity segment"),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_nonempty(
-    field: &str,
-    value: &str,
-) -> std::result::Result<(), DirectivePreparationError> {
-    if value.trim().is_empty() {
-        return Err(DirectivePreparationError::configuration(
-            "model_target_invalid",
-            format!("{field} cannot be empty"),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_model_name(
-    field: &str,
-    value: &str,
-) -> std::result::Result<(), DirectivePreparationError> {
-    if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
-        return Err(DirectivePreparationError::configuration(
-            "model_target_invalid",
-            format!("{field} must be 1-256 bytes without control characters"),
         ));
     }
     Ok(())
@@ -3488,16 +3446,6 @@ fn object_paths_conflict(left: &str, right: &str) -> bool {
         || right
             .strip_prefix(left)
             .is_some_and(|suffix| suffix.starts_with('.'))
-}
-
-fn validate_context_window(value: u64) -> std::result::Result<(), DirectivePreparationError> {
-    if value == 0 || value > i64::MAX as u64 {
-        return Err(DirectivePreparationError::configuration(
-            "model_context_window_invalid",
-            "model.context_window must be between 1 and i64::MAX",
-        ));
-    }
-    Ok(())
 }
 
 fn validate_digest(label: &str, value: &str) -> std::result::Result<(), DirectivePreparationError> {
