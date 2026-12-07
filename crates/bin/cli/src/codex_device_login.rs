@@ -19,6 +19,19 @@ use crate::error::CliError;
 
 pub(crate) const TOKENS: [&str; 3] = ["codex", "login", "device"];
 
+/// The command a failed login's fix tells the operator to run again.
+const LOGIN_VERB: &str = "ryeos codex login device";
+
+/// Run the login again for this profile.
+fn run_again(profile_id: &str) -> String {
+    format!("run `{LOGIN_VERB} {profile_id}` again")
+}
+
+/// Run the login again; a repeat points at the node.
+fn run_again_or_doctor() -> String {
+    format!("run `{LOGIN_VERB}` again; if it repeats, run `ryeos node doctor`")
+}
+
 /// The device code window is at most 15 minutes on the node.
 const MAX_LOGIN_WINDOW_MS: i64 = 15 * 60 * 1000;
 
@@ -193,7 +206,7 @@ pub(crate) async fn device_login<N: NodeCommands, O: Operator>(
 
     if let Err(error) = observe_account(node, operator, timing, &session, profile_id).await {
         let ended = node.call(terminate_argv(&session)).await;
-        let again = format!("run `ryeos codex login device {profile_id}` again");
+        let again = run_again(profile_id);
         return Err(match ended {
             Ok(_) => refused(format!("{error}; login session {session} was ended"), again),
             Err(end_error) => refused(
@@ -340,7 +353,7 @@ async fn observe_account<N: NodeCommands, O: Operator>(
         if node.now_ms() >= window_closes_at_ms {
             return Err(refused(
                 "the device login window closed before the account was observed",
-                format!("run `ryeos codex login device {profile_id}` again"),
+                run_again(profile_id),
             ));
         }
         node.pause(timing.poll).await;
@@ -373,7 +386,7 @@ async fn wait_for_ready_session<N: NodeCommands>(
                 if state == "terminal" {
                     return Err(refused(
                         format!("login session {session} ended before it was ready"),
-                        "run `ryeos codex login device` again; if it repeats, run `ryeos node doctor`",
+                        run_again_or_doctor(),
                     ));
                 }
                 last = format!("state {state}");
@@ -384,7 +397,7 @@ async fn wait_for_ready_session<N: NodeCommands>(
         if node.now_ms() >= deadline {
             return Err(refused(
                 format!("login session {session} was not ready in time ({last})"),
-                "run `ryeos codex login device` again; if it repeats, run `ryeos node doctor`",
+                run_again_or_doctor(),
             ));
         }
         node.pause(timing.poll).await;
