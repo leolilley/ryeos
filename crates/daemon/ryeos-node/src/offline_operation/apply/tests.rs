@@ -4160,3 +4160,193 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
         "without a pin the ledger result is consistency only"
     );
 }
+
+// ── Applying a staged bundle-set update ──────────────────────────────────
+
+mod bundle_set_update_apply {
+    use super::*;
+    use crate::offline_operation::bundle_apply::installed_bundle_names;
+    use crate::offline_operation::bundle_set_stage::{
+        STAGE_SCHEMA, StageBody, StagedUpdate, write_stage,
+    };
+    use crate::offline_operation::bundle_set_update::{
+        BundleSetUpdateArguments, CatalogRollback, ExactCoordinate, OPERATION_ID,
+    };
+
+    /// A host that can apply a staged update when it has a consumer target.
+    struct UpdateHost {
+        target: Option<&'static str>,
+    }
+
+    impl OfflineHost for UpdateHost {
+        fn image_seed(&self) -> Option<crate::offline_operation::host::ImageSeed> {
+            None
+        }
+
+        fn applies_daemon_start_only(&self) -> bool {
+            true
+        }
+
+        fn consumer_target(&self) -> Option<&str> {
+            self.target
+        }
+
+        fn scheduler_history_participant(
+            &self,
+            _app_root: &Path,
+        ) -> anyhow::Result<
+            Option<Box<dyn ryeos_app::execution_history_reset::SchedulerHistoryResetParticipant>>,
+        > {
+            Ok(None)
+        }
+    }
+
+    fn coordinate() -> ExactCoordinate {
+        ExactCoordinate {
+            catalog_publication_attestation_hash: "1".repeat(64),
+            catalog_publication_hash: "2".repeat(64),
+            catalog_snapshot_hash: "3".repeat(64),
+            set_attestation_hash: "4".repeat(64),
+            set_hash: "5".repeat(64),
+        }
+    }
+
+    fn arguments(rollback: CatalogRollback) -> BundleSetUpdateArguments {
+        BundleSetUpdateArguments {
+            catalog_remote: "registry".to_owned(),
+            catalog_namespace: "official".to_owned(),
+            coordinate: coordinate(),
+            expected_bundle_set: "6".repeat(64),
+            catalog_rollback: rollback,
+        }
+    }
+
+    fn update_request(fx: &Fixture, rollback: CatalogRollback) -> SignedRequest {
+        fx.sign(fx.body(
+            OPERATION_ID,
+            serde_json::to_value(arguments(rollback)).unwrap(),
+        ))
+    }
+
+    fn result_of(fx: &Fixture, request: &SignedRequest) -> Value {
+        Ledger::new(&fx.store, &fx.node)
+            .find_receipt(&fx.ledger(), &request.digest().unwrap())
+            .unwrap()
+            .expect("the request has a receipt")
+            .body
+            .result
+    }
+
+    fn stage_body(request_digest: &str, coordinate: ExactCoordinate) -> StageBody {
+        StageBody {
+            schema: STAGE_SCHEMA.to_owned(),
+            node_fingerprint: "c".repeat(64),
+            request_digest: request_digest.to_owned(),
+            catalog_remote: "registry".to_owned(),
+            catalog_namespace: "official".to_owned(),
+            coordinate,
+            object_hashes: Default::default(),
+            blob_hashes: Default::default(),
+            staged_at: "2026-12-08T00:00:00Z".to_owned(),
+        }
+    }
+
+    fn run(fx: &Fixture, host: &UpdateHost) -> ApplyReport {
+        apply_pending_offline_operations(fx.path(), host).unwrap()
+    }
+
+    #[test]
+    fn an_update_with_nothing_staged_is_refused_typed_and_the_start_goes_on_with_the_old_set() {
+        let fx = fixture();
+        let request = update_request(&fx, CatalogRollback::Refused);
+        fx.drop_request(&request);
+        let before = installed_bundle_names(fx.path()).unwrap();
+        let report = run(&fx, &UpdateHost { target: Some("t") });
+        // The refusal is a receipt and consumes the request; start-up is not
+        // stopped and nothing waits.
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        assert_eq!(report.waiting, 0);
+        let result = result_of(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_set_update_unstaged");
+        assert!(fx.inbox_names().is_empty());
+        // The node's set is unchanged: it starts on its old set.
+        assert_eq!(installed_bundle_names(fx.path()).unwrap(), before);
+    }
+
+    #[test]
+    fn a_host_that_cannot_apply_a_staged_update_refuses_typed() {
+        let fx = fixture();
+        let request = update_request(&fx, CatalogRollback::Refused);
+        fx.drop_request(&request);
+        let report = run(&fx, &UpdateHost { target: None });
+        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        let result = result_of(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_set_update_unavailable");
+    }
+
+    #[test]
+    fn an_operators_allowed_rollback_passes_the_rule_and_reaches_the_staged_record() {
+        let fx = fixture();
+        let request = update_request(&fx, CatalogRollback::Allowed);
+        fx.drop_request(&request);
+        run(&fx, &UpdateHost { target: Some("t") });
+        let result = result_of(&fx, &request);
+        assert_eq!(result["code"], "bundle_set_update_unstaged");
+    }
+
+    #[test]
+    fn a_staged_record_for_another_coordinate_is_refused_and_kept() {
+        let fx = fixture();
+        let request = update_request(&fx, CatalogRollback::Refused);
+        let digest = request.digest().unwrap();
+        let mut other = coordinate();
+        other.set_hash = "9".repeat(64);
+        let staged = StagedUpdate::sign(stage_body(&digest, other), fx.node.signing_key()).unwrap();
+        write_stage(
+            &crate::offline_operation::store::Store::for_app_root(fx.path()),
+            &staged,
+        )
+        .unwrap();
+        fx.drop_request(&request);
+        let report = run(&fx, &UpdateHost { target: Some("t") });
+        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        let result = result_of(&fx, &request);
+        assert_eq!(result["code"], "bundle_set_update_stage_mismatch");
+        // The refusal keeps the record, so the same request refuses
+        // identically until it is withdrawn.
+        let store = crate::offline_operation::store::Store::for_app_root(fx.path());
+        assert!(matches!(
+            store.read_stage(&digest, 1 << 20).unwrap(),
+            crate::offline_operation::store::Read::Bytes(_)
+        ));
+    }
+
+    #[test]
+    fn a_staged_record_signed_by_another_key_is_refused_invalid_and_kept() {
+        let fx = fixture();
+        let request = update_request(&fx, CatalogRollback::Refused);
+        let digest = request.digest().unwrap();
+        let other_key = lillux::crypto::SigningKey::from_bytes(&[99; 32]);
+        let staged = StagedUpdate::sign(stage_body(&digest, coordinate()), &other_key).unwrap();
+        write_stage(
+            &crate::offline_operation::store::Store::for_app_root(fx.path()),
+            &staged,
+        )
+        .unwrap();
+        fx.drop_request(&request);
+        let report = run(&fx, &UpdateHost { target: Some("t") });
+        assert!(report.stopped.is_none(), "{:?}", report.stopped);
+        assert_eq!(
+            result_of(&fx, &request)["code"],
+            "bundle_set_update_stage_invalid"
+        );
+        let store = crate::offline_operation::store::Store::for_app_root(fx.path());
+        assert!(matches!(
+            store.read_stage(&digest, 1 << 20).unwrap(),
+            crate::offline_operation::store::Read::Bytes(_)
+        ));
+    }
+}

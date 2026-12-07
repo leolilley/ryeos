@@ -64,8 +64,6 @@ pub struct BundleSetUpdateArguments {
     /// the stored high-water. A string, not a boolean, because a grant binds an
     /// argument by string equality; always stated, never defaulted.
     pub catalog_rollback: CatalogRollback,
-    /// The digest of the node-signed staged record, one per request digest.
-    pub staged_record: String,
 }
 
 impl BundleSetUpdateArguments {
@@ -83,7 +81,6 @@ impl BundleSetUpdateArguments {
             ("set attestation", &self.coordinate.set_attestation_hash),
             ("set", &self.coordinate.set_hash),
             ("expected bundle set", &self.expected_bundle_set),
-            ("staged record", &self.staged_record),
         ] {
             ensure!(
                 is_digest(value),
@@ -337,7 +334,6 @@ mod tests {
             },
             expected_bundle_set: h('6'),
             catalog_rollback: CatalogRollback::Refused,
-            staged_record: h('7'),
         }
     }
 

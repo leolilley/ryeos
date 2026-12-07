@@ -91,7 +91,7 @@ impl StagedUpdate {
         })
     }
 
-    /// The digest a signed request names in `staged_record`.
+    /// The record's own digest, for a receipt or a log line.
     pub fn digest(&self) -> Result<String> {
         digest_of(&self.body)
     }
@@ -126,13 +126,13 @@ pub fn write_stage(store: &Store, staged: &StagedUpdate) -> Result<()> {
 }
 
 /// Read the staged record of `request_digest` and verify it: the node
-/// signature, the name it is stored under, and the digest the signed request
-/// names. A missing record is `bundle_set_update_unstaged`; one that does not
+/// signature and that it names this request (the request is signed before
+/// anything is staged, so it cannot name the record; the record, node-signed
+/// at submit, names the request). A missing record is `bundle_set_update_unstaged`; one that does not
 /// verify is `bundle_set_update_stage_invalid`. Nothing is fetched.
 pub fn read_verified_stage(
     store: &Store,
     request_digest: &str,
-    expected_digest: &str,
     node_key: &VerifyingKey,
 ) -> Result<StagedUpdate> {
     let bytes = match store.read_stage(request_digest, MAX_STAGE_BYTES)? {
@@ -154,14 +154,6 @@ pub fn read_verified_stage(
         return Err(
             StageRefusal::new(STAGE_INVALID, "the record belongs to a different request").into(),
         );
-    }
-    let digest = staged.digest()?;
-    if digest != expected_digest {
-        return Err(StageRefusal::new(
-            STAGE_INVALID,
-            "the record's digest is not the one the signed request names",
-        )
-        .into());
     }
     Ok(staged)
 }
@@ -253,18 +245,12 @@ mod tests {
     }
 
     #[test]
-    fn a_staged_record_round_trips_and_matches_its_named_digest() {
+    fn a_staged_record_round_trips_under_the_request_it_names() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir);
         let staged = StagedUpdate::sign(body(&h('a'), &[&h('1')]), &key()).unwrap();
         write_stage(&store, &staged).unwrap();
-        let read = read_verified_stage(
-            &store,
-            &h('a'),
-            &staged.digest().unwrap(),
-            &key().verifying_key(),
-        )
-        .unwrap();
+        let read = read_verified_stage(&store, &h('a'), &key().verifying_key()).unwrap();
         assert_eq!(read, staged);
     }
 
@@ -272,8 +258,7 @@ mod tests {
     fn missing_staged_material_is_refused_unstaged_and_nothing_is_fetched() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir);
-        let error =
-            read_verified_stage(&store, &h('a'), &h('9'), &key().verifying_key()).unwrap_err();
+        let error = read_verified_stage(&store, &h('a'), &key().verifying_key()).unwrap_err();
         assert_eq!(code(&error), UNSTAGED);
     }
 
@@ -284,24 +269,7 @@ mod tests {
         let other = SigningKey::from_bytes(&[82; 32]);
         let staged = StagedUpdate::sign(body(&h('a'), &[&h('1')]), &other).unwrap();
         write_stage(&store, &staged).unwrap();
-        let error = read_verified_stage(
-            &store,
-            &h('a'),
-            &staged.digest().unwrap(),
-            &key().verifying_key(),
-        )
-        .unwrap_err();
-        assert_eq!(code(&error), STAGE_INVALID);
-    }
-
-    #[test]
-    fn a_digest_the_request_does_not_name_is_invalid() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = store(&dir);
-        let staged = StagedUpdate::sign(body(&h('a'), &[&h('1')]), &key()).unwrap();
-        write_stage(&store, &staged).unwrap();
-        let error =
-            read_verified_stage(&store, &h('a'), &h('9'), &key().verifying_key()).unwrap_err();
+        let error = read_verified_stage(&store, &h('a'), &key().verifying_key()).unwrap_err();
         assert_eq!(code(&error), STAGE_INVALID);
     }
 
@@ -313,13 +281,7 @@ mod tests {
         store
             .queue_stage(&h('d'), &serde_json::to_vec(&staged).unwrap())
             .unwrap();
-        let error = read_verified_stage(
-            &store,
-            &h('d'),
-            &staged.digest().unwrap(),
-            &key().verifying_key(),
-        )
-        .unwrap_err();
+        let error = read_verified_stage(&store, &h('d'), &key().verifying_key()).unwrap_err();
         assert_eq!(code(&error), STAGE_INVALID);
     }
 

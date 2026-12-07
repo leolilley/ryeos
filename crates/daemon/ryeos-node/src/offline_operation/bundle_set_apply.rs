@@ -114,12 +114,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleSetUpdateArguments) -> Resu
 
     let store = Store::for_app_root(app_root);
     let node_key = ctx.node.signing_key().verifying_key();
-    let staged = read_verified_stage(
-        &store,
-        ctx.request_digest,
-        &arguments.staged_record,
-        &node_key,
-    )?;
+    let staged = read_verified_stage(&store, ctx.request_digest, &node_key)?;
     if staged.body.coordinate != arguments.coordinate
         || staged.body.catalog_remote != arguments.catalog_remote
         || staged.body.catalog_namespace != arguments.catalog_namespace

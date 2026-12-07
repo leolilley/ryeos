@@ -1301,7 +1301,6 @@ mod node_signed_tests {
             },
             expected_bundle_set: h('6'),
             catalog_rollback: RollbackMode::Refused,
-            staged_record: h('7'),
         };
         SignedRequest::sign(
             RequestBody {
