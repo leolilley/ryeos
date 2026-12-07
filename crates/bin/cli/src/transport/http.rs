@@ -11,7 +11,7 @@ pub use ryeos_client_transport::http::{
     SseEvent, read_daemon_bind, resolve_daemon_url, signed_client,
 };
 
-/// Print a node's trust notice to stderr, once per command session, when a
+/// Print a node's trust notice once per command session, when a
 /// response carries one: the node trusts a publicly known key, so anyone can
 /// sign code it loads. It is read from the response itself or from its
 /// `result`, the shape of a service answer.
@@ -24,7 +24,10 @@ fn show_trust_notice(response: &Value) {
     if let Some(notice) = notice
         && !SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed)
     {
-        eprintln!("notice: {notice}");
+        // A notice that cannot be written must not fail the call it rode on.
+        let _ = crate::tty::Console::detect(false).warning(&crate::tty::Diagnostic::warning(
+            format!("notice: {notice}"),
+        ));
     }
 }
 

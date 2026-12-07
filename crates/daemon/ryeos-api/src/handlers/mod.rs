@@ -76,6 +76,8 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;
+#[cfg(test)]
+mod known_public_admission_tests;
 pub(crate) mod lane_update;
 pub mod launch_cancel;
 pub mod launch_status;
@@ -161,8 +163,6 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
-#[cfg(test)]
-mod known_public_admission_tests;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;

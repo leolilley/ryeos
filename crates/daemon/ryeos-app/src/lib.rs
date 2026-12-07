@@ -69,9 +69,9 @@ pub mod ignore;
 pub mod io;
 pub mod item_revised;
 pub mod item_trust;
-pub mod known_public_admission;
 pub(crate) mod keys;
 pub mod kind_profiles;
+pub mod known_public_admission;
 pub mod launch_metadata;
 pub mod launch_stage_timings;
 #[cfg(any(test, feature = "test-support"))]
