@@ -256,7 +256,7 @@ pub fn prepare(state_path: &Path, owned: &[&Path], placement: Placement) -> Resu
     lillux::crypto::test_unlock::write_platform_source_file(&unlock_path)
         .map_err(anyhow::Error::msg)
         .context("write the test unlock as a platform unlock file")?;
-    chown_tree(&[unlock_path.clone()], uid, gid)?;
+    chown_tree(std::slice::from_ref(&unlock_path), uid, gid)?;
     let binding = ryeos_node::host_runtime::HostRuntimeBinding::capture(
         &app_root,
         identity.verified_fingerprint()?,
