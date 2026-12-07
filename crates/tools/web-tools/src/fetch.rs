@@ -263,7 +263,7 @@ fn build_client(
 fn check_not_proxied(url: &Url, env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<()> {
     match ryeos_http_egress::proxy_for(url, env) {
         Some(proxy) => Err(anyhow!(
-            "fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. Turn private-network blocking off in the operator's fetch config to fetch through a proxy",
+            "fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. To fetch through a proxy, the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml` and the tool call passes `block_private_networks: false`",
             url.host_str().unwrap_or("the target")
         )),
         None => Ok(()),
