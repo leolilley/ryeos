@@ -1876,7 +1876,7 @@ fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<Pri
         return PrincipalStore::resolve_with(&resolver, &user_principal_id);
     }
     require_local_store_principal(ctx, state)?;
-    PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)
+    PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)
 }
 
 async fn locked_principal_store(
@@ -1891,7 +1891,7 @@ async fn locked_principal_store(
         return PrincipalStore::locked_with(&resolver, &user_principal_id).await;
     }
     require_local_store_principal(ctx, state)?;
-    PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await
+    PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await
 }
 
 fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
@@ -2049,7 +2049,7 @@ pub(crate) fn authorize_launch_project(
     let requested = canonical_project_root(requested_root, &state.config.app_root)?;
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
-    let store = PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)?;
+    let store = PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)?;
     let registered_project_id = store
         .load_projects()?
         .projects
@@ -2070,7 +2070,7 @@ pub(crate) async fn lock_launch_project_registration(
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
     let store = if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-        PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await?
+        PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await?
     } else {
         let resolver = HostedPrincipalResolver::for_app_root(
             &state.config.app_root,

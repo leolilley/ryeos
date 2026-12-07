@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T20:26:25Z:b709841e3ce223d0593d06bb67bdcf56d972311f1848c9ba163652c11aac902a:NF6+oqtuO+KUYz4+Zw/7y2FPZ7wXz7I0px8D1TOXmNd4PsRPCYnMuUjekFD3p8YJU5BU/VClNogHYfhuyrQrBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:21:46Z:05e8759481bf54a3be52d5e591ad6653c3b7bb9594cbadc47275ca7d8f29cabb:dEMnLSbv/EO3JqAuANB7yiTZeLRRPyL7MDKLY5plG2tJ+Sj84p5xzoI6BHs2fpz62AJhlADPzm+rGQkeMSGbBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -479,6 +479,44 @@ class NotesBody(unittest.TestCase):
         result = self.body()
         self.assertEqual(result.returncode, 1)
         self.assertIn("no release body", result.stderr)
+
+    def test_a_stable_body_folds_in_each_rc_then_the_pending_entries(self):
+        self.repo.write("release-notes/v0.6.0-rc.2.md", "# t\n\n## Cuts\n\n### second\nrc2 entry\n")
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\n### first\nrc1 entry\n")
+        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\n### late\npost-rc entry\n")
+        self.repo.commit("notes")
+        result = self.body("0.6.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "# ryeos 0.6.0\n\n"
+            "## 0.6.0-rc.1\n\n### Cuts\n\n#### first\nrc1 entry\n\n"
+            "## 0.6.0-rc.2\n\n### Cuts\n\n#### second\nrc2 entry\n\n"
+            "## Since 0.6.0-rc.2\n\n### Cuts\n\n#### late\npost-rc entry\n",
+        )
+
+    def test_a_stable_body_without_post_rc_entries_is_the_rc_notes(self):
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nrc1 entry\n")
+        self.repo.write("release-notes/pending.md", self.HEADER)
+        self.repo.commit("notes")
+        result = self.body("0.6.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "# ryeos 0.6.0\n\n## 0.6.0-rc.1\n\n### Cuts\n\nrc1 entry\n")
+
+    def test_a_stable_body_refuses_an_empty_rc_notes_file(self):
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\nno sections\n")
+        self.repo.commit("notes")
+        result = self.body("0.6.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rc's notes cannot be empty", result.stderr)
+
+    def test_an_rc_body_never_folds_in_other_rcs(self):
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nrc1 entry\n")
+        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\nrc2 pending\n")
+        self.repo.commit("notes")
+        result = self.body("0.6.0-rc.2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.2\n\n## Cuts\n\nrc2 pending\n")
 
     def test_the_versions_own_file_wins_over_pending(self):
         self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\npending entry\n")

@@ -21,6 +21,11 @@ impl Default for StopOptions {
     }
 }
 
+/// The start of the error a stop gives when the node was asked to stop and
+/// had not exited when the timeout ended. A reader that must tell this from
+/// the stop's other failures matches on it.
+pub const GRACEFUL_STOP_TIMEOUT: &str = "timed out waiting for graceful shutdown";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopReport {
     pub status: LifecycleStatus,
@@ -250,7 +255,7 @@ pub async fn stop_with_progress(
             if forced {
                 bail!("daemon remained live after pidfd SIGKILL escalation");
             }
-            bail!("timed out waiting for graceful shutdown; try: ryeos stop --force");
+            bail!("{GRACEFUL_STOP_TIMEOUT}; try: ryeos stop --force");
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -395,9 +400,14 @@ impl LiveDaemonTarget {
     }
 }
 
+/// Bound on one identity exchange with a live daemon. The exchange pins the
+/// peer and carries a signed proof, so the short budget of an ordinary
+/// lifecycle RPC is not its bound.
+pub(crate) const IDENTITY_PROOF_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Pin the live daemon and run the identity exchange on the same connection.
 pub(crate) async fn pin_live_daemon(env: &LocalLifecycleEnv) -> Result<LiveDaemonTarget> {
-    let timeout = env.rpc_timeout();
+    let timeout = IDENTITY_PROOF_TIMEOUT;
     let app_root = env.config().app_root.clone();
     for candidate in env.uds_candidates() {
         let app_root = app_root.clone();
@@ -502,6 +512,94 @@ mod tests {
             capacity_error: None,
         };
         assert!(!supervisor_force_applies(&stopped, true));
+    }
+
+    /// A fake daemon that answers `lifecycle.identity_proof` correctly but
+    /// only after a delay, signing with a real node identity. The stop's
+    /// identity exchange must wait for it.
+    #[tokio::test]
+    async fn slow_identity_proof_is_pinned_within_the_identity_bound() {
+        use std::io::{Read as _, Write as _};
+
+        let delay = Duration::from_millis(1500);
+        assert!(delay > LocalLifecycleEnv::RPC_TIMEOUT);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app_root = tmp.path().join("state");
+        let identity_dir = app_root.join(".ryeos/node/identity");
+        std::fs::create_dir_all(&identity_dir).unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::create(
+            &identity_dir.join("private_key.pem"),
+        )
+        .unwrap();
+        node.write_public_identity(&identity_dir.join("public-identity.json"))
+            .unwrap();
+
+        let socket_dir = tmp.path().join("runtime");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        let authority = lillux::PinnedDirectory::open(&socket_dir).unwrap().unwrap();
+        authority.tighten_owner_private_directory().unwrap();
+        let listener = lillux::OwnerPrivateLocalDuplexListener::bind(&authority, "slow").unwrap();
+        let config = NodeConfig {
+            app_root,
+            bind: "127.0.0.1:7400".parse().unwrap(),
+            uds_path: listener.endpoint().to_path_buf(),
+        };
+        let env = LocalLifecycleEnv::from_config(config);
+
+        // The only client is this process, so its credentials are the ones
+        // the kernel reports for the accepted connection.
+        let own = lillux::current_process_credentials();
+        let server = std::thread::spawn(move || {
+            let mut stream = listener
+                .accept_before(lillux::time::MonotonicDeadline::after(Duration::from_secs(
+                    5,
+                )))
+                .unwrap()
+                .unwrap();
+            let mut length = [0u8; 4];
+            stream.read_exact(&mut length).unwrap();
+            let mut frame = vec![0u8; u32::from_be_bytes(length) as usize];
+            stream.read_exact(&mut frame).unwrap();
+            let request: serde_json::Value = rmp_serde::from_slice(&frame).unwrap();
+            assert_eq!(
+                request["method"],
+                crate::daemon_identity::IDENTITY_PROOF_METHOD
+            );
+            std::thread::sleep(delay);
+            let answer = crate::daemon_identity::answer_identity_proof(
+                &request["params"],
+                own,
+                own.pid,
+                Some(&node),
+                || Ok("ab".repeat(32)),
+            )
+            .unwrap();
+            let reply = rmp_serde::to_vec_named(&serde_json::json!({
+                "request_id": request["request_id"],
+                "result": answer,
+            }))
+            .unwrap();
+            stream
+                .write_all(&u32::try_from(reply.len()).unwrap().to_be_bytes())
+                .unwrap();
+            stream.write_all(&reply).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let started = Instant::now();
+        let target = pin_live_daemon(&env).await.unwrap();
+        let elapsed = started.elapsed();
+        server.join().unwrap();
+        assert!(
+            elapsed > LocalLifecycleEnv::RPC_TIMEOUT,
+            "the exchange took {elapsed:?}, so it does not show the old bound failing"
+        );
+        assert_eq!(target.pid(), own.pid);
+        assert!(matches!(
+            target.identity(),
+            crate::daemon_identity::DaemonIdentity::Proven { .. }
+        ));
     }
 
     #[tokio::test]
