@@ -244,3 +244,8 @@ path = "tests/bundle_release_bootstrap_e2e.rs"
 [[test]]
 name = "job_memory_limit_e2e"
 path = "tests/job_memory_limit_e2e.rs"
+
+# needs the bundle-source bundle set: routed by its coverage entry (bundle_set) to the bundle-source job.
+[[test]]
+name = "native_channel_pull_e2e"
+path = "tests/native_channel_pull_e2e.rs"

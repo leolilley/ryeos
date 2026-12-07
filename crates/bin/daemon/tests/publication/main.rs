@@ -6,7 +6,6 @@
 
 mod handler_route_http_e2e;
 mod keyless_static_routes_e2e;
-mod native_channel_pull_e2e;
 mod public_page_e2e;
 mod public_route_gating_e2e;
 mod public_route_install_e2e;
