@@ -21,6 +21,11 @@ mod brand;
 mod capabilities;
 mod diagnostic;
 mod document;
+#[allow(
+    dead_code,
+    reason = "the onboarding flow calls the first-run key step when its page lands"
+)]
+pub(crate) mod first_run_key;
 pub(crate) mod help_flow;
 pub(crate) mod interaction;
 pub(crate) mod onboarding_flow;

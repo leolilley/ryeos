@@ -62,7 +62,7 @@ struct AddKeyRequest {
 
 /// A key that signs principal events: its identity, and a way to sign that
 /// names `summary` to the person at the prompt.
-trait EventSigner {
+pub(crate) trait EventSigner {
     /// `fp:<hex>` of the key.
     fn fingerprint(&self) -> &str;
     /// The public key in the record's tagged form, `ed25519:<base64>`.
@@ -125,7 +125,7 @@ impl EventSigner for WalletSigner {
 }
 
 /// A key in the form a principal record stores: `ed25519:<base64>`.
-fn tagged_public(key: &VerifyingKey) -> String {
+pub(crate) fn tagged_public(key: &VerifyingKey) -> String {
     format!(
         "{}:{}",
         lillux::crypto::KeyAlgorithm::Ed25519.tag(),
@@ -149,7 +149,7 @@ fn decode_public(encoded: &str) -> Result<VerifyingKey> {
     VerifyingKey::from_bytes(&array).map_err(|error| anyhow!("a public key is invalid: {error}"))
 }
 
-fn fingerprint_of(key: &VerifyingKey) -> String {
+pub(crate) fn fingerprint_of(key: &VerifyingKey) -> String {
     format!("fp:{}", lillux::signature::compute_fingerprint(key))
 }
 
@@ -410,7 +410,7 @@ fn extend_record(
 /// Verify `record` with no node's owner facts. These verbs read no node, so
 /// every key is judged under the principal-key row; the node judges the record
 /// again with its own facts when it is pinned.
-fn verify_offline(
+pub(crate) fn verify_offline(
     record: &PrincipalRecord,
 ) -> std::result::Result<VerifiedPrincipalRecord, ryeos_engine::trust::PrincipalRecordRefusal> {
     record.verify_owned(&ryeos_engine::trust::PrincipalOwnerFacts::default())
@@ -543,6 +543,17 @@ fn add_key_one_step(
     signer: &dyn EventSigner,
     console: &crate::tty::Console,
 ) -> Result<(PrincipalRecord, VerifiedPrincipalRecord)> {
+    add_key_with(record, subject, signer, &mut |lines| show(console, lines))
+}
+
+/// [`add_key_one_step`] with the caller choosing how the person is shown the
+/// event before either key signs.
+pub(crate) fn add_key_with(
+    record: &PrincipalRecord,
+    subject: &dyn EventSigner,
+    signer: &dyn EventSigner,
+    show_lines: &mut dyn FnMut(&[String]) -> Result<()>,
+) -> Result<(PrincipalRecord, VerifiedPrincipalRecord)> {
     let verified = verified_of(record)?;
     let body = build_body(
         record,
@@ -553,7 +564,7 @@ fn add_key_one_step(
         signer.fingerprint(),
     )?;
     let lines = describe(record, &verified, &body);
-    show(console, &lines)?;
+    show_lines(&lines)?;
     let subject_signature = sign_body(subject, &lines, &body)?;
     let signature = sign_body(signer, &lines, &body)?;
     extend_record(
@@ -574,6 +585,20 @@ fn single_signature_event(
     signer: &dyn EventSigner,
     console: &crate::tty::Console,
 ) -> Result<(PrincipalRecord, VerifiedPrincipalRecord)> {
+    single_signature_event_with(record, kind, subject_fp, signer, &mut |lines| {
+        show(console, lines)
+    })
+}
+
+/// [`single_signature_event`] with the caller choosing how the person is shown
+/// the event before the key signs.
+pub(crate) fn single_signature_event_with(
+    record: &PrincipalRecord,
+    kind: PrincipalEventKind,
+    subject_fp: &str,
+    signer: &dyn EventSigner,
+    show_lines: &mut dyn FnMut(&[String]) -> Result<()>,
+) -> Result<(PrincipalRecord, VerifiedPrincipalRecord)> {
     let verified = verified_of(record)?;
     let body = build_body(
         record,
@@ -584,7 +609,7 @@ fn single_signature_event(
         signer.fingerprint(),
     )?;
     let lines = describe(record, &verified, &body);
-    show(console, &lines)?;
+    show_lines(&lines)?;
     let signature = sign_body(signer, &lines, &body)?;
     extend_record(
         record,

@@ -22,6 +22,15 @@ pub(crate) enum Phase {
     Complete,
 }
 
+/// Where the person's identity key came from, when that matters to first run.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IdentityOrigin {
+    /// Created by web sign-up: the web service saw this identity's recovery
+    /// words, so first run offers to replace them.
+    Web,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Journal {
@@ -40,6 +49,16 @@ pub(crate) struct Journal {
     pub model_name: Option<String>,
     #[serde(default)]
     pub bundles_verified: Option<usize>,
+    /// `fp:<hex>` of the key the person's recovery words stand for, once the
+    /// first-run key step has added it to the person's principal record.
+    #[serde(default)]
+    pub recovery_words_key: Option<String>,
+    #[serde(default)]
+    pub identity_origin: Option<IdentityOrigin>,
+    /// `fp:<hex>` of the recovery-words key the web service generated and saw,
+    /// until first run revokes it.
+    #[serde(default)]
+    pub web_words_key: Option<String>,
 }
 
 impl Default for Journal {
@@ -53,6 +72,9 @@ impl Default for Journal {
             provider_id: None,
             model_name: None,
             bundles_verified: None,
+            recovery_words_key: None,
+            identity_origin: None,
+            web_words_key: None,
         }
     }
 }
