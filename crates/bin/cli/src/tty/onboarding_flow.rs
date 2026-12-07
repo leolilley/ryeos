@@ -118,7 +118,11 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
         ryeos_node::supervision::InstalledService::discover_app_root(&options.init.app_root)?
             .is_some();
     let needs_host_service = !service_found && ryeos_node::init_needs_host_service(&options.init)?;
-    if first_run_steps(needs_host_service, service_found).contains(&FirstRunStep::HostService) {
+    let steps = first_run_steps(needs_host_service, service_found);
+    if steps.contains(&FirstRunStep::KeyCustody) {
+        key_custody_step(&mut ui, &options.init).await?;
+    }
+    if steps.contains(&FirstRunStep::HostService) {
         match host_service_step(&mut ui, &options.init).await? {
             HostServiceOutcome::Ready => {}
             HostServiceOutcome::Stopped { reason, next } => {
@@ -388,6 +392,13 @@ async fn run_core_initialization(
             }
         }
     }
+}
+
+/// The slot for the key wallet's first-run step (the password and the
+/// recovery words, shown once). Nothing runs here until that step exists, and
+/// a first run that still writes a plain private key is not accepted.
+async fn key_custody_step(_ui: &mut FlowUi, _init: &InitOptions) -> Result<()> {
+    Ok(())
 }
 
 /// Show the proposed node ceilings, confirm them, and provision the host
