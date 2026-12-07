@@ -209,6 +209,39 @@ async fn unlock(
     }
 }
 
+/// SHA-256 of this process's own executable image, computed at most once.
+///
+/// A digest taken once stays true for the life of the process: the kernel
+/// refuses writes to the file of an executing image (ETXTBSY), and replacing
+/// that file on disk by rename or unlink, as an upgrade does, leaves
+/// `/proc/self/exe` pointing at the original inode. The bytes of the running
+/// image therefore never change after start. Hashing a large binary on every
+/// proof made a proof slower than a caller's deadline on a loaded host.
+static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<std::result::Result<String, String>> =
+    std::sync::OnceLock::new();
+
+/// The cached digest of this process's own executable image; the first call
+/// computes it, later calls clone it. A failure to read the image is cached
+/// and reported on every call.
+pub(crate) fn own_executable_sha256() -> Result<String> {
+    OWN_EXECUTABLE_SHA256
+        .get_or_init(|| lillux::current_executable_sha256().map_err(|error| format!("{error:#}")))
+        .clone()
+        .map_err(|message| anyhow::anyhow!("{message}"))
+}
+
+/// Compute the executable digest now, so the first identity proof does not
+/// pay for it. A failure is logged and does not stop the daemon: proofs then
+/// report it as unavailable.
+pub fn prime_own_executable_sha256() {
+    if let Err(error) = own_executable_sha256() {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "cannot digest the daemon executable; identity proofs will be unavailable"
+        );
+    }
+}
+
 /// Answer `lifecycle.identity_proof`. The daemon builds the whole signed body
 /// itself from the kernel's peer credentials, its own pid and image, and the
 /// caller's challenge; nothing else of the request is signed. Before the node
@@ -235,7 +268,7 @@ async fn identity_proof(
             client,
             lillux::current_process_credentials().pid,
             signer.as_deref(),
-            lillux::current_executable_sha256,
+            own_executable_sha256,
         )
     })
     .await;
@@ -462,6 +495,18 @@ fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_executable_digest_is_computed_once_and_repeated() {
+        let first = own_executable_sha256().unwrap();
+        let second = own_executable_sha256().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 64);
+        let cached = OWN_EXECUTABLE_SHA256
+            .get()
+            .expect("the first call fills the cache");
+        assert_eq!(cached.as_ref().unwrap(), &first);
+    }
 
     #[test]
     fn unknown_method_preserves_code_message_and_request_id() {
