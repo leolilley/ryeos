@@ -9,8 +9,10 @@ mod birth_tests;
 mod core_tests;
 mod launch_tests;
 mod lineage_tests;
+mod turn_metrics_tests;
 mod workspace_handoff_tests;
 mod workspace_input_roots_tests;
+mod workspace_release_tests;
 
 pub(super) fn projected_event_fixture(
     durability: ryeos_state::objects::EventDurability,
@@ -1247,4 +1249,141 @@ pub(super) fn birth_unspawned_in_process_child(
         )
         .expect("publish in-process child");
     (owner, unspawned)
+}
+
+/// A workspace reserved and being constructed, with its root on disk under
+/// `executions`.
+fn constructing_workspace(store: &StateStore, executions: &Path, workspace_id: &str) -> PathBuf {
+    let root = executions.join(workspace_id);
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    std::fs::write(root.join("project/file"), b"content").unwrap();
+    store
+        .reserve_execution_workspace(workspace_id, &"a".repeat(64), root.to_str().unwrap())
+        .unwrap();
+    store
+        .transition_execution_workspace(
+            workspace_id,
+            &[runtime_db::WorkspaceState::Reserved],
+            runtime_db::WorkspaceState::Constructing,
+            None,
+        )
+        .unwrap();
+    root
+}
+
+fn workspace_state(store: &StateStore, workspace_id: &str) -> runtime_db::WorkspaceState {
+    store
+        .execution_workspace(workspace_id)
+        .unwrap()
+        .unwrap()
+        .state
+}
+
+#[test]
+fn releasing_an_unclaimed_workspace_removes_its_root_and_closes_its_row() {
+    let store = test_store();
+    let executions = tempdir().unwrap();
+    let root = constructing_workspace(&store, executions.path(), "pre-released");
+    let token = store.mint_workspace_release_token("pre-released").unwrap();
+
+    assert!(
+        store
+            .release_unclaimed_execution_workspace("pre-released", token, executions.path())
+            .unwrap()
+    );
+    assert!(!root.exists());
+    assert_eq!(
+        workspace_state(&store, "pre-released"),
+        runtime_db::WorkspaceState::Closed
+    );
+    // The token ended with the release.
+    assert!(
+        !store
+            .release_unclaimed_execution_workspace("pre-released", token, executions.path())
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_claimed_workspace_is_never_released() {
+    let store = test_store();
+    let executions = tempdir().unwrap();
+    let root = constructing_workspace(&store, executions.path(), "pre-claimed");
+    let token = store.mint_workspace_release_token("pre-claimed").unwrap();
+    // The claim lands between the mint and the drop of the request's guard.
+    store
+        .lock()
+        .unwrap()
+        .runtime_db
+        .claim_workspace_construction("pre-claimed", "T-claimer", "owner")
+        .unwrap();
+
+    assert!(
+        !store
+            .release_unclaimed_execution_workspace("pre-claimed", token, executions.path())
+            .unwrap()
+    );
+    assert!(root.join("project/file").exists());
+    assert_eq!(
+        workspace_state(&store, "pre-claimed"),
+        runtime_db::WorkspaceState::Constructing
+    );
+}
+
+#[test]
+fn a_released_workspace_can_no_longer_be_claimed() {
+    let store = test_store();
+    let executions = tempdir().unwrap();
+    constructing_workspace(&store, executions.path(), "pre-late");
+    let token = store.mint_workspace_release_token("pre-late").unwrap();
+    assert!(
+        store
+            .release_unclaimed_execution_workspace("pre-late", token, executions.path())
+            .unwrap()
+    );
+    assert!(
+        store
+            .lock()
+            .unwrap()
+            .runtime_db
+            .claim_workspace_construction("pre-late", "T-late", "owner")
+            .is_err()
+    );
+}
+
+#[test]
+fn a_replaced_release_token_cannot_release_the_workspace() {
+    let store = test_store();
+    let executions = tempdir().unwrap();
+    let root = constructing_workspace(&store, executions.path(), "pre-reminted");
+    let stale = store.mint_workspace_release_token("pre-reminted").unwrap();
+    let current = store.mint_workspace_release_token("pre-reminted").unwrap();
+
+    assert!(
+        !store
+            .release_unclaimed_execution_workspace("pre-reminted", stale, executions.path())
+            .unwrap()
+    );
+    assert!(root.exists());
+    assert!(
+        store
+            .release_unclaimed_execution_workspace("pre-reminted", current, executions.path())
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_release_never_removes_a_path_other_than_the_workspaces_own_child() {
+    let store = test_store();
+    let executions = tempdir().unwrap();
+    let elsewhere = tempdir().unwrap();
+    let root = constructing_workspace(&store, elsewhere.path(), "pre-elsewhere");
+    let token = store.mint_workspace_release_token("pre-elsewhere").unwrap();
+
+    assert!(
+        store
+            .release_unclaimed_execution_workspace("pre-elsewhere", token, executions.path())
+            .is_err()
+    );
+    assert!(root.join("project/file").exists());
 }

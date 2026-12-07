@@ -22,7 +22,8 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
     def test_local_dev_publication_does_not_bypass_official_artifact_gate(self):
         release = (ROOT / "Dockerfile.release").read_text()
         self.assertIn("ARG CONTAINED_PUBLICATION_STAGE=published", release)
-        self.assertIn("package-bundle-artifact.sh", docker_stage(release, "published"))
+        self.assertIn("package-bundle-artifact.sh", docker_stage(release, "bundle-packaging"))
+        self.assertIn("--from=bundle-packaging", docker_stage(release, "published"))
         self.assertNotIn("package-bundle-artifact.sh", docker_stage(release, "compiled-publication"))
         self.assertIn("PUBLISHER_DEV_TRUST.toml", docker_stage(release, "development-publication"))
         self.assertIn("--from=published", docker_stage(release, "bundle-artifact"))
@@ -35,6 +36,86 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         dev = (ROOT / "docker-bake.contained-dev.hcl").read_text()
         self.assertIn('CONTAINED_PUBLICATION_STAGE = "development-publication"', dev)
         self.assertNotIn("type=registry", dev)
+
+    # The glibc each Debian base provides. A runner stage on a base not listed
+    # here is refused, so a new base is added with its number.
+    BASE_GLIBC = {"bullseye": (2, 31), "bookworm": (2, 36), "trixie": (2, 41)}
+    # What marks a stage as running the node: the commands, and the helpers in
+    # scripts/pkg/bundle-sets.sh that run `ryeos init` for it.
+    NODE_RUNNERS = (
+        "package-bundle-artifact.sh",
+        "ryeos init",
+        "--ryeos-bin",
+        "/verify/",
+        "ryeos_init_every_profile",
+    )
+
+    def node_glibc_floor(self):
+        source = (ROOT / "crates/kernel/lillux/src/host_floor.rs").read_text()
+        found = re.search(
+            r"pub const GLIBC_FLOOR: GlibcVersion = GlibcVersion \{\s*major: (\d+),\s*minor: (\d+),",
+            source,
+        )
+        self.assertIsNotNone(found, "GLIBC_FLOOR not found in host_floor.rs")
+        return int(found.group(1)), int(found.group(2))
+
+    def stages_running_the_node(self, release, floor):
+        """The stages that run the node, after refusing any whose FROM chain
+        ends on a base whose glibc is below `floor` or is not listed."""
+        defaults = dict(re.findall(r"(?m)^ARG (\w+)=(\S+)$", release))
+        froms = {
+            m.group(2): m.group(1)
+            for m in re.finditer(r"(?m)^FROM (\S+) AS (\S+)$", release)
+        }
+        checked = []
+        for name in froms:
+            body = "\n".join(
+                l for l in docker_stage(release, name).splitlines()
+                if not l.lstrip().startswith("#")
+            )
+            if not any(r in body for r in self.NODE_RUNNERS):
+                continue
+            ref, seen = froms[name], {name}
+            while True:
+                ref = re.sub(r"\$\{(\w+)\}", lambda m: defaults[m.group(1)], ref)
+                if ref not in froms:
+                    break
+                self.assertNotIn(ref, seen)
+                seen.add(ref)
+                ref = froms[ref]
+            provided = [v for base, v in self.BASE_GLIBC.items() if base in ref]
+            self.assertEqual(len(provided), 1, f"stage {name} runs the node on {ref}, a base with no listed glibc")
+            self.assertGreaterEqual(
+                provided[0], floor, f"stage {name} runs the node on {ref}, below the glibc floor"
+            )
+            checked.append(name)
+        return checked
+
+    def test_stages_that_run_the_node_meet_the_glibc_floor(self):
+        release = (ROOT / "Dockerfile.release").read_text()
+        checked = self.stages_running_the_node(release, self.node_glibc_floor())
+        for required in ("bundle-packaging", "rehearsal-packaging", "node-binaries-verify"):
+            self.assertIn(required, checked)
+
+    def test_the_stage_check_refuses_a_planted_stage_below_the_floor(self):
+        """Positive controls: the check must fail on a node-running stage whose
+        base is below the floor, directly or through a helper."""
+        release = (ROOT / "Dockerfile.release").read_text()
+        for command in (
+            "RUN ryeos init --non-interactive",
+            "RUN source scripts/pkg/bundle-sets.sh && ryeos_init_every_profile /build",
+        ):
+            bookworm = release + f"\nFROM debian:bookworm-slim AS planted\n{command}\n"
+            # Bookworm provides 2.36: below a floor of 2.39.
+            with self.assertRaisesRegex(AssertionError, "stage planted .* below the glibc floor"):
+                self.stages_running_the_node(bookworm, (2, 39))
+            bullseye = release + f"\nFROM debian:bullseye-slim AS planted\n{command}\n"
+            # Bullseye provides 2.31: below the node's own floor.
+            with self.assertRaisesRegex(AssertionError, "stage planted .* below the glibc floor"):
+                self.stages_running_the_node(bullseye, self.node_glibc_floor())
+        unlisted = release + "\nFROM alpine:3 AS planted\nRUN ryeos init\n"
+        with self.assertRaisesRegex(AssertionError, "no listed glibc"):
+            self.stages_running_the_node(unlisted, self.node_glibc_floor())
 
     def test_general_hosted_image_and_entrypoint_are_not_repurposed(self):
         general = (ROOT / "Dockerfile.hosted-workflow").read_text()
@@ -81,7 +162,7 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertRegex(profile, r"(?m)^\s+mode: enforce$")
         self.assertIn("implementation: linux-lillux", profile)
         self.assertIn("proc_filesystem: pid_namespace_nested", profile)
-        self.assertIn("version: 11", profile)
+        self.assertIn("version: 12", profile)
         self.assertIn("trusted_process_group_sessions: false", profile)
         self.assertNotIn("trusted_process_group_sessions: true", profile)
         self.assertNotIn("mode: unconfigured", profile)
@@ -93,6 +174,20 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertIn('target "contained-oci-hook-artifact"', bake)
         publish = (ROOT / ".github/workflows/publish-ryeosd.yml").read_text()
         self.assertNotIn("ryeos-contained-workflow", publish)
+
+    def test_release_workflow_carries_no_local_inference(self):
+        forbidden = (
+            "local-inference",
+            "local_inference",
+            "LOCAL_INFERENCE",
+            "qwen3",
+            "verify-local-inference-release",
+        )
+        path = ROOT / ".github/workflows/publish-ryeosd.yml"
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            for needle in forbidden:
+                if needle in line:
+                    self.fail(f"{path.name}:{number}: {needle!r} in: {line.strip()}")
 
     def test_hook_is_a_locked_workspace_product(self):
         workspace = (ROOT / "Cargo.toml").read_text()

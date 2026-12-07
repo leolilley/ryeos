@@ -1,5 +1,7 @@
 name: Publish RyeOS substrate image
 
+# Outputs are official: built from the substrate-v* tag push through the release
+# environment (dry runs use the dev key and never name the environment).
 # Temporary GitHub adapter for the same Docker target a RyeOS development node
 # can invoke directly. Normal bundle publication must not call this workflow.
 on:

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-26T04:14:00Z:7f9d5606efa4731e7bcac95f35947b9bfecc8c67401b0cc257aad9133c8951fe:wOoDaj2TyT656UdV9z/T5g6CCKVIU5j/GT69utUiN9/26gCunw3QbY8plN1b6GZ91+JMH3Yj8CxQUvItkl6FCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:8d87b216322ebf64ba965d5f9eea8860bb5a188d8a4f75edbcf220a5c335da55:pEZptFVgonZUcb7hCTHwGDcNdetLkxW4XwERabCc41JlIQJlqs8Xvix7yQs+y2au2BOf3GVXWKDPLoMwi1WEBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/knowledge"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked
@@ -113,6 +113,15 @@ execution:
     root_executable: true
     supports_interrupt: false
     supports_continuation: false
+# How a listing names an item of this kind: its authored `title`, then the
+# first level-one heading of its markdown body, read only from an item the
+# reader judges trusted; otherwise the leaf of its bare id.
+display_name:
+  authored: [title]
+  heading: true
+  heading_scan_bytes: 65536
+  max_chars: 120
+
 formats:
   - extensions: [".md"]
     parser: parser:ryeos/core/markdown/frontmatter

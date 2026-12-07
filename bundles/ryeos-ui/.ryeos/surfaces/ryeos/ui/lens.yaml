@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:22:50Z:25a3fd910f314a2aad271bbf7cdc6d30877d0d722241b434f8dfe45d6b8f6d90:2DTt4brTIFvNu4ITr24hvolIKKO1x5+JkhxK2uA8y57x5aVTPokuxDEAfE9JkjK4LktHPvyvsVZPl0QPTWQ6DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T09:27:14Z:93154a17c5c0a973d3d063b955ccd1fe587a0312caba8c81b01261860d62e0b3:7rLgV6cIs3ecMF3dDn1o9RkG3YWMXYb9Brvy085FeYN8FWvPmZMf4qmzhEyk/Lw7knesOowUXQlr8mmIYa8jDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-lens
 title: Lens
 version: "1.1.0"
@@ -12,6 +12,7 @@ capabilities:
     - ryeos.execute.service.bundle/list
     - ryeos.execute.service.commands/list
     - ryeos.execute.service.items/effective
+    - ryeos.execute.service.items/list
     - ryeos.execute.service.node/status
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
@@ -27,7 +28,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/files/tree
     - ryeos.execute.service.ui/ryeos-ui/gc/status
     - ryeos.execute.service.ui/ryeos-ui/item/inspect
-    - ryeos.execute.service.ui/ryeos-ui/items/list
     - ryeos.execute.service.ui/ryeos-ui/node/activity
     - ryeos.execute.service.ui/ryeos-ui/node/usage
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
@@ -42,6 +42,7 @@ capabilities:
     - ryeos.execute.service.commands/dispatch
     - ryeos.execute.service.commands/submit
     - ryeos.execute.service.projects/add
+    - ryeos.write.project.live
     - ryeos.execute.service.projects/open
     - ryeos.execute.service.threads/input
     - ryeos.execute.service.worker-executions/resolve-approval

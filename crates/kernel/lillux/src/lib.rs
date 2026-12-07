@@ -5,6 +5,7 @@ pub mod child_group;
 pub mod crypto;
 pub mod custody;
 pub mod descriptor_budget;
+pub mod digest;
 pub mod environment;
 pub mod exec;
 pub mod guest_account;
@@ -54,6 +55,7 @@ pub use custody::{
     Abandoned, AbandonedCustodyReport, Held, Settled, abandon, abandoned_custody, foreign_process,
     relinquish_in_foreign_process,
 };
+pub use digest::{DigestParseError, Sha256Digest};
 pub use environment::take_environment_values;
 pub use exec::InheritedReadonlyDocument;
 #[cfg(target_os = "linux")]
@@ -114,8 +116,9 @@ pub use host_service::{
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
-    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener,
-    authenticated_unix_peer_from_stream,
+    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener, PeerCredentials,
+    PeerPinMechanism, authenticated_unix_peer_from_stream, current_executable_sha256,
+    current_process_credentials, peer_credentials_from_stream,
 };
 pub use locks::{
     ExactExclusiveFileLock, ExactExclusiveFileLockObservation, ExactLockHeld, ExclusiveFileLock,
@@ -127,7 +130,8 @@ pub use process_control::{
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
     ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
+    StrandedLeafFacts, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,

@@ -38,8 +38,7 @@ const MAX_CHAIN_DEPTH: usize = 16;
 #[serde(deny_unknown_fields)]
 struct RuntimeSourceBundleManifest {
     name: String,
-    #[serde(rename = "version")]
-    _version: String,
+    version: String,
     #[serde(default, rename = "description")]
     _description: String,
     provides_kinds: Vec<String>,
@@ -250,6 +249,8 @@ fn validate_runtime_source_item_author_pattern(kind: &str, namespace: &str) -> R
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedBundleManifestIdentity {
     pub name: String,
+    /// The version the signed manifest declares, as written.
+    pub version: String,
     pub body_digest: String,
     pub signer_fingerprint: String,
     pub provides_kinds: Vec<String>,
@@ -528,6 +529,7 @@ fn validate_runtime_source_bundle_manifest_body(
     }
     Ok(SignedBundleManifestIdentity {
         name: manifest.name,
+        version: manifest.version,
         body_digest: lillux::sha256_hex(body.as_bytes()),
         signer_fingerprint: signer_fingerprint.to_owned(),
         provides_kinds: manifest.provides_kinds,
@@ -2188,6 +2190,7 @@ config:
 
     #[test]
     fn signed_tool_plan_replaces_spoofed_strict_project_config_and_requires_authority() {
+        crate::skip_without_live_bundles!();
         let project = tempfile::tempdir().unwrap();
         let schemas = tempfile::tempdir().unwrap();
         let installed = tempfile::tempdir().unwrap();
@@ -2328,6 +2331,7 @@ config:
 
     #[test]
     fn bundled_tool_endpoint_is_projected_without_resource_or_routing_hints() {
+        crate::skip_without_live_bundles!();
         use crate::contracts::ExecutionEndpointRequirement;
 
         let project = tempfile::tempdir().unwrap();
@@ -2432,6 +2436,7 @@ config:
 
     #[test]
     fn bundled_worker_filesystem_ceiling_survives_preparation_and_retention() {
+        crate::skip_without_live_bundles!();
         use crate::isolation::IsolationFilesystemAuthorityCeiling::{
             CapturedExecution, NodePolicy,
         };
@@ -2546,6 +2551,7 @@ config:
 
     #[test]
     fn chain_walks_to_null_terminal() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_ts();
@@ -2635,6 +2641,7 @@ config:
 
     #[test]
     fn source_scope_owner_scope_matches_the_logical_project_not_the_checkout() {
+        crate::skip_without_live_bundles!();
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
 
         let checkout = tempdir();
@@ -2734,6 +2741,7 @@ config:
 
     #[test]
     fn chain_cycle_detected() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_ts();
@@ -2812,6 +2820,7 @@ config:
 
     #[test]
     fn unknown_alias_errors() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_ts();
@@ -2869,6 +2878,7 @@ config:
 
     #[test]
     fn no_executor_id_fails() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_ts();
@@ -2946,6 +2956,7 @@ config:
 
     #[test]
     fn logical_project_root_input_refuses_source_authority_or_noncanonical_path() {
+        crate::skip_without_live_bundles!();
         let temp = tempfile::tempdir().unwrap();
         let source = write_chain_tool(temp.path(), "fixture", Some("@subprocess"));
         let mut item =
@@ -3031,6 +3042,7 @@ config:
 
     #[test]
     fn cross_kind_chain_uses_each_intermediate_runtime_policy() {
+        crate::skip_without_live_bundles!();
         let config_block = json!({
             "command": "/bin/true",
             "args": [],
@@ -3105,6 +3117,7 @@ config:
 
     #[test]
     fn one_kind_cannot_borrow_another_kinds_ignored_keys() {
+        crate::skip_without_live_bundles!();
         let intermediates = vec![RChainIntermediate {
             executor_id: "@subprocess".into(),
             resolved_ref: "worker:test/session".into(),
@@ -3159,6 +3172,7 @@ config:
 
     #[test]
     fn no_runtime_config_errors() {
+        crate::skip_without_live_bundles!();
         let intermediates = vec![RChainIntermediate {
             executor_id: "test".into(),
             resolved_ref: "tool:test".into(),
@@ -3202,6 +3216,7 @@ config:
 
     #[test]
     fn multiple_runtime_configs_error() {
+        crate::skip_without_live_bundles!();
         let config_block = json!({
             "command": "python3",
             "args": ["${tool_path}"],
@@ -3271,6 +3286,7 @@ config:
 
     #[test]
     fn reserved_env_key_rejected() {
+        crate::skip_without_live_bundles!();
         let config_block = json!({
             "command": "/bin/echo",
             "args": [],
@@ -3320,6 +3336,7 @@ config:
 
     #[test]
     fn runtime_config_compiles_to_spec() {
+        crate::skip_without_live_bundles!();
         let config_block = json!({
             "command": "python3",
             "args": ["${tool_path}", "--project-path", "${project_path}"],
@@ -3391,6 +3408,7 @@ config:
 
     #[test]
     fn unknown_runtime_block_fails_loud() {
+        crate::skip_without_live_bundles!();
         let intermediates = vec![RChainIntermediate {
             executor_id: "test".into(),
             resolved_ref: "tool:test".into(),
@@ -3440,6 +3458,7 @@ config:
 
     #[test]
     fn content_hash_mismatch_detected() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
 
@@ -3662,6 +3681,7 @@ config:
 
     #[test]
     fn e2e_full_chain_with_interpreter() {
+        crate::skip_without_live_bundles!();
         let project_dir = tempdir();
         let kinds_dir = tempdir();
         let ts = test_ts();

@@ -42,7 +42,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use ryeos_accounting::{
-    AttemptBudgetState, AuthorityHealth, BillableDimension, ChargeBasis,
+    AttemptBudgetState, AuthorityHealth, BillableDimension, BudgetUnitNotBudgeted, ChargeBasis,
     ChargeReconciliationAuthority, HexDigest, MAX_RAW_DECIMAL_LEN, MoneyError,
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_VERSION, ProviderAccountingAuthority,
     ProviderAttemptBudgetRecord, ProviderAttemptBudgetTransitionV1, ProviderCallPublicationProof,
@@ -51,7 +51,7 @@ use ryeos_accounting::{
     ResourceRequestAttribution, ResourceSpendAuthority, ResourceUsageCoverage,
     ResourceUsageObservation, ResourceUsagePartition, SpendAccounting, SpendBoundAuthority,
     SpendBoundCertificate, SpendTariffDocument, TokenAccounting, UsdNanos,
-    VerifiedPreparedSpendBound, transition_id,
+    VerifiedPreparedSpendBound, ensure_single_unit, transition_id,
 };
 use ryeos_engine::launch_envelope_types::AggregateExecutionLimits;
 use ryeos_state::sqlite_schema;
@@ -59,12 +59,39 @@ use ryeos_state::sqlite_schema;
 use crate::accounting_anchor::{AccountingAnchor, AnchorAgreement, genesis_chain_digest};
 
 /// RYAC = 0x5259_4143 ("RY" + "AC" for accounting).
-const ACCOUNTING_APP_ID: i32 = 0x5259_4143;
-const ACCOUNTING_SCHEMA_VERSION: i32 = 8;
+pub const ACCOUNTING_APP_ID: i32 = 0x5259_4143;
+pub const ACCOUNTING_SCHEMA_VERSION: i32 = 9;
+/// The units the ledger can hold today: its amounts are unit-less
+/// [`UsdNanos`], so a charge in any other unit would be summed against the
+/// wrong budget. Byte-sorted. Interim: removed when the ledger stores a unit
+/// per account.
+pub const LEDGER_BUDGETED_UNITS: &[&str] = &["usd"];
+
+/// Refuse a unit the ledger cannot hold, typed, before any write.
+pub fn require_ledger_unit(unit: &str) -> std::result::Result<(), BudgetUnitNotBudgeted> {
+    if LEDGER_BUDGETED_UNITS.contains(&unit) {
+        Ok(())
+    } else {
+        Err(BudgetUnitNotBudgeted::ledger(unit, LEDGER_BUDGETED_UNITS))
+    }
+}
+
+/// Refuse a provider authority whose units the ledger cannot hold, and one
+/// that states money in a second unit inside the one execution.
+pub fn require_provider_authority_units_budgeted(
+    authority: &ProviderAccountingAuthority,
+) -> Result<()> {
+    let units = authority.units();
+    for unit in &units {
+        require_ledger_unit(unit)?;
+    }
+    ensure_single_unit(units)?;
+    Ok(())
+}
 pub const ACCOUNTING_DB_FILENAME: &str = "accounting.sqlite3";
-pub(crate) const ACCOUNTING_INITIALIZED_FILENAME: &str = "accounting.initialized";
+pub const ACCOUNTING_INITIALIZED_FILENAME: &str = "accounting.initialized";
 const ACCOUNTING_INITIALIZED_CONTENT: &[u8] = b"ryeos-accounting-v1\n";
-const CREDENTIAL_BINDING_KEY_FILENAME: &str = "accounting.credential-binding-key";
+pub const CREDENTIAL_BINDING_KEY_FILENAME: &str = "accounting.credential-binding-key";
 /// Domain label separating slot-value digests from launch credential bindings.
 const CREDENTIAL_SLOT_VALUE_DOMAIN: &str = "ryeos.credential.slot_value.v1";
 const CREDENTIAL_BINDING_KEY_LEN: usize = 32;
@@ -589,9 +616,18 @@ CREATE INDEX idx_outbox_operation ON accounting_audit_outbox(operation_id, trans
 
 "#;
 
+// Version 9 changes no table. The sealed spend authority a ledger row stores as
+// `authority_json` names the unit of its bound (`unit`, in place of `currency`),
+// so a row written under version 8 no longer decodes: a version-8 ledger is a
+// predecessor, refused typed at open (`ledger_version_unsupported`) and cleared
+// by `ryeos node reset accounting-ledger`.
+const SCHEMA_V9_SQL: &str = r#"
+PRAGMA user_version=9;
+"#;
+
 fn current_schema_sql() -> String {
     format!(
-        "{SCHEMA_V1_SQL}\n{SCHEMA_V2_SQL}\n{SCHEMA_V3_SQL}\n{SCHEMA_V4_SQL}\n{SCHEMA_V5_SQL}\n{SCHEMA_V6_SQL}\n{SCHEMA_V7_SQL}\n{SCHEMA_V8_SQL}"
+        "{SCHEMA_V1_SQL}\n{SCHEMA_V2_SQL}\n{SCHEMA_V3_SQL}\n{SCHEMA_V4_SQL}\n{SCHEMA_V5_SQL}\n{SCHEMA_V6_SQL}\n{SCHEMA_V7_SQL}\n{SCHEMA_V8_SQL}\n{SCHEMA_V9_SQL}"
     )
 }
 
@@ -2684,7 +2720,7 @@ fn validate_resource_financial_operations_layout(
         let state = ResourceBudgetState::parse(&state)
             .ok_or_else(|| anyhow::anyhow!("resource operation has invalid state"))?;
         let authority: ResourceAccountingAuthority = serde_json::from_str(&authority_json)?;
-        authority.validate().map_err(anyhow::Error::msg)?;
+        authority.validate()?;
         if authority.authority_digest.as_str() != authority_digest
             || authority.stable_resource_id != stable_resource_id
         {
@@ -4712,7 +4748,7 @@ impl AccountingDb {
                 bail!("resource-owner release operation is absent, unissued, or contradictory");
             }
             let authority: ResourceAccountingAuthority = serde_json::from_str(&authority_json)?;
-            authority.validate().map_err(anyhow::Error::msg)?;
+            authority.validate()?;
             let maximum_occupancy_milliseconds = match authority.spend {
                 ResourceSpendAuthority::Bounded {
                     maximum_occupancy_milliseconds,
@@ -4861,8 +4897,8 @@ impl AccountingDb {
             .context("resource owner gate id is not a canonical digest")?;
         args.authority
             .validate()
-            .map_err(anyhow::Error::msg)
             .context("resource accounting authority is invalid")?;
+        require_ledger_unit(&args.authority.tariff.unit)?;
 
         self.with_conn(|conn| {
             immediate_transaction(conn, "resource financial reservation", || {
@@ -4893,6 +4929,7 @@ impl AccountingDb {
         conn: &Connection,
         args: ResourceReservationArgs<'_>,
     ) -> Result<ResourceOperationReserveOutcome> {
+        require_ledger_unit(&args.authority.tariff.unit)?;
         let existing: Option<(
             String,
             String,
@@ -5463,7 +5500,7 @@ impl AccountingDb {
                 self.require_active_account(conn, "directive_item", directive_budget_id)?;
             }
             let authority: ResourceAccountingAuthority = serde_json::from_str(&authority_json)?;
-            authority.validate().map_err(anyhow::Error::msg)?;
+            authority.validate()?;
             if authority.authority_digest.as_str() != authority_digest {
                 bail!("stored resource authority digest diverges from its payload");
             }
@@ -6661,6 +6698,7 @@ impl AccountingDb {
     }
 
     fn reserve_in_tx(&self, conn: &Connection, args: &ReserveArgs<'_>) -> Result<ReserveOutcome> {
+        require_provider_authority_units_budgeted(args.authority)?;
         if !lillux::valid_hash(args.provider_coordinate_key) {
             bail!("provider reservation coordinate key is not a canonical digest");
         }
@@ -11762,14 +11800,45 @@ fn assert_current_against(
     path: &Path,
     definition: &sqlite_schema::SchemaSqlDefinition,
 ) -> Result<()> {
+    // The version gate comes first: a ledger of another version has another
+    // table set, so the structural checks below would refuse it untyped.
+    refuse_unsupported_accounting_version(conn, path)?;
     sqlite_schema::assert_owned(conn, &accounting_schema_spec(), path)?;
     definition.require_matches(conn, path)?;
     assert_current_version(conn, path)
 }
 
+/// Refuse a ledger of this application whose stored version is not the one
+/// this build runs, older or newer, with the typed
+/// [`crate::accounting_version::LedgerVersionUnsupported`]. A file of another
+/// application id is left to the structural checks.
+fn refuse_unsupported_accounting_version(conn: &Connection, path: &Path) -> Result<()> {
+    let application_id: i32 = conn
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .context("read accounting application id")?;
+    if application_id != ACCOUNTING_APP_ID {
+        return Ok(());
+    }
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .context("read accounting schema version")?;
+    if version != ACCOUNTING_SCHEMA_VERSION {
+        return Err(
+            anyhow::Error::new(crate::accounting_version::LedgerVersionUnsupported::new(
+                version,
+                ACCOUNTING_SCHEMA_VERSION,
+            ))
+            .context(format!("accounting ledger {}", path.display())),
+        );
+    }
+    Ok(())
+}
+
 /// Earlier accounting schema versions are not supported. A ledger at one of
-/// them is refused, and hard admission stays fail-closed until the old ledger
-/// is removed and the node starts with a fresh one.
+/// them is refused with the typed [`crate::accounting_version::LedgerVersionUnsupported`],
+/// which names `ryeos node reset accounting-ledger`; hard admission stays
+/// fail-closed until that reset has removed the old ledger and the node starts
+/// with a fresh one.
 fn refuse_earlier_accounting_schema(conn: &Connection, path: &Path) -> Result<()> {
     let application_id: i32 = conn
         .query_row("PRAGMA application_id", [], |row| row.get(0))
@@ -11778,10 +11847,12 @@ fn refuse_earlier_accounting_schema(conn: &Connection, path: &Path) -> Result<()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if application_id == ACCOUNTING_APP_ID && (1..ACCOUNTING_SCHEMA_VERSION).contains(&version) {
-        bail!(
-            "accounting schema v{version} in {} is an unsupported earlier version; hard \
-             admission stays fail-closed until the old ledger is removed",
-            path.display()
+        return Err(
+            anyhow::Error::new(crate::accounting_version::LedgerVersionUnsupported::new(
+                version,
+                ACCOUNTING_SCHEMA_VERSION,
+            ))
+            .context(format!("accounting ledger {}", path.display())),
         );
     }
     Ok(())
@@ -11792,10 +11863,12 @@ fn assert_current_version(conn: &Connection, path: &Path) -> Result<()> {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("read accounting schema version")?;
     if version != ACCOUNTING_SCHEMA_VERSION {
-        bail!(
-            "accounting schema version mismatch in {}: stored={version}, \
-             expected={ACCOUNTING_SCHEMA_VERSION}",
-            path.display()
+        return Err(
+            anyhow::Error::new(crate::accounting_version::LedgerVersionUnsupported::new(
+                version,
+                ACCOUNTING_SCHEMA_VERSION,
+            ))
+            .context(format!("accounting ledger {}", path.display())),
         );
     }
     Ok(())
@@ -11875,7 +11948,7 @@ mod tests {
     use super::*;
     use crate::state_store::test_native::TestAccountingDb;
     use ryeos_accounting::{
-        ClosedBillableDimensionSet, Currency, FinalityContract, SPEND_TARIFF_SCHEMA_VERSION,
+        ClosedBillableDimensionSet, FinalityContract, SPEND_TARIFF_SCHEMA_VERSION,
         SpendBoundCommitments, UnitCount,
     };
 
@@ -11914,7 +11987,7 @@ mod tests {
     fn tariff_io() -> SpendTariffDocument {
         SpendTariffDocument {
             schema_version: SPEND_TARIFF_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "gen-1".to_string(),
             // 2000/10000 nanos per unit: the canonical test bounds below
             // reproduce the shared "0.5" sealed maximum exactly.
@@ -11936,7 +12009,7 @@ mod tests {
     fn tariff_tiny_with_flat() -> SpendTariffDocument {
         SpendTariffDocument {
             schema_version: SPEND_TARIFF_SCHEMA_VERSION,
-            currency: Currency::Usd,
+            unit: "usd".to_string(),
             pricing_generation: "gen-1".to_string(),
             input_per_million: Some(usd("0.000000001")),
             output_per_million: None,
@@ -11982,7 +12055,7 @@ mod tests {
                 tariff_contract_digest: tariff.digest().unwrap(),
                 request_limit_digest: digest_of("request-limit"),
                 covered_dimensions: tariff.covered_dimensions.clone(),
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
                 pricing_generation: tariff.pricing_generation.clone(),
                 expires_at_ms,
             },
@@ -12004,7 +12077,7 @@ mod tests {
             maximum: usd(maximum),
             certificate: SpendBoundCertificate::ProviderEnforcedChargeCap {
                 request_cap_contract_digest: digest_of(tag),
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
             },
         };
         authority.reconciliation = ChargeReconciliationAuthority::ProviderReportedFinalCharge {
@@ -12145,7 +12218,7 @@ mod tests {
             meter,
             tariff: ryeos_accounting::ResourceTariffDocument {
                 version: ryeos_accounting::RESOURCE_TARIFF_VERSION,
-                currency: Currency::Usd,
+                unit: "usd".to_string(),
                 pricing_generation: "gpu-rate-1".to_string(),
                 charge_class: ryeos_accounting::ResourceChargeClass::InternalAllocation,
                 rate_per_million_milliseconds: usd("1"),
@@ -14692,6 +14765,123 @@ mod tests {
     }
 
     #[test]
+    fn the_ledger_units_are_the_byte_sorted_interim_set() {
+        assert_eq!(LEDGER_BUDGETED_UNITS, ["usd"]);
+        let mut sorted = LEDGER_BUDGETED_UNITS.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(sorted, LEDGER_BUDGETED_UNITS);
+        assert!(require_ledger_unit("usd").is_ok());
+        let refusal = require_ledger_unit("eur").unwrap_err();
+        assert_eq!(
+            refusal.details(),
+            serde_json::json!({
+                "unit_required": "eur",
+                "budget_kind": "ledger",
+                "units_budgeted": ["usd"],
+            })
+        );
+    }
+
+    #[test]
+    fn a_provider_reserve_in_an_unbudgeted_unit_is_refused_and_the_ledger_is_unchanged() {
+        let (_dir, db) = setup();
+        birth(&db, EXEC, Some(DIRECTIVE), Some("10"));
+        open_gate(&db, THREAD, GENERATION, EXEC);
+        let mut tariff = tariff_io();
+        tariff.unit = "eur".to_string();
+        let mut authority = tariff_authority("a", "0.5", None, &tariff);
+        if let SpendBoundAuthority::Paid {
+            certificate: SpendBoundCertificate::DerivedWorstCaseCharge { unit, .. },
+            ..
+        } = &mut authority.spend_bound
+        {
+            *unit = "eur".to_string();
+        }
+        let authority = authority.sealed().unwrap();
+        let error = reserve(
+            &db,
+            THREAD,
+            GENERATION,
+            1,
+            1,
+            "h1",
+            &authority,
+            EXEC,
+            Some(DIRECTIVE),
+        )
+        .unwrap_err();
+        let refusal = BudgetUnitNotBudgeted::find(&error).expect("typed refusal");
+        assert_eq!(refusal.code(), "budget_unit_not_budgeted");
+        assert_eq!(refusal.unit_required, "eur");
+        assert_eq!(refusal.budget_kind, "ledger");
+        assert_eq!(refusal.units_budgeted, vec!["usd".to_string()]);
+        assert_amounts(&db, EXEC, "execution", "0", "0");
+        assert_amounts(&db, EXEC, "directive_item", "0", "0");
+        assert_eq!(
+            sql(&db, |conn| conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_attempt_reservation",
+                    [],
+                    |row| { row.get::<_, i64>(0) }
+                )
+                .unwrap()),
+            0
+        );
+        assert_healthy_verify(&db);
+    }
+
+    #[test]
+    fn a_resource_reserve_in_an_unbudgeted_unit_is_refused_and_the_ledger_is_unchanged() {
+        let (_dir, db) = setup();
+        birth(&db, EXEC, None, None);
+        open_gate(&db, THREAD, GENERATION, EXEC);
+        let mut authority = resource_authority(ResourceSpendAuthority::Advisory);
+        authority.tariff.unit = "eur".to_string();
+        let authority = authority.sealed().unwrap();
+        let operation_id = digest_of("unbudgeted-unit-operation").as_str().to_owned();
+        let request_digest = digest_of("unbudgeted-unit-request").as_str().to_owned();
+        let (owner, gate) = open_resource_owner_gate(&db);
+        let error = db
+            .reserve_resource_operation(ReserveResourceOperationArgs {
+                owner_gate_id: &gate,
+                operation_id: &operation_id,
+                request_digest: &request_digest,
+                execution_budget_id: EXEC,
+                directive_budget_id: None,
+                root_chain_id: "root-chain",
+                audit_chain_root_id: "audit-chain",
+                thread_id: THREAD,
+                launch_generation: GENERATION,
+                owner_incarnation: &owner,
+                authority: &authority,
+                now_ms: NOW,
+            })
+            .unwrap_err();
+        let refusal = BudgetUnitNotBudgeted::find(&error).expect("typed refusal");
+        assert_eq!(refusal.unit_required, "eur");
+        assert_eq!(refusal.budget_kind, "ledger");
+        assert_eq!(refusal.units_budgeted, vec!["usd".to_string()]);
+        assert_amounts(&db, EXEC, "execution", "0", "0");
+        assert_eq!(
+            sql(&db, |conn| conn
+                .query_row(
+                    "SELECT COUNT(*) FROM resource_financial_operation",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap()),
+            0
+        );
+        assert_healthy_verify(&db);
+    }
+
+    #[test]
+    fn a_usd_provider_authority_passes_the_ledger_unit_check() {
+        let authority = tariff_authority("a", "0.5", None, &tariff_io());
+        assert!(require_provider_authority_units_budgeted(&authority).is_ok());
+    }
+
+    #[test]
     fn reserve_holds_both_accounts_and_replays_exactly() {
         let (_dir, db) = setup();
         birth(&db, EXEC, Some(DIRECTIVE), Some("10"));
@@ -16828,5 +17018,108 @@ mod tests {
             assert!(held > 0);
             assert!(validate_resource_financial_operations(conn).is_err());
         });
+    }
+
+    /// The restore guard of `ryeos node reset accounting-ledger`: after the
+    /// reset has removed the ledger, its anchor, its marker and its logs, a
+    /// fresh ledger opens and takes a charge; a pre-reset copy of the old
+    /// (older-version) sqlite put back is then refused at open by version
+    /// gating, with the typed refusal naming the reset verb.
+    #[test]
+    fn a_pre_reset_copy_put_back_after_a_reset_and_a_charge_is_refused_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join(ACCOUNTING_DB_FILENAME);
+        {
+            let db = TestAccountingDb::open(dir.path()).unwrap();
+            birth(&db, EXEC, None, Some("10"));
+        }
+        // The old ledger as an earlier build left it: schema 7.
+        let mut old = std::fs::read(&ledger).unwrap();
+        old[60..64].copy_from_slice(&7_i32.to_be_bytes());
+        // What the reset removes, together.
+        for name in [
+            ACCOUNTING_DB_FILENAME,
+            "accounting.sqlite3-wal",
+            "accounting.sqlite3-shm",
+            ACCOUNTING_INITIALIZED_FILENAME,
+            crate::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME,
+        ] {
+            let _ = std::fs::remove_file(dir.path().join(name));
+        }
+        {
+            let db = TestAccountingDb::open(dir.path()).unwrap();
+            birth(&db, EXEC, None, Some("10"));
+            open_gate(&db, THREAD, GENERATION, EXEC);
+            let authority = tariff_authority("a", "0.5", None, &tariff_io());
+            let attempt_id = reserved_id(
+                &reserve(&db, THREAD, GENERATION, 1, 1, "h1", &authority, EXEC, None).unwrap(),
+            );
+            issue(&db, &attempt_id, "h1").unwrap();
+            assert_eq!(db.anchor().read_valid().unwrap().financial_high_water, 1);
+        }
+        // The pre-reset copy is put back.
+        for name in ["accounting.sqlite3-wal", "accounting.sqlite3-shm"] {
+            let _ = std::fs::remove_file(dir.path().join(name));
+        }
+        std::fs::write(&ledger, &old).unwrap();
+        let error = match TestAccountingDb::open(dir.path()) {
+            Ok(_) => panic!("an older-version ledger copy opened after the reset"),
+            Err(error) => error,
+        };
+        let message = format!("{error:#}");
+        assert!(message.contains("ledger_version_unsupported"), "{message}");
+        assert!(message.contains("schema version 7"), "{message}");
+        assert!(
+            message.contains("ryeos node reset accounting-ledger"),
+            "{message}"
+        );
+    }
+
+    /// A ledger of a NEWER version is refused at open with the typed version
+    /// refusal, and the cure names no reset (there is no downgrade). The file
+    /// is a real ledger whose stored version is raised in its header; stock
+    /// SQLite opens are refused outside a native ticket, so a different table
+    /// set cannot be planted here (the gate runs before the structural checks
+    /// by construction: it is the first step of `assert_current_against`).
+    #[test]
+    fn a_newer_ledger_is_refused_typed_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let db = TestAccountingDb::open(dir.path()).unwrap();
+            birth(&db, EXEC, None, Some("10"));
+        }
+        let ledger = dir.path().join(ACCOUNTING_DB_FILENAME);
+        let mut bytes = std::fs::read(&ledger).unwrap();
+        bytes[60..64].copy_from_slice(&(ACCOUNTING_SCHEMA_VERSION + 1).to_be_bytes());
+        for name in ["accounting.sqlite3-wal", "accounting.sqlite3-shm"] {
+            let _ = std::fs::remove_file(dir.path().join(name));
+        }
+        std::fs::write(&ledger, &bytes).unwrap();
+        let error = match TestAccountingDb::open(dir.path()) {
+            Ok(_) => panic!("a newer ledger opened"),
+            Err(error) => error,
+        };
+        let message = format!("{error:#}");
+        assert!(message.contains("ledger_version_unsupported"), "{message}");
+        assert!(message.contains("no downgrade"), "{message}");
+        assert!(
+            !message.contains("ryeos node reset accounting-ledger"),
+            "{message}"
+        );
+        if let Some(refusal) = crate::accounting_version::LedgerVersionUnsupported::find(&error) {
+            assert_eq!(refusal.stored, ACCOUNTING_SCHEMA_VERSION + 1);
+            assert_eq!(refusal.expected, ACCOUNTING_SCHEMA_VERSION);
+        }
+    }
+
+    /// The version gate passes a ledger at this build's version (the live
+    /// connection of a freshly opened native ledger).
+    #[test]
+    fn the_shared_version_gate_passes_a_current_ledger() {
+        let (dir, db) = setup();
+        db.with_conn(|conn| {
+            refuse_unsupported_accounting_version(conn, &dir.path().join(ACCOUNTING_DB_FILENAME))
+        })
+        .unwrap();
     }
 }

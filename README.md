@@ -1,21 +1,19 @@
 # Ryeos
 
-> _In Linux, everything is a file. In ryeos, everything is data._
+_**R**YEOS **Y**our **E**xecution **O**perating **S**ystem_
 
-Ryeos is an execution system where programs, authority and execution history
-are signed data.
+Ryeos is an execution system that turns running work into signed, verifiable
+data: what can run, what ran, under whose authority, and who checked it.
 
-A program is not just a file on disk, and a run is not just a process that
-disappears when it exits. Software ships as exact, signed content. A node
-verifies what it receives, admits each run under an explicit key and grant,
-executes it within limits the host can actually enforce, and retains the
-execution as a durable record that can be inspected, continued or verified on
-another node.
+Ordinary computing makes artifacts durable—files, commits, packages—while
+execution vanishes with the process, leaving behind logs you have to take on
+faith. Ryeos treats execution itself as a durable object: verified before
+launch, confined to limits the host can actually enforce, and kept as an
+append-only record—separate from whoever accepts the result, and independent
+of the process, model or machine advancing it.
 
 Remove every model runtime and ryeos still stands. AI is one kind of workload.
 Execution, authority, portability and trust are the product.
-
-_**R**YEOS **Y**our **E**xecution **O**perating **S**ystem_
 
 [Quick start](#quick-start) · [Why Ryeos](#why-ryeos-exists) · [What that gives you](#what-that-gives-you) · [Model-driven work](#model-driven-work) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
 
@@ -42,6 +40,8 @@ That is the point: **work becomes portable without making authority portable by
 accident.**
 
 ## What that gives you
+
+> _In Linux, everything is a file. In ryeos, everything is signed data._
 
 ### Software is exact
 
@@ -185,9 +185,12 @@ authority.
 
 ## Quick start
 
-The supported production target is x86-64 Linux 6.9 or newer with glibc 2.39 or
-newer: Debian 13+, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch
-and Void. `ryeos init` and the installer refuse a host below that by name. On a
+A node runs on x86-64 Linux 6.9 or newer with glibc 2.34 or newer. Tested and
+promised: Debian 13+, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora,
+Arch and Void. Any other host that meets both floors runs without that promise.
+The kernel is the floor that usually binds: Debian 12 (stock kernel 6.1) and
+Ubuntu 22.04 (5.15) have a new enough glibc but need a newer kernel.
+`ryeos init` and the installer refuse a host below either floor by name. On a
 bare machine, local nodes run under a native host service; today that host
 service only supports `runit` (`systemd` support ships in `0.6.0`). See the
 [platform support matrix](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md).
@@ -266,6 +269,7 @@ hosting and federation are later direction, not current shipped surfaces.
 | Deploy containers or hosted nodes      | [Composition images and deployment](deploy/composition-images.md)                                                                                                                                            |
 | Look up CLI commands and flags         | [CLI reference](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli-reference.md)                                                                                                                        |
 | Build on or contribute to ryeos        | [Development guide](.ryeos/knowledge/ryeos/development/README.md)                                                                                                                                            |
+| Understand the design and deeper ideas | [The Dialogues](.ryeos/knowledge/ryeos/dialogues/README.md) · [Papers](.ryeos/knowledge/ryeos/papers/README.md)                                                                                              |
 
 ## License
 
