@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:a25b4945ee5ac15e4132e8d8a3d2cfe24373f64fd50efb772054b328be04bcc2:OgqP8F0BZh9JVJau1FsyU3kKiu5S4SgaKMzponjq7U1H6NotWvRLa2VL4bm1bEy+seDZPEu1a68/Fmm+akRMAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:9d2d54f834bb85fbcb63b78be9d3e6fa5d735ceb8b69d8814b31287faddbd3bc:mVkJHFFRyeZM+BGfXBvbtiv9TW07J7t1f3B6yYWU/8KpnzSboJIGBe9qYbJOYvLN9g7+v5NkLX8x9FNIy4BNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: records.list
 class: operator_only
@@ -9,7 +9,7 @@ state_access: read_only_existing
 record_thread: false
 required_caps: ["ryeos.execute.service.records/list"]
 schema:
-  record_kind: string
+  record_definition: string
   holder: string?
   limit: integer?
   cursor: string?
@@ -17,7 +17,7 @@ schema:
 description: "List the signed records of one declared kind, each with its key, hash, declared summary and verification"
 disclosure:
   principal:
-    - "/rows/*/record_kind"
+    - "/rows/*/record_definition"
     - "/rows/*/key"
     - "/rows/*/hash"
     - "/rows/*/verify/status"

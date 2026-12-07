@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:de7f623c6ee8d238a085459a189cf796f3480f9343b995c14f50e46ae47f9876:PVLibPF5g5SX99Ymktl4wnS1iQfEf11N0MnO34sFWygHMbYake0Y0BE2junXJRduNlVVJqGjvippElfidoizAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:2988318801837d01d2a8a1659b8e94d37c3f6e25d2b453d2c47d03742268f6df:u6KKqEoiphYlVP3bdZ5ZaFhFFfWvo/mxea+LuLbOb1R8l5EljukPJ8GQDapp9/vIsxKFFokq40nqqI/2ZSbcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -468,7 +468,7 @@ policies:
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
-      - ryeos.execute.service.records/kinds
+      - ryeos.execute.service.records/definitions
       - ryeos.execute.service.worker-executions/resolve-approval
       - ryeos.execute.tool.ryeos/core/fetch
       - ryeos.execute.tool.ryeos/core/verify
@@ -559,14 +559,14 @@ policies:
         - include_unverified
       - target: service:records/get
         when:
-          record_kind:
+          record_definition:
           - capability_report
         deny_params:
         - include_unverified
         - holder
         - key
         - hash
-      - target: service:records/kinds
+      - target: service:records/definitions
         max_result_bytes: 16384
         max_items: 64
       - target: service:ui/ryeos-ui/config/get

@@ -1,6 +1,6 @@
 //! The signed-record read services over a daemon's signed `/execute` route.
 //!
-//! The operator (the harness principal) lists the installed record kinds and
+//! The operator (the harness principal) lists the installed record definitions and
 //! reads the node's capability report with its verification and signer. A
 //! second principal holds the records execute capabilities but not the
 //! capability to inspect unverified records, and is refused when it asks.
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 const VIEWER_SCOPES: &[&str] = &[
     "ryeos.execute.service.records/get",
     "ryeos.execute.service.records/list",
-    "ryeos.execute.service.records/kinds",
+    "ryeos.execute.service.records/definitions",
 ];
 
 fn viewer_key() -> SigningKey {
@@ -79,14 +79,14 @@ async fn operator(harness: &DaemonHarness, item_ref: &str, params: Value) -> Val
 async fn the_capability_report_is_listed_read_and_summarised() -> Result<()> {
     let (harness, _fixture) = DaemonHarness::start_fast_with(plant_viewer, |_| {}).await?;
 
-    let kinds = operator(&harness, "service:records/kinds", json!({})).await;
-    assert_eq!(kinds["schema"], "ryeos.read.records.kinds/v1", "{kinds}");
+    let kinds = operator(&harness, "service:records/definitions", json!({})).await;
+    assert_eq!(kinds["schema"], "ryeos.read.records.definitions/v1", "{kinds}");
     assert_eq!(kinds["coverage"]["state"], "complete", "{kinds}");
     let row = kinds["rows"]
         .as_array()
         .and_then(|rows| {
             rows.iter()
-                .find(|row| row["record_kind"] == "capability_report")
+                .find(|row| row["record_definition"] == "capability_report")
         })
         .unwrap_or_else(|| panic!("capability_report is not listed: {kinds}"));
     assert_eq!(row["usable"], true, "{row}");
@@ -96,7 +96,7 @@ async fn the_capability_report_is_listed_read_and_summarised() -> Result<()> {
     let got = operator(
         &harness,
         "service:records/get",
-        json!({"record_kind": "capability_report"}),
+        json!({"record_definition": "capability_report"}),
     )
     .await;
     assert_eq!(got["schema"], "ryeos.read.records.get/v1", "{got}");
@@ -161,7 +161,7 @@ async fn the_capability_report_is_listed_read_and_summarised() -> Result<()> {
     let listed = operator(
         &harness,
         "service:records/list",
-        json!({"record_kind": "capability_report"}),
+        json!({"record_definition": "capability_report"}),
     )
     .await;
     assert_eq!(listed["schema"], "ryeos.read.records.list/v1", "{listed}");
@@ -180,8 +180,8 @@ async fn the_capability_report_is_listed_read_and_summarised() -> Result<()> {
 
     // A hash that is not the record's, and a kind nobody declared, are absent.
     for params in [
-        json!({"record_kind": "capability_report", "hash": "sha256:00"}),
-        json!({"record_kind": "not_a_declared_kind"}),
+        json!({"record_definition": "capability_report", "hash": "sha256:00"}),
+        json!({"record_definition": "not_a_declared_kind"}),
     ] {
         let (status, body) = harness
             .post_execute("service:records/get", ".", params)
@@ -199,7 +199,7 @@ async fn asking_for_unverified_records_needs_the_capability() -> Result<()> {
     let (status, body) = execute_as_viewer(
         &harness,
         "service:records/get",
-        json!({"record_kind": "capability_report"}),
+        json!({"record_definition": "capability_report"}),
     )
     .await?;
     assert!(status.is_success(), "{status} {body}");
@@ -211,7 +211,7 @@ async fn asking_for_unverified_records_needs_the_capability() -> Result<()> {
     let (status, body) = execute_as_viewer(
         &harness,
         "service:records/get",
-        json!({"record_kind": "capability_report", "include_unverified": true}),
+        json!({"record_definition": "capability_report", "include_unverified": true}),
     )
     .await?;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
@@ -225,7 +225,7 @@ async fn asking_for_unverified_records_needs_the_capability() -> Result<()> {
     let answer = operator(
         &harness,
         "service:records/get",
-        json!({"record_kind": "capability_report", "include_unverified": true}),
+        json!({"record_definition": "capability_report", "include_unverified": true}),
     )
     .await;
     assert_eq!(answer["record"]["verify"]["status"], "verified", "{answer}");

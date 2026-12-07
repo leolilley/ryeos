@@ -1,13 +1,14 @@
-//! `records.get`, `records.list` and `records.kinds`: read a signed record of
-//! this node by its declared kind, and say what was checked.
+//! `records.get`, `records.list` and `records.definitions`: read a signed record of
+//! this node by its record definition, and say what was checked.
 //!
-//! A record kind is a signed `config` item shipped by an installed bundle at
-//! `config:ryeos/core/records/<record_kind>`. The item names where the record
-//! is stored, which verifier proves it, how its key is formed and which
-//! freshness rule applies. Storage, verifier, key rule and freshness rule come
-//! from small closed sets implemented here, because each is a mechanism; which
-//! records exist is data. An item that names a mechanism this build does not
-//! implement is reported unusable, never guessed at.
+//! A record definition is a signed `config` item shipped by an installed
+//! bundle at `config:ryeos/core/records/<record_definition>`. It names a closed
+//! reader of this build and states how the reader's answers are shaped: the
+//! summary pointers, the holder rule and the derived collections. Where a
+//! record is kept, which verifier proves it, how its key is formed, which
+//! freshness rule applies and how large it may be are Rust, in the closed
+//! reader; an item that declares any of them is refused, and an item naming a
+//! reader this build does not have is reported unusable, never guessed at.
 //!
 //! Every answer carries a `verify` object. A record whose verification fails
 //! is not disclosed: the answer states the failure and withholds the body,
@@ -15,7 +16,7 @@
 //! asks for them.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -32,8 +33,8 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node::capability_report::{ReportReadFailure, SignedNodeCapabilityReport};
 
-/// Bare-id prefix under which installed bundles declare record kinds.
-const KIND_ID_PREFIX: &str = "ryeos/core/records/";
+/// Bare-id prefix under which installed bundles declare record definitions.
+const DEFINITION_ID_PREFIX: &str = "ryeos/core/records/";
 /// Capability that lets a caller ask for the body of a record whose
 /// verification failed.
 pub(crate) const INCLUDE_UNVERIFIED_CAP: &str = "ryeos.read.records.unverified";
@@ -43,25 +44,19 @@ const DEFAULT_LIST_LIMIT: usize = 50;
 const MAX_LIST_LIMIT: usize = 200;
 const GET_SCHEMA: &str = "ryeos.read.records.get/v1";
 const LIST_SCHEMA: &str = "ryeos.read.records.list/v1";
-const KINDS_SCHEMA: &str = "ryeos.read.records.kinds/v1";
+const DEFINITIONS_SCHEMA: &str = "ryeos.read.records.definitions/v1";
 
-/// Where a record is kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Where a record is kept. A reader of this build keeps its records in a file
+/// of the node's own state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Storage {
     NodeFile,
-    BundleFile,
-    CasObject,
-    StateLedger,
 }
 
 impl Storage {
     fn name(self) -> &'static str {
         match self {
             Self::NodeFile => "node_file",
-            Self::BundleFile => "bundle_file",
-            Self::CasObject => "cas_object",
-            Self::StateLedger => "state_ledger",
         }
     }
 
@@ -69,14 +64,7 @@ impl Storage {
     fn stored_as(self) -> &'static str {
         match self {
             Self::NodeFile => "file",
-            Self::BundleFile => "bundle_file",
-            Self::CasObject => "cas_object",
-            Self::StateLedger => "state_ledger",
         }
-    }
-
-    fn implemented(self) -> bool {
-        matches!(self, Self::NodeFile)
     }
 }
 
@@ -90,15 +78,6 @@ enum Verifier {
 }
 
 impl Verifier {
-    fn parse(name: &str) -> Result<Self, String> {
-        match name {
-            "node_signed_json_digest" => Ok(Self::NodeSignedJsonDigest),
-            other => Err(format!(
-                "verifier `{other}` is not implemented on this node"
-            )),
-        }
-    }
-
     fn name(self) -> &'static str {
         match self {
             Self::NodeSignedJsonDigest => "node_signed_json_digest",
@@ -114,15 +93,6 @@ enum KeyRule {
 }
 
 impl KeyRule {
-    fn parse(rule: &str) -> Result<Self, String> {
-        match rule {
-            "singleton" => Ok(Self::Singleton),
-            other => Err(format!(
-                "key rule `{other}` is not implemented on this node"
-            )),
-        }
-    }
-
     fn name(self) -> &'static str {
         match self {
             Self::Singleton => "singleton",
@@ -133,61 +103,38 @@ impl KeyRule {
 /// Whether and how a record can have gone stale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Freshness {
-    None,
     /// Stale when the node policy generation it was made under is not the
     /// current one.
     NodePolicyGeneration,
 }
 
 impl Freshness {
-    fn parse(rule: Option<&str>) -> Result<Self, String> {
-        match rule {
-            None | Some("none") => Ok(Self::None),
-            Some("node_policy_generation") => Ok(Self::NodePolicyGeneration),
-            Some(other) => Err(format!(
-                "freshness rule `{other}` is not implemented on this node"
-            )),
-        }
-    }
-
     fn name(self) -> &'static str {
         match self {
-            Self::None => "none",
             Self::NodePolicyGeneration => "node_policy_generation",
         }
     }
 }
 
+/// The shape of one record definition's answers, as the signed item states
+/// it. Where a record is kept, how it is proved, how its key is formed, how it
+/// goes stale and how large it may be are not here: those belong to the
+/// closed reader the definition names, in Rust. An item that declares any of
+/// them is refused, never read as a hint.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StorageDecl {
-    #[serde(rename = "type")]
-    kind: Storage,
-    path: Option<String>,
-    format: Option<String>,
-}
-
-/// The declared shape of one record kind, as the signed item states it.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KindDecl {
+struct DefinitionDecl {
     #[serde(default, rename = "category")]
     _category: Option<String>,
     #[serde(default, rename = "version")]
     _version: Option<String>,
     #[serde(default, rename = "description")]
     _description: Option<String>,
-    record_kind: String,
-    storage: StorageDecl,
-    verifier: String,
-    key: String,
+    record_definition: String,
     #[serde(default)]
     holder: Option<String>,
     #[serde(default)]
     summary: Vec<String>,
-    max_bytes: u64,
-    #[serde(default)]
-    freshness: Option<String>,
     /// Named lists the answer derives from maps in the body, so a client that
     /// can bind a list but not a map still reads them row by row.
     #[serde(default)]
@@ -206,72 +153,77 @@ struct CollectionDecl {
     key_field: String,
 }
 
-/// A record kind whose declaration this build can serve.
+/// A record definition whose declaration this build can serve.
 #[derive(Debug)]
-struct UsableKind {
-    decl: KindDecl,
+struct UsableDefinition {
+    decl: DefinitionDecl,
     storage: Storage,
     verifier: Verifier,
     key: KeyRule,
     freshness: Freshness,
     /// The record file relative to the node's app root.
     path: PathBuf,
+    /// The largest the record's file may be.
+    max_bytes: u64,
+}
+
+/// What a record definition reads, and how: one entry per record this build can
+/// serve. A reader is Rust, not data: a signed definition names one by its
+/// id and adds only how its answers are shaped, so no installed item can point
+/// the node at a file of its own choosing.
+struct ClosedReader {
+    definition: &'static str,
+    storage: Storage,
+    /// The record file relative to the node's app root.
+    path: &'static str,
+    verifier: Verifier,
+    key: KeyRule,
+    freshness: Freshness,
+    max_bytes: u64,
+}
+
+const CLOSED_READERS: &[ClosedReader] = &[ClosedReader {
+    definition: "capability_report",
+    storage: Storage::NodeFile,
+    path: ".ryeos/state/node-capability-report.json",
+    verifier: Verifier::NodeSignedJsonDigest,
+    key: KeyRule::Singleton,
+    freshness: Freshness::NodePolicyGeneration,
+    max_bytes: 1_048_576,
+}];
+
+fn closed_reader(definition: &str) -> Option<&'static ClosedReader> {
+    CLOSED_READERS
+        .iter()
+        .find(|reader| reader.definition == definition)
 }
 
 /// One declared kind: usable, or unusable with the reason stated.
 #[derive(Debug)]
-struct LoadedKind {
+struct LoadedDefinition {
     name: String,
-    usable: Result<UsableKind, String>,
-}
-
-fn relative_record_path(path: &str) -> Result<PathBuf, String> {
-    let path = Path::new(path);
-    if path.as_os_str().is_empty()
-        || !path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-    {
-        return Err("storage path must be a relative path with no `..` or `.` parts".to_owned());
-    }
-    Ok(path.to_path_buf())
+    usable: Result<UsableDefinition, String>,
 }
 
 fn pointer_is_valid(pointer: &str) -> bool {
     pointer.is_empty() || pointer.starts_with('/')
 }
 
-fn resolve_decl(name: &str, value: Value) -> Result<UsableKind, String> {
-    let decl: KindDecl = serde_json::from_value(value)
+fn resolve_decl(name: &str, value: Value) -> Result<UsableDefinition, String> {
+    let decl: DefinitionDecl = serde_json::from_value(value)
         .map_err(|error| format!("declaration is invalid: {error}"))?;
-    if decl.record_kind != name {
+    if decl.record_definition != name {
         return Err(format!(
-            "record_kind `{}` does not match its item id `{name}`",
-            decl.record_kind
+            "record_definition `{}` does not match its item id `{name}`",
+            decl.record_definition
         ));
     }
-    let verifier = Verifier::parse(&decl.verifier)?;
-    let key = KeyRule::parse(&decl.key)?;
-    let freshness = Freshness::parse(decl.freshness.as_deref())?;
-    let storage = decl.storage.kind;
-    if !storage.implemented() {
-        return Err(format!(
-            "storage `{}` is not implemented on this node",
-            storage.name()
-        ));
-    }
-    if decl.storage.format.as_deref() != Some("json") {
-        return Err("storage format must be `json`".to_owned());
-    }
-    let path = relative_record_path(
-        decl.storage
-            .path
-            .as_deref()
-            .ok_or_else(|| "storage path is required for node_file".to_owned())?,
-    )?;
-    if decl.max_bytes == 0 {
-        return Err("max_bytes must be positive".to_owned());
-    }
+    let reader = closed_reader(&decl.record_definition).ok_or_else(|| {
+        format!(
+            "no reader of this build serves record definition `{}`",
+            decl.record_definition
+        )
+    })?;
     if let Some(holder) = decl.holder.as_deref().filter(|h| !pointer_is_valid(h)) {
         return Err(format!("holder `{holder}` is not a JSON pointer"));
     }
@@ -303,45 +255,50 @@ fn resolve_decl(name: &str, value: Value) -> Result<UsableKind, String> {
             ));
         }
     }
-    Ok(UsableKind {
+    Ok(UsableDefinition {
         decl,
-        storage,
-        verifier,
-        key,
-        freshness,
-        path,
+        storage: reader.storage,
+        verifier: reader.verifier,
+        key: reader.key,
+        freshness: reader.freshness,
+        path: PathBuf::from(reader.path),
+        max_bytes: reader.max_bytes,
     })
 }
 
-fn load_kind(engine: &ryeos_engine::engine::Engine, name: &str) -> LoadedKind {
-    let usable = match engine.load_trusted_bundle_config(&format!("{KIND_ID_PREFIX}{name}.yaml")) {
-        Ok(Some(value)) => resolve_decl(name, value),
-        Ok(None) => Err("the declaration is no longer installed".to_owned()),
-        Err(error) => Err(format!("the declaration did not load: {error}")),
-    };
-    LoadedKind {
+fn load_definition(engine: &ryeos_engine::engine::Engine, name: &str) -> LoadedDefinition {
+    let usable =
+        match engine.load_trusted_bundle_config(&format!("{DEFINITION_ID_PREFIX}{name}.yaml")) {
+            Ok(Some(value)) => resolve_decl(name, value),
+            Ok(None) => Err("the declaration is no longer installed".to_owned()),
+            Err(error) => Err(format!("the declaration did not load: {error}")),
+        };
+    LoadedDefinition {
         name: name.to_owned(),
         usable,
     }
 }
 
-/// Every record kind the installed bundles declare, each judged.
-fn load_kinds(engine: &ryeos_engine::engine::Engine) -> HandlerResult<Vec<LoadedKind>> {
+/// Every record definition the installed bundles declare, each judged.
+fn load_definitions(engine: &ryeos_engine::engine::Engine) -> HandlerResult<Vec<LoadedDefinition>> {
     let ids = engine
-        .installed_bundle_config_ids(KIND_ID_PREFIX)
-        .map_err(|error| HandlerError::Internal(format!("list record kinds: {error}")))?;
+        .installed_bundle_config_ids(DEFINITION_ID_PREFIX)
+        .map_err(|error| HandlerError::Internal(format!("list record definitions: {error}")))?;
     Ok(ids
         .iter()
-        .filter_map(|id| id.strip_prefix(KIND_ID_PREFIX))
+        .filter_map(|id| id.strip_prefix(DEFINITION_ID_PREFIX))
         .filter(|name| !name.is_empty() && !name.contains('/'))
-        .map(|name| load_kind(engine, name))
+        .map(|name| load_definition(engine, name))
         .collect())
 }
 
-fn find_kind<'a>(kinds: &'a [LoadedKind], record_kind: &str) -> HandlerResult<&'a LoadedKind> {
+fn find_definition<'a>(
+    kinds: &'a [LoadedDefinition],
+    record_definition: &str,
+) -> HandlerResult<&'a LoadedDefinition> {
     kinds
         .iter()
-        .find(|kind| kind.name == record_kind)
+        .find(|kind| kind.name == record_definition)
         .ok_or(HandlerError::NotFound)
 }
 
@@ -361,15 +318,11 @@ enum Found {
     Failed { code: &'static str, message: String },
 }
 
-fn read_record(kind: &UsableKind, app_root: &Path, policy_generation: &str) -> Found {
+fn read_record(kind: &UsableDefinition, app_root: &Path, policy_generation: &str) -> Found {
     let path = app_root.join(&kind.path);
     match kind.verifier {
         Verifier::NodeSignedJsonDigest => {
-            match SignedNodeCapabilityReport::read_verified_from(
-                &path,
-                app_root,
-                kind.decl.max_bytes,
-            ) {
+            match SignedNodeCapabilityReport::read_verified_from(&path, app_root, kind.max_bytes) {
                 Ok(None) => Found::Absent,
                 Ok(Some(signed)) => {
                     let body = match serde_json::to_value(&signed.report) {
@@ -382,14 +335,13 @@ fn read_record(kind: &UsableKind, app_root: &Path, policy_generation: &str) -> F
                         }
                     };
                     let bytes = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
-                    if bytes as u64 > kind.decl.max_bytes {
+                    if bytes as u64 > kind.max_bytes {
                         return Found::Failed {
                             code: "oversized",
                             message: "the record is larger than its kind allows".to_owned(),
                         };
                     }
                     let (fresh, stale_reason) = match kind.freshness {
-                        Freshness::None => (None, None),
                         Freshness::NodePolicyGeneration => {
                             match signed.staleness(Some(policy_generation)) {
                                 Ok(None) => (Some(true), None),
@@ -441,7 +393,7 @@ fn signer_of(found: &Found) -> Option<&str> {
 /// `revoked` once such a kind exists and its resolver is in; no kind that needs
 /// it is declared yet. `signing_principal` is absent, never null, until a
 /// person-signed kind exists.
-fn signer_status_of(kind: &UsableKind, found: &Found) -> Option<&'static str> {
+fn signer_status_of(kind: &UsableDefinition, found: &Found) -> Option<&'static str> {
     match (found, kind.verifier) {
         (Found::Verified { .. }, Verifier::NodeSignedJsonDigest) => Some("node"),
         _ => None,
@@ -463,7 +415,7 @@ fn stale_code(reason: &str) -> &'static str {
     }
 }
 
-fn verify_object(kind: &UsableKind, found: &Found) -> Value {
+fn verify_object(kind: &UsableDefinition, found: &Found) -> Value {
     let (status, reason, detail, fresh) = match found {
         Found::Verified {
             fresh,
@@ -499,7 +451,7 @@ fn verify_object(kind: &UsableKind, found: &Found) -> Value {
 /// such map), `not_a_map` (the pointer names an array or a scalar) or
 /// `key_field_collision` (an entry has a field named like the key field; that
 /// field is left out of its row, and this word says so).
-fn collections_of(kind: &UsableKind, body: &Value) -> (Value, Value) {
+fn collections_of(kind: &UsableDefinition, body: &Value) -> (Value, Value) {
     let mut lists = serde_json::Map::new();
     let mut coverage = serde_json::Map::new();
     for collection in &kind.decl.collections {
@@ -539,7 +491,7 @@ fn collections_of(kind: &UsableKind, body: &Value) -> (Value, Value) {
     (Value::Object(lists), Value::Object(coverage))
 }
 
-fn summary_of(kind: &UsableKind, body: &Value) -> Value {
+fn summary_of(kind: &UsableDefinition, body: &Value) -> Value {
     let mut summary = serde_json::Map::new();
     for pointer in &kind.decl.summary {
         if let Some(value) = body.pointer(pointer) {
@@ -551,7 +503,7 @@ fn summary_of(kind: &UsableKind, body: &Value) -> Value {
 
 /// Whether a record answers the read's key and hash. A key or hash that names
 /// nothing here answers as absent, the same as a record that does not exist.
-fn selected(kind: &UsableKind, key: Option<&str>, hash: Option<&str>, found: &Found) -> bool {
+fn selected(kind: &UsableDefinition, key: Option<&str>, hash: Option<&str>, found: &Found) -> bool {
     match kind.key {
         KeyRule::Singleton => {
             if key.is_some_and(|key| key != SINGLETON_KEY) {
@@ -565,7 +517,7 @@ fn selected(kind: &UsableKind, key: Option<&str>, hash: Option<&str>, found: &Fo
     }
 }
 
-fn holder_matches(kind: &UsableKind, holder: Option<&str>, found: &Found) -> bool {
+fn holder_matches(kind: &UsableDefinition, holder: Option<&str>, found: &Found) -> bool {
     let (Some(wanted), Some(pointer)) = (holder, kind.decl.holder.as_deref()) else {
         return true;
     };
@@ -577,11 +529,11 @@ fn holder_matches(kind: &UsableKind, holder: Option<&str>, found: &Found) -> boo
     }
 }
 
-fn refuse_unsupported_holder(kind: &UsableKind, holder: Option<&str>) -> HandlerResult<()> {
+fn refuse_unsupported_holder(kind: &UsableDefinition, holder: Option<&str>) -> HandlerResult<()> {
     if holder.is_some() && kind.decl.holder.is_none() {
         return Err(HandlerError::BadRequest(format!(
-            "records_kind_has_no_holder: `{}` records have no holder to filter by",
-            kind.decl.record_kind
+            "records_definition_has_no_holder: `{}` records have no holder to filter by",
+            kind.decl.record_definition
         )));
     }
     Ok(())
@@ -598,15 +550,15 @@ fn require_unverified_authority(include_unverified: bool, holds_cap: bool) -> Ha
     Ok(())
 }
 
-fn unverified_kind_answer(name: &str, reason: &str) -> Value {
+fn unverified_definition_answer(name: &str, reason: &str) -> Value {
     json!({
-        "record_kind": name,
+        "record_definition": name,
         "key": null,
         "hash": null,
         "stored_as": null,
         "bytes": null,
         "verify": {
-            "status": "unverified_kind",
+            "status": "unverified_definition",
             "scheme": null,
             "signer": null,
             "signer_status": null,
@@ -620,14 +572,14 @@ fn unverified_kind_answer(name: &str, reason: &str) -> Value {
 /// What a record claims to say, read without verification and within the
 /// kind's size bound. `None` when the file is absent, over the bound or not
 /// JSON: an oversized record is never partly disclosed.
-fn unverified_body(kind: &UsableKind, app_root: &Path) -> Option<Value> {
+fn unverified_body(kind: &UsableDefinition, app_root: &Path) -> Option<Value> {
     use std::io::Read as _;
     let file = std::fs::File::open(app_root.join(&kind.path)).ok()?;
     let mut bytes = Vec::new();
-    file.take(kind.decl.max_bytes.saturating_add(1))
+    file.take(kind.max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.len() as u64 > kind.decl.max_bytes {
+    if bytes.len() as u64 > kind.max_bytes {
         return None;
     }
     let value: Value = serde_json::from_slice(&bytes).ok()?;
@@ -636,9 +588,9 @@ fn unverified_body(kind: &UsableKind, app_root: &Path) -> Option<Value> {
 
 /// A failed record's body appears only when the caller asked for it and held
 /// the capability, and then beside a `verify.status` of `failed`.
-fn record_answer(kind: &UsableKind, found: &Found, unverified: Option<Value>) -> Value {
+fn record_answer(kind: &UsableDefinition, found: &Found, unverified: Option<Value>) -> Value {
     let mut answer = json!({
-        "record_kind": kind.decl.record_kind,
+        "record_definition": kind.decl.record_definition,
         "key": SINGLETON_KEY,
         "hash": digest_of(found),
         "stored_as": kind.storage.stored_as(),
@@ -662,7 +614,7 @@ fn record_answer(kind: &UsableKind, found: &Found, unverified: Option<Value>) ->
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GetRequest {
-    pub record_kind: String,
+    pub record_definition: String,
     #[serde(default)]
     pub key: Option<String>,
     #[serde(default)]
@@ -678,7 +630,7 @@ pub struct GetRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListRequest {
-    pub record_kind: String,
+    pub record_definition: String,
     #[serde(default)]
     pub holder: Option<String>,
     #[serde(default)]
@@ -691,7 +643,7 @@ pub struct ListRequest {
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub struct KindsRequest {
+pub struct DefinitionsRequest {
     pub if_revision: Option<String>,
 }
 
@@ -798,10 +750,10 @@ pub async fn get(
     require_unverified_authority(req.include_unverified, holds_unverified_cap(&ctx, &state))?;
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
-        let kinds = load_kinds(&state.engine)?;
-        let loaded = find_kind(&kinds, &req.record_kind)?;
+        let kinds = load_definitions(&state.engine)?;
+        let loaded = find_definition(&kinds, &req.record_definition)?;
         let filter = filter_digest(&json!({
-            "record_kind": req.record_kind,
+            "record_definition": req.record_definition,
             "key": req.key,
             "hash": req.hash,
             "holder": req.holder,
@@ -813,7 +765,7 @@ pub async fn get(
                 let revision = revision_of(
                     "records_get",
                     &authorization,
-                    &[("unverified_kind", reason.as_str())],
+                    &[("unverified_definition", reason.as_str())],
                     &filter,
                 );
                 if let Some(value) = unchanged(req.if_revision.as_deref(), &revision)? {
@@ -822,8 +774,8 @@ pub async fn get(
                 return envelope_json(ReadEnvelope::record(
                     GET_SCHEMA,
                     revision,
-                    Coverage::with_reason(CoverageState::Unavailable, "unverified_kind"),
-                    unverified_kind_answer(&loaded.name, reason),
+                    Coverage::with_reason(CoverageState::Unavailable, "unverified_definition"),
+                    unverified_definition_answer(&loaded.name, reason),
                     BTreeMap::new(),
                 ));
             }
@@ -881,10 +833,10 @@ pub async fn list(
     };
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
-        let kinds = load_kinds(&state.engine)?;
-        let loaded = find_kind(&kinds, &req.record_kind)?;
+        let kinds = load_definitions(&state.engine)?;
+        let loaded = find_definition(&kinds, &req.record_definition)?;
         let filter = filter_digest(&json!({
-            "record_kind": req.record_kind,
+            "record_definition": req.record_definition,
             "holder": req.holder,
         }))?;
         let kind = match &loaded.usable {
@@ -893,7 +845,7 @@ pub async fn list(
                 let revision = revision_of(
                     "records_list",
                     &authorization,
-                    &[("unverified_kind", reason.as_str())],
+                    &[("unverified_definition", reason.as_str())],
                     &filter,
                 );
                 if let Some(value) = unchanged(req.if_revision.as_deref(), &revision)? {
@@ -902,7 +854,7 @@ pub async fn list(
                 return envelope_json(ReadEnvelope::rows(
                     LIST_SCHEMA,
                     revision,
-                    Coverage::with_reason(CoverageState::Unavailable, "unverified_kind"),
+                    Coverage::with_reason(CoverageState::Unavailable, "unverified_definition"),
                     Vec::new(),
                     Page {
                         next_cursor: None,
@@ -933,7 +885,7 @@ pub async fn list(
                 _ => Value::Null,
             };
             records.push(json!({
-                "record_kind": kind.decl.record_kind,
+                "record_definition": kind.decl.record_definition,
                 "key": SINGLETON_KEY,
                 "hash": digest_of(&found),
                 "summary": summary,
@@ -964,20 +916,20 @@ pub async fn list(
     .await
 }
 
-pub async fn kinds(
-    req: KindsRequest,
+pub async fn definitions(
+    req: DefinitionsRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
-        let kinds = load_kinds(&state.engine)?;
+        let kinds = load_definitions(&state.engine)?;
         let rows: Vec<Value> = kinds
             .iter()
             .map(|loaded| match &loaded.usable {
                 Ok(kind) => json!({
-                    "record_kind": loaded.name,
+                    "record_definition": loaded.name,
                     "usable": true,
                     "reason": null,
                     "storage": kind.storage.name(),
@@ -985,10 +937,10 @@ pub async fn kinds(
                     "key": kind.key.name(),
                     "holder": kind.decl.holder,
                     "freshness": kind.freshness.name(),
-                    "max_bytes": kind.decl.max_bytes,
+                    "max_bytes": kind.max_bytes,
                 }),
                 Err(reason) => json!({
-                    "record_kind": loaded.name,
+                    "record_definition": loaded.name,
                     "usable": false,
                     "reason": reason,
                 }),
@@ -996,9 +948,9 @@ pub async fn kinds(
             .collect();
         let rows_digest = filter_digest(&rows)?;
         let revision = revision_of(
-            "records_kinds",
+            "records_definitions",
             &authorization,
-            &[("kinds", rows_digest.as_str())],
+            &[("definitions", rows_digest.as_str())],
             &filter_digest(&json!({}))?,
         );
         if let Some(value) = unchanged(req.if_revision.as_deref(), &revision)? {
@@ -1006,7 +958,7 @@ pub async fn kinds(
         }
         let total = rows.len() as u64;
         envelope_json(ReadEnvelope::rows(
-            KINDS_SCHEMA,
+            DEFINITIONS_SCHEMA,
             revision,
             Coverage::complete(),
             rows,
@@ -1047,19 +999,19 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
-pub const KINDS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
-    service_ref: "service:records/kinds",
-    endpoint: "records.kinds",
+pub const DEFINITIONS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:records/definitions",
+    endpoint: "records.definitions",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.records/kinds"],
+    required_caps: &["ryeos.execute.service.records/definitions"],
     handler: |params, ctx, state| {
         Box::pin(async move {
-            let req: KindsRequest = if params.is_null() {
-                KindsRequest::default()
+            let req: DefinitionsRequest = if params.is_null() {
+                DefinitionsRequest::default()
             } else {
                 crate::handler_error::parse_request(params)?
             };
-            kinds(req, ctx, state).await.map_err(Into::into)
+            definitions(req, ctx, state).await.map_err(Into::into)
         })
     },
 };
@@ -1073,18 +1025,13 @@ mod tests {
             "category": "ryeos/core/records",
             "version": "1.0.0",
             "description": "fixture",
-            "record_kind": "capability_report",
-            "storage": {"type": "node_file", "path": ".ryeos/state/node-capability-report.json", "format": "json"},
-            "verifier": "node_signed_json_digest",
-            "key": "singleton",
+            "record_definition": "capability_report",
             "holder": null,
             "summary": ["/schema"],
-            "max_bytes": 1048576,
-            "freshness": "node_policy_generation",
         })
     }
 
-    fn usable(value: Value) -> UsableKind {
+    fn usable(value: Value) -> UsableDefinition {
         resolve_decl("capability_report", value).unwrap()
     }
 
@@ -1200,60 +1147,55 @@ mod tests {
     }
 
     #[test]
-    fn a_kind_naming_an_unimplemented_verifier_is_unusable() {
-        for name in ["node_signed_yaml", "cas_attestation", "invented"] {
-            let error =
-                resolve_decl("capability_report", with("verifier", json!(name))).unwrap_err();
-            assert!(error.contains("not implemented"), "{name}: {error}");
+    fn a_definition_declaring_how_it_is_read_is_refused() {
+        // Where a record is kept, how it is proved, how its key is formed, how
+        // it goes stale and how large it may be belong to the closed reader.
+        // A signed item that states any of them is refused, never read as a hint.
+        for (field, value) in [
+            (
+                "storage",
+                json!({"type": "node_file", "path": "../outside.json", "format": "json"}),
+            ),
+            ("verifier", json!("node_signed_json_digest")),
+            ("key", json!("singleton")),
+            ("freshness", json!("node_policy_generation")),
+            ("max_bytes", json!(1048576)),
+        ] {
+            let error = resolve_decl("capability_report", with(field, value)).unwrap_err();
+            assert!(
+                error.contains("unknown field") && error.contains(field),
+                "{field}: {error}"
+            );
         }
     }
 
     #[test]
-    fn a_kind_naming_an_unimplemented_storage_or_rule_is_unusable() {
+    fn a_definition_no_reader_serves_is_unusable() {
         let mut decl = declaration();
-        decl["storage"]["type"] = json!("cas_object");
-        assert!(
-            resolve_decl("capability_report", decl)
-                .unwrap_err()
-                .contains("not implemented")
-        );
-        assert!(
-            resolve_decl("capability_report", with("key", json!("filename_stem")))
-                .unwrap_err()
-                .contains("not implemented")
-        );
-        assert!(
-            resolve_decl("capability_report", with("freshness", json!("never")))
-                .unwrap_err()
-                .contains("not implemented")
-        );
+        decl["record_definition"] = json!("invented");
+        let error = resolve_decl("invented", decl).unwrap_err();
+        assert!(error.contains("no reader of this build"), "{error}");
     }
 
     #[test]
-    fn a_declaration_that_escapes_or_mismatches_is_unusable() {
-        let mut decl = declaration();
-        decl["storage"]["path"] = json!("../outside.json");
-        assert!(resolve_decl("capability_report", decl).is_err());
-        let mut decl = declaration();
-        decl["storage"]["path"] = json!("/etc/passwd");
-        assert!(resolve_decl("capability_report", decl).is_err());
+    fn a_declaration_that_mismatches_is_unusable() {
         assert!(resolve_decl("other_name", declaration()).is_err());
         assert!(resolve_decl("capability_report", with("extra", json!(1))).is_err());
     }
 
     #[test]
     fn an_unknown_kind_answers_as_absent() {
-        let kinds = vec![LoadedKind {
+        let kinds = vec![LoadedDefinition {
             name: "capability_report".to_owned(),
             usable: Ok(usable(declaration())),
         }];
-        assert!(find_kind(&kinds, "capability_report").is_ok());
+        assert!(find_definition(&kinds, "capability_report").is_ok());
         assert!(matches!(
-            find_kind(&kinds, "objects_of_any_kind"),
+            find_definition(&kinds, "objects_of_any_kind"),
             Err(HandlerError::NotFound)
         ));
         assert!(matches!(
-            find_kind(&[], "capability_report"),
+            find_definition(&[], "capability_report"),
             Err(HandlerError::NotFound)
         ));
     }
@@ -1268,7 +1210,7 @@ mod tests {
         ));
     }
 
-    fn record_file(root: &Path, kind: &UsableKind, bytes: &[u8]) {
+    fn record_file(root: &Path, kind: &UsableDefinition, bytes: &[u8]) {
         let path = root.join(&kind.path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
@@ -1302,9 +1244,8 @@ mod tests {
     #[test]
     fn an_oversized_record_fails_whole_and_discloses_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let mut decl = declaration();
-        decl["max_bytes"] = json!(16);
-        let kind = usable(decl);
+        let mut kind = usable(declaration());
+        kind.max_bytes = 16;
         record_file(root.path(), &kind, &[b' '; 64]);
         let found = read_record(&kind, root.path(), "sha256:current");
         assert!(matches!(
@@ -1371,12 +1312,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unusable_kind_answers_unverified_kind_with_its_reason() {
-        let answer = unverified_kind_answer(
+    fn an_unusable_definition_answers_unverified_definition_with_its_reason() {
+        let answer = unverified_definition_answer(
             "capability_report",
             "verifier `x` is not implemented on this node",
         );
-        assert_eq!(answer["verify"]["status"], "unverified_kind");
+        assert_eq!(answer["verify"]["status"], "unverified_definition");
         assert!(answer.get("body").is_none());
     }
 }

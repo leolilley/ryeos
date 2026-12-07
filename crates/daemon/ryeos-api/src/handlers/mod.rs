@@ -343,7 +343,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     trust_list::LIST_DESCRIPTOR,
     records::GET_DESCRIPTOR,
     records::LIST_DESCRIPTOR,
-    records::KINDS_DESCRIPTOR,
+    records::DEFINITIONS_DESCRIPTOR,
     revisions::LIST_DESCRIPTOR,
     revisions::GET_DESCRIPTOR,
     trust_list::SHOW_DESCRIPTOR,

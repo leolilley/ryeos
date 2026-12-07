@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T17:09:16Z:eb0a7e3123083ba7eeb951f65e423ec0754a7f51b7e5c377137dcb25cfd1c414:ePEd8PPCwycBuMwocPmVje8fvJYDzyGxGdITQQnhEqru/mVWcwTBMX77U++noUk1OVJYAQyL0XMAiN0Suj4HDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:c9698f835c7b1f08de8449386a121a32d1852b8fa0c448942cb0b196e9d73bf2:oMVqdm9Nn/hozakkBzgJe2KE6tIRY7m7NC6J7lFv21Qg5Su1qpDYR3vByPp0VebkCnLjcpXc90cWWgdz2hNMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/core
 version: "1.0.0"
 description: "Service classifications that do not hold yet: each entry names a service, the check that fails, what is owed, the fixing branch and the date listed. A service listed here has an unproven class, so the node refuses to enrol a key for it. The list can only shrink."
@@ -149,12 +149,12 @@ gaps:
     why: "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler"
     fixed_by: "none"
     date: "2026-11-29"
-  - service: "records/kinds"
+  - service: "records/definitions"
     check: "disclosure_not_operator_only"
     why: "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item"
     fixed_by: "none"
     date: "2026-11-29"
-  - service: "records/kinds"
+  - service: "records/definitions"
     check: "no_operator_check"
     why: "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler"
     fixed_by: "none"

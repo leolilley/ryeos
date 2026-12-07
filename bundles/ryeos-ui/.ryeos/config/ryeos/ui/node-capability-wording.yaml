@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T05:15:11Z:a0b1c034cf349f6d238bdd3da8090854e0edb13185ba74d4c3fc1f0a57c71755:1RN9fNWBG8jNgRJpN0hxuRBQn91Tyx++685YJEeBUiLVtK+Ihsl3EE1uRHKva2eUXwhc1WHYpRDvOF/OEcRoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:0938cb73d76d1b004410cc20133e15229ce883c155521f8b655459e717cfba6c:SgM7KO/fy4mFV7vwUegI0TjYqcwFyPOjFcUQR2R58xjPcynlIc7eEZOzpq7njnDtCpvCml8FY2DFu/uoXSN4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The sentence and tone the node moment shows for each fact the node capability service reports.
@@ -170,7 +170,7 @@ verify_states:
   failed:
     label: Could not be checked.
     tone: warn
-  unverified_kind:
+  unverified_definition:
     label: This kind of record cannot be checked here.
     tone: warn
 verify_reasons:

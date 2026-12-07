@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:682043c352bb085ada11e1d066666c0a8a3768fbc64b68172bee081d16ff1697:YYUlbWKJaZJlGO09TBfbx+DHLbB56MYwPakS9LugsvVTDeEEGca1benw9M7C+0+Py8No9r6bMmgXfNnDR74UBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:8fbb4983d1c5f891912fa8b62e8d7afb86b42cf9c8b3e24d14987aceaa9b1ef7:8cP0hfT2Y6XrP+SG48jdv3PNAZWw8eySTGLF1tIE5n0fZk67LHOwHzdk/9fMXLXm4ZT7DDSrX2eZ9DTPl+W6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -552,7 +552,7 @@ policies:
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
-      - ryeos.execute.service.records/kinds
+      - ryeos.execute.service.records/definitions
       - ryeos.execute.service.worker-executions/resolve-approval
       - ryeos.execute.tool.ryeos/core/fetch
       - ryeos.execute.tool.ryeos/core/verify
@@ -643,14 +643,14 @@ policies:
         - include_unverified
       - target: service:records/get
         when:
-          record_kind:
+          record_definition:
           - capability_report
         deny_params:
         - include_unverified
         - holder
         - key
         - hash
-      - target: service:records/kinds
+      - target: service:records/definitions
         max_result_bytes: 16384
         max_items: 64
       - target: service:ui/ryeos-ui/config/get

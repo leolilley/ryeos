@@ -913,7 +913,7 @@ fn the_records_reads_tier_the_envelope_leaves() {
             .map(str::to_owned)
             .collect()
     };
-    for service in ["records/get", "records/list", "records/kinds"] {
+    for service in ["records/get", "records/list", "records/definitions"] {
         let principal = tier(service, "principal");
         let free_text = tier(service, "free_text");
         for leaf in ryeos_api::read_envelope::ENVELOPE_LEAVES {

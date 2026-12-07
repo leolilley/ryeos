@@ -1,24 +1,18 @@
-# ryeos:signed:2026-11-30T09:22:29Z:2bdd0f3202babcf1a4107e727efad9dc22d5f82a4237482dfd7a15fbfdb6e664:8PMj6mxBJiZYGqP9a0PlBRyFmgYjrAi7P/ZHR0nQxCYTleTSS3fy8e4ykE5eLCdM94YEAa3uY3/cHaGHBF+SCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:c72d10e21769fecd5191fc7a5a68ca04fb8700e5bf0aa6cc0eaf8e2d862f7108:4Wf0U8KkVT4N8lEeyFC4cvvaOBThAnWi6NR4DOxTPF4hckVVLoY/fPG0KbgFc94puQRsX8VjWGXY5qZbwi38Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/core/records
 version: "1.0.0"
 description: The node's signed capability report, a single record signed by the node key.
 
-# One record kind. The node reads it through the verifier named here, so a
-# record the node would refuse at launch admission is never served as good.
-record_kind: capability_report
-storage:
-  type: node_file
-  path: ".ryeos/state/node-capability-report.json"
-  format: json
-verifier: node_signed_json_digest
-key: singleton
+# One record definition. The node reads it through the closed reader of this
+# name in the daemon, which names the file, the verifier, the key rule, the
+# freshness rule and the size bound, so a record the node would refuse at
+# launch admission is never served as good.
+record_definition: capability_report
 holder: null
 summary:
   - /schema
   - /generated_at
   - /composition/host_class
-max_bytes: 1048576
-freshness: node_policy_generation
 collections:
   - name: provided
     from: /provided

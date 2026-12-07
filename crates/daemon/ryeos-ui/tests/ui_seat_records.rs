@@ -14,7 +14,7 @@ use ryeos_node_runtime::node_policy::sections::read_disclosure::{
 use ryeos_ui::seat_read_policy::{RequestFacts, SeatReadRefusal, SessionFacts, decide};
 
 const GET: &str = "service:records/get";
-const KINDS: &str = "service:records/kinds";
+const KINDS: &str = "service:records/definitions";
 
 fn profile_paths() -> Vec<std::path::PathBuf> {
     let dir =
@@ -121,7 +121,7 @@ fn seat_view(
 }
 
 fn report_request() -> Value {
-    json!({"record_kind": "capability_report"})
+    json!({"record_definition": "capability_report"})
 }
 
 /// The shared read envelope around a single record.
@@ -146,7 +146,7 @@ fn answer() -> Value {
 /// The record inside that answer.
 fn record() -> Value {
     json!({
-        "record_kind": "capability_report",
+        "record_definition": "capability_report",
         "key": "singleton",
         "hash": "d1",
         "stored_as": "file",
@@ -251,7 +251,7 @@ fn every_profile_lets_a_session_hold_the_record_read_capabilities() {
             .collect();
         for needed in [
             "ryeos.execute.service.records/get",
-            "ryeos.execute.service.records/kinds",
+            "ryeos.execute.service.records/definitions",
         ] {
             assert!(scopes.contains(&needed), "{}: {needed}", path.display());
         }
@@ -266,7 +266,7 @@ fn a_principal_sees_names_grades_and_providers_and_no_free_text() {
     assert_eq!(shown["coverage"]["state"], "complete");
     // What is kept, including a report from an earlier policy generation
     // arriving marked not fresh.
-    assert_eq!(shown["record"]["record_kind"], "capability_report");
+    assert_eq!(shown["record"]["record_definition"], "capability_report");
     assert_eq!(shown["record"]["key"], "singleton");
     assert_eq!(shown["record"]["verify"]["status"], "verified");
     assert_eq!(
@@ -376,7 +376,7 @@ fn a_report_silent_on_enforcement_shows_no_posture_row() {
 #[test]
 fn a_record_that_failed_verification_reaches_a_seat_without_a_body() {
     let failed = json!({
-        "record_kind": "capability_report",
+        "record_definition": "capability_report",
         "key": "singleton",
         "hash": null,
         "stored_as": "file",
@@ -402,11 +402,11 @@ fn a_record_that_failed_verification_reaches_a_seat_without_a_body() {
 #[test]
 fn the_kinds_read_hides_a_load_error_from_a_seat() {
     let rows = json!([
-        {"record_kind": "capability_report", "usable": true, "reason": null, "storage": "node_file", "verifier": "node_signed_json_digest", "key": "singleton", "holder": null, "freshness": "node_policy_generation", "max_bytes": 1048576},
-        {"record_kind": "broken", "usable": false, "reason": "the declaration did not load: /home/operator/.ryeos/x"}
+        {"record_definition": "capability_report", "usable": true, "reason": null, "storage": "node_file", "verifier": "node_signed_json_digest", "key": "singleton", "holder": null, "freshness": "node_policy_generation", "max_bytes": 1048576},
+        {"record_definition": "broken", "usable": false, "reason": "the declaration did not load: /home/operator/.ryeos/x"}
     ]);
     let kinds = json!({
-        "schema": "ryeos.read.records.kinds/v1",
+        "schema": "ryeos.read.records.definitions/v1",
         "as_of": "2026-11-23T00:00:00Z",
         "revision": "rev1:abc",
         "coverage": {"state": "complete", "reason": null},
@@ -416,11 +416,11 @@ fn the_kinds_read_hides_a_load_error_from_a_seat() {
     });
     let shaping = call(&standard(), KINDS, json!({})).unwrap();
     let shown = seat_view("kinds", &shaping, kinds).unwrap();
-    assert_eq!(shown["schema"], "ryeos.read.records.kinds/v1");
+    assert_eq!(shown["schema"], "ryeos.read.records.definitions/v1");
     assert_eq!(shown["coverage"]["state"], "complete");
-    assert_eq!(shown["rows"][0]["record_kind"], "capability_report");
+    assert_eq!(shown["rows"][0]["record_definition"], "capability_report");
     assert_eq!(shown["rows"][0]["usable"], true);
-    assert_eq!(shown["rows"][1]["record_kind"], "broken");
+    assert_eq!(shown["rows"][1]["record_definition"], "broken");
     assert_eq!(shown["rows"][1]["usable"], false);
     for row in shown["rows"].as_array().unwrap() {
         assert!(row.get("reason").is_none());

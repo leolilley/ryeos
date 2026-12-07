@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:263bb5c886dc1c4529d8ac2f3e97567b064b1bc193cf7ec51aebd415853610d0:L4s0mL0tQezFVcTEZV6BuBoUbKRZMrXjLXhggKOHUg3yLnNfkDTT7a7X8n1KTVXLazvw1GUEHduAFFsNib2tCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:938467345467cae6028c5013236d20286d542e8521352a59310ccd03a70757f9:xlQFWQanFnJhwblnN1OYwFQ7ecfen4yQuDiyOJ2PFNGrd7Ay5T2fMNyP/lh+rDKLKO8xd/+CkCKB3rXGi1VICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -594,7 +594,7 @@ policies:
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
-      - ryeos.execute.service.records/kinds
+      - ryeos.execute.service.records/definitions
       - ryeos.execute.service.worker-executions/resolve-approval
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch
@@ -688,14 +688,14 @@ policies:
         - include_unverified
       - target: service:records/get
         when:
-          record_kind:
+          record_definition:
           - capability_report
         deny_params:
         - include_unverified
         - holder
         - key
         - hash
-      - target: service:records/kinds
+      - target: service:records/definitions
         max_result_bytes: 16384
         max_items: 64
       - target: service:ui/ryeos-ui/config/get

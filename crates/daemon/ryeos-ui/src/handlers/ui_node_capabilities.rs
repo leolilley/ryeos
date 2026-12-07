@@ -235,7 +235,7 @@ mod tests {
         ] {
             assert!(wording.coverage_states.contains_key(word), "{word}");
         }
-        for status in ["verified", "failed", "unverified_kind"] {
+        for status in ["verified", "failed", "unverified_definition"] {
             assert!(wording.verify_states.contains_key(status), "{status}");
         }
         for reason in [

@@ -1,19 +1,19 @@
-# ryeos:signed:2026-12-01T23:40:11Z:6e16ee9d1ff7be8627b3e752474082f16a76e6640db1a8a156e38d9ff8b5c4b9:fr/Pv6cMwjdAwgrhvk/AzIqK4EIkN2Og8PeATIxUU1PPBCajdKghyH0TuumJdLILmEqm82sMofF8v7FT15blBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:27bbe660a9389a4e9afb9752b1e05510b7ab4ce7645ff92bcc19ff1925122501:9btLjGf8aEuNraLZhcb/ZYWrL96wM343/0z21B2MzNTFANPVLwPI8Co5I9BqcFuZ8fjunrT3O6l21xNbq/jUBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
-endpoint: records.kinds
+endpoint: records.definitions
 class: operator_only
 issues_authority: false
 availability: both
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: ["ryeos.execute.service.records/kinds"]
+required_caps: ["ryeos.execute.service.records/definitions"]
 schema:
   if_revision: string?
-description: "List the record kinds installed bundles declare, and whether this node can serve each"
+description: "List the record definitions installed bundles declare, and whether this node can serve each"
 disclosure:
   principal:
-    - "/rows/*/record_kind"
+    - "/rows/*/record_definition"
     - "/rows/*/usable"
     - "/rows/*/storage"
     - "/rows/*/verifier"

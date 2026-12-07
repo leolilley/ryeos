@@ -612,7 +612,7 @@ handler_fns = ["retire"]
 [services."records/get"]
 handler_fns = ["get"]
 
-[services."records/kinds"]
+[services."records/definitions"]
 handler_fns = ["kinds"]
 
 [services."records/list"]

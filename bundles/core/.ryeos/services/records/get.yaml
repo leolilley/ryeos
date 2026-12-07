@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:cbb602f7e0ef0fa67e3a50fa4943b8353a7155d34d3c68a0b038c3766845053d:kSOH8KWYQDU3WakKA0hb8i5x+ZGf2DSR1Yr3fcAcGcrXhILTBLHDquy+8yZqT/pABhuSDAxlPk5RHzTELFPjDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:59:03Z:050ef6bd109765430991fb9e31e6979ffdc968b905bbe977366b03050bcd49cd:96JQDAa8G7nFdut+WCLjyzWHGdmNkVIXmvZfbe7oqhEz3aephRjjbtabq2JbA/oH3ZGZWSIPpmNGziCjHjqHDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: records.get
 class: operator_only
@@ -9,7 +9,7 @@ state_access: read_only_existing
 record_thread: false
 required_caps: ["ryeos.execute.service.records/get"]
 schema:
-  record_kind: string
+  record_definition: string
   key: string?
   hash: string?
   holder: string?
@@ -18,7 +18,7 @@ schema:
 description: "Read one signed record of this node by its declared kind, with what was checked: scheme, signer, freshness. A record that fails verification is withheld"
 disclosure:
   principal:
-    - "/record/record_kind"
+    - "/record/record_definition"
     - "/record/key"
     - "/record/hash"
     - "/record/stored_as"
