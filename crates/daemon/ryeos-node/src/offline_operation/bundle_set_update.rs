@@ -109,41 +109,120 @@ pub trait ReceiptSource: Send + Sync {
     fn receipt(&self, request_digest: &str) -> Result<Option<SignedReceipt>>;
 }
 
-/// Judges that `request` is an operator-signed `node.bundle-set.update` whose
-/// coordinate is the selection's.
+/// The class of signer the envelope admitted a request under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignerClass {
+    /// The node's own operator key, with no grant.
+    Operator,
+    /// A remote principal admitted by an exact scope grant and the node's
+    /// signed policy delegation.
+    Delegate { grant_digest: String },
+}
+
+impl SignerClass {
+    /// The class a request was admitted under, read from the request itself.
+    pub fn of(request: &SignedRequest, operator_fingerprint: &str) -> Result<Self> {
+        let body = &request.body;
+        match (
+            &body.signer_grant_digest,
+            body.signer_fingerprint == operator_fingerprint,
+        ) {
+            (None, true) => Ok(Self::Operator),
+            (Some(grant), _) => Ok(Self::Delegate {
+                grant_digest: grant.clone(),
+            }),
+            (None, false) => bail!("a signer with no grant who is not the operator was admitted"),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Delegate { .. } => "delegate",
+        }
+    }
+}
+
+/// A `catalog_rollback: "allowed"` request from a delegate.
+pub const ROLLBACK_NOT_DELEGABLE: &str = "catalog_rollback_not_delegable";
+
+/// A refusal with a stable code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceRefusal {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl std::fmt::Display for EvidenceRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for EvidenceRefusal {}
+
+/// What a receipt's `result` records for this operation, beside whatever the
+/// handler adds: the one selection the request authorized, the class of signer
+/// admitted, and the rollback applied. Free-form result fields, no format.
+pub fn receipt_result(
+    selection: &NodeBundleSelection,
+    class: &SignerClass,
+    rollback: CatalogRollback,
+) -> Result<Value> {
+    let mut result = serde_json::json!({
+        "selection_hash": selection_hash(selection)?,
+        "signer_class": class.name(),
+        "catalog_rollback": rollback,
+    });
+    if let SignerClass::Delegate { grant_digest } = class {
+        result["grant_digest"] = Value::String(grant_digest.clone());
+    }
+    Ok(result)
+}
+
+/// Judges that `request` is an admitted `node.bundle-set.update` whose
+/// coordinate is the selection's, and returns the class it was admitted under
+/// with its arguments. A request signed by the operator is re-verified from its
+/// original bytes; a delegate's admission is the evidence (today's grants are
+/// never re-read). `"allowed"` rollback is accepted only from the operator.
 fn check_request(
     request: &SignedRequest,
     request_digest: &str,
     operator_fingerprint: &str,
     operator_key: &VerifyingKey,
     selection: &NodeBundleSelection,
-) -> Result<()> {
+) -> Result<(SignerClass, BundleSetUpdateArguments)> {
     ensure!(
         request.digest()? == request_digest,
         "the stored request does not hash to the digest the selection names"
-    );
-    request.verify_signature(operator_key)?;
-    ensure!(
-        request.body.signer_fingerprint == operator_fingerprint
-            && request.body.signer_grant_digest.is_none(),
-        "the authorizing request was not signed by the local operator"
     );
     ensure!(
         request.body.operation == OPERATION_ID,
         "the authorizing request is a `{}` request, not `{OPERATION_ID}`",
         request.body.operation
     );
+    let class = SignerClass::of(request, operator_fingerprint)?;
+    if class == SignerClass::Operator {
+        request.verify_signature(operator_key)?;
+    }
     let arguments: BundleSetUpdateArguments =
         serde_json::from_value(request.body.arguments.clone())
             .context("the authorizing request's arguments are not a bundle-set update")?;
     arguments.validate()?;
+    if arguments.catalog_rollback == CatalogRollback::Allowed && class != SignerClass::Operator {
+        return Err(EvidenceRefusal {
+            code: ROLLBACK_NOT_DELEGABLE,
+            detail: "only the local operator may allow a catalog rollback".to_owned(),
+        }
+        .into());
+    }
     ensure!(
         arguments.coordinate.set_hash == selection.bundle_set_hash
             && Some(arguments.coordinate.set_attestation_hash.as_str())
                 == selection.curated_set_attestation_hash.as_deref(),
         "the authorizing request names a different set than the selection"
     );
-    Ok(())
+    Ok((class, arguments))
 }
 
 /// The canonical hash of a selection, as the authorization's subject.
@@ -154,7 +233,8 @@ pub fn selection_hash(selection: &NodeBundleSelection) -> Result<String> {
 }
 
 /// Evidence for the handler applying the request right now: the authorization
-/// is created inside the apply, so the request is in flight, not yet a receipt.
+/// is created inside the apply, so the request is in flight, not yet a receipt,
+/// and the envelope has just admitted it.
 pub struct InFlightEvidence<'a> {
     pub request: &'a SignedRequest,
     pub operator_fingerprint: &'a str,
@@ -170,11 +250,14 @@ impl OperatorRequestEvidence for InFlightEvidence<'_> {
             self.operator_key,
             selection,
         )
+        .map(|_| ())
     }
 }
 
-/// Evidence for every later reader: the request is read from the ledger's
-/// receipt, which must record this selection and no other.
+/// Evidence for every later reader: the node-signed receipt that records the
+/// request is the admission record. It must exist, must record this selection
+/// and no other, and must record the signer class and the rollback the request
+/// carries.
 pub struct LedgerEvidence<'a> {
     pub receipts: &'a dyn ReceiptSource,
     pub operator_fingerprint: &'a str,
@@ -186,22 +269,25 @@ impl OperatorRequestEvidence for LedgerEvidence<'_> {
         let Some(receipt) = self.receipts.receipt(request_digest)? else {
             bail!("no receipt records the authorizing request");
         };
-        check_request(
+        let (class, arguments) = check_request(
             &receipt.body.request,
             request_digest,
             self.operator_fingerprint,
             self.operator_key,
             selection,
         )?;
-        let recorded = receipt
-            .body
-            .result
-            .get("selection_hash")
-            .and_then(Value::as_str);
-        ensure!(
-            recorded == Some(selection_hash(selection)?.as_str()),
-            "the authorizing request authorized a different selection"
-        );
+        let expected = receipt_result(selection, &class, arguments.catalog_rollback)?;
+        for field in [
+            "selection_hash",
+            "signer_class",
+            "catalog_rollback",
+            "grant_digest",
+        ] {
+            ensure!(
+                receipt.body.result.get(field) == expected.get(field),
+                "the receipt's `{field}` is not what the authorizing request and selection give"
+            );
+        }
         Ok(())
     }
 }
@@ -280,13 +366,23 @@ mod tests {
         operation: &str,
         args: Value,
     ) -> SignedRequest {
+        signed_request_with(signer, signer_fingerprint, None, operation, args)
+    }
+
+    fn signed_request_with(
+        signer: &lillux::crypto::SigningKey,
+        signer_fingerprint: &str,
+        grant_digest: Option<String>,
+        operation: &str,
+        args: Value,
+    ) -> SignedRequest {
         SignedRequest::sign(
             RequestBody {
                 schema: REQUEST_SCHEMA.to_owned(),
                 node_fingerprint: h('c'),
                 signer_fingerprint: signer_fingerprint.to_owned(),
-                signer_grant_digest: None,
-                signer_origin_site_id: None,
+                signer_origin_site_id: grant_digest.as_ref().map(|_| "site".to_owned()),
+                signer_grant_digest: grant_digest,
                 operation: operation.to_owned(),
                 arguments: args,
                 inputs: BTreeMap::new(),
@@ -321,9 +417,18 @@ mod tests {
                 previous: h('d'),
                 node_fingerprint: h('c'),
                 request_digest: request.digest().unwrap(),
-                request,
+                request: request.clone(),
                 measured_preconditions: BTreeMap::new(),
-                result: json!({"selection_hash": selection_hash(recorded_selection).unwrap()}),
+                result: receipt_result(
+                    recorded_selection,
+                    &SignerClass::of(&request, &keys.operator_fingerprint).unwrap(),
+                    serde_json::from_value::<BundleSetUpdateArguments>(
+                        request.body.arguments.clone(),
+                    )
+                    .unwrap()
+                    .catalog_rollback,
+                )
+                .unwrap(),
                 discarded_grant_digests: Vec::new(),
                 recorded_at: "2026-12-07T00:00:01Z".to_owned(),
             },
@@ -484,9 +589,108 @@ mod tests {
         let mut second = selection();
         second.expected_active_selection = Some(h('0'));
         let error = from_ledger(&keys, &receipts, &digest, &second).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("different selection"),
-            "{error:#}"
+        assert!(format!("{error:#}").contains("selection_hash"), "{error:#}");
+    }
+
+    fn delegate_request(rollback: CatalogRollback) -> SignedRequest {
+        let delegate = lillux::crypto::SigningKey::from_bytes(&[74; 32]);
+        let fingerprint = lillux::crypto::fingerprint(&delegate.verifying_key());
+        let mut args = arguments();
+        args.catalog_rollback = rollback;
+        signed_request_with(
+            &delegate,
+            &fingerprint,
+            Some(h('9')),
+            OPERATION_ID,
+            serde_json::to_value(args).unwrap(),
+        )
+    }
+
+    fn refusal_code(error: &anyhow::Error) -> Option<&'static str> {
+        error
+            .downcast_ref::<EvidenceRefusal>()
+            .map(|refusal| refusal.code)
+    }
+
+    #[test]
+    fn a_delegates_refused_rollback_applies_and_reads_back() {
+        let keys = keys();
+        let request = delegate_request(CatalogRollback::Refused);
+        in_flight(&keys, &request, &selection()).unwrap();
+        let digest = request.digest().unwrap();
+        let receipts = Receipts(vec![receipt_for(&keys, request, &selection())]);
+        from_ledger(&keys, &receipts, &digest, &selection()).unwrap();
+        let recorded = &receipts.0[0].body.result;
+        assert_eq!(recorded["signer_class"], "delegate");
+        assert_eq!(recorded["grant_digest"], h('9'));
+        assert_eq!(recorded["catalog_rollback"], "refused");
+    }
+
+    #[test]
+    fn a_delegates_allowed_rollback_is_refused_in_flight() {
+        let keys = keys();
+        let request = delegate_request(CatalogRollback::Allowed);
+        let error = in_flight(&keys, &request, &selection()).unwrap_err();
+        assert_eq!(refusal_code(&error), Some(ROLLBACK_NOT_DELEGABLE));
+    }
+
+    #[test]
+    fn a_forged_delegate_allowed_receipt_is_refused_on_read() {
+        let keys = keys();
+        let request = delegate_request(CatalogRollback::Allowed);
+        let digest = request.digest().unwrap();
+        // The receipt is node-signed and says whatever the forger wrote.
+        let forged = SignedReceipt::sign(
+            ReceiptBody {
+                schema: RECEIPT_SCHEMA.to_owned(),
+                sequence: 1,
+                previous: h('d'),
+                node_fingerprint: h('c'),
+                request_digest: digest.clone(),
+                request,
+                measured_preconditions: BTreeMap::new(),
+                result: json!({
+                    "selection_hash": selection_hash(&selection()).unwrap(),
+                    "signer_class": "operator",
+                    "catalog_rollback": "allowed",
+                }),
+                discarded_grant_digests: Vec::new(),
+                recorded_at: "2026-12-07T00:00:01Z".to_owned(),
+            },
+            &keys.node,
+        )
+        .unwrap();
+        let error = from_ledger(&keys, &Receipts(vec![forged]), &digest, &selection()).unwrap_err();
+        assert_eq!(refusal_code(&error), Some(ROLLBACK_NOT_DELEGABLE));
+    }
+
+    #[test]
+    fn a_receipt_that_misstates_the_signer_class_is_refused() {
+        let keys = keys();
+        let request = delegate_request(CatalogRollback::Refused);
+        let digest = request.digest().unwrap();
+        let mut receipt = receipt_for(&keys, request, &selection());
+        receipt.body.result["signer_class"] = json!("operator");
+        let error =
+            from_ledger(&keys, &Receipts(vec![receipt]), &digest, &selection()).unwrap_err();
+        assert!(format!("{error:#}").contains("signer_class"), "{error:#}");
+    }
+
+    #[test]
+    fn an_operators_allowed_rollback_is_accepted_and_recorded() {
+        let keys = keys();
+        let mut args = arguments();
+        args.catalog_rollback = CatalogRollback::Allowed;
+        let request = signed_request(
+            &keys.operator,
+            &keys.operator_fingerprint,
+            OPERATION_ID,
+            serde_json::to_value(args).unwrap(),
         );
+        in_flight(&keys, &request, &selection()).unwrap();
+        let digest = request.digest().unwrap();
+        let receipts = Receipts(vec![receipt_for(&keys, request, &selection())]);
+        from_ledger(&keys, &receipts, &digest, &selection()).unwrap();
+        assert_eq!(receipts.0[0].body.result["catalog_rollback"], "allowed");
     }
 }
