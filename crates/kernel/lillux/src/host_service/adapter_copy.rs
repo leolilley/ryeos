@@ -24,7 +24,7 @@ use crate::{PinnedDirectory, PinnedRegularFile, require_administrator};
 const COPY_NAME: &str = "ryeos-lillux-isolation-adapter";
 const COPY_MODE: u32 = 0o755;
 const MAXIMUM_ADAPTER_BYTES: u64 = 64 * 1024 * 1024;
-const TEMP_PURPOSE: crate::TempPurpose = crate::TempPurpose::new("host-adapter-copy");
+const TEMP_PURPOSE: crate::TempPurpose = crate::TempPurpose::new("adapter-copy");
 
 /// The adapter bytes do not match the digest the signed manifest records.
 #[derive(Debug, Clone, PartialEq, Eq)]
