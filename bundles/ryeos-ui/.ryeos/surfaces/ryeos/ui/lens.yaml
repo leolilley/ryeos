@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T09:27:14Z:93154a17c5c0a973d3d063b955ccd1fe587a0312caba8c81b01261860d62e0b3:7rLgV6cIs3ecMF3dDn1o9RkG3YWMXYb9Brvy085FeYN8FWvPmZMf4qmzhEyk/Lw7knesOowUXQlr8mmIYa8jDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T07:01:51Z:ecd618d00cb66593d1aa183253f843a79d6d81376ac48a837b19a83c4ef32d05:x1xS6gf7yRZYjDSKIz6PV4ugmFSOJQcbezMPntDz4c2l5s/W/lpw6dsNglqEzNj5W3YNfkRGk6cR3AkI48jZCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-lens
 title: Lens
 version: "1.1.0"
@@ -108,6 +108,9 @@ style:
 # order. Views no group lists still surface: the engine appends them under
 # path-derived groups, so nothing is unreachable.
 library:
+  - group: Settings
+    views:
+      - view:ryeos/settings/appearance
   - group: Inspection
     views:
       - view:ryeos/node/status

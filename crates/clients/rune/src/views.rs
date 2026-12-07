@@ -71,7 +71,7 @@ pub fn is_launcher_chord(event: &KeyEvent) -> bool {
 fn tile_title(label: &str) -> El {
     let t = Tokens::get();
     text(label.to_owned())
-        .font(theme::TYPE_TITLE)
+        .font(theme::type_title())
         .color(t.ink_strong())
         .truncate()
 }
@@ -253,7 +253,7 @@ fn frame_header(spec: &FrameSpec<'_>, local: &crate::Local) -> El {
         col()
             .child(
                 text(if maximized { "↙" } else { "↗" })
-                    .font(theme::TYPE_LINE)
+                    .font(theme::type_line())
                     .color(tool_ink),
             )
             .padding(L.px.tile.maximize_pad)
@@ -325,14 +325,14 @@ fn authorship_chip(authorship: &ryeos_client_base::ui::content::ItemAuthorship) 
         .radius(theme::radius_pill(L.px.tile.chip_height))
         .border(1.0, t.ink_at(L.px.tile.chip_border))
         .label(format!("Project view, {}", authorship.mark_tail()))
-        .child(text("project").font(theme::TYPE_NOTE).color(t.ink_soft()))
+        .child(text("project").font(theme::type_note()).color(t.ink_soft()))
         .child(
             el().size(1.0, L.px.tile.chip_divider_height)
                 .fill(t.ink_at(L.px.tile.chip_divider)),
         )
         .child(
             text(authorship.mark_tail())
-                .font(theme::medium(theme::TYPE_NOTE))
+                .font(theme::medium(theme::type_note()))
                 .color(t.ink_at(L.px.tile.chip_name))
                 .truncate(),
         )
@@ -352,7 +352,7 @@ fn note_slot(note: Option<&str>) -> El {
 fn frame_detail(detail: &str) -> El {
     let t = Tokens::get();
     text(detail.to_owned())
-        .font(theme::TYPE_SMALL)
+        .font(theme::type_small())
         .color(t.ink_dim())
         .truncate()
 }
@@ -386,7 +386,7 @@ fn view_tabs(tabs: &[RyeosViewTabVm], grouped: bool) -> El {
                 .focus_selected(tab.active)
                 .child(
                     text(tab.title.clone())
-                        .font(theme::TYPE_SMALL)
+                        .font(theme::type_small())
                         .color(if tab.active {
                             t.ink_strong()
                         } else {
@@ -853,7 +853,7 @@ fn section_block(instance: &RyeosViewInstanceKey, section: &RyeosSectionVm) -> E
         .expanded(!section.collapsed)
         .child(
             text(section.title.to_uppercase())
-                .font(theme::TYPE_LABEL)
+                .font(theme::type_label())
                 .color(ink)
                 .truncate()
                 .grow(1.0),
@@ -937,7 +937,7 @@ fn record(instance: &RyeosViewInstanceKey, item: &RyeosRowVm, style: RowStyle) -
                 .gap(L.px.list.record_copy_gap)
                 .child(
                     text(item.primary.clone())
-                        .font(theme::style(L.px.type_scale.record).family(theme::UI))
+                        .font(theme::scaled(L.px.type_scale.record).family(theme::UI))
                         .color(ink)
                         .truncate(),
                 );
@@ -992,21 +992,21 @@ fn record(instance: &RyeosViewInstanceKey, item: &RyeosRowVm, style: RowStyle) -
             // A value that does not fit is cut at the tile's edge.
             let words = |what: &String| {
                 text(what.clone())
-                    .font(theme::TYPE_CELL)
+                    .font(theme::type_cell())
                     .color(t.ink_body())
                     .truncate()
                     .grow(1.0)
                     .min_w(0.0)
             };
             let line = line
-                .min_h(L.px.list.field_row_height)
+                .min_h(theme::row_px(L.px.list.field_row_height))
                 .px(L.px.list.field_inset)
                 .gap(L.px.list.field_row_gap);
             match aside {
                 Some(aside) => line
                     .child(
                         text(item.primary.clone())
-                            .font(theme::TYPE_SMALL)
+                            .font(theme::type_small())
                             .color(if item.selected {
                                 t.ink_strong()
                             } else {
@@ -1246,7 +1246,7 @@ fn table_view(
     if let Some(empty) = empty.filter(|_| total_rows == 0 && !unreadable(status)) {
         body = body.child(
             text(empty.to_owned())
-                .font(theme::TYPE_SMALL)
+                .font(theme::type_small())
                 .color(t.ink_dim())
                 .px(L.px.table.row_pad)
                 .py(L.px.table.cell_gap)
@@ -1282,7 +1282,7 @@ pub fn table_foot(view: &RyeosViewVm) -> Option<El> {
             .border_sides([1.0, 0.0, 0.0, 0.0], t.rule())
             .child(
                 text(coverage.label.clone())
-                    .font(theme::TYPE_NOTE)
+                    .font(theme::type_note())
                     .color(t.tone(coverage.tone).unwrap_or_else(|| t.ink_faint()))
                     .truncate()
                     .w_full()
@@ -1318,7 +1318,7 @@ fn table_head(
         };
         let role = role_at(shape.roles, index);
         let label = text(column.to_uppercase())
-            .font(theme::TYPE_LABEL)
+            .font(theme::type_label())
             .color(t.ink_at(L.px.table.header_ink))
             .truncate()
             .min_w(0.0);
@@ -1477,11 +1477,11 @@ fn table_record(
     let mut line = row()
         .w_full()
         .min_w(0.0)
-        .min_h(if item.hierarchy.is_some() {
+        .min_h(theme::row_px(if item.hierarchy.is_some() {
             L.px.table.row_height_tree
         } else {
             L.px.table.row_height
-        })
+        }))
         .px(L.px.table.row_pad)
         .gap(L.px.table.cell_gap)
         .center_y()
@@ -1549,9 +1549,9 @@ fn table_record(
             _ => t.ink_body(),
         };
         let face = if role_is_mono(role) {
-            theme::mono(theme::TYPE_SMALL)
+            theme::mono(theme::type_small())
         } else {
-            theme::TYPE_SMALL
+            theme::type_small()
         };
         slot = slot.child(
             words
@@ -1841,7 +1841,7 @@ fn timeline_foot(
         }
         lane_row = lane_row.child(
             text(theme::drawable(&lane.label, theme::Face::Ui).into_owned())
-                .font(theme::medium(theme::TYPE_LINE))
+                .font(theme::medium(theme::type_line()))
                 .color(t.ink_body())
                 .truncate()
                 .grow(1.0)
@@ -1879,7 +1879,7 @@ fn timeline_foot(
                     )
                     .child(
                         text(theme::drawable(&primary, theme::Face::Ui).into_owned())
-                            .font(theme::TYPE_TITLE)
+                            .font(theme::type_title())
                             .color(t.ink_strong())
                             .wrap()
                             .grow(1.0)
@@ -1889,7 +1889,7 @@ fn timeline_foot(
         if let Some(target) = meta {
             card = card.child(
                 text(target)
-                    .font(theme::mono(theme::TYPE_SMALL))
+                    .font(theme::mono(theme::type_small()))
                     .color(t.ink_soft())
                     .wrap_anywhere(),
             );
@@ -1944,7 +1944,7 @@ fn key_cap(key: &str) -> El {
         .border(1.0, t.ink_at(L.px.timeline.key_cap_border))
         .child(
             text(key.to_owned())
-                .font(theme::TYPE_KEY)
+                .font(theme::type_key())
                 .color(t.ink_at(L.px.timeline.key_cap_ink)),
         )
 }
@@ -1970,14 +1970,14 @@ fn dock_action(action: &RyeosTimelineDockActionVm, filled: bool) -> El {
                     .hover(t.ink_strong())
                     .child(
                         text(action.label.clone())
-                            .font(theme::medium(theme::TYPE_CELL))
+                            .font(theme::medium(theme::type_cell()))
                             .color(t.bg),
                     );
                 // The key sits in the button as quiet text on the fill.
                 if let Some(key) = &action.key {
                     button = button.child(
                         text(key.clone())
-                            .font(theme::medium(theme::TYPE_NOTE))
+                            .font(theme::medium(theme::type_note()))
                             .color(t.bg.alpha(L.px.timeline.dock_key_alpha)),
                     );
                 }
@@ -1989,7 +1989,7 @@ fn dock_action(action: &RyeosTimelineDockActionVm, filled: bool) -> El {
                     .hover(p.plane_selected)
                     .child(
                         text(action.label.clone())
-                            .font(theme::TYPE_CELL)
+                            .font(theme::type_cell())
                             .color(t.ink_body()),
                     );
                 if let Some(key) = &action.key {
@@ -2009,7 +2009,7 @@ fn dock_action(action: &RyeosTimelineDockActionVm, filled: bool) -> El {
             .border(1.0, t.control_border())
             .child(
                 text(action.label.clone())
-                    .font(theme::TYPE_CELL)
+                    .font(theme::type_cell())
                     .color(t.ink_faint()),
             )
             .label(
@@ -2054,7 +2054,7 @@ fn timeline_entry(instance: &RyeosViewInstanceKey, timeline: &Timeline<'_>, inde
             let body = theme::drawable(undecorated(body), theme::Face::Ui).into_owned();
             text(body)
                 .selectable(true)
-                .font(theme::TYPE_PROSE)
+                .font(theme::type_prose())
                 .color(t.ink_body())
                 .wrap()
                 .max_w(L.px.timeline.column)
@@ -2179,7 +2179,7 @@ fn one_line(
     }
     line = line.child(
         text(theme::drawable(undecorated(headline), theme::Face::Ui).into_owned())
-            .font(theme::TYPE_LINE)
+            .font(theme::type_line())
             .color(headline_ink)
             .wrap()
             .min_w(0.0),
@@ -2188,7 +2188,7 @@ fn one_line(
     line = match detail {
         Some(detail) => line.child(
             text(detail.to_owned())
-                .font(theme::TYPE_LINE)
+                .font(theme::type_line())
                 .color(t.ink_dim())
                 .truncate()
                 .grow(1.0)
@@ -2199,7 +2199,7 @@ fn one_line(
     if let Some(state) = state {
         line = line.child(
             text(state.to_owned())
-                .font(theme::TYPE_SMALL)
+                .font(theme::type_small())
                 .color(t.ink_dim()),
         );
     }
@@ -2212,7 +2212,7 @@ fn marker_rule(word: &str, detail: Option<&str>) -> El {
     let rule = || el().grow(1.0).h(1.0).fill(t.rule());
     let say = |what: &str| {
         text(theme::drawable(what, theme::Face::Ui).into_owned())
-            .font(theme::TYPE_MICRO)
+            .font(theme::type_micro())
             .color(t.ink_dim())
     };
     let mut line = row()
@@ -2242,7 +2242,7 @@ fn message_bubble(label: &str) -> El {
             .child(
                 text(theme::drawable(label, theme::Face::Ui).into_owned())
                     .selectable(true)
-                    .font(theme::TYPE_PROSE)
+                    .font(theme::type_prose())
                     .color(t.ink_strong())
                     .wrap()
                     .max_w(L.px.timeline.bubble_wrap),
@@ -2323,7 +2323,7 @@ fn pair_block(pairs: &[(&str, String, Option<rune::Color>)], style: Pairs) -> El
                 .py(L.px.pairs.row_py)
                 .child(
                     text((*field).to_owned())
-                        .font(theme::TYPE_SMALL)
+                        .font(theme::type_small())
                         .color(t.ink_dim())
                         .wrap_anywhere()
                         .w(label_width),
@@ -2331,7 +2331,7 @@ fn pair_block(pairs: &[(&str, String, Option<rune::Color>)], style: Pairs) -> El
                 .child(
                     words.child(
                         text(value.clone())
-                            .font(theme::TYPE_CELL)
+                            .font(theme::type_cell())
                             .color(t.ink_body())
                             .wrap_anywhere()
                             .grow(1.0)
@@ -2367,7 +2367,7 @@ fn source_status(status: &RyeosSourceStatusVm) -> El {
         .py(L.px.state.status_py)
         .child(
             text(format!("{stale}{}", status.message))
-                .font(theme::TYPE_SMALL)
+                .font(theme::type_small())
                 .color(t.ink_dim())
                 .wrap_anywhere()
                 .grow(1.0)
@@ -2400,7 +2400,7 @@ fn unavailable(said: &str, reason: &str) -> El {
                 )
                 .child(
                     text(said.to_owned())
-                        .font(theme::TYPE_CELL)
+                        .font(theme::type_cell())
                         .color(t.ink_body())
                         .wrap()
                         .grow(1.0)
@@ -2410,7 +2410,7 @@ fn unavailable(said: &str, reason: &str) -> El {
     if !reason.is_empty() {
         lines = lines.child(
             text(reason.to_owned())
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_dim())
                 .wrap_anywhere()
                 .min_w(0.0)
@@ -2517,7 +2517,7 @@ fn empty_state(title: &str, message: &str) -> El {
         .pt(L.px.state.pad_top)
         .child(
             text(message.to_owned())
-                .font(theme::TYPE_SMALL)
+                .font(theme::type_small())
                 .color(t.ink_dim())
                 .wrap()
                 .min_w(0.0),
@@ -2561,7 +2561,7 @@ fn loading_skeleton() -> El {
         .child(rows)
         .child(
             text("Reading…")
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_at(L.px.state.skeleton_word_ink)),
         )
 }

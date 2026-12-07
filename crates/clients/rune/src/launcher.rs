@@ -113,7 +113,7 @@ fn find_line(dialog: &RyeosDialogVm, local: &Local, places: bool, listed: usize)
     match &dialog.input {
         Some(input) => {
             line = line.child(
-                crate::shell::input_field(input, local, theme::TYPE_FIND, places)
+                crate::shell::input_field(input, local, theme::type_find(), places)
                     .grow(1.0)
                     .min_w(0.0),
             );
@@ -126,7 +126,7 @@ fn find_line(dialog: &RyeosDialogVm, local: &Local, places: bool, listed: usize)
             None if listed == 1 => "1 view".to_owned(),
             None => format!("{listed} views"),
         })
-        .font(theme::TYPE_MICRO)
+        .font(theme::type_micro())
         .color(t.ink_at(0.40)),
     )
 }
@@ -162,7 +162,7 @@ fn list(dialog: &RyeosDialogVm, rows: &[RyeosRowVm]) -> El {
             body = body.child(
                 row().w_full().px(24.0).pt(14.0).pb(6.0).child(
                     text(group.to_uppercase())
-                        .font(theme::TYPE_LABEL)
+                        .font(theme::type_label())
                         .color(t.ink_at(if group == COMMANDS {
                             COMMAND_LABEL_INK
                         } else {
@@ -198,7 +198,7 @@ fn view_row(instance: &RyeosViewInstanceKey, item: &RyeosRowVm) -> El {
     if let Some(description) = &item.secondary {
         words = words.child(
             text(description.clone())
-                .font(theme::TYPE_CELL)
+                .font(theme::type_cell())
                 .color(t.ink_at(if marked { 0.90 } else { 0.68 }))
                 .truncate()
                 .w_full(),
@@ -207,7 +207,7 @@ fn view_row(instance: &RyeosViewInstanceKey, item: &RyeosRowVm) -> El {
     if let Some(reason) = reason {
         words = words.child(
             text(reason.to_owned())
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_at(0.42)),
         );
     }
@@ -227,7 +227,7 @@ fn view_row(instance: &RyeosViewInstanceKey, item: &RyeosRowVm) -> El {
         .child(
             col().w(NAME_WIDTH).child(
                 text(item.primary.clone())
-                    .font(theme::TYPE_TITLE)
+                    .font(theme::type_title())
                     .color(t.ink_at(if marked {
                         1.0
                     } else if quiet {
@@ -242,7 +242,7 @@ fn view_row(instance: &RyeosViewInstanceKey, item: &RyeosRowVm) -> El {
     if let Some(kind) = &item.meta {
         line = line.child(
             text(kind.clone())
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_at(0.40)),
         );
     }
@@ -289,9 +289,9 @@ fn places_block(dialog: &RyeosDialogVm, places: &[&RyeosRowVm]) -> El {
                 .child(
                     text(place.primary.clone())
                         .font(if chosen {
-                            theme::medium(theme::TYPE_SMALL)
+                            theme::medium(theme::type_small())
                         } else {
-                            theme::TYPE_SMALL
+                            theme::type_small()
                         })
                         .color(t.ink_at(if chosen { 0.98 } else { 0.70 })),
                 )
@@ -312,7 +312,7 @@ fn places_block(dialog: &RyeosDialogVm, places: &[&RyeosRowVm]) -> El {
         .child(
             row().w_full().px(24.0).pt(14.0).pb(8.0).child(
                 text("WHERE IT LANDS")
-                    .font(theme::TYPE_LABEL)
+                    .font(theme::type_label())
                     .color(t.ink_at(0.45)),
             ),
         )
@@ -359,7 +359,7 @@ const THUMB_HEIGHT: f32 = LAYOUT.px.launcher.thumb_height;
 /// closes the sheet.
 fn footer(note: Option<&str>, instance: &RyeosViewInstanceKey) -> El {
     let t = Tokens::get();
-    let word = |what: &'static str| text(what).font(theme::TYPE_MICRO).color(t.ink_at(0.45));
+    let word = |what: &'static str| text(what).font(theme::type_micro()).color(t.ink_at(0.45));
     let close = instance.clone();
     let mut line = row()
         .w_full()
@@ -394,7 +394,7 @@ fn footer(note: Option<&str>, instance: &RyeosViewInstanceKey) -> El {
     if let Some(note) = note {
         line = line.child(
             text(note.to_owned())
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_at(0.40))
                 .truncate(),
         );

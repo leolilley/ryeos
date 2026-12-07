@@ -121,6 +121,14 @@ pub struct ProjectEntry {
 pub struct RyeosConfigFile {
     pub version: u32,
     pub theme: String,
+    /// `roomy` or `compact`; a file written before the field existed reads as
+    /// `roomy`.
+    #[serde(default = "default_density")]
+    pub density: String,
+    /// `small`, `default` or `large`; a file written before the field existed
+    /// reads as `default`.
+    #[serde(default = "default_text_size")]
+    pub text_size: String,
     pub landing_view: String,
     pub view_set_library_revision: u64,
     #[serde(default)]
@@ -136,11 +144,39 @@ pub struct RyeosConfigFile {
     pub particular_surfaces: Vec<ParticularSurfaceRecord>,
 }
 
+fn default_density() -> String {
+    ryeos_client_base::appearance::Density::default()
+        .id()
+        .to_owned()
+}
+
+fn default_text_size() -> String {
+    ryeos_client_base::appearance::TextSize::default()
+        .id()
+        .to_owned()
+}
+
+fn density_words() -> Vec<&'static str> {
+    ryeos_client_base::appearance::Density::ALL
+        .iter()
+        .map(|density| density.id())
+        .collect()
+}
+
+fn text_size_words() -> Vec<&'static str> {
+    ryeos_client_base::appearance::TextSize::ALL
+        .iter()
+        .map(|size| size.id())
+        .collect()
+}
+
 impl Default for RyeosConfigFile {
     fn default() -> Self {
         Self {
             version: RYEOS_UI_CONFIG_VERSION,
             theme: "system".into(),
+            density: default_density(),
+            text_size: default_text_size(),
             landing_view: "projects".into(),
             view_set_library_revision: 0,
             saved_view_sets: Vec::new(),
@@ -223,6 +259,10 @@ pub struct TouchRecentRequest {
 pub struct UpdateConfigRequest {
     #[serde(default)]
     pub theme: Option<String>,
+    #[serde(default)]
+    pub density: Option<String>,
+    #[serde(default)]
+    pub text_size: Option<String>,
     #[serde(default)]
     pub landing_view: Option<String>,
     #[serde(default)]
@@ -1562,6 +1602,35 @@ fn theme_catalogue_for(
     ))
 }
 
+/// The words beside an Appearance choice: the stored one says it is in use.
+fn in_use(current: bool) -> &'static str {
+    if current { "In use" } else { "" }
+}
+
+/// The choices of the Appearance tab's theme section: `system`, then every
+/// theme in the catalogue, the stored one marked current.
+fn appearance_theme_rows(
+    catalogue: &ryeos_client_base::theme_preference::ThemeCatalogue,
+    stored: &str,
+) -> Vec<Value> {
+    let system = ryeos_client_base::theme_preference::SYSTEM;
+    let mut rows = vec![json!({
+        "label": "Follow the system",
+        "value": system,
+        "current": stored == system,
+        "detail": in_use(stored == system),
+    })];
+    rows.extend(catalogue.themes.iter().map(|theme| {
+        json!({
+            "label": theme.title,
+            "value": theme.theme_ref,
+            "current": stored == theme.theme_ref,
+            "detail": in_use(stored == theme.theme_ref),
+        })
+    }));
+    rows
+}
+
 pub async fn handle_config_get(
     _params: Value,
     ctx: HandlerContext,
@@ -1585,6 +1654,29 @@ pub async fn handle_config_get(
     let catalogue = theme_catalogue_for(&ctx, &state, &installed, &config.theme)?;
     let mut response = json!(config);
     response["theme_catalogue"] = json!(catalogue);
+    response["appearance_theme_choices"] = json!(appearance_theme_rows(&catalogue, &config.theme));
+    response["appearance_density_choices"] = json!(
+        ryeos_client_base::appearance::Density::ALL
+            .iter()
+            .map(|density| json!({
+                "label": density.label(),
+                "value": density.id(),
+                "current": config.density == density.id(),
+                "detail": in_use(config.density == density.id()),
+            }))
+            .collect::<Vec<_>>()
+    );
+    response["appearance_text_size_choices"] = json!(
+        ryeos_client_base::appearance::TextSize::ALL
+            .iter()
+            .map(|size| json!({
+                "label": size.label(),
+                "value": size.id(),
+                "current": config.text_size == size.id(),
+                "detail": in_use(config.text_size == size.id()),
+            }))
+            .collect::<Vec<_>>()
+    );
     // Each ordinary selection row carries the revision actually observed by
     // this source and its saved logical Surface. Neither is ambient authority.
     if let Some(rows) = response["particular_view_sets"].as_array_mut() {
@@ -1693,6 +1785,12 @@ fn apply_config_update_staged(
     if let Some(landing_view) = req.landing_view.as_deref() {
         validate_choice("landing_view", landing_view, &["projects"])?;
     }
+    if let Some(density) = req.density.as_deref() {
+        validate_choice("density", density, &density_words())?;
+    }
+    if let Some(text_size) = req.text_size.as_deref() {
+        validate_choice("text_size", text_size, &text_size_words())?;
+    }
     if let Some(update) = &req.view_set_library {
         validate_saved_view_set_templates(&update.saved_view_sets)
             .map_err(HandlerError::BadRequest)?;
@@ -1731,6 +1829,12 @@ fn apply_config_update_staged(
     }
     if let Some(theme) = req.theme {
         config.theme = theme;
+    }
+    if let Some(density) = req.density {
+        config.density = density;
+    }
+    if let Some(text_size) = req.text_size {
+        config.text_size = text_size;
     }
     if let Some(landing_view) = req.landing_view {
         config.landing_view = landing_view;
@@ -1816,6 +1920,29 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
                 "stored theme is not `system` or a theme ref and reads as system; set the `theme:` line in this file to `system` or an installed theme's ref, or change the theme in the UI"
             );
             config.theme = ryeos_client_base::theme_preference::SYSTEM.to_string();
+        }
+        // A density or text size outside the closed sets must not take every
+        // config read down either: it reads as the default, with a warning,
+        // and the next config update writes a valid word back.
+        if !density_words().contains(&config.density.as_str()) {
+            tracing::warn!(
+                file = %path.display(),
+                stored = %config.density,
+                "stored density is not one of {}; it reads as {}",
+                density_words().join(", "),
+                default_density()
+            );
+            config.density = default_density();
+        }
+        if !text_size_words().contains(&config.text_size.as_str()) {
+            tracing::warn!(
+                file = %path.display(),
+                stored = %config.text_size,
+                "stored text size is not one of {}; it reads as {}",
+                text_size_words().join(", "),
+                default_text_size()
+            );
+            config.text_size = default_text_size();
         }
         validate_ui_config(&config)?;
         Ok(config)
@@ -1949,6 +2076,8 @@ fn validate_ui_config(config: &RyeosConfigFile) -> Result<()> {
         .into());
     }
     validate_choice("landing_view", &config.landing_view, &["projects"])?;
+    validate_choice("density", &config.density, &density_words())?;
+    validate_choice("text_size", &config.text_size, &text_size_words())?;
     validate_saved_view_set_templates(&config.saved_view_sets).map_err(HandlerError::BadRequest)?;
     validate_particular_view_set_resumes(&config.particular_view_sets)
         .map_err(HandlerError::BadRequest)?;

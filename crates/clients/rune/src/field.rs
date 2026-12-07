@@ -879,7 +879,10 @@ fn toolbar(
                 .gap(1.0)
                 .child(
                     text(field.title.clone())
-                        .font(rune::tok::TextStyle::new(12.0, 500.0).family(theme::UI))
+                        .font(
+                            rune::tok::TextStyle::new(theme::text_px(12.0), 500.0)
+                                .family(theme::UI),
+                        )
                         .color(p.text)
                         .truncate(),
                 )
@@ -1113,7 +1116,7 @@ fn entity(instance: &RyeosViewInstanceKey, node: &Node, changed: bool) -> El {
         .px(8.0)
         .child(
             text(clip_label(&entity.label, 20))
-                .font(rune::tok::TextStyle::new(12.0, 600.0).family(theme::DATA))
+                .font(rune::tok::TextStyle::new(theme::text_px(12.0), 600.0).family(theme::DATA))
                 .color(label_ink)
                 .truncate(),
         );

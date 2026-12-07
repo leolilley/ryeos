@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:1ce6d8482a85406e488b541cfd0794e51eaa1f5c7fe99c0589c2340d7af34e79:aZSsthTBzGPqqCbmeE3ykiGZnfl0yiO7CeRiAm5/kB6f4IWY4AhfzHs3kEcsCjUCeXgXgQNOfR/K+LDItLS/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T07:01:51Z:17d99c793abe2cc9e1b5ea1529e45055ac0c0af4257a7d69bb069b54223714c2:EICjUW8Wfe4j3ZZk7+/m8eI2/1nxkmyBNBsyc8+D5xRRljSfrUW/QFeXM9l5RIGMzRjK19qTQFqTG6C+NcPsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/update"]
 name: ryeos-ui/config/update
@@ -12,6 +12,8 @@ disclosure:
   principal:
     - "/version"
     - "/theme"
+    - "/density"
+    - "/text_size"
     - "/landing_view"
     - "/view_set_library_revision"
     - "/particular_view_set_library_revision"

@@ -1333,3 +1333,57 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
         );
     }
 }
+
+/// The vertical pitch of the Review tab's thread rows (the distance between
+/// the first two drawn rows) and the height of one row's text.
+fn row_pitch_and_text_height(rt: &Runtime<App>) -> (f32, f32) {
+    let mut rows: Vec<[f32; 4]> = drawn_texts(rt)
+        .into_iter()
+        .filter(|(text, _)| text.contains("worker:claude-code"))
+        .map(|(_, rect)| rect)
+        .collect();
+    rows.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    assert!(
+        rows.len() >= 2,
+        "the Review tab draws at least two thread rows"
+    );
+    (rows[1][1] - rows[0][1], rows[0][3])
+}
+
+#[test]
+fn compact_density_tightens_rows_and_keeps_the_minimum_target() {
+    let (roomy, _) = row_pitch_and_text_height(&shell("project-review", (1600.0, 1000.0)));
+    let (compact, _) = row_pitch_and_text_height(&shell("appearance-compact", (1600.0, 1000.0)));
+    assert!(
+        compact < roomy,
+        "compact rows are closer: {compact} < {roomy}"
+    );
+    assert!(
+        compact >= ryeos_client_base::appearance::MIN_ROW_PX,
+        "a compact row keeps the minimum target: {compact}"
+    );
+}
+
+#[test]
+fn text_size_scales_type_and_a_large_narrow_page_overlaps_nothing() {
+    let (_, small) = row_pitch_and_text_height(&shell("appearance-small", (1600.0, 1000.0)));
+    let (_, default) = row_pitch_and_text_height(&shell("project-review", (1600.0, 1000.0)));
+    let (_, large) = row_pitch_and_text_height(&shell("appearance-large", (1600.0, 1000.0)));
+    assert!(
+        small < default && default < large,
+        "{small} < {default} < {large}"
+    );
+    // Large at the narrow size: no two drawn texts overlap.
+    let rt = shell("appearance-large", (640.0, 800.0));
+    let texts = drawn_texts(&rt);
+    for (i, (a_text, a)) in texts.iter().enumerate() {
+        for (b_text, b) in texts.iter().skip(i + 1) {
+            let overlap_x = a[0] < b[0] + b[2] && b[0] < a[0] + a[2];
+            let overlap_y = a[1] + 0.5 < b[1] + b[3] && b[1] + 0.5 < a[1] + a[3];
+            assert!(
+                !(overlap_x && overlap_y),
+                "texts overlap at 640x800 large: {a_text:?} {a:?} and {b_text:?} {b:?}"
+            );
+        }
+    }
+}

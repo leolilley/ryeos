@@ -227,6 +227,16 @@ pub struct RyeosThemeVm {
     /// ref. A renderer draws the entry of the theme it resolved.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub grounds: BTreeMap<String, RyeosGroundVm>,
+    /// The person's stored density; the roomy default is not serialized.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub density: crate::appearance::Density,
+    /// The person's stored text size; the default size is not serialized.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub text_size: crate::appearance::TextSize,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// The picture drawn behind the active Surface's panels. `picture` is a hash
@@ -1240,6 +1250,8 @@ fn presentation_vm(
             tone: RyeosTone::Accent,
             catalogue: core.data.theme_catalogue.clone(),
             grounds: surface_grounds_vm(core),
+            density: core.data.density.unwrap_or_default(),
+            text_size: core.data.text_size.unwrap_or_default(),
         },
         chrome: RyeosPresentationChromeVm {
             title: "Rye OS".to_string(),

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:089d3b1431d5c32134182c3329a6364fd4a7fc69a1a93e1069066c416ec7fe79:ZHwaS528RbymB8SXlUIRYF6S+Q8/g06xWDqhXP8d41xNkHV8cKd15TH8A3A9fvbVWik/c4aubottc3PZupqvCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T07:01:51Z:86228c09c19d175c58668e152b8ace138788139f6c7fe662a284af53c00fa0b4:ZvCwe41UpVzExb60zS9g6/3eqrFPLO4jCeI+N8uldd8MGpEeZL4UuxnZQ23AACIyo0ERzr3noQ2xLkzNeDJGBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/config/get
 version: "1.0.0"
@@ -14,12 +14,17 @@ disclosure:
   principal:
     - "/version"
     - "/theme"
+    - "/density"
+    - "/text_size"
     - "/landing_view"
     - "/view_set_library_revision"
     - "/particular_view_set_library_revision"
     - "/reusable_surface_library_revision"
     - "/particular_surface_library_revision"
     - "/theme_catalogue"
+    - "/appearance_theme_choices"
+    - "/appearance_density_choices"
+    - "/appearance_text_size_choices"
   interim_free_text:
     - "/saved_view_sets"  # removed by: m4
     - "/particular_view_sets"  # removed by: m4

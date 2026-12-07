@@ -69,7 +69,7 @@ pub(crate) fn initial_of(title: &str) -> String {
 /// The default mark: the title's first letter.
 pub(crate) fn initial_mark(title: &str, ink: Color) -> El {
     text(initial_of(title))
-        .font(theme::medium(theme::TYPE_MICRO))
+        .font(theme::medium(theme::type_micro()))
         .color(ink)
 }
 
@@ -155,7 +155,7 @@ pub(crate) fn key_chip(keys: &str) -> El {
         .border(1.0, t.ink_at(0.16))
         .child(
             text(theme::drawable(keys, theme::Face::Ui).into_owned())
-                .font(theme::TYPE_KEY)
+                .font(theme::type_key())
                 .color(t.ink_at(0.60)),
         )
 }
@@ -165,7 +165,7 @@ pub(crate) fn key_hint(keys: &str, word: &str, word_ink: f32) -> El {
     let t = Tokens::get();
     row().gap(6.0).center_y().child(key_chip(keys)).child(
         text(theme::drawable(word, theme::Face::Ui).into_owned())
-            .font(theme::TYPE_MICRO)
+            .font(theme::type_micro())
             .color(t.ink_at(word_ink)),
     )
 }

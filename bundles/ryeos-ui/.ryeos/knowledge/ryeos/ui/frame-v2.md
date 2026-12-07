@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T23:57:13Z:27b81af14ee035378ae3178a9d82cf7624e5e12faa7f7b13512dd73cc79c1a73:YpOewWocM6OmLs8cVoCrjAcBdiYHKeV0CHxmdtQrhIR/ihwx0k5/n5ErJXCQ64P5Ckqet9viA54UqeJFqhqBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T07:01:51Z:7ccefe7a38b04fc10b346a89984086084200b5632cf5de2eecdf801766424137:06WjL3hxgucca9w3U5Tnyd8KYcKjp9UQbYf4XKXVwvcpAC5QdhraFxhn7D/3iLSbwk2jz//Ai5JYDkFbs+v8BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
@@ -391,7 +391,15 @@ list: the stored preference is `system` or an installed theme's ref, and
 `system` follows the platform through the pair named by the signed config
 `config:ryeos/ui/themes`. See the theme kind page in the docs bundle.
 
-- The theme source (`ui/ryeos-ui/config/get`, role `theme_preference`) returns
+- The theme source (`ui/ryeos-ui/config/get`, role `theme_preference`) carries
+  three of the person's appearance preferences: `theme`, `density` (`roomy` or
+  `compact`) and `text_size` (`small`, `default` or `large`). A client reads
+  each field by itself: an absent field (an older daemon) or a word outside
+  its closed set is not applied and the default is drawn. `presentation.theme`
+  carries `density` and `text_size` when they are not the defaults. Density
+  sets how much room rows take; text size scales every type size (the terminal
+  draws no type, so text size is its terminal's font). Neither changes what
+  anything is allowed to do. The source also returns
   `theme_catalogue` beside `theme`: each installed theme's ref, id, title and
   palette. For a browser session it also carries the Surface grounds of the
   themes that session may draw now, each `{picture: {sha256, media_type}}` the

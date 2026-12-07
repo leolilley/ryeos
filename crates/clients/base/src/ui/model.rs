@@ -498,6 +498,15 @@ pub struct RyeosDataState {
     /// follows the platform (`system`).
     #[serde(default)]
     pub theme_preference: Option<String>,
+    /// The principal's stored density from the same source. Absent until
+    /// read, and when the stored word is outside the closed set; roomy is
+    /// then drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<crate::appearance::Density>,
+    /// The principal's stored text size from the same source, with the same
+    /// absent rule; the default size is then drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<crate::appearance::TextSize>,
     /// The installed themes (palettes, and the Surface grounds the daemon
     /// granted this session) from the same source. Absent until read; the
     /// presentation then carries no palette and a renderer keeps its boot

@@ -8,6 +8,7 @@ use std::sync::{OnceLock, RwLock};
 use rune::Color;
 use rune::tok::{Family, TextStyle};
 
+use ryeos_client_base::appearance::{Density, TextSize};
 use ryeos_client_base::layout_table::{LAYOUT, TypeStep};
 use ryeos_client_base::theme_preference::{ThemeCatalogue, ThemeEntry, ThemePalette};
 use ryeos_client_base::ui::view_model::RyeosTone;
@@ -257,25 +258,84 @@ impl Tokens {
 // ---- Type ----
 
 /// The launcher's find line.
-pub const TYPE_FIND: TextStyle = style(LAYOUT.px.type_scale.find);
+pub fn type_find() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.find)
+}
 /// Prose, message, composer placeholder.
-pub const TYPE_PROSE: TextStyle = style(LAYOUT.px.type_scale.prose);
+pub fn type_prose() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.prose)
+}
 /// Tile title, dock title.
-pub const TYPE_TITLE: TextStyle = style(LAYOUT.px.type_scale.title);
+pub fn type_title() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.title)
+}
 /// One-line entry headline and detail.
-pub const TYPE_LINE: TextStyle = style(LAYOUT.px.type_scale.line);
+pub fn type_line() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.line)
+}
 /// Section values.
-pub const TYPE_CELL: TextStyle = style(LAYOUT.px.type_scale.cell);
+pub fn type_cell() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.cell)
+}
 /// Table cells, state words, field names.
-pub const TYPE_SMALL: TextStyle = style(LAYOUT.px.type_scale.small);
+pub fn type_small() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.small)
+}
 /// Chips, key hints, usage.
-pub const TYPE_MICRO: TextStyle = style(LAYOUT.px.type_scale.micro);
+pub fn type_micro() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.micro)
+}
 /// Coverage sentences.
-pub const TYPE_NOTE: TextStyle = style(LAYOUT.px.type_scale.note);
+pub fn type_note() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.note)
+}
 /// A key chip's text (status bar hints).
-pub const TYPE_KEY: TextStyle = style(LAYOUT.px.type_scale.key);
+pub fn type_key() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.key)
+}
 /// Column headers and section titles; the caller sets the text in upper case.
-pub const TYPE_LABEL: TextStyle = style(LAYOUT.px.type_scale.label);
+pub fn type_label() -> TextStyle {
+    scaled(LAYOUT.px.type_scale.label)
+}
+
+/// A type step as a text style at the person's text size, the size rounded
+/// once to whole pixels.
+pub fn scaled(step: TypeStep) -> TextStyle {
+    let base = TextStyle::new(text_px(step.size), step.weight);
+    if step.tracking == 0.0 {
+        base
+    } else {
+        base.tracking(step.tracking)
+    }
+}
+
+/// A type size in pixels at the person's text size.
+pub fn text_px(size: f32) -> f32 {
+    ryeos_client_base::appearance::scaled_px(size, appearance().1.type_factor())
+}
+
+/// A row height or row padding in pixels at the person's density, never under
+/// the minimum target.
+pub fn row_px(value: f32) -> f32 {
+    ryeos_client_base::appearance::row_px(value, appearance().0)
+}
+
+/// The person's density and text size every later draw on this thread uses.
+/// Each build of the shell sets them from its view model, so a build never
+/// reads another's.
+pub fn use_appearance(density: Density, text_size: TextSize) {
+    APPEARANCE.with(|cell| cell.set((density, text_size)));
+}
+
+/// The density and text size in force on this thread.
+pub fn appearance() -> (Density, TextSize) {
+    APPEARANCE.with(std::cell::Cell::get)
+}
+
+thread_local! {
+    static APPEARANCE: std::cell::Cell<(Density, TextSize)> =
+        const { std::cell::Cell::new((Density::Roomy, TextSize::Default)) };
+}
 
 /// A table type step as a text style.
 pub const fn style(step: TypeStep) -> TextStyle {

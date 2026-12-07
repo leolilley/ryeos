@@ -106,7 +106,17 @@ fn build_surface(vm: &RyeosViewModel, width: usize, height: usize) -> TextSurfac
         } else {
             theme::border_for(&vm.presentation.chrome.border)
         };
-        draw_layout_node(&mut surface, body, root, border, page, vm.now_ms);
+        // Compact density drops the blank row between a page's stacked tiles.
+        let compact =
+            vm.presentation.theme.density == ryeos_client_base::appearance::Density::Compact;
+        draw_layout_node(
+            &mut surface,
+            body,
+            root,
+            border,
+            Look { page, compact },
+            vm.now_ms,
+        );
     }
 
     // With neither bar drawn, the node's health keeps a dot in the bottom-right
@@ -153,14 +163,22 @@ fn build_surface(vm: &RyeosViewModel, width: usize, height: usize) -> TextSurfac
     surface
 }
 
+/// How the layout tree is drawn: as a page (no frames) and at what density.
+#[derive(Clone, Copy)]
+struct Look {
+    page: bool,
+    compact: bool,
+}
+
 fn draw_layout_node(
     surface: &mut TextSurface,
     rect: Rect,
     node: &RyeosLayoutNodeVm,
     border: Option<Border>,
-    page: bool,
+    look: Look,
     now_ms: u64,
 ) {
+    let page = look.page;
     if rect.w == 0 || rect.h == 0 {
         return;
     }
@@ -251,10 +269,11 @@ fn draw_layout_node(
             } else {
                 *axis
             };
-            let (first_rect, second_rect) = split_rect(rect, axis, *ratio);
-            draw_layout_node(surface, first_rect, first, border, page, now_ms);
+            let (first_rect, second_rect) =
+                split_rect_with(rect, axis, *ratio, look.compact && page);
+            draw_layout_node(surface, first_rect, first, border, look, now_ms);
             if let Some(second_rect) = second_rect {
-                draw_layout_node(surface, second_rect, second, border, page, now_ms);
+                draw_layout_node(surface, second_rect, second, border, look, now_ms);
             }
         }
     }
@@ -279,6 +298,16 @@ fn page_title(title: &str, page: bool, focused: bool) -> String {
 /// policy-parameterized resolver (Phase B) replaces this with this exact
 /// behavior under a `GridPolicy` — these tests are its guard.
 fn split_rect(rect: Rect, axis: RyeosSplitAxisVm, ratio: f32) -> (Rect, Option<Rect>) {
+    split_rect_with(rect, axis, ratio, false)
+}
+
+/// `split_rect`, with no blank row between a vertical pair when `tight`.
+fn split_rect_with(
+    rect: Rect,
+    axis: RyeosSplitAxisVm,
+    ratio: f32,
+    tight: bool,
+) -> (Rect, Option<Rect>) {
     match axis {
         RyeosSplitAxisVm::Horizontal => {
             let first_w =
@@ -293,7 +322,7 @@ fn split_rect(rect: Rect, axis: RyeosSplitAxisVm, ratio: f32) -> (Rect, Option<R
         RyeosSplitAxisVm::Vertical => {
             let first_h =
                 ((rect.h as f32 * ratio).round() as u16).clamp(1, rect.h.saturating_sub(1).max(1));
-            let gap = u16::from(rect.h > 4);
+            let gap = u16::from(rect.h > 4 && !tight);
             let second_h = rect.h.saturating_sub(first_h + gap);
             let first = Rect::new(rect.x, rect.y, rect.w, first_h);
             let second =
@@ -1133,6 +1162,40 @@ max_seat_append_bytes:64*1024,
                     .any(|line| line.contains("Projects") && line.contains("Activity")),
                 "tiled draws the two tiles side by side\n{tiled}"
             );
+        }
+    }
+
+    #[test]
+    fn compact_density_drops_the_blank_row_between_page_tiles_and_only_there() {
+        use ryeos_client_base::appearance::{Density, TextSize};
+        let title_row = |vm: &RyeosViewModel, width, height| {
+            let page = surface_text(&build_surface(vm, width, height));
+            page.lines()
+                .position(|line| line.contains("Activity"))
+                .unwrap_or_else(|| panic!("no Activity title in\n{page}"))
+        };
+        for (width, height) in [(100, 30), (80, 24)] {
+            let roomy = two_tile_vm(ViewSetPresentation::Page);
+            let mut compact = two_tile_vm(ViewSetPresentation::Page);
+            compact.presentation.theme.density = Density::Compact;
+            assert_eq!(
+                title_row(&compact, width, height) + 1,
+                title_row(&roomy, width, height),
+                "{width}x{height}: one blank row fewer"
+            );
+            // The text size is the person's terminal font: it changes nothing here.
+            let mut large = two_tile_vm(ViewSetPresentation::Page);
+            large.presentation.theme.text_size = TextSize::Large;
+            assert_eq!(
+                surface_text(&build_surface(&large, width, height)),
+                surface_text(&build_surface(&roomy, width, height)),
+                "{width}x{height}: text size is not drawn by the terminal"
+            );
+            // A tiled set keeps its gap whatever the density.
+            let mut tiled = two_tile_vm(ViewSetPresentation::Tiled);
+            let before = surface_text(&build_surface(&tiled, width, height));
+            tiled.presentation.theme.density = Density::Compact;
+            assert_eq!(before, surface_text(&build_surface(&tiled, width, height)));
         }
     }
 

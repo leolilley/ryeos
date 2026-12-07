@@ -126,13 +126,13 @@ fn section_label(label: &str, count: Option<usize>) -> El {
     let t = Tokens::get();
     let mut line = row().gap(8.0).center_y().child(
         text(label.to_uppercase())
-            .font(theme::TYPE_LABEL)
+            .font(theme::type_label())
             .color(t.ink_at(0.50)),
     );
     if let Some(count) = count {
         line = line.child(
             text(count.to_string())
-                .font(theme::TYPE_KEY)
+                .font(theme::type_key())
                 .color(t.accent),
         );
     }
@@ -185,7 +185,7 @@ fn surfaces_section(surfaces: &[RyeosSurfaceChoiceVm], tight: bool) -> El {
                     .gap(2.0)
                     .child(
                         text(surface.title.clone())
-                            .font(theme::medium(theme::TYPE_CELL))
+                            .font(theme::medium(theme::type_cell()))
                             .color(name_ink)
                             .truncate()
                             .min_w(0.0),
@@ -239,7 +239,7 @@ fn work_column(
     if count.is_none() {
         return column.child(
             text("unavailable")
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_dim())
                 .px(12.0)
                 .py(8.0),
@@ -248,7 +248,7 @@ fn work_column(
     if rows.is_empty() {
         return column.child(
             text("nothing here")
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_dim())
                 .px(12.0)
                 .py(8.0),
@@ -266,7 +266,7 @@ fn work_column(
     if let Some(count) = count.filter(|count| *count > rows.len()) {
         list = list.child(
             text(format!("{} more", count - rows.len()))
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_dim())
                 .px(12.0),
         );
@@ -302,13 +302,13 @@ fn work_row(item: &RyeosOverlayRowVm, selected: bool, now_ms: i64, key: String) 
                 .gap(2.0)
                 .child(
                     text(item.title.clone())
-                        .font(theme::TYPE_LINE)
+                        .font(theme::type_line())
                         .color(t.ink_at(0.92))
                         .truncate(),
                 )
                 .child(
                     text(item.where_.clone())
-                        .font(theme::TYPE_MICRO)
+                        .font(theme::type_micro())
                         .color(t.ink_at(0.42))
                         .truncate(),
                 ),
@@ -316,7 +316,7 @@ fn work_row(item: &RyeosOverlayRowVm, selected: bool, now_ms: i64, key: String) 
     if item.actions.is_empty() || !selected {
         line = line.child(
             text(elapsed(now_ms.saturating_sub(item.since_ms)))
-                .font(theme::TYPE_SMALL)
+                .font(theme::type_small())
                 .color(t.ink_at(0.60)),
         );
     } else {

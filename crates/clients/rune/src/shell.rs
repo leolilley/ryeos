@@ -81,7 +81,7 @@ pub(crate) fn frame_column(headline: &str, ink: rune::Color, accent: rune::Color
         .child(mark)
         .child(
             text(headline.to_owned())
-                .font(rune::tok::TextStyle::new(22.0, 400.0).tracking(-0.4))
+                .font(rune::tok::TextStyle::new(theme::text_px(22.0), 400.0).tracking(-0.4))
                 .color(ink),
         )
         .child(rule)
@@ -104,6 +104,10 @@ pub fn shell(
     local: &Local,
     documents: &[(DocumentOffer, Option<String>)],
 ) -> El {
+    theme::use_appearance(
+        vm.presentation.theme.density,
+        vm.presentation.theme.text_size,
+    );
     let p = Palette::get();
     let chrome = &vm.presentation.chrome;
     // The body keeps its own 18 side padding; the 44 here brings the tiles to
@@ -404,7 +408,7 @@ fn system_bar(vm: &RyeosViewModel, local: &Local, edges: Edges) -> El {
                 .label(session.title.clone())
                 .child(
                     text(initial)
-                        .font(theme::medium(theme::TYPE_MICRO))
+                        .font(theme::medium(theme::type_micro()))
                         .color(t.ink_at(0.55)),
                 ),
         );
@@ -626,7 +630,7 @@ fn surface_tag(surface: &RyeosSurfaceChoiceVm, local: &Local) -> El {
         )
         .child(
             text(surface.title.clone())
-                .font(theme::medium(theme::TYPE_CELL))
+                .font(theme::medium(theme::type_cell()))
                 .color(name),
         );
     let dot = crate::marks::WorkDot::of(
@@ -708,7 +712,7 @@ fn view_set_strip(top_bar: &RyeosTopBarVm, local: &Local, edges: Edges) -> El {
                 Some(crate::Rename { target: RenameTarget::ViewSet(id), .. }) if *id == view_set_id
             );
         let (word, mark) = if tab.active {
-            (theme::medium(theme::TYPE_TITLE), t.ink_at(0.90))
+            (theme::medium(theme::type_title()), t.ink_at(0.90))
         } else {
             (theme::ui(13.5), t.ink.alpha(0.0))
         };
@@ -1355,7 +1359,7 @@ fn project_chip(vm: &RyeosViewModel) -> Option<El> {
     Some(
         part.child(
             text(chip.text.clone())
-                .font(theme::medium(theme::TYPE_SMALL))
+                .font(theme::medium(theme::type_small()))
                 .color(t.ink_at(0.90))
                 .truncate(),
         ),
@@ -1456,13 +1460,13 @@ fn status_bar(vm: &RyeosViewModel, edges: Edges, narrow: bool) -> El {
         if let Some(label) = segment.label.as_deref().filter(|label| !label.is_empty()) {
             part = part.child(
                 text(label.to_owned())
-                    .font(theme::TYPE_SMALL)
+                    .font(theme::type_small())
                     .color(t.ink_at(0.45)),
             );
         }
         part = part.child(
             text(segment.value.clone())
-                .font(theme::medium(theme::TYPE_SMALL))
+                .font(theme::medium(theme::type_small()))
                 .color(t.ink_at(0.90)),
         );
         status = status.child(part);
@@ -1485,7 +1489,7 @@ fn status_bar(vm: &RyeosViewModel, edges: Edges, narrow: bool) -> El {
             .child(dot(health))
             .child(
                 text(vm.chrome.health_label.clone())
-                    .font(theme::medium(theme::TYPE_SMALL))
+                    .font(theme::medium(theme::type_small()))
                     .color(t.ink_at(0.90)),
             ),
     );
@@ -1830,9 +1834,9 @@ pub fn composer(input: &RyeosInputVm, local: &Local) -> El {
     let submit_enabled = input.submit_enabled;
     let t = Tokens::get();
     let field_font = if live {
-        theme::TYPE_SMALL
+        theme::type_small()
     } else {
-        theme::TYPE_PROSE
+        theme::type_prose()
     };
     let field = input_field(input, local, field_font, false);
     if live {
@@ -1864,7 +1868,7 @@ pub fn composer(input: &RyeosInputVm, local: &Local) -> El {
             .min_w(0.0)
             .child(
                 text(label)
-                    .font(theme::TYPE_MICRO)
+                    .font(theme::type_micro())
                     .color(t.ink_soft())
                     .truncate(),
             )
@@ -1882,7 +1886,7 @@ pub fn composer(input: &RyeosInputVm, local: &Local) -> El {
                 .radius(PENDING_DOT / 2.0)
                 .fill(t.accent),
         )
-        .child(text("DRAFT").font(theme::TYPE_MICRO).color(t.ink_soft()));
+        .child(text("DRAFT").font(theme::type_micro()).color(t.ink_soft()));
     let mut send = el()
         .key(format!("composer:{key}:submit"))
         .role("button")
@@ -1892,7 +1896,7 @@ pub fn composer(input: &RyeosInputVm, local: &Local) -> El {
         .radius(SEND_SIZE / 2.0)
         .fill(t.ink)
         .disabled(!submit_enabled)
-        .child(text("↑").font(theme::TYPE_LINE).color(t.bg));
+        .child(text("↑").font(theme::type_line()).color(t.bg));
     send = if submit_enabled {
         send.on_press(move |app: &mut App| {
             app.ui(RyeosUiEvent::InputAt {
@@ -1922,7 +1926,7 @@ pub fn composer(input: &RyeosInputVm, local: &Local) -> El {
     if let Some(usage) = &input.usage {
         strip = strip.child(
             text(usage.clone())
-                .font(theme::TYPE_MICRO)
+                .font(theme::type_micro())
                 .color(t.ink_dim())
                 .truncate()
                 .min_w(0.0),

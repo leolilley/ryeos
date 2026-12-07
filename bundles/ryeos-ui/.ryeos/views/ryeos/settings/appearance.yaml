@@ -1,0 +1,61 @@
+# ryeos:signed:2026-12-07T07:01:51Z:c6ebe46225287dd3b77ddf95e3f56d0b3a18b6922d02a6969bacf1c2106c7cab:aiZY4pDHY5g+c8KxzBS/y3I0q2J6TGJU5M289vrHdkDGr6oRC7PiesUN6f6OIoaFg/h5ovxP77yO/nA3/DORBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: appearance-settings
+title: Appearance
+version: "1.0.0"
+description: The person's own theme, density and text size. These are preferences; they never change what anything is allowed to do.
+widget: sections
+sources:
+  appearance:
+    ref: service:ui/ryeos-ui/config/get
+affordances:
+  - id: choose-theme
+    label: Use this theme
+    producer: selection
+    invoke:
+      plane: rye
+      ref: service:ui/ryeos-ui/config/update
+      args:
+        theme: "{record.value}"
+      notice: Theme changed.
+  - id: choose-density
+    label: Use this density
+    producer: selection
+    invoke:
+      plane: rye
+      ref: service:ui/ryeos-ui/config/update
+      args:
+        density: "{record.value}"
+      notice: Density changed.
+  - id: choose-text-size
+    label: Use this text size
+    producer: selection
+    invoke:
+      plane: rye
+      ref: service:ui/ryeos-ui/config/update
+      args:
+        text_size: "{record.value}"
+      notice: Text size changed.
+sections:
+  - title: Theme
+    source_channel: appearance
+    collection: appearance_theme_choices
+    projection:
+      primary: label
+      secondary: detail
+    activate: choose-theme
+  - title: Density
+    source_channel: appearance
+    collection: appearance_density_choices
+    projection:
+      primary: label
+      secondary: detail
+    activate: choose-density
+  - title: Text size
+    source_channel: appearance
+    collection: appearance_text_size_choices
+    projection:
+      primary: label
+      secondary: detail
+    activate: choose-text-size
+refresh:
+  after_invoke: true

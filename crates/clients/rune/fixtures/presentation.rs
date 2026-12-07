@@ -88,6 +88,9 @@ pub const SCENES: &[&str] = &[
     "switcher-top",
     "bare",
     "overlay",
+    "appearance-compact",
+    "appearance-large",
+    "appearance-small",
 ];
 
 /// The text of the scene file for `name`.
@@ -115,6 +118,10 @@ fn scene_text(name: &str) -> Option<&'static str> {
         "switcher-top" => include_str!("scenes/switcher-top.json"),
         "bare" => include_str!("scenes/bare.json"),
         "overlay" => include_str!("scenes/overlay.json"),
+        // The project review scene under each stored appearance.
+        "appearance-compact" => include_str!("scenes/appearance-compact.json"),
+        "appearance-large" => include_str!("scenes/appearance-large.json"),
+        "appearance-small" => include_str!("scenes/appearance-small.json"),
         _ => return None,
     })
 }
@@ -668,6 +675,15 @@ fn dress_named(name: &str) -> ryeos_client_rune::Dress {
             vm.presentation.chrome.top_bar.add_tab = false;
         },
         "overlay" => dress_overlay,
+        "compact" => |vm| {
+            vm.presentation.theme.density = ryeos_client_base::appearance::Density::Compact;
+        },
+        "large" => |vm| {
+            vm.presentation.theme.text_size = ryeos_client_base::appearance::TextSize::Large;
+        },
+        "small" => |vm| {
+            vm.presentation.theme.text_size = ryeos_client_base::appearance::TextSize::Small;
+        },
         other => panic!("scene names an unknown dress {other}"),
     }
 }

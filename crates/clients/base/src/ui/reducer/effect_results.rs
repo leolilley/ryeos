@@ -1002,6 +1002,17 @@ impl RyeosCore {
                             .is_some_and(|catalogue| catalogue.allows(stored))
                     })
                     .map(str::to_owned);
+                // Density and text size ride the same body. A word outside
+                // the closed set, or an absent field (an older daemon), is
+                // not applied and the default is drawn.
+                self.data.density = data
+                    .get("density")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(crate::appearance::Density::from_id);
+                self.data.text_size = data
+                    .get("text_size")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(crate::appearance::TextSize::from_id);
             }
             Some("coverage_wording") => {
                 self.data.coverage_wording =
@@ -2124,6 +2135,102 @@ mod tests {
         send(&mut core, id, serde_json::json!({"theme": "system"}));
         assert_eq!(core.data.theme_preference, None);
         assert!(core.data.theme_catalogue.is_none());
+    }
+
+    #[test]
+    fn density_and_text_size_ride_the_theme_source_field_by_field() {
+        use crate::appearance::{Density, TextSize};
+        let mut session = writable_session();
+        let crate::presentation::UiCompositionDefinition::Surface { surface } =
+            &mut session.binding_attachments[0].presentation.definition
+        else {
+            panic!("Surface fixture required")
+        };
+        surface.sources = serde_json::from_value(serde_json::json!({
+            "theme_preference": {
+                "ref": "service:ui/ryeos-ui/config/get",
+                "role": "theme_preference",
+                "refresh": {"on_hint": ["service"]}
+            }
+        }))
+        .unwrap();
+        let mut core = core(session);
+        let fetch_id = |core: &mut RyeosCore| {
+            core.effects_for_hint("service")
+                .iter()
+                .find(|effect| {
+                    matches!(
+                        &effect.kind,
+                        RyeosEffectKind::FetchSource { request, .. }
+                            if matches!(
+                                &request.coordinate,
+                                crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
+                                    if channel == "theme_preference"
+                            )
+                    )
+                })
+                .map(|effect| effect.id)
+                .expect("a service hint reads the preference")
+        };
+        let send = |core: &mut RyeosCore, body: serde_json::Value| {
+            let id = fetch_id(core);
+            core.dispatch(RyeosEvent::EffectResult {
+                result: RyeosEffectResult {
+                    id,
+                    ok: true,
+                    kind: RyeosEffectResultKind::SourceData,
+                    data: Some(body),
+                    error: None,
+                },
+            });
+        };
+        let drawn = |core: &RyeosCore| {
+            let theme = crate::ui::view_model::build_view_model(core)
+                .presentation
+                .theme;
+            (theme.density, theme.text_size)
+        };
+        // Before any read the defaults are drawn.
+        assert_eq!(drawn(&core), (Density::Roomy, TextSize::Default));
+
+        // Both stored words apply, with no readable theme catalogue: each
+        // field is read by itself.
+        send(
+            &mut core,
+            serde_json::json!({"density": "compact", "text_size": "large"}),
+        );
+        assert_eq!(drawn(&core), (Density::Compact, TextSize::Large));
+
+        // A word outside one set is not applied (that field falls back to its
+        // default) and does not disturb the other.
+        send(
+            &mut core,
+            serde_json::json!({"density": "dense", "text_size": "small"}),
+        );
+        assert_eq!(core.data.density, None);
+        assert_eq!(drawn(&core), (Density::Roomy, TextSize::Small));
+        send(
+            &mut core,
+            serde_json::json!({"density": "compact", "text_size": "huge"}),
+        );
+        assert_eq!(core.data.text_size, None);
+        assert_eq!(drawn(&core), (Density::Compact, TextSize::Default));
+
+        // An older daemon sends neither field: the defaults are drawn. A
+        // wrongly typed field is not applied either.
+        send(&mut core, serde_json::json!({"theme": "system"}));
+        assert_eq!(drawn(&core), (Density::Roomy, TextSize::Default));
+        send(
+            &mut core,
+            serde_json::json!({"density": 3, "text_size": null}),
+        );
+        assert_eq!(drawn(&core), (Density::Roomy, TextSize::Default));
+
+        // The defaults are not serialized into the view model, so existing
+        // clients and snapshots are unchanged.
+        let vm = serde_json::to_value(crate::ui::view_model::build_view_model(&core)).unwrap();
+        assert!(vm["presentation"]["theme"].get("density").is_none());
+        assert!(vm["presentation"]["theme"].get("text_size").is_none());
     }
 
     #[test]

@@ -224,6 +224,122 @@ async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_syst
 }
 
 #[tokio::test]
+async fn density_and_text_size_are_each_principals_own_and_closed() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (tmp, _state_owner, state) = build_test_state_with_live_bundles();
+    let principal_a = format!("fp:{}", "a1".repeat(32));
+    let principal_b = format!("fp:{}", "b2".repeat(32));
+    let call = |principal: &str, params: serde_json::Value, update: bool| {
+        let (ctx, attachment) = session_context(&state, principal);
+        let state = Arc::new(state.clone());
+        async move {
+            if update {
+                ryeos_ui::seat_auth::with_compiled_ui_attachment(
+                    attachment,
+                    ryeos_ui::handlers::ui_projects::handle_config_update(params, ctx, state),
+                )
+                .await
+            } else {
+                ryeos_ui::seat_auth::with_compiled_ui_attachment(
+                    attachment,
+                    ryeos_ui::handlers::ui_projects::handle_config_get(params, ctx, state),
+                )
+                .await
+            }
+        }
+    };
+
+    // A new principal reads the defaults.
+    let fresh = call(&principal_a, json!(null), false).await.expect("reads");
+    assert_eq!(fresh["density"], "roomy");
+    assert_eq!(fresh["text_size"], "default");
+
+    // The update stores both, and only for this principal.
+    let updated = call(
+        &principal_a,
+        json!({ "density": "compact", "text_size": "large" }),
+        true,
+    )
+    .await
+    .expect("stores both");
+    assert_eq!(updated["density"], "compact");
+    assert_eq!(updated["text_size"], "large");
+    let other = call(&principal_b, json!(null), false).await.expect("reads");
+    assert_eq!(other["density"], "roomy");
+    assert_eq!(other["text_size"], "default");
+    assert!(
+        !principal_config_file(tmp.path(), &state, &principal_b).exists(),
+        "reading wrote nothing for the other principal"
+    );
+
+    // The Appearance choices mark the stored value, one row per closed word.
+    let loaded = call(&principal_a, json!(null), false).await.expect("reads");
+    let current = |key: &str| -> Vec<String> {
+        loaded[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key} is a list"))
+            .iter()
+            .filter(|row| row["current"] == true)
+            .map(|row| row["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(current("appearance_density_choices"), ["compact"]);
+    assert_eq!(current("appearance_text_size_choices"), ["large"]);
+    assert_eq!(current("appearance_theme_choices"), ["system"]);
+    assert_eq!(
+        loaded["appearance_density_choices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        loaded["appearance_text_size_choices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // A word outside either closed set is refused and nothing is written.
+    let file = principal_config_file(tmp.path(), &state, &principal_a);
+    let before = std::fs::read_to_string(&file).expect("config file");
+    for (key, word) in [
+        ("density", "cosy"),
+        ("density", "Compact"),
+        ("text_size", "huge"),
+        ("text_size", ""),
+    ] {
+        let error = call(&principal_a, json!({ key: word }), true)
+            .await
+            .expect_err(word);
+        assert!(
+            format!("{error:#}").contains(&format!("invalid {key} value")),
+            "{key}={word}: {error:#}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+    // A file written before the fields existed reads as the defaults, and a
+    // stored word outside the set reads as the default too.
+    let without: String = before
+        .lines()
+        .filter(|line| !line.starts_with("density:") && !line.starts_with("text_size:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&file, without).unwrap();
+    let old = call(&principal_a, json!(null), false).await.expect("reads");
+    assert_eq!(
+        (old["density"].as_str(), old["text_size"].as_str()),
+        (Some("roomy"), Some("default"))
+    );
+    std::fs::write(&file, before.replace("density: compact", "density: dense")).unwrap();
+    let stale = call(&principal_a, json!(null), false).await.expect("reads");
+    assert_eq!(stale["density"], "roomy");
+    assert_eq!(stale["text_size"], "large");
+}
+
+#[tokio::test]
 async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
