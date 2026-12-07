@@ -971,16 +971,44 @@ impl TrustStore {
 
     /// Whether retained signed evidence may drive a new act: `Err` when the
     /// signer is revoked now, by the registry or by a pinned principal record
-    /// that does not vouch `content_digest`. A key that is only retired
-    /// passes: retained content keeps its standing. For acting consumers
-    /// only; evidence read to report needs no such check.
+    /// that does not vouch `content_digest`. This judges revocation only.
+    /// Retirement of either kind (registry or principal record) stands for
+    /// retained content: a retired key's holdings bind the content it may
+    /// still verify live, and retained digests are not among them, so the
+    /// live standing rule would wrongly refuse a merely retired key here. An
+    /// owner-record conflict is not a revocation and passes. For acting
+    /// consumers only; evidence read to report needs no such check.
     pub fn refuse_retained_signer_revoked(
         &self,
         key: &str,
         content_digest: &str,
     ) -> Result<(), RetainedSignerRevoked> {
-        self.signer_standing(key, content_digest)
-            .map_err(|refusal| RetainedSignerRevoked { refusal })
+        let bare = key.strip_prefix("fp:").unwrap_or(key);
+        if let Some(record) = self.records.get(bare)
+            && record.status == SignerStatus::Revoked
+        {
+            return Err(RetainedSignerRevoked {
+                refusal: SignerStandingRefusal::SignerRevoked {
+                    fingerprint: bare.to_owned(),
+                    label: record.label.clone(),
+                },
+            });
+        }
+        let Some(graph) = self.succession.as_deref() else {
+            return Ok(());
+        };
+        let Some((principal, PrincipalKeyState::Revoked)) = graph.record_state_of(bare) else {
+            return Ok(());
+        };
+        match graph.signing_principal_of(bare, Some(content_digest)) {
+            Ok(None) => Err(RetainedSignerRevoked {
+                refusal: SignerStandingRefusal::PrincipalKeyRevoked {
+                    fingerprint: bare.to_owned(),
+                    principal: principal.as_text(),
+                },
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// Whether `key` speaks for `principal` on this node. Decides project
@@ -2752,6 +2780,49 @@ mod tests {
         let ctx = SignerContext::project("tool", &demo);
         let (class, _) = verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
         assert_eq!(class, TrustClass::Trusted);
+    }
+
+    #[test]
+    fn retained_acts_refuse_only_a_revoked_signer_and_honour_a_vouch() {
+        use crate::authority::trust::PrincipalEventKind;
+        let verdict = |later: &[PrincipalEventKind], vouch: bool| {
+            let (store, _, (_, _, header)) = record_pinned_author_store(later, vouch);
+            store.refuse_retained_signer_revoked(&header.signer_fingerprint, &header.content_hash)
+        };
+        // Revoked in the principal's record, nothing vouched: refused.
+        let refusal = verdict(&[PrincipalEventKind::RevokeKey], false).unwrap_err();
+        assert_eq!(refusal.code(), "retained_signer_revoked");
+        assert_eq!(refusal.standing_code(), "principal_key_revoked");
+        // Revoked but the record vouches for this exact digest: stands.
+        verdict(
+            &[PrincipalEventKind::RevokeKey, PrincipalEventKind::Vouch],
+            true,
+        )
+        .unwrap();
+        // Retired in the principal's record: stands for retained content.
+        verdict(&[PrincipalEventKind::RetireKey], false).unwrap();
+        // Registry-active and named only by an add: stands.
+        verdict(&[], false).unwrap();
+    }
+
+    #[test]
+    fn retained_acts_refuse_a_registry_revoked_signer_and_keep_a_registry_retired_one() {
+        let (_, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let digest = "a".repeat(64);
+        let revoked =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Revoked)])
+                .unwrap();
+        let refusal = revoked
+            .refuse_retained_signer_revoked(&fp, &digest)
+            .unwrap_err();
+        assert_eq!(refusal.standing_code(), "signer_revoked");
+        let retired =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap();
+        retired
+            .refuse_retained_signer_revoked(&fp, &digest)
+            .unwrap();
     }
 
     #[test]

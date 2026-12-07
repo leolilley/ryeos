@@ -65,7 +65,9 @@ const fn native_executor_size_is_admissible(bytes: u64) -> bool {
 /// a 502 status — no string-classifier anywhere.
 #[derive(Debug, thiserror::Error)]
 pub enum MaterializationError {
-    #[error("{0}")]
+    /// A refusal shared through the cached flight. Transparent, so the inner
+    /// error's own source chain stays reachable.
+    #[error(transparent)]
     Shared(Arc<MaterializationError>),
     #[error("native executor '{executor_ref}' not available: {detail}")]
     ExecutorUnavailable {
@@ -15618,6 +15620,28 @@ mod tests {
             .downcast_ref::<ryeos_engine::trust::TrustError>()
             .expect("the source is the trust error");
         assert_eq!(trust.code(), "trust_signer_revoked");
+    }
+
+    #[test]
+    fn a_shared_executor_signer_refusal_keeps_its_trust_error_reachable() {
+        let shared =
+            MaterializationError::Shared(Arc::new(MaterializationError::ExecutorSignerRefused {
+                executor_ref: "native:demo".to_owned(),
+                refusal: ryeos_engine::trust::TrustError::SignerRevoked {
+                    fingerprint: "f".repeat(64),
+                    label: "demo".to_owned(),
+                },
+            }));
+        let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&shared);
+        let mut found = None;
+        while let Some(error) = cause {
+            if let Some(trust) = error.downcast_ref::<ryeos_engine::trust::TrustError>() {
+                found = Some(trust.code());
+                break;
+            }
+            cause = error.source();
+        }
+        assert_eq!(found, Some("trust_signer_revoked"));
     }
 
     #[test]
