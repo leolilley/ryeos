@@ -1072,6 +1072,12 @@ pub fn create_path(
 /// Write finished key-file bytes to a new path, mode 0600, without following
 /// links or replacing an existing file.
 pub fn write_new_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    write_new_bytes_identified(path, bytes).map(|_| ())
+}
+
+/// [`write_new_bytes`], returning the created file's device and inode as the
+/// creating descriptor saw them.
+pub fn write_new_bytes_identified(path: &Path, bytes: &[u8]) -> anyhow::Result<(u64, u64)> {
     let parent_path = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("key file path has no parent: {}", path.display()))?;
@@ -1081,9 +1087,8 @@ pub fn write_new_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = crate::PinnedDirectory::open_or_create(parent_path)
         .with_context(|| format!("pin key file parent {}", parent_path.display()))?;
     parent
-        .atomic_write_if_same(name, None, bytes, 0o600, super::SIGNING_KEY_TEMP_PURPOSE)
-        .with_context(|| format!("create key file {}", path.display()))?;
-    Ok(())
+        .atomic_write_if_same_identified(name, None, bytes, 0o600, super::SIGNING_KEY_TEMP_PURPOSE)
+        .with_context(|| format!("create key file {}", path.display()))
 }
 
 /// The slots a process-unlock creation uses, or `key_file_locked` when the

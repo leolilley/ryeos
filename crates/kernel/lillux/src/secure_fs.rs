@@ -7548,6 +7548,21 @@ impl PinnedDirectory {
         mode: u32,
         purpose: TempPurpose,
     ) -> Result<()> {
+        self.atomic_write_if_same_identified(name, expected, bytes, mode, purpose)
+            .map(|_| ())
+    }
+
+    /// [`Self::atomic_write_if_same`], returning the device and inode of the
+    /// published file, read from the descriptor that created it so no other
+    /// file can stand in between creation and identification.
+    pub fn atomic_write_if_same_identified(
+        &self,
+        name: &OsStr,
+        expected: Option<&File>,
+        bytes: &[u8],
+        mode: u32,
+        purpose: TempPurpose,
+    ) -> Result<(u64, u64)> {
         #[cfg(not(unix))]
         {
             let _ = (name, expected, bytes, mode, purpose);
@@ -7575,13 +7590,20 @@ impl PinnedDirectory {
                     .with_context(|| format!("create secure temp in {}", self.path.display()));
             }
             let mut temp = unsafe { File::from_raw_fd(descriptor) };
-            let result = (|| -> Result<()> {
+            let result = (|| -> Result<(u64, u64)> {
                 if unsafe { libc::fchmod(temp.as_raw_fd(), mode) } != 0 {
                     return Err(std::io::Error::last_os_error())
                         .context("set exact secure temporary-file permissions");
                 }
                 temp.write_all(bytes)?;
                 temp.sync_all()?;
+                let created = {
+                    use std::os::unix::fs::MetadataExt;
+                    let metadata = temp
+                        .metadata()
+                        .context("identify the secure temporary file")?;
+                    (metadata.dev(), metadata.ino())
+                };
                 crate::test_hooks::atomic_create_hook_point(purpose, name)?;
                 match expected {
                     None => publish_temp_without_replacement(
@@ -7613,7 +7635,7 @@ impl PinnedDirectory {
                     }
                 }
                 self.directory.sync_all()?;
-                Ok(())
+                Ok(created)
             })();
             if result.is_err() {
                 unsafe {

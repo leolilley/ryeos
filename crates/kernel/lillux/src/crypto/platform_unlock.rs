@@ -374,28 +374,19 @@ pub fn create_source_file_tracked(
     let random = super::generate_random_bytes::<32>();
     let text: Zeroizing<String> =
         Zeroizing::new(random.iter().map(|byte| format!("{byte:02x}")).collect());
-    key_file::write_new_bytes(path, text.as_bytes()).map_err(|error| {
-        PlatformUnlockRefusal::new(
-            "create_failed",
-            format!("create {}: {error:#}", path.display()),
-        )
-    })?;
-    let identify = |error: std::io::Error| {
-        PlatformUnlockRefusal::new(
-            "create_failed",
-            format!("identify the created {}: {error}", path.display()),
-        )
-    };
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(identify)?;
-    let metadata = file.metadata().map_err(identify)?;
+    // The identity comes from the descriptor that created the file, so a file
+    // swapped in after creation is never taken for the created one.
+    let (device, inode) =
+        key_file::write_new_bytes_identified(path, text.as_bytes()).map_err(|error| {
+            PlatformUnlockRefusal::new(
+                "create_failed",
+                format!("create {}: {error:#}", path.display()),
+            )
+        })?;
     Ok(CreatedSourceFile {
         path: path.to_path_buf(),
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        device,
+        inode,
     })
 }
 
