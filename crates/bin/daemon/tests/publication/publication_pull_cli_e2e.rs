@@ -136,12 +136,29 @@ where
     .expect("start the publishing node")
 }
 
+/// Every bundle a test here publishes. The puller's publisher pins claim
+/// their namespaces, so each test meets the refusal it is about.
+const PUBLISHED: &[&str] = &[
+    BUNDLE,
+    "needs-graph",
+    "needs-graph-payload",
+    "needs-knowledge-99",
+    "needs-new-knowledge",
+    "chain-base",
+    "chain-mid",
+    "chain-top",
+    UPDATED,
+];
+
 /// A second node with its own node and operator keys and only the
 /// Core-knowledge profile: it has never seen the published bundle.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
-    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         SigningKey::from_bytes(&[0x6b; 32]),
         SigningKey::from_bytes(&[0x6c; 32]),
+        |state_path, _, fixture| {
+            common::claim_bundles_for_fixture_publishers(state_path, fixture, PUBLISHED)
+        },
     )
     .await
     .expect("start the pulling node")

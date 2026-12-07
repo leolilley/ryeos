@@ -1216,7 +1216,9 @@ async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastF
                     common::fast_fixture::FAST_FIXTURE_TIME,
                 ),
             )?;
-            Ok(())
+            // The caps, not the publisher's claims, are what this node
+            // judges the stage by.
+            common::claim_bundles_for_fixture_publishers(state_path, fixture, &[BUNDLE, NATIVE])
         },
     )
     .await

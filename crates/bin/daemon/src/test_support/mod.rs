@@ -647,10 +647,11 @@ fn workspace_bundle_declared_kinds(name: &str) -> Vec<ryeos_engine::trust::Runti
 }
 
 /// The pin scope a fixture gives the key that signs the bundles `bundle_names`:
-/// bundle space, exactly the first id segment of each name as a namespace, and
+/// every space and kind (tests sign their own project and node items with the
+/// same key), exactly the first id segment of each name as a namespace, and
 /// per namespace exactly the runtime-authority kinds the workspace bundles of
-/// that namespace declare. Never a wildcard: a bundle id outside `bundle_names`
-/// is refused at install like any other.
+/// that namespace declare. Never a namespace wildcard: a bundle id outside
+/// `bundle_names` is refused at install like any other.
 pub fn publisher_scope_for_bundles(bundle_names: &[String]) -> ryeos_engine::trust::SignerScope {
     let mut namespaces = std::collections::BTreeSet::new();
     let mut grants: std::collections::BTreeMap<
@@ -665,7 +666,7 @@ pub fn publisher_scope_for_bundles(bundle_names: &[String]) -> ryeos_engine::tru
             .or_default()
             .extend(workspace_bundle_declared_kinds(name));
     }
-    let mut scope = ryeos_engine::trust::SignerScope::publisher_default();
+    let mut scope = ryeos_engine::trust::SignerScope::everywhere();
     scope.namespaces = namespaces.into_iter().collect();
     scope.runtime_authority = grants
         .into_iter()
