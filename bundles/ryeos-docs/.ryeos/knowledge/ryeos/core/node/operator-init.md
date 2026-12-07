@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:25:47Z:ed8994eaee043c3e986a50916a2d77bc3124d7e4c71372c9cd94e5ce770e6812:wdqiID9UJa6e5i9MyPfXcF8SIDPyKELBOPJgm52UT11fXFZ4uNoLLXFjq3GTMXren7d87gFUIvYalyHOAwEaBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T22:49:35Z:a690265383f8d67db5cb963223e1f632be0e8eae63ea1de8367a35e204302b53:r0bd8rVcICpAxFGfa14gg76fz9NHl3t26CF7EUTtrWjgppdwOijnaNGtwO+XhgqE1cJSVupj+42fmoRpGjFSAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -17,7 +17,7 @@ registrations. The daemon must not substitute for it.
 ## Inputs
 
 ```bash
-ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>] [--operator-key <file>]
+ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>] [--operator-key <file>] [--node-key-password-file <path>]
 ```
 
 Defaults are the bundle tree beside the running binary
@@ -134,6 +134,42 @@ way, each initialised with the same file.
   volume (`operator_rotation_off_volume_key`). Rotating a shared key across its nodes
   is not built yet; until it is, answer a compromised key by re-initialising
   each node under a new key.
+
+## A password on the node's keys
+
+`--node-key-password-file <path>` (or the interactive init's explicit offer,
+which has no default and asks for the password twice at the terminal) adds a
+person's unlock to the node's daemon keys. Opt-in only:
+
+- The identity, authoring and vault keys are each sealed with a password slot
+  beside their platform (`supplied_secret`) slot, both written in the same
+  sealing when init creates the key. The platform slot stays, so unattended
+  starts keep working. The same password goes on all three keys. The
+  operator key is unchanged.
+- The file is read exactly as a platform unlock file: an absolute path to a
+  regular file the caller owns, mode exactly 0600, one link, not a link
+  itself, outside the app root and so outside what a credential backup copies;
+  it is read once, never put in the environment and never copied under the app
+  root. A file that breaks a rule is refused `node_key_password_file_refused`
+  with the source refusal's reason word.
+- The password slot uses the same calibrated Argon2id parameters as the
+  operator key's password slot. Init refuses a password under 12 characters
+  (`node_key_password_too_short`) and one identical to the operator key's
+  password given to the same init (`node_key_password_reuses_operator`), both
+  before any key is written. A node that already holds a daemon key is
+  refused (`node_key_password_existing_key`): an existing key cannot gain the
+  slot.
+- The class is unchanged: a key with a platform slot still reports
+  `platform_held`, because the weaker slot decides. `ryeos node doctor`'s
+  `key_classes` row and the capability report add `person_unlock: available`
+  for each role whose key file has a password slot (`absent` otherwise).
+- A node started without its platform source starts locked, and
+  `ryeos node unlock` opens it with this password. A node without the slot
+  refuses `node.unlock` with `node_unlock_no_password_slot` and is told to
+  restart with its platform source.
+- A key's protection is as strong as the weaker of the password and the
+  platform source. The init output says so plainly: a node that loses both its
+  platform source and this password cannot be recovered.
 
 ## Who the operator is
 

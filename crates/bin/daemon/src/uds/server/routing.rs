@@ -159,10 +159,7 @@ async fn dispatch_locked(
     RpcResponse::err(
         request.request_id,
         CODE_NODE_LOCKED,
-        format!(
-            "node_locked: the daemon restarted; run `ryeos node unlock` ({} is refused until then)",
-            request.method
-        ),
+        gate.locked_refusal(&request.method),
     )
 }
 

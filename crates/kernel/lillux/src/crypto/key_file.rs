@@ -95,7 +95,7 @@ pub struct KeyFileError {
 }
 
 impl KeyFileError {
-    /// A refusal built by the one PEM reader that sits beside this module.
+    /// A refusal built by the readers that sit beside this module.
     pub(super) fn new_public(code: &'static str, detail: impl Into<String>) -> Self {
         Self::new(code, detail)
     }

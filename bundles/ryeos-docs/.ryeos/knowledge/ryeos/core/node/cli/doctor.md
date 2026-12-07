@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T21:51:00Z:b05c5b80d2d000cef45d75c02bc59e03f492fb70355696a030c1911fad091ef2:QJk/yiupHDP7kJ8ay5uH8PTfIhsMJBpbNMhdrYIntvFj55wKctJawfVWGEPLmC//dm84EkBWyBpuwPqYexLiCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T07:03:30Z:0ba643ac1de0affdf9939832e674c78d6e94dc099bfbda16f061fa83a080dcd0:E0+wJWgY3AKJobgxgpVRA4J+XHMUkjCBLMSOh0xJhA/irMl8+7Ou2rBK0qSTW9OojwDh7mz/OTlJ/SdQVcwKCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -70,7 +70,7 @@ policy's need. The operator row of that policy is where the local default for
 the operator's key lives: the shipped profiles accept `platform_held` for it
 (the release authority's profile does not), and a profile that lists only
 `hardware_sealed` and `operator_unlocked` for it requires a person's unlock.
-When the operator's key is `platform_held` the row says so in plain words: the host platform's secret store can sign as this node's operator. When the node is locked the row says to run `ryeos node unlock`, and that the daemon relocks whenever it restarts. It also reports a role whose signed need is `memory_only` alone: its key is generated at daemon start, held only in memory and never written.
+Each role also reports `person_unlock`: `available` when its key file has a password slot (read from the clear header, nothing unsealed), so a person can unlock it, and `absent` otherwise. A key with both a password slot and a platform slot stays `platform_held`, because the weaker slot decides the class; `ryeos init --node-key-password-file` makes such keys for the identity, authoring and vault roles. The capability report's `key_class:<role>` entries carry the same `person_unlock` word. When the operator's key is `platform_held` the row says so in plain words: the host platform's secret store can sign as this node's operator. When the node is locked the row says to run `ryeos node unlock` if the identity key has a password slot, and that the daemon relocks whenever it restarts; without one it says to restart the node with its platform unlock source supplied. It also reports a role whose signed need is `memory_only` alone: its key is generated at daemon start, held only in memory and never written.
 
 The row also reports per-process hardening for this process and the running
 daemon: whether it is non-dumpable, `no_new_privs`, and how much memory the

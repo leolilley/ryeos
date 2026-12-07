@@ -184,6 +184,52 @@ pub fn key_file_fingerprint_from_pinned_file(
     header.fingerprint_hex().map_err(anyhow::Error::new)
 }
 
+/// The fingerprint of the Ed25519 signing key the key file at `path` holds,
+/// read from its clear header with one bounded read that does not follow a
+/// final symlink. Nothing is unsealed, so a key whose unlock material is
+/// withheld still names its fingerprint. The header's public key is decoded
+/// as an Ed25519 verifying key and fingerprinted exactly as [`fingerprint`]
+/// fingerprints one, so the value equals the one a loaded key gives. A file
+/// that is not a key file is refused with the header reader's typed code
+/// (`key_file_plain_refused` for a plain private key); a key file holding
+/// another algorithm is refused `key_file_not_signing_key`.
+pub fn signing_key_file_fingerprint(path: &std::path::Path) -> anyhow::Result<String> {
+    let bytes = crate::read_regular_file_bounded_no_follow(path, key_file::MAX_KEY_FILE_BYTES)
+        .with_context(|| format!("failed to read key file: {}", path.display()))?;
+    signing_key_file_fingerprint_from_bytes(&bytes)
+        .with_context(|| format!("key file {}", path.display()))
+}
+
+fn signing_key_file_fingerprint_from_bytes(bytes: &[u8]) -> anyhow::Result<String> {
+    use base64::Engine as _;
+    let header = key_file::read_header(bytes).map_err(anyhow::Error::new)?;
+    if header.algorithm != key_file::KeyFileAlgorithm::Ed25519 {
+        return Err(anyhow::Error::new(key_file::KeyFileError::new_public(
+            "key_file_not_signing_key",
+            format!(
+                "the key file holds a {:?} key, not Ed25519",
+                header.algorithm
+            ),
+        )));
+    }
+    let malformed = || {
+        anyhow::Error::new(key_file::KeyFileError::new_public(
+            "key_file_malformed",
+            "the header's public key is not an Ed25519 verifying key",
+        ))
+    };
+    let encoded = header
+        .public
+        .strip_prefix("ed25519:")
+        .ok_or_else(malformed)?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| malformed())?;
+    let raw: [u8; 32] = raw.as_slice().try_into().map_err(|_| malformed())?;
+    let verifying = VerifyingKey::from_bytes(&raw).map_err(|_| malformed())?;
+    Ok(fingerprint(&verifying))
+}
+
 /// Write `key` as a key file at `path` under a fresh random supplied secret
 /// and return the explicit unlock that opens it. Fixtures pass the unlock to
 /// [`load_signing_key_with`]; the secret exists nowhere else.
@@ -540,6 +586,69 @@ mod tests {
         assert_eq!(imported.fingerprint, secret.public_key().fingerprint());
         let loaded = crate::vault::read_secret_key(&path).unwrap();
         assert_eq!(loaded.to_bytes(), secret.to_bytes());
+    }
+
+    #[test]
+    fn a_locked_key_file_names_its_fingerprint_from_the_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        let key = SigningKey::from_bytes(&[23u8; 32]);
+        let unlock = write_test_key_file(&path, &key, "node").unwrap();
+        // Without unlock material the key cannot be opened ...
+        let locked = load_signing_key_with(&path, &key_file::Unlock::none()).unwrap_err();
+        assert_eq!(key_file::refusal_code(&locked), Some("key_file_locked"));
+        // ... yet its fingerprint reads, equal to the loaded key's.
+        let expected = fingerprint(&key.verifying_key());
+        assert_eq!(signing_key_file_fingerprint(&path).unwrap(), expected);
+        let loaded = load_signing_key_with(&path, &unlock).unwrap();
+        assert_eq!(fingerprint(&loaded.verifying_key()), expected);
+        assert_eq!(
+            crate::sha256_hex(loaded.verifying_key().as_bytes()),
+            expected
+        );
+    }
+
+    #[test]
+    fn the_header_fingerprint_refuses_what_is_not_an_ed25519_key_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+
+        std::fs::write(&path, plain_pem_of(&SigningKey::from_bytes(&[5u8; 32]))).unwrap();
+        let error = signing_key_file_fingerprint(&path).unwrap_err();
+        assert_eq!(key_file::refusal_code(&error), Some(KEY_FILE_PLAIN_REFUSED));
+        assert!(!format!("{error:#}").contains("PRIVATE KEY"));
+
+        std::fs::write(&path, b"not a key at all").unwrap();
+        let error = signing_key_file_fingerprint(&path).unwrap_err();
+        assert_eq!(key_file::refusal_code(&error), Some("key_file_malformed"));
+
+        let x25519 = key_file::seal(
+            key_file::KeyFileAlgorithm::X25519,
+            &[9u8; 32],
+            "vault-box",
+            &[key_file::SlotSpec::supplied_secret([1u8; 32])],
+        )
+        .unwrap();
+        std::fs::write(&path, &x25519).unwrap();
+        let error = signing_key_file_fingerprint(&path).unwrap_err();
+        assert_eq!(
+            key_file::refusal_code(&error),
+            Some("key_file_not_signing_key")
+        );
+
+        // A header whose public key is not 32 bytes is refused, not hashed.
+        let sealed = key_file::seal(
+            key_file::KeyFileAlgorithm::Ed25519,
+            &[3u8; 32],
+            "node",
+            &[key_file::SlotSpec::supplied_secret([1u8; 32])],
+        )
+        .unwrap();
+        let mut document: serde_json::Value = serde_json::from_slice(&sealed).unwrap();
+        document["public"] = serde_json::Value::String("ed25519:AAAA".to_owned());
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let error = signing_key_file_fingerprint(&path).unwrap_err();
+        assert_eq!(key_file::refusal_code(&error), Some("key_file_malformed"));
     }
 
     #[test]
