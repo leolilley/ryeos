@@ -2940,11 +2940,15 @@ mod tests {
             &mut child,
         );
 
-        // The verified hard-kill either completed in time (`hard_killed`) or
+        // The verified hard-kill either completed in time (`hard_killed`),
         // the kernel reaped the entry between SIGKILL and the exit poll
-        // (`already_dead`).
+        // (`already_dead`), or the killed leader was still an unreaped zombie
+        // of this test, alone in its group (`zombie_leader_only`).
         assert!(
-            matches!(result.method, "hard_killed" | "already_dead"),
+            matches!(
+                result.method,
+                "hard_killed" | "already_dead" | "zombie_leader_only"
+            ),
             "unexpected method: {}",
             result.method
         );
