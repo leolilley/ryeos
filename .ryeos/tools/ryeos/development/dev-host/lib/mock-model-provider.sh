@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T20:33:09Z:594636d2430b243ffade9a7ad6978fe44557a1a99089e1460a551bdc2b4b87b0:D1wtGTtxLYbko03dEVFNoMB74TzgM/vNZZqny5eu3RlyA956E2e7p05t1rqRvE9f0YLEDWTwTrok9ayzLOFcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T10:48:28Z:178e096bec53f2b486313f11fee1a29722ade7ec72b0ceadadd16b25c5667810:LbEfDexPWWkZR26/1yys3B109s+q0leDOSCKy+S9wsfMKWE/iM900ZInVDgNwCZq29iMDdUzQqSm56nWMTUHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -10,7 +10,8 @@
 #   mock-model-provider.sh <track> --node-root DIR --node-table PATH --script FILE --record FILE [options]
 #     --node-root DIR   the directory that holds each track's folder (required)
 #     --node-table PATH the node table (required): an absolute path to a file you own;
-#                       the track's row must say yes in its Throwaway cell
+#                       the track's row must say yes in its Throwaway cell or in its
+#                       Mock model cell
 #     --script FILE     the stub's scripted replies (YAML or JSON), set by the caller
 #     --record FILE     the stub appends every request it receives here, one JSON line each
 #     --name ID         the provider id and bundle name (default mock-tariff)
@@ -28,8 +29,9 @@
 # remote_http to the stub, no credential, a signed spend tariff, and setup_tiers,
 # so `ryeos setup` lists it as a tier. The provider record carries no routing;
 # `ryeos setup` writes the node's route. It refuses unless the track's node
-# table row says yes in its Throwaway cell, so it never writes a provider into
-# a node that is not a throwaway.
+# table row says yes in its Throwaway cell or in its Mock model cell (a node
+# that is not a throwaway but must record with the mock), so it never writes a
+# provider into a node the table does not name for it.
 #
 # Without --bundle-only it then, against the track's node installed by rm-node-up:
 # generates the signed manifest (ryeos-core-tools manifest-sign, signing key =
@@ -44,7 +46,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=rm-node-table.sh
 . "$here/rm-node-table.sh"
 
-usage() { sed -n '/^#   mock-model-provider.sh/,/^# a node that is not a throwaway/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '/^#   mock-model-provider.sh/,/^# provider into a node the table does not name for it/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 track=$1; shift
 node_root= node_table= script= record= name=mock-tariff model=mock-model port= bundle_only=0 core_tools= down=0
@@ -72,7 +74,8 @@ fail() { echo "mock-model-provider: $1" >&2; exit "${2:-2}"; }
 [[ $down == 1 || ( -n $script && -n $record ) ]] || fail "--script FILE and --record FILE are required"
 private_file "mock-model-provider: --node-table" "$node_table" || exit 2
 throwaway="$(node_table_cell "$node_table" "$track" "Throwaway")" || fail "refusing: track $track has no usable row in the node table" 3
-[[ $throwaway == yes ]] || fail "refusing: the node table row for $track does not say yes in its Throwaway cell" 3
+mock_cell="$(node_table_cell "$node_table" "$track" "Mock model")" || fail "refusing: track $track has no usable row in the node table" 3
+[[ $throwaway == yes || $mock_cell == yes ]] || fail "refusing: the node table row for $track says yes in neither its Throwaway cell nor its Mock model cell" 3
 track_dir="$node_root/$track"
 [[ -d $track_dir ]] || fail "no folder for track $track under $node_root" 3
 if [[ $down == 1 ]]; then
@@ -151,8 +154,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: mock-tariff-2026-12
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: mock-2026-12
         input_per_million: "1"
         output_per_million: "2"

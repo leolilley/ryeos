@@ -64,6 +64,94 @@ pub struct AuthenticatedUnixPeer {
     pid: i64,
     #[cfg(target_os = "linux")]
     pidfd: std::os::fd::OwnedFd,
+    mechanism: PeerPinMechanism,
+}
+
+/// How a peer's process incarnation was pinned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerPinMechanism {
+    /// The kernel handed over a pidfd for the connected peer (SO_PEERPIDFD).
+    PeerPidfd,
+    /// The kernel predates SO_PEERPIDFD: a pidfd was opened on the
+    /// SO_PEERCRED pid and the process start time read before and after the
+    /// open must agree, which fences pid reuse.
+    PidfdOpenStartTime,
+}
+
+impl PeerPinMechanism {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PeerPidfd => "so_peerpidfd",
+            Self::PidfdOpenStartTime => "pidfd_open_start_time",
+        }
+    }
+}
+
+/// The kernel-reported credentials of a connected peer (or of this process).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerCredentials {
+    pub pid: u32,
+    pub uid: u32,
+}
+
+/// Read the kernel's SO_PEERCRED credentials for a connected Unix stream. No
+/// pidfd is taken, so this works on kernels without SO_PEERPIDFD.
+#[cfg(unix)]
+pub fn peer_credentials_from_stream<S: std::os::fd::AsFd>(stream: &S) -> Result<PeerCredentials> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = stream;
+        bail!("Unix peer credentials are unavailable on this OS")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let credentials = peer_credentials(stream)?;
+        if credentials.pid <= 0 {
+            bail!("Unix peer process is not visible in the receiver's PID namespace");
+        }
+        Ok(PeerCredentials {
+            pid: credentials.pid as u32,
+            uid: credentials.uid,
+        })
+    }
+}
+
+#[cfg(not(unix))]
+pub fn peer_credentials_from_stream<S>(_stream: &S) -> Result<PeerCredentials> {
+    bail!("Unix peer credentials are unavailable on this OS")
+}
+
+/// The calling process's own pid and effective uid, the pair a peer's
+/// SO_PEERCRED read reports for it.
+pub fn current_process_credentials() -> PeerCredentials {
+    #[cfg(unix)]
+    {
+        // SAFETY: getpid and geteuid take no arguments and cannot fail.
+        PeerCredentials {
+            pid: unsafe { libc::getpid() } as u32,
+            uid: unsafe { libc::geteuid() },
+        }
+    }
+    #[cfg(not(unix))]
+    PeerCredentials {
+        pid: std::process::id(),
+        uid: 0,
+    }
+}
+
+/// SHA-256 of this process's own running executable image, read through the
+/// kernel's executable link (always permitted for the process itself).
+pub fn current_executable_sha256() -> Result<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let image = std::fs::File::open("/proc/self/exe").context("open own executable image")?;
+        let size = image.metadata()?.len();
+        let (digest, _) = crate::secure_fs::digest_open_regular_file_stable_exact(&image, size)?;
+        Ok(digest)
+    }
+    #[cfg(not(target_os = "linux"))]
+    bail!("own executable observation is unavailable on this OS")
 }
 
 impl AuthenticatedUnixPeer {
@@ -250,9 +338,22 @@ impl AuthenticatedUnixPeer {
 
     #[cfg(unix)]
     pub fn capture(stream: std::os::fd::BorrowedFd<'_>) -> Result<Self> {
+        Self::capture_inner(stream, false)
+    }
+
+    /// Like [`Self::capture`], but on a kernel without SO_PEERPIDFD pins the
+    /// SO_PEERCRED pid with pidfd_open fenced by a process start-time check.
+    /// [`Self::mechanism`] records which path produced the peer.
+    #[cfg(unix)]
+    pub fn capture_with_start_time_fallback(stream: std::os::fd::BorrowedFd<'_>) -> Result<Self> {
+        Self::capture_inner(stream, true)
+    }
+
+    #[cfg(unix)]
+    fn capture_inner(stream: std::os::fd::BorrowedFd<'_>, fallback: bool) -> Result<Self> {
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = stream;
+            let _ = (stream, fallback);
             bail!("authenticated Unix process identity requires Linux SO_PEERPIDFD")
         }
         #[cfg(target_os = "linux")]
@@ -277,8 +378,20 @@ impl AuthenticatedUnixPeer {
                 )
             } != 0
             {
-                return Err(std::io::Error::last_os_error())
-                    .context("capture Unix peer pidfd with SO_PEERPIDFD");
+                let error = std::io::Error::last_os_error();
+                if fallback && error.raw_os_error() == Some(libc::ENOPROTOOPT) {
+                    let pidfd = crate::process_control::open_pidfd_fenced_by_start_time(
+                        credentials.pid as u32,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                    protect_descriptor_from_exec(&pidfd).map_err(anyhow::Error::msg)?;
+                    return Ok(Self {
+                        pid: i64::from(credentials.pid),
+                        pidfd,
+                        mechanism: PeerPinMechanism::PidfdOpenStartTime,
+                    });
+                }
+                return Err(error).context("capture Unix peer pidfd with SO_PEERPIDFD");
             }
             if raw_pidfd < 0 {
                 bail!("SO_PEERPIDFD returned an invalid descriptor");
@@ -293,12 +406,41 @@ impl AuthenticatedUnixPeer {
             Ok(Self {
                 pid: i64::from(credentials.pid),
                 pidfd,
+                mechanism: PeerPinMechanism::PeerPidfd,
             })
         }
     }
 
     pub fn pid(&self) -> i64 {
         self.pid
+    }
+
+    /// Whether this pinned live peer is exactly the process incarnation
+    /// `recorded` names (boot, pid namespace, pid and start time).
+    pub fn matches_recorded_incarnation(
+        &self,
+        recorded: &crate::ExactProcessIdentity,
+    ) -> Result<bool> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsFd as _;
+            crate::process_control::pidfd_matches_recorded_incarnation(
+                u32::try_from(self.pid).context("authenticated peer PID is outside range")?,
+                self.pidfd.as_fd(),
+                recorded,
+            )
+            .map_err(anyhow::Error::msg)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = recorded;
+            bail!("authenticated peer incarnation observation is unavailable on this OS")
+        }
+    }
+
+    /// Which mechanism pinned this peer.
+    pub fn mechanism(&self) -> PeerPinMechanism {
+        self.mechanism
     }
 
     #[cfg(target_os = "linux")]
@@ -368,6 +510,19 @@ impl LocalDuplexStream {
         {
             use std::os::fd::AsFd as _;
             AuthenticatedUnixPeer::capture(self.stream.as_fd())
+        }
+        #[cfg(not(unix))]
+        bail!("authenticated local duplex peer capture is unavailable on this OS")
+    }
+
+    /// [`Self::authenticated_peer`] that falls back, on a kernel without
+    /// SO_PEERPIDFD, to pidfd_open on the SO_PEERCRED pid fenced by a process
+    /// start-time check. The peer records which mechanism pinned it.
+    pub fn authenticated_peer_with_fallback(&self) -> Result<AuthenticatedUnixPeer> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd as _;
+            AuthenticatedUnixPeer::capture_with_start_time_fallback(self.stream.as_fd())
         }
         #[cfg(not(unix))]
         bail!("authenticated local duplex peer capture is unavailable on this OS")

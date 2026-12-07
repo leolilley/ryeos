@@ -300,7 +300,7 @@ pub fn last_receipt(app_root: &Path, node: &NodeIdentity) -> Result<Option<Signe
     Ok(ledger.recent(&state, 1)?.pop())
 }
 
-pub(super) fn node_identity(app_root: &Path) -> Result<Option<NodeIdentity>, String> {
+pub(crate) fn node_identity(app_root: &Path) -> Result<Option<NodeIdentity>, String> {
     let path = RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
     match lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024) {
         Ok(None) => Ok(None),

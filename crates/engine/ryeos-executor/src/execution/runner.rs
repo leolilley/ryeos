@@ -6469,7 +6469,8 @@ pub async fn run_and_wait(
     let wait_requires_process_scope = with_host_access_containment(
         admitted_root_requires_process_scope(&wait_launch_metadata, state.isolation.is_enforced())?,
         params.host_access.as_ref(),
-    );
+    )
+    .with_job_ceiling(state.isolation.job_scope_limits().is_some());
     let dispatch_effect_identity = if let Some(prepared) = params.effect_authority.as_ref() {
         if !params
             .resolved
@@ -7239,6 +7240,9 @@ pub async fn run_and_wait(
     .await
     {
         Ok(mut c) => {
+            if let Some(outcome) = wait_settlement.scope_memory_outcome() {
+                ryeos_app::execution_resources::apply_job_memory_outcome(&mut c, outcome);
+            }
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
@@ -7246,6 +7250,7 @@ pub async fn run_and_wait(
                     wait_settlement.into_unsettled_failure(error),
                 ));
             }
+            wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
             c
         }
@@ -7257,6 +7262,7 @@ pub async fn run_and_wait(
                         .context(format!("observe waiting execution: {join_err:#}")),
                 );
             }
+            wait_settlement.retire_scope_after_settlement();
             guard.fail_thread("process_observation_failed");
             guard.cleanup();
             return Err(join_err);
@@ -8252,7 +8258,8 @@ async fn dispatch_detached_bg_task(
         &admitted_launch_metadata,
         bg_state.isolation.is_enforced(),
     ) {
-        Ok(required) => with_host_access_containment(required, bg_host_access.as_ref()),
+        Ok(required) => with_host_access_containment(required, bg_host_access.as_ref())
+            .with_job_ceiling(bg_state.isolation.job_scope_limits().is_some()),
         Err(error) => {
             tracing::error!(thread_id = %bg_thread_id, %error, "invalid retained process-scope requirement");
             let _ = fail_settled_unattached_thread(
@@ -8827,6 +8834,7 @@ async fn dispatch_detached_bg_task(
         wait_workspace_lifeline,
     )
     .await;
+    let memory_outcome = detached_settlement.scope_memory_outcome();
     if let Err(error) = detached_settlement.settle_after_reap() {
         tracing::error!(thread_id = %bg_thread_id, %error, "detached process settlement refused; no capture or publication");
         let failure = detached_settlement.into_unsettled_failure(error);
@@ -8838,10 +8846,14 @@ async fn dispatch_detached_bg_task(
         );
         return;
     }
+    detached_settlement.retire_scope_after_settlement();
     // Extract the execution dir path while the Arc is still alive.
     let bg_exec_dir_path = bg_temp_dir.as_ref().and_then(|g| g.path());
     match wait_result {
         Ok(mut completion) => {
+            if let Some(outcome) = memory_outcome {
+                ryeos_app::execution_resources::apply_job_memory_outcome(&mut completion, outcome);
+            }
             record_deadline_cut(&mut completion, bg_deadline_cut);
             // The whole process tree settled above (settle_after_reap).
             let candidate_integration_completion = match settle_candidate_integration_completion(
