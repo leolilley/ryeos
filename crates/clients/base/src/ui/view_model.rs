@@ -409,6 +409,12 @@ pub struct RyeosViewSetVm {
     /// Authored step identifier of this set, when it is part of a sequence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<String>,
+    /// Where this set stands in its sequence, when it is a step. Its
+    /// `entry_token` is the semantic step-entry event: it changes exactly when
+    /// the active step changes, never on a redraw or a re-select of the same
+    /// step, so a renderer can tell a step just entered from a redraw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<RyeosStepVm>,
 }
 
 /// The projection of a view instance's active input buffer, sourced from the
@@ -467,8 +473,6 @@ pub enum RyeosLayoutNodeVm {
         title: String,
         attachment_label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        heading: Option<RyeosViewHeadingVm>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         supplement: Option<RyeosViewSupplementVm>,
         intents: Vec<RyeosTileIntentVm>,
         /// Boxed: the view VM dominates the enum's size next to `Split`.
@@ -500,35 +504,70 @@ pub struct RyeosViewTabVm {
     pub active: bool,
 }
 
-/// Authored introductory content, separate from a view's navigation label.
-/// Uses the existing static `body` owner; never synthesizes task or worker facts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RyeosViewHeadingVm {
-    pub title: String,
-    #[serde(default)]
-    pub eyebrow: String,
-    #[serde(default)]
-    pub summary: String,
-    #[serde(default)]
-    pub metadata: Vec<String>,
+/// Where the active view set stands in its sequence: the sets of the
+/// Surface that name the same `sequence`, in the Surface's list order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RyeosStepVm {
+    pub sequence: String,
+    /// Zero-based.
+    pub index: usize,
+    pub total: usize,
+    pub can_back: bool,
+    pub can_forward: bool,
+    /// The step-entry event: the active step set's identity. Renderers draw
+    /// entry with the reduced-motion form (an instant change, no frames);
+    /// the entrance grammar reads this same token when it lands (U-32).
+    pub entry_token: u64,
 }
 
-fn view_heading(
-    core: &RyeosCore,
-    instance: &RyeosViewInstanceKey,
-    view_ref: &str,
-) -> Option<RyeosViewHeadingVm> {
-    let binding = core.binding_for_instance(instance, view_ref)?;
-    let authored = binding.body.get("heading")?;
-    Some(
-        serde_json::from_value(authored.clone()).unwrap_or_else(|error| RyeosViewHeadingVm {
-            title: "Invalid authored heading".into(),
-            eyebrow: String::new(),
-            summary: error.to_string(),
-            metadata: Vec::new(),
-        }),
-    )
+impl RyeosStepVm {
+    /// The position text a hero's eyebrow carries: `01 / 03`. Digits, not
+    /// wording.
+    pub fn position(&self) -> String {
+        format!("{:02} / {:02}", self.index + 1, self.total)
+    }
+}
+
+/// The step the `active` set is in, when it names a sequence.
+pub fn step_of(
+    sets: &[crate::view_set::ViewSet],
+    active: &crate::view_set::ViewSet,
+) -> Option<RyeosStepVm> {
+    let sequence = active.sequence.as_ref()?;
+    let steps: Vec<_> = sets
+        .iter()
+        .filter(|set| set.sequence.as_ref() == Some(sequence))
+        .collect();
+    let index = steps.iter().position(|set| set.id == active.id)?;
+    Some(RyeosStepVm {
+        sequence: sequence.clone(),
+        index,
+        total: steps.len(),
+        can_back: index > 0,
+        can_forward: index + 1 < steps.len(),
+        entry_token: active.id.0,
+    })
+}
+
+/// The id of the set one step forward (or back) from `active` in its
+/// sequence, if there is one.
+pub fn step_neighbour(
+    sets: &[crate::view_set::ViewSet],
+    active: &crate::view_set::ViewSet,
+    forward: bool,
+) -> Option<crate::ids::ViewSetId> {
+    let sequence = active.sequence.as_ref()?;
+    let steps: Vec<_> = sets
+        .iter()
+        .filter(|set| set.sequence.as_ref() == Some(sequence))
+        .collect();
+    let index = steps.iter().position(|set| set.id == active.id)?;
+    let target = if forward {
+        index.checked_add(1)?
+    } else {
+        index.checked_sub(1)?
+    };
+    steps.get(target).map(|set| set.id)
 }
 
 /// Static authored material alongside a view's projected records. Nothing
@@ -969,6 +1008,13 @@ pub enum RyeosViewVm {
         affordance_hints: Vec<String>,
         rows: Vec<RyeosTableRowVm>,
     },
+    /// One record drawn large: the `hero` widget.
+    Hero {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_status: Option<RyeosSourceStatusVm>,
+        hero: Box<super::hero::RyeosHeroVm>,
+    },
     Placeholder {
         title: String,
         message: String,
@@ -1161,7 +1207,7 @@ pub fn build_view_model(core: &RyeosCore) -> RyeosViewModel {
         .as_ref()
         .map(|root| format!("/ui/events/chain/{root}"));
     RyeosViewModel {
-        schema_version: "ryeos.ui.vm.v3".to_string(),
+        schema_version: "ryeos.ui.vm.v4".to_string(),
         generation: core.generation,
         now_ms: core.runtime.now_ms,
         tail_thread_id: route.thread,
@@ -1565,6 +1611,9 @@ fn view_set_vm(core: &RyeosCore) -> Option<RyeosViewSetVm> {
         presentation: view_set.presentation,
         scroll: view_set.scroll,
         sequence: view_set.sequence.clone(),
+        step: core
+            .active_surface_view_sets()
+            .and_then(|sets| step_of(sets, view_set)),
         lens_trail: core
             .focused_view_instance_key()
             .and_then(|instance| core.retained_lens_frames.get(&instance))
@@ -1950,6 +1999,34 @@ fn bound_view_vm_keyed(
             title,
             lines,
             position: text_position(binding),
+        };
+    }
+    if binding.widget == "hero" {
+        let Some(spec) = binding.hero.as_ref() else {
+            return RyeosViewVm::Placeholder {
+                title,
+                message: "hero view has no hero block".to_string(),
+            };
+        };
+        let records = response.map(|response| super::content::source_collection(binding, response));
+        let record = records.as_ref().and_then(|records| records.first());
+        let step = core
+            .active_surface_view_sets()
+            .zip(core.active_view_set())
+            .and_then(|(sets, active)| step_of(sets, active));
+        let position = step.as_ref().map(RyeosStepVm::position);
+        let mut hero = super::hero::build_hero(
+            spec,
+            record,
+            &binding.affordances,
+            position.as_deref(),
+            core.runtime.now_ms,
+        );
+        hero.view_ref = view_ref.to_string();
+        return RyeosViewVm::Hero {
+            title,
+            source_status: observation_status,
+            hero: Box::new(hero),
         };
     }
     match (binding.widget.as_str(), response) {
@@ -3179,10 +3256,6 @@ fn layout_node_vm(node: &LayoutTree, core: &RyeosCore) -> RyeosLayoutNodeVm {
                     .tiles
                     .get(tile_id)
                     .and_then(|tile| selection_attachment_label(core, &tile.instance_key)),
-                heading: view_set
-                    .tiles
-                    .get(tile_id)
-                    .and_then(|tile| view_heading(core, &tile.instance_key, &tile.view.view_ref)),
                 supplement: view_set.tiles.get(tile_id).and_then(|tile| {
                     view_supplement(core, &tile.instance_key, &tile.view.view_ref)
                 }),
@@ -5640,12 +5713,103 @@ mod tests {
         assert_eq!(rows[1].glyph, None);
     }
 
+    fn step_sets() -> Vec<crate::view_set::ViewSet> {
+        let presentation = crate::ids::PresentationId::try_new("step-fixture").unwrap();
+        let surface = crate::ids::SurfaceInstanceId::try_new("step-surface").unwrap();
+        // Three steps of one sequence with an unrelated set between them: the
+        // Surface's list order is the step order, and other sets are skipped.
+        [
+            ("welcome", Some("onboarding")),
+            ("other", None),
+            ("key", Some("onboarding")),
+            ("node", Some("onboarding")),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, sequence))| {
+            let mut seed = json!({"schema": 2, "id": id, "title": id, "root": {
+                "type": "group", "views": ["view:test/step"], "active": 0
+            }});
+            if let Some(sequence) = sequence {
+                seed["sequence"] = json!(sequence);
+            }
+            let spec: crate::surface::view_sets::ViewSetSeedSpec =
+                serde_json::from_value(seed).unwrap();
+            let mut set = spec
+                .instantiate(
+                    &crate::surface::TilingSpec::default(),
+                    &presentation,
+                    &surface,
+                )
+                .unwrap();
+            set.id = crate::ids::ViewSetId::new(index as u64 + 1);
+            // The test-only seed helper builds the tree; the mounted set takes
+            // its sequence from the seed as the production mount does.
+            set.sequence = sequence.map(str::to_owned);
+            set
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_step_knows_its_place_in_its_sequence() {
+        let sets = step_sets();
+        let first = step_of(&sets, &sets[0]).expect("welcome is a step");
+        assert_eq!((first.index, first.total), (0, 3));
+        assert!(!first.can_back && first.can_forward);
+        assert_eq!(first.position(), "01 / 03");
+        let last = step_of(&sets, &sets[3]).expect("node is a step");
+        assert_eq!(
+            (last.index, last.total, last.position().as_str()),
+            (2, 3, "03 / 03")
+        );
+        assert!(last.can_back && !last.can_forward);
+        assert_eq!(
+            step_of(&sets, &sets[1]),
+            None,
+            "a set with no sequence is no step"
+        );
+    }
+
+    #[test]
+    fn the_step_entry_token_changes_only_when_the_active_step_changes() {
+        let sets = step_sets();
+        let entered = step_of(&sets, &sets[0]).unwrap().entry_token;
+        // A redraw builds the step again from the same state.
+        assert_eq!(step_of(&sets, &sets[0]).unwrap().entry_token, entered);
+        // Re-selecting the step that is already active leaves it active.
+        let reselected = sets
+            .iter()
+            .find(|set| set.id == sets[0].id)
+            .expect("the active step");
+        assert_eq!(step_of(&sets, reselected).unwrap().entry_token, entered);
+        // Moving to the next step is a new entry.
+        let next = step_neighbour(&sets, &sets[0], true).unwrap();
+        let next = sets.iter().find(|set| set.id == next).unwrap();
+        assert_ne!(step_of(&sets, next).unwrap().entry_token, entered);
+    }
+
+    #[test]
+    fn stepping_moves_within_the_sequence_and_stops_at_its_ends() {
+        let sets = step_sets();
+        let id = |index: usize| Some(sets[index].id);
+        assert_eq!(
+            step_neighbour(&sets, &sets[0], true),
+            id(2),
+            "the unrelated set is skipped"
+        );
+        assert_eq!(step_neighbour(&sets, &sets[2], true), id(3));
+        assert_eq!(step_neighbour(&sets, &sets[2], false), id(0));
+        assert_eq!(step_neighbour(&sets, &sets[0], false), None);
+        assert_eq!(step_neighbour(&sets, &sets[3], true), None);
+        assert_eq!(step_neighbour(&sets, &sets[1], true), None);
+    }
+
     #[test]
     fn authored_supplement_projects_static_material_without_creating_actions() {
         let core = session_with_views(
             json!({"view:test/detail": {
                 "widget":"rows", "body":{
-                    "heading":{"title":"A task", "metadata":["Sample"]},
                     "supplement":{"frame_label":"Detail", "excerpt":[{"field":"1","value":"<script>not markup</script>"}]}
                 }
             }}),
@@ -5655,8 +5819,6 @@ mod tests {
             [&core.active_surface_view_sets().unwrap()[0].focused_tile]
             .instance_key
             .clone();
-        let heading = view_heading(&core, &instance, "view:test/detail").unwrap();
-        assert_eq!(heading.title, "A task");
         let supplement = view_supplement(&core, &instance, "view:test/detail").unwrap();
         assert_eq!(supplement.excerpt[0].value, "<script>not markup</script>");
     }

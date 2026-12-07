@@ -90,12 +90,18 @@ fn is_lower_hex_64(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+/// A key fingerprint: exactly 64 lowercase hex. Digests keep
+/// [`is_lower_hex_64`].
+fn is_fingerprint_hex(value: &str) -> bool {
+    lillux::crypto::Fingerprint::parse(value).is_ok()
+}
+
 impl HeadAdvancer {
     pub fn validate(&self) -> Result<()> {
         let hex = self
             .key
             .strip_prefix("fp:")
-            .filter(|hex| is_lower_hex_64(hex))
+            .filter(|hex| is_fingerprint_hex(hex))
             .ok_or_else(|| anyhow!("head advancer key must be fp:<64 lowercase hex>"))?;
         let _ = hex;
         if let Some(root) = &self.via_root
@@ -478,5 +484,33 @@ mod tests {
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn advancer_key_fingerprint_refuses_uppercase_but_digest_helper_is_unchanged() {
+        let upper = "AB".repeat(32);
+        // Fingerprint half: the advancer key refuses uppercase.
+        let advancer = HeadAdvancer {
+            key: format!("fp:{upper}"),
+            via_root: None,
+        };
+        let error = advancer.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("head advancer key must be fp:<64 lowercase hex>"),
+            "{error}"
+        );
+        assert!(!is_fingerprint_hex(&upper));
+        // Digest half: via_root and targets keep the lowercase-only check
+        // they always had, so the same uppercase input is refused there too.
+        assert!(!is_lower_hex_64(&upper));
+        let advancer = HeadAdvancer {
+            key: format!("fp:{}", "ab".repeat(32)),
+            via_root: Some(upper),
+        };
+        let error = advancer.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("via_root must be 64 lowercase hex"),
+            "{error}"
+        );
     }
 }

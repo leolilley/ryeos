@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:28Z:e6160d0774d6221ffabc8a1618f2744829bef3cd06fec4ca335aea78d4000af2:B8JXf0s/2/6aog5+klU+LDdxjiUYALZPbfD/+MQxNYlJMrbcfRdWW596+hHFHaYNemFf1tPAKXgBxlhB84VuBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T11:24:03Z:1801a18f8f309fb090c23b9cea8ed388ec84ff4919c97e9bb03aa12367ed4798:JVi/A7AbQry9Wwr4wF0ZQcsDnHwkefsoYXwqbC5zZamz+FB3f8XBZJGkYpGRz7Owp1VIY4SdKH753VXm2KV7AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
-#   description: While Cargo.lock.freeze exists, fail unless the root Cargo.lock still hashes to the value it records
+#   description: While Cargo.lock.freeze exists, fail unless the root Cargo.lock, the signed intent and the registry-inputs pin all carry the hash it records
 #   executor_id: tool:ryeos/core/runtimes/python/script
 #   execution_protocol: protocol:ryeos/core/opaque
 #   effects: live
@@ -31,7 +31,9 @@ is a failure, never a pass.
 
 --check       check --project-path; exit 1 on failure. While frozen it also
               requires the signed cargo-vendor-lock-intent.yaml's expected_sha256
-              to equal the freeze's sha256
+              to equal the freeze's sha256, and registry-production's
+              assemble.py to carry exactly one
+              `# registry-inputs lock_sha256: <hex>` line equal to it
 --self-test   alter copies and require each alteration to fail with its own
               message and the unaltered pair to pass
 
@@ -47,9 +49,14 @@ from pathlib import Path
 
 FREEZE = "Cargo.lock.freeze"
 LOCK = "Cargo.lock"
+ASSEMBLE = ".ryeos/tools/ryeos/development/registry-production/assemble.py"
 INTENT = "bundles/environment-qualification/.ryeos/config/development/ryeos/cargo-vendor-lock-intent.yaml"
 HEX = re.compile(r"^[0-9a-f]{64}$")
 EXPECTED = re.compile(r"^expected_sha256:\s*([0-9a-f]{64})\s*$", re.MULTILINE)
+# Outside assemble.py's signed tool header, so the node never parses it; the
+# file's signature still covers it. The re-pin step writes it from the lock
+# the retained registry inputs were acquired for.
+ASSEMBLE_PIN = re.compile(r"^# registry-inputs lock_sha256: ([0-9a-f]{64})$", re.MULTILINE)
 
 
 def check(root: Path):
@@ -89,7 +96,25 @@ def check(root: Path):
             f"{INTENT} expects {found.group(1)}, {FREEZE} records {recorded}: "
             "a re-pin of the lock must re-sign the intent in the same change"
         )
-    return True, f"{LOCK} matches {FREEZE} and the signed intent ({recorded[:12]})"
+    # The registry-inputs pin in assemble.py carries the lock it was acquired
+    # for; the digest beside it cannot show that, so a lock re-pin that missed
+    # the acquisition would leave real registry production refusing unseen.
+    assemble = root / ASSEMBLE
+    if not assemble.is_file():
+        return False, f"{ASSEMBLE} is missing while {FREEZE} exists"
+    pins = ASSEMBLE_PIN.findall(assemble.read_text(encoding="utf-8"))
+    if len(pins) != 1:
+        return False, (
+            f"{ASSEMBLE} must carry exactly one '# registry-inputs lock_sha256: <64 lowercase hex>' "
+            f"line, found {len(pins)}"
+        )
+    if pins[0] != recorded:
+        return False, (
+            f"{ASSEMBLE} registry-inputs pin was made for lock {pins[0]}, {FREEZE} records {recorded}: "
+            "a re-pin of the lock must re-acquire the registry inputs and update the pin and its digest "
+            "in the same change"
+        )
+    return True, f"{LOCK} matches {FREEZE}, the signed intent and the registry-inputs pin ({recorded[:12]})"
 
 
 def self_test():
@@ -106,6 +131,16 @@ def self_test():
             intent.write_text(f"name: x\nexpected_sha256: {value}\n", encoding="utf-8")
 
         write_intent(digest)
+        assemble = root / ASSEMBLE
+        assemble.parent.mkdir(parents=True)
+
+        def write_assemble(*values):
+            assemble.write_text(
+                '"""doc"""\n' + "".join(f"# registry-inputs lock_sha256: {v}\n" for v in values) + "import os\n",
+                encoding="utf-8",
+            )
+
+        write_assemble(digest)
 
         def case(name, freeze_text, lock_bytes, want_ok, want_text):
             f = root / FREEZE
@@ -137,6 +172,20 @@ def self_test():
         case("intent missing", good, lock, False, "is missing while")
         write_intent(digest)
         case("intent re-pinned with the freeze", good, lock, True, "signed intent")
+        write_assemble("0" * 64)
+        case("registry-inputs pin stale", good, lock, False, "must re-acquire the registry inputs")
+        write_assemble()
+        case("registry-inputs pin line missing", good, lock, False, "found 0")
+        write_assemble(digest, digest)
+        case("registry-inputs pin line doubled", good, lock, False, "found 2")
+        assemble.write_text(f"# registry-inputs lock_sha256: {digest.upper()}\n", encoding="utf-8")
+        case("registry-inputs pin uppercase", good, lock, False, "found 0")
+        assemble.write_text(f"#  registry-inputs lock_sha256: {digest}\n", encoding="utf-8")
+        case("registry-inputs pin misspaced", good, lock, False, "found 0")
+        assemble.unlink()
+        case("assemble.py missing", good, lock, False, "assemble.py is missing while")
+        write_assemble(digest)
+        case("registry-inputs pin matches", good, lock, True, "registry-inputs pin")
         (root / LOCK).unlink()
         (root / FREEZE).write_text(good, encoding="utf-8")
         ok, message = check(root)

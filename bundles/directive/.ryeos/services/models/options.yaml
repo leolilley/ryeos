@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T18:57:38Z:a8d8a79fae2ee88edd82c16b4af9a322bc601307cd1fb53e9bbffb6a162591a2:Saq0p19v8mGaRq3ZUvBXn0ojgr8toP1nD0g//A9pms4WVRLGd+U2X+vSHaQon+DlE1ZutjZE8QyqZZDyJ+0WDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T16:46:56Z:431976fede2ceaa4b936981a57c6fe4d0c229a3703649d1287e9532d28626897:EJw/T/F70OesHi9/tzh9Yys6lX2EXdOYvOEZpHlS2Z4flCfmaq1iSfZCRHHWxFF21B0gPuSC+CBTnaN6zfXIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: models.options
 class: owner_filtered
@@ -24,4 +24,5 @@ disclosure:
     - "/choices/*/context_window"
     - "/choices/*/enabled"
     - "/choices/*/reason"
+    - "/choices/*/reason_detail"
   max_items: 256

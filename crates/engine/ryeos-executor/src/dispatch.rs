@@ -3802,8 +3802,15 @@ fn admit_tool_node_requirements(
             )
         })?;
     ryeos_app::node_requirement_admission::admit_item_requirements(node, item_ref, &requires)
-        .map_err(|error| DispatchError::CapabilityRejected {
-            reason: format!("{error:#}"),
+        .map_err(|error| {
+            match error
+                .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
+            {
+                Some(refused) => DispatchError::NodeRequirementRefused(refused.clone()),
+                None => DispatchError::CapabilityRejected {
+                    reason: format!("{error:#}"),
+                },
+            }
         })
 }
 
@@ -9734,7 +9741,8 @@ requires:
         )
         .unwrap_err();
         assert!(
-            matches!(error, DispatchError::CapabilityRejected { .. }),
+            matches!(&error, DispatchError::NodeRequirementRefused(refused)
+                if refused.code.as_str() == "node_requirement_unmet"),
             "{error}"
         );
         let message = error.to_string();

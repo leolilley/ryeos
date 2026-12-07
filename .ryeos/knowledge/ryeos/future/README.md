@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T07:02:00Z:22c06d7508e06c08621839f84c4180808aae3936fe18a06661839ff8c75e4400:0GQ6D2pf7L7kSLg+kIoInSOY2et6NIpQWe5uyZLnth7gm4ee3YF07kUYketiizIw9+VpGFW66yn8oo5tlZFOAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T06:43:40Z:6a34b6248b70b8196d729651fc8c2ead1d80981d1eb97ee8be4ccc5f77512b58:Q4ZDTMKAogSYo2NTPXwTsBnUANulVPNYbzLnkpFti0veZiWzaff7zPT7KZ73NGTKoW1egcB34pzbtV2pHMhTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: README
@@ -85,6 +85,7 @@ gates and are not blanket prerequisites for ordinary application development.
 | [Command registration extensions](command-registration-advanced-path.md) | Foundation + deferred | Real grant, role or reload requirement → node-owned registration transition; descriptors never grant themselves authority. |
 | [Optional operation catalog](node-operations.md) | Deferred | Non-CLI discovery/audit cannot use item refs and commands → bounded operation vocabulary; no duplicate routing or authority. |
 | [YAML parser migration](yaml-parser-migration.md) | Deferred | Concrete maintenance/security/compatibility need → selected parser preserves required document and artifact behavior; deprecation alone is insufficient. |
+| [Hosting web apps through ryeos](web-apps-through-ryeos.md) | Deferred | After the public release (decision 170): a bundle ships a web app → node serves its signed files by hash on its own host name, backend as signed routes; the ryeos client origin never serves bundle web files. |
 
 ## Execution and resource management
 

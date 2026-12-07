@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T11:11:07Z:814573f15e12a6abb7c1991ae5f1edbf641a4c78d6a0720ac4e1604cf0105d2f:hGjyMVq6vxT/XOgu123G0h3sP+F4jd5cZpOgTS7izH+fnKGHdQO6QiZ7wKnpTcJJzKXY0VXggJ5Y4mUWmE4NDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T14:47:08Z:80a40aa55d69b3a53fc27694ac1d9508f79284a7c1845422d3b8c49beea24538:f5DSVGlOLpucTHzNRTlwvSknLKCrMu+SNRAqeWLDj/GcuHNeLh8J9o2kj+4iGlLBFdt7Zmep7xOxsWcO0jAmAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 transport:
@@ -67,6 +67,7 @@ schemas:
     effort:
       path: reasoning_effort
       values: {high: high, max: max}
+      order: [high, max]
     capture:
       - {id: text, kind: text_delta, fields: [reasoning_content]}
     replay:
