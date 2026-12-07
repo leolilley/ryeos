@@ -30,6 +30,7 @@
 //! whenever it is resumed or read.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -135,6 +136,18 @@ struct State {
     sessions: BTreeMap<String, Session>,
     next_session: u64,
     next_turn: u64,
+}
+
+/// Test support: one record per started turn, so a test can count the turns
+/// this adapter really ran. The record is a file named for the turn under
+/// `stub-turns/` in the worker's home (`RYEOS_WORKLOAD_HOME`), holding the
+/// session id. A process that restarts without starting a turn leaves the
+/// count alone; a repeated turn adds one. It exists only in a stub-driver
+/// build, never in a shipped adapter.
+fn record_turn_start(home: &Path, turn_id: &str, session_id: &str) -> std::io::Result<()> {
+    let directory = home.join("stub-turns");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::write(directory.join(turn_id), session_id)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -339,6 +352,11 @@ impl Driver for StubDriver {
                 turn_id: turn_id.clone(),
                 cancel,
             });
+            if let Some(home) = std::env::var_os("RYEOS_WORKLOAD_HOME") {
+                // Best effort: a missing record is seen by the test that
+                // counts them, never by the turn.
+                let _ = record_turn_start(Path::new(&home), &turn_id, &session_id);
+            }
             turn_id
         };
         let input_tokens = (prompt.len() / 4) as u64;
@@ -613,6 +631,21 @@ mod tests {
             .iter()
             .find(|line| line["method"] == "turn/completed")
             .expect("every turn ends with turn/completed")
+    }
+
+    #[test]
+    fn each_started_turn_leaves_one_record_under_the_home() {
+        let home = std::env::temp_dir().join(format!("stub-turn-records-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        record_turn_start(&home, "stub-turn-a-1", "stub-session-a-1").unwrap();
+        record_turn_start(&home, "stub-turn-a-2", "stub-session-a-1").unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(home.join("stub-turns"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["stub-turn-a-1", "stub-turn-a-2"]);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

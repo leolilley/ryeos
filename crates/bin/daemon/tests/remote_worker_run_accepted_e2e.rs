@@ -82,6 +82,9 @@ const NARROW_SCOPES: &[&str] = &[
     // result root
     "ryeos.execute.service.launch/status",
     "ryeos.execute.service.objects/get",
+    // completion observation (resume): the target's signed testimony of the
+    // frozen candidate, called through /execute (read only)
+    "ryeos.execute.service.worker-executions/candidate-result",
 ];
 
 fn hosted_node_key() -> SigningKey {
@@ -337,6 +340,7 @@ struct Pair {
     origin: DaemonHarness,
     origin_fixture: FastFixture,
     hosted: DaemonHarness,
+    hosted_site_id: String,
 }
 
 async fn start_pair(project: &Path, target_project: &Path) -> Result<Pair> {
@@ -423,6 +427,7 @@ async fn start_pair(project: &Path, target_project: &Path) -> Result<Pair> {
         origin,
         origin_fixture,
         hosted,
+        hosted_site_id: hosted_fixture.site_id(),
     })
 }
 
@@ -575,6 +580,402 @@ async fn remote_worker_start_is_accepted_under_the_narrow_scope_list() -> Result
     assert!(
         !text.contains(KEY_VALUE) && !text.contains(URL_VALUE),
         "no secret value reaches the delegator"
+    );
+    Ok(())
+}
+
+/// The target directory names its project the way a checkout does: the
+/// target reads the declared name from it when it answers for the candidate.
+fn plant_target_manifest(target_project: &Path) -> Result<()> {
+    let ai = target_project.join(".ryeos");
+    std::fs::create_dir_all(&ai)?;
+    std::fs::write(ai.join("manifest.yaml"), "name: remote-worker-accepted\n")?;
+    Ok(())
+}
+
+/// POST `body` to ORIGIN's `/execute` as U1.
+async fn origin_execute(pair: &Pair, body: &Value) -> Result<(reqwest::StatusCode, String, Value)> {
+    let u1 = common::fast_fixture::user_signing_key();
+    let bytes = serde_json::to_vec(body)?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", pair.origin.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in common::build_signed_headers_for_bytes(
+        &u1,
+        &pair.origin_fixture.node,
+        "POST",
+        "/execute",
+        &bytes,
+    ) {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    let text = response.text().await?;
+    let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({"unparsed": text}));
+    Ok((status, text, value))
+}
+
+/// A projectless call of one ORIGIN service by `service_ref`.
+async fn origin_service(
+    pair: &Pair,
+    service_ref: &str,
+    parameters: Value,
+) -> Result<(reqwest::StatusCode, String, Value)> {
+    origin_execute(
+        pair,
+        &json!({
+            "item_ref": service_ref,
+            "ref_bindings": {},
+            "parameters": parameters,
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
+    )
+    .await
+}
+
+/// START the workflow and return its `source_work_id`; the acceptance itself
+/// is asserted by the accepted-launch test.
+async fn start_accepted(pair: &Pair, project: &Path) -> Result<String> {
+    let (status, text, value) = origin_execute(pair, &start_body(project)?).await?;
+    ensure!(status.is_success(), "start refused: {status} {text}");
+    let result = value.get("result").unwrap_or(&value);
+    ensure!(result["phase"] == "launch_accepted", "start: {text}");
+    Ok(result["source_work_id"]
+        .as_str()
+        .context("the accepted start names its source_work_id")?
+        .to_owned())
+}
+
+/// Drive `resume` until the target's turn is complete and return the receipt
+/// the delegator settled. A drive that is still waiting answers with
+/// `allowed_next_action: resume`; a settled one with `pull_result`.
+async fn resume_until_complete(pair: &Pair, source_work_id: &str) -> Result<Value> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    loop {
+        let (status, text, value) = origin_service(
+            pair,
+            "service:remote-worker-workflows/resume",
+            json!({"source_work_id": source_work_id}),
+        )
+        .await?;
+        ensure!(status.is_success(), "resume refused: {status} {text}");
+        let result = value.get("result").unwrap_or(&value).clone();
+        if result["allowed_next_action"] == "pull_result" {
+            return Ok(result);
+        }
+        ensure!(
+            result["state"] != "failed",
+            "the workflow settled as failed: {text}"
+        );
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "the target's turn did not complete in time: {text}"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+/// Read the retained operation back through `status` (the local projection).
+async fn status_of(pair: &Pair, source_work_id: &str) -> Result<Value> {
+    let (status, text, value) = origin_service(
+        pair,
+        "service:remote-worker-workflows/query",
+        json!({"source_work_id": source_work_id}),
+    )
+    .await?;
+    ensure!(status.is_success(), "status refused: {status} {text}");
+    Ok(value.get("result").unwrap_or(&value).clone())
+}
+
+/// Verify the target's signed testimony carried in `receipt`, from the
+/// delegator's retained bytes and the target key it pinned: the signature,
+/// the owner, both sites and the exact chain root.
+fn verify_testimony(pair: &Pair, receipt: &Value) -> Result<()> {
+    use ryeos_app::hosted_candidate_result::{
+        HostedCandidateResultRequest, HostedCandidateResultResponse, HostedCandidateState,
+    };
+    let candidate_thread = receipt["candidate_terminal_thread_id"]
+        .as_str()
+        .context("the receipt names the candidate terminal thread")?;
+    let response = HostedCandidateResultResponse::from_value(receipt["candidate_result"].clone())?;
+    let request = HostedCandidateResultRequest {
+        chain_root_id: candidate_thread.to_owned(),
+        source_site_id: pair.origin_fixture.site_id(),
+    };
+    let u1 = common::fast_fixture::user_signing_key();
+    response.validate_against(
+        &request,
+        &format!("fp:{}", fingerprint(&u1)),
+        &pair.hosted_site_id,
+        &hosted_node_key().verifying_key(),
+    )?;
+    let evidence = &response.evidence;
+    ensure!(
+        evidence.chain_root_id == candidate_thread
+            && receipt["source_snapshot_hash"] == json!(evidence.base_snapshot_hash)
+            && matches!(evidence.candidate_state, HostedCandidateState::Frozen),
+        "the testimony names another chain, base or state than the receipt"
+    );
+    Ok(())
+}
+
+/// The turn records the stub adapter left under the target's private homes:
+/// one file per turn it started.
+fn stub_turn_records(target_state_path: &Path) -> Vec<std::path::PathBuf> {
+    fn walk(directory: &Path, depth: usize, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 6 {
+                    walk(&path, depth + 1, found);
+                }
+            } else if path
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "stub-turns")
+            {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let homes = ryeos_app::private_artifact_home::root(
+        &target_state_path.join(ryeos_engine::AI_DIR).join("state"),
+    );
+    walk(&homes, 0, &mut found);
+    found.sort();
+    found
+}
+
+/// Every stub session id that appears in the events, by name.
+fn stub_session_ids(events: &[(String, String, Value)]) -> std::collections::BTreeSet<String> {
+    let mut found = std::collections::BTreeSet::new();
+    for (_, _, payload) in events {
+        let text = payload.to_string();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("stub-session-") {
+            let tail = &rest[at..];
+            let end = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                .unwrap_or(tail.len());
+            found.insert(tail[..end].to_owned());
+            rest = &tail[end..];
+        }
+    }
+    found
+}
+
+/// What the target's accounting ledger holds, read from the stopped node:
+/// row counts, committed and held spend, and the financial high-water marks.
+/// Fields the node updates in the background (publication cursors, update
+/// times) are left out on purpose.
+#[derive(Debug, PartialEq, Eq)]
+struct LedgerSnapshot {
+    launch_gates: i64,
+    gates_for_threads: i64,
+    operations: i64,
+    debits: Vec<(String, String, i64, i64)>,
+    financial_high_water: Vec<i64>,
+}
+
+fn ledger_snapshot(target: &DaemonHarness, threads: [&str; 2]) -> LedgerSnapshot {
+    let db = target
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("state")
+        .join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
+    ryeos_app::test_support::read_existing_accounting(&db, |connection| {
+        let launch_gates: i64 =
+            connection.query_row("SELECT COUNT(*) FROM launch_accounting_gate", [], |row| {
+                row.get(0)
+            })?;
+        let gates_for_threads: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM launch_accounting_gate WHERE thread_id IN (?1, ?2)",
+            rusqlite::params![threads[0], threads[1]],
+            |row| row.get(0),
+        )?;
+        let operations: i64 =
+            connection.query_row("SELECT COUNT(*) FROM accounting_operation", [], |row| {
+                row.get(0)
+            })?;
+        let mut statement = connection.prepare(
+            "SELECT attempt_id, account_id, held_usd_nanos, committed_usd_nanos \
+             FROM provider_attempt_debit ORDER BY attempt_id, account_id",
+        )?;
+        let debits = statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut statement = connection.prepare(
+            "SELECT financial_high_water FROM ledger_financial_sequence ORDER BY ledger_epoch",
+        )?;
+        let financial_high_water = statement
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(LedgerSnapshot {
+            launch_gates,
+            gates_for_threads,
+            operations,
+            debits,
+            financial_high_water,
+        })
+    })
+}
+
+async fn completed_pair()
+-> Result<Option<(Pair, tempfile::TempDir, tempfile::TempDir, String, Value)>> {
+    if !common::process_scopes::required() {
+        common::process_scopes::skip_or_fail_unqualified(
+            "the accepted placement needs the process-scope job",
+        );
+        return Ok(None);
+    }
+    let project = common::process_scopes::tempdir()?;
+    plant_workflow_project(
+        project.path(),
+        &common::fast_fixture::publisher_signing_key(),
+    )?;
+    let target_project = common::process_scopes::tempdir()?;
+    plant_target_manifest(target_project.path())?;
+    let pair = start_pair(project.path(), target_project.path()).await?;
+    let source_work_id = start_accepted(&pair, project.path()).await?;
+    let receipt = resume_until_complete(&pair, &source_work_id).await?;
+    Ok(Some((
+        pair,
+        project,
+        target_project,
+        source_work_id,
+        receipt,
+    )))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_worker_run_completes_and_reads_back_with_testimony() -> Result<()> {
+    let Some((pair, _project, _target_project, source_work_id, receipt)) = completed_pair().await?
+    else {
+        return Ok(());
+    };
+    assert_eq!(
+        receipt["source_work_id"],
+        json!(source_work_id),
+        "{receipt}"
+    );
+    assert_eq!(receipt["allowed_next_action"], "pull_result", "{receipt}");
+    for field in [
+        "candidate_terminal_thread_id",
+        "target_workflow_terminal_thread_id",
+        "target_workflow_result_digest",
+        "settlement_drive_root_id",
+    ] {
+        assert!(
+            receipt[field]
+                .as_str()
+                .is_some_and(|value| !value.is_empty()),
+            "the receipt names {field}: {receipt}"
+        );
+    }
+    verify_testimony(&pair, &receipt)?;
+
+    // The same receipt reads back through `status`.
+    let status = status_of(&pair, &source_work_id).await?;
+    assert_eq!(status["state"], "completed", "{status}");
+    assert_eq!(status["allowed_next_action"], "pull_result", "{status}");
+    assert_eq!(status["receipt"], receipt, "{status}");
+
+    // The stub ran one turn, and the delegator still holds no credential.
+    assert_eq!(
+        stub_turn_records(&pair.hosted.state_path).len(),
+        1,
+        "the stub adapter started exactly one turn"
+    );
+    assert!(
+        !ryeos_app::vault::default_sealed_store_path(&pair.origin.state_path).exists(),
+        "the delegator holds no sealed secret store"
+    );
+    assert!(
+        !receipt.to_string().contains(KEY_VALUE) && !receipt.to_string().contains(URL_VALUE),
+        "no secret value reaches the delegator"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_worker_run_target_restart_repeats_no_turn_and_charges_nothing() -> Result<()> {
+    let Some((mut pair, _project, _target_project, source_work_id, receipt)) =
+        completed_pair().await?
+    else {
+        return Ok(());
+    };
+    let candidate_thread = receipt["candidate_terminal_thread_id"]
+        .as_str()
+        .context("the receipt names the candidate terminal thread")?
+        .to_owned();
+    let chain_root = receipt["target_chain_root_id"]
+        .as_str()
+        .context("the receipt names the target chain root")?
+        .to_owned();
+
+    // Positive control: exactly one turn ran, so the controls below can fail.
+    let records_before = stub_turn_records(&pair.hosted.state_path);
+    assert_eq!(records_before.len(), 1, "the first turn left one record");
+    // Secondary: the upstream session ids on the target's events.
+    let sessions_before = stub_session_ids(&pair.hosted.principal_events().await);
+    assert!(
+        !sessions_before.is_empty(),
+        "the turn's session id is on the chain"
+    );
+
+    // The ledger is read from a stopped node. The first turn must have
+    // written at least one accounting row for the target's threads.
+    pair.hosted.kill_daemon().await?;
+    let ledger_before = ledger_snapshot(
+        &pair.hosted,
+        [chain_root.as_str(), candidate_thread.as_str()],
+    );
+    assert!(
+        ledger_before.gates_for_threads >= 1,
+        "the first turn wrote an accounting row for its threads: {ledger_before:?}"
+    );
+
+    pair.hosted.respawn_with(|_| {}).await?;
+    // Re-issue resume and status after the restart: the retained receipt
+    // answers and the target is not asked to run anything.
+    let again = resume_until_complete(&pair, &source_work_id).await?;
+    assert_eq!(
+        again, receipt,
+        "resume after a target restart answers the same receipt"
+    );
+    let status = status_of(&pair, &source_work_id).await?;
+    assert_eq!(status["receipt"], receipt, "{status}");
+    verify_testimony(&pair, &again)?;
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+    assert_eq!(
+        stub_turn_records(&pair.hosted.state_path),
+        records_before,
+        "no second turn was started"
+    );
+    assert_eq!(
+        stub_session_ids(&pair.hosted.principal_events().await),
+        sessions_before,
+        "no new upstream session appears on the target"
+    );
+    pair.hosted.kill_daemon().await?;
+    assert_eq!(
+        ledger_snapshot(
+            &pair.hosted,
+            [chain_root.as_str(), candidate_thread.as_str()]
+        ),
+        ledger_before,
+        "the restart and the repeated resume charged nothing and wrote no ledger row"
     );
     Ok(())
 }

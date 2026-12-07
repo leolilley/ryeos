@@ -595,8 +595,13 @@ covers = ["ryeos-core-tools"]
 paths = ["crates/daemon/ryeos-api/src/handlers/**", "crates/daemon/ryeos-api/src/read_envelope/**", "crates/state/ryeos-state/src/locators.rs"]
 
 # Process-scope job only (isolation): a Development, non-hosted node under the
-# Controller placement as the target. Hosted placement (the trusted
-# process-group lane) is not covered. The forwarded principal is pinned as an
+# Controller placement as the target. Covers the accepted start, the resume to
+# completion with the target's testimony verified on the delegator, and a
+# target restart that repeats no turn and charges nothing. Not covered: hosted
+# placement (the trusted process-group lane), the pull of the result into the
+# delegator's project (`remote worker pull-result`), and a candidate-result
+# requested by a delegated principal that is not an operator signer. The
+# forwarded principal is pinned as an
 # Operator signer in the target's registry: the test proves the operator's own
 # delegation to its second node, not a member path, and the grant holds no
 # operator or credential-write scope. The non-signer refusal
@@ -605,7 +610,7 @@ paths = ["crates/daemon/ryeos-api/src/handlers/**", "crates/daemon/ryeos-api/src
 # covered: this case proves the operator-delegated form only.
 [tests.remote_worker_run_accepted_e2e]
 covers = ["ryeos-api", "ryeos-claude-code-adapter", "ryeos-graph-runtime", "ryeos-node", "ryeos-node-runtime", "ryeos-vault"]
-paths = ["crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/vault.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs", "crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs", "crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/vault.rs", "crates/tools/claude-code-adapter/src/stub.rs"]
 isolation = "process_scope"
 
 [tests.remote_delegation_e2e]
