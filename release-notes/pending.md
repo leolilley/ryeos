@@ -140,6 +140,14 @@ Operator steps:
 - If `ryeos node upgrade` or `ryeos node doctor` reports a registry pin whose `node_fingerprint` is not 64 lowercase hex, remove the file it names, then pin the registry again with `ryeos registry add`, giving the fingerprint in lowercase. A pin written with an uppercase fingerprint never matched its node, so no pull that worked before is lost.
 - In your own scripts and hand-written node files, write fingerprints in lowercase, and sign again any file you change.
 
+## Bundle files are read with a size limit and no symlinks
+
+A bundle's manifest, its source manifest and its publisher trust document are read with a limit of 1 MiB, and every other file the bundle preflight reads (items and node configuration) with a limit of 8 MiB. A file over its limit is refused before it is parsed, and the refusal names the file and the limit. The reads also refuse a symlink or any file that is not a regular file: a bundle whose manifest, item, trust document or node configuration entry is a symlink is refused at install, publish and preflight. The official bundles ship no symlinks and no file near either limit.
+
+Detector: none: this is read when a bundle is staged, installed or published, not by the upgrade detector; nothing the node already stores is read differently.
+Operator steps:
+- If you author a bundle, replace each symlinked manifest, item or configuration file with a regular copy of the file (and sign it again if the copy is signed content), and keep each manifest under 1 MiB and every other file under 8 MiB, then stage the bundle again.
+
 ## Cuts
 
 ### clean-cut
