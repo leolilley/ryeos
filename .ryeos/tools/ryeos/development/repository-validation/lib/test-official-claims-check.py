@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:10Z:66ca81494186935a7ace268a8e85dcabd756ae62a290e470651afe75c21cc3f4:J9jG9vwsMJ7pMWtVb6KQL6ObKpl2kT79epvSpvyn4IIVHOf4Q9wqu5hNW89JX7UVc9SKtBc2VCPp4Fq1UpFTCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T02:04:38Z:1bfbc1e4487943c0594a919dd45d35628d326cb09334a378fc081a74149256cb:aC8rdL6UtYkpKcRZRdidtxSSaoPpyKgiP+suWyCba3/EPydR9kSIazi3LHbmFRisBg5c45hdVs9NG+XO84PICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,22 +44,42 @@ class Planted(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.key = Ed25519PrivateKey.generate()
         self.fp = hashlib.sha256(raw_public(self.key)).hexdigest()
+        self.retired = Ed25519PrivateKey.generate()
+        self.retired_fp = hashlib.sha256(raw_public(self.retired)).hexdigest()
         self.write_init(self.fp, raw_public(self.key))
-        self.claims = self.root / "bundles" / checker.CLAIMS_DIR
-        self.run_check_calls = 0
+        self.write_known_public([self.fp, self.retired_fp])
+        self.bundles = self.root / "bundles"
+        self.claims = self.bundles / checker.CLAIMS_DIR
+        # Most cases need the document: one official-signed item is in the tree.
+        self.plant_item("core/.ryeos/tools/tool.py", key=self.key, fp=self.fp, comment="#")
 
-    def write_init(self, fp, public, marker=True):
-        src = self.root / checker.NODE_SRC
+    def write_init(self, fp, public):
+        src = self.root / Path(checker.INIT_RS).parent
         src.mkdir(parents=True, exist_ok=True)
         bytes_text = ", ".join(f"0x{b:02x}" for b in public)
         (src / "init.rs").write_text(
             f'pub const OFFICIAL_PUBLISHER_FP: &str =\n    "{fp}";\n'
             f"pub const OFFICIAL_PUBLISHER_PUBKEY: [u8; 32] = [\n    {bytes_text},\n];\n"
         )
-        (src / "other.rs").write_text('const X: &str = "publisher-claims";\n' if marker else "")
+
+    def write_known_public(self, fingerprints):
+        path = self.root / checker.KNOWN_PUBLIC_RS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        listed = ",\n    ".join(f'"{fp}"' for fp in fingerprints)
+        path.write_text(f"pub const OFFICIAL_PUBLISHER_FINGERPRINTS: &[&str] =\n    &[{listed}];\n")
+
+    def plant_item(self, relative, key, fp, comment="#", body=b"x = 1\n"):
+        path = self.bundles / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = envelope(body, key, fp).decode("ascii")[len("# "):].rstrip("\n")
+        closer = " -->" if comment == "<!--" else ""
+        path.write_bytes(f"{comment} {line}{closer}\n".encode("ascii") + body)
+        return path
 
     def not_required(self):
-        (self.root / checker.NODE_SRC / "other.rs").write_text("")
+        for path in self.bundles.rglob("*"):
+            if path.is_file() and checker.CLAIMS_DIR not in str(path):
+                path.unlink()
 
     def plant(self, data, name="official.yaml"):
         self.claims.mkdir(parents=True, exist_ok=True)
@@ -133,6 +154,83 @@ class Planted(unittest.TestCase):
     def test_constants_missing_refused(self):
         (self.root / checker.INIT_RS).write_text("")
         self.refused("missing")
+
+    # The trigger: an official-key signature envelope in any file type.
+
+    def test_official_signed_markdown_with_the_document_absent_is_refused(self):
+        self.not_required()
+        item = self.plant_item("docs/.ryeos/knowledge/page.md", key=self.key, fp=self.fp, comment="<!--")
+        self.refused(f"{item} is signed by an official publisher key")
+
+    def test_official_signed_python_with_the_document_absent_is_refused(self):
+        self.not_required()
+        item = self.plant_item("core/.ryeos/tools/helper.py", key=self.key, fp=self.fp, comment="#")
+        self.refused(f"{item} is signed by an official publisher key")
+
+    def test_a_prose_mention_of_the_official_fingerprint_does_not_require_the_document(self):
+        self.not_required()
+        dev = Ed25519PrivateKey.generate()
+        self.plant_item("core/.ryeos/tools/dev.py", key=dev, fp=hashlib.sha256(raw_public(dev)).hexdigest())
+        page = self.bundles / "docs/.ryeos/knowledge/operator-init.md"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(
+            f"The official publisher is {self.fp}.\n"
+            f"A line may even read ryeos:signed:{self.fp} in prose.\n"
+        )
+        self.assertEqual(self.run_check(), (0, "official publisher claims: not required by this tree"))
+
+    def test_a_development_signed_tree_does_not_require_the_document(self):
+        self.not_required()
+        dev = Ed25519PrivateKey.generate()
+        self.plant_item("core/.ryeos/tools/tool.py", key=dev, fp=hashlib.sha256(raw_public(dev)).hexdigest())
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_a_mixed_tree_with_a_verifying_document_passes(self):
+        dev = Ed25519PrivateKey.generate()
+        self.plant_item("core/.ryeos/tools/dev.py", key=dev, fp=hashlib.sha256(raw_public(dev)).hexdigest())
+        self.plant(self.signed())
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_a_development_signed_document_is_refused_whether_or_not_anything_triggers(self):
+        dev = Ed25519PrivateKey.generate()
+        dev_fp = hashlib.sha256(raw_public(dev)).hexdigest()
+        self.plant(self.signed(key=dev, fp=dev_fp))
+        self.refused("is not the official publisher")
+        self.not_required()
+        self.plant(self.signed(key=dev, fp=dev_fp))
+        self.refused("is not the official publisher")
+
+    def test_a_retired_official_signed_item_with_the_document_absent_is_refused(self):
+        self.not_required()
+        item = self.plant_item("core/.ryeos/tools/old.py", key=self.retired, fp=self.retired_fp)
+        self.refused(f"{item} is signed by an official publisher key")
+
+    def test_an_item_signed_by_the_compiled_key_counts_even_if_the_list_omits_it(self):
+        self.not_required()
+        self.write_known_public([self.retired_fp])
+        item = self.plant_item("core/.ryeos/tools/new.py", key=self.key, fp=self.fp)
+        self.refused(f"{item} is signed by an official publisher key")
+
+    def test_an_unreadable_file_is_refused_rather_than_skipped(self):
+        self.not_required()
+        item = self.plant_item("core/.ryeos/tools/locked.py", key=self.key, fp=self.fp)
+        item.chmod(0)
+        self.addCleanup(item.chmod, 0o644)
+        if os.access(item, os.R_OK):
+            self.skipTest("running with privileges that read a mode-0 file")
+        self.refused("cannot read to look for an official signature")
+
+    def test_a_tree_with_files_but_no_recognised_envelope_is_refused(self):
+        self.not_required()
+        page = self.bundles / "docs/.ryeos/knowledge/unsigned.md"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("no envelope here\n")
+        self.refused("no signature envelope recognised")
+
+    def test_the_official_fingerprint_list_missing_is_refused(self):
+        self.not_required()
+        (self.root / checker.KNOWN_PUBLIC_RS).write_text("")
+        self.refused("OFFICIAL_PUBLISHER_FINGERPRINTS constant is missing")
 
     def test_cli_exit_codes(self):
         self.plant(self.signed())
