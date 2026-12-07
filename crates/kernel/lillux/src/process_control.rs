@@ -1332,6 +1332,9 @@ impl ExactProcessIdentity {
         let tasks = stat
             .filter(|stat| stat.state == 'Z')
             .map(|_| linux::task_ids_of(self.target_pid));
+        // Read last, after the stat and task reads, so a reap that landed
+        // between the reads above is still seen.
+        let final_thread_group = linux::thread_group_of(self.target_pid);
         classify_after_capture_error(
             self,
             boot.as_deref(),
@@ -1339,9 +1342,33 @@ impl ExactProcessIdentity {
             thread_group,
             stat,
             tasks,
+            final_thread_group,
             error,
         )
     }
+}
+
+/// The errno a procfs read returns when the task exits mid-read.
+pub const PROC_READ_TASK_EXITED_ERRNO: i32 = libc::ESRCH;
+
+/// Read `/proc/<pid>/stat` as text. A task that exits while the file is being
+/// read fails the read with ESRCH; that is reported as `NotFound`, the same
+/// absence an already-gone entry gives.
+pub fn read_proc_pid_stat_to_string(pid: i64) -> std::io::Result<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|error| {
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            std::io::Error::new(std::io::ErrorKind::NotFound, error)
+        } else {
+            error
+        }
+    })
+}
+
+/// Whether a procfs read failed because the process is gone: the entry is
+/// absent (`NotFound`), or the task exited while the file was being read, which
+/// the kernel reports as ESRCH and std does not classify as `NotFound`.
+pub fn io_error_is_process_gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// The lock-proof resolution: only the foreign-namespace indeterminate turns
@@ -1420,6 +1447,14 @@ fn end_gate(
 ///    An unreadable task listing stays fail-closed.
 /// 6. Everything else stays fail-closed: a full match whose probe still
 ///    fails, or an unreadable stat (hidepid, races), is not evidence.
+/// 7. Where rule 5 or 6 would refuse, a final observation of the thread group
+///    taken last (after the stat and task reads) that finds no task at the
+///    coordinate, or a non-leader thread, means ended. A live recorded
+///    process keeps its pid number, so presence at an earlier read and absence
+///    at the last means it ended in between; a reused number shows a different
+///    birth, which rule 4 already counts as ended. Rule 7 never applies before
+///    the gate in rules 1 and 2 and changes no branch that returns `Ok` or a
+///    different error.
 #[cfg(target_os = "linux")]
 pub(crate) fn classify_after_capture_error(
     recorded: &ExactProcessIdentity,
@@ -1428,8 +1463,22 @@ pub(crate) fn classify_after_capture_error(
     thread_group: Option<Result<u32, String>>,
     stat: Option<ObservedStat>,
     tasks: Option<Result<Vec<u32>, String>>,
+    final_thread_group: Option<Result<u32, String>>,
     capture_error: &str,
 ) -> Result<bool, ProcessEndError> {
+    // Rule 7: only consulted where the answer would otherwise be Unclassified.
+    let unclassified = |reason: String| {
+        let gone = match final_thread_group {
+            None => true,
+            Some(Ok(group)) => group != recorded.target_pid,
+            Some(Err(_)) => false,
+        };
+        if gone {
+            Ok(true)
+        } else {
+            Err(ProcessEndError::Unclassified(reason))
+        }
+    };
     if let Some(decided) = end_gate(recorded, current_boot, observer_namespace) {
         return decided;
     }
@@ -1453,23 +1502,23 @@ pub(crate) fn classify_after_capture_error(
                     return Ok(true);
                 }
                 Some(Ok(_)) => {
-                    return Err(ProcessEndError::Unclassified(format!(
+                    return unclassified(format!(
                         "cannot classify exact process incarnation: zombie leader still has running threads: {capture_error}"
-                    )));
+                    ));
                 }
                 Some(Err(reason)) => {
-                    return Err(ProcessEndError::Unclassified(format!(
+                    return unclassified(format!(
                         "cannot classify exact process incarnation: task listing unreadable ({reason}): {capture_error}"
-                    )));
+                    ));
                 }
                 None => {}
             },
             _ => {}
         }
     }
-    Err(ProcessEndError::Unclassified(format!(
+    unclassified(format!(
         "cannot classify exact process incarnation: {capture_error}"
-    )))
+    ))
 }
 
 /// Prepare this controller for the existing exact process-group lifecycle.
@@ -2465,6 +2514,18 @@ mod tests {
             stat: Option<ObservedStat>,
             tasks: Option<Result<Vec<u32>, String>>,
         ) -> Result<bool, ProcessEndError> {
+            let final_group = thread_group.clone();
+            classify_final_in(boot, observer, thread_group, stat, tasks, final_group)
+        }
+
+        fn classify_final_in(
+            boot: Option<&str>,
+            observer: Option<&str>,
+            thread_group: Option<Result<u32, String>>,
+            stat: Option<ObservedStat>,
+            tasks: Option<Result<Vec<u32>, String>>,
+            final_group: Option<Result<u32, String>>,
+        ) -> Result<bool, ProcessEndError> {
             classify_after_capture_error(
                 &recorded(),
                 boot,
@@ -2472,6 +2533,7 @@ mod tests {
                 thread_group,
                 stat,
                 tasks,
+                final_group,
                 EPERM,
             )
         }
@@ -2643,6 +2705,7 @@ mod tests {
                 Some(Ok(7)),
                 stat(100, 9, 'S'),
                 None,
+                Some(Ok(7)),
                 EPERM,
             );
             assert!(result.is_err());
@@ -2706,6 +2769,181 @@ mod tests {
                 stat(100, 7, 'Z'),
                 None,
             ));
+        }
+
+        #[test]
+        fn final_absence_after_unreadable_stat_is_ended() {
+            assert_eq!(
+                classify_final_in(Some("boot-a"), Some(NS), Some(Ok(7)), None, None, None),
+                Ok(true)
+            );
+        }
+
+        #[test]
+        fn final_presence_after_unreadable_stat_stays_unclassified() {
+            let reason = unclassified(classify_final_in(
+                Some("boot-a"),
+                Some(NS),
+                Some(Ok(7)),
+                None,
+                None,
+                Some(Ok(7)),
+            ));
+            assert!(
+                reason.starts_with("cannot classify exact process incarnation: "),
+                "{reason}"
+            );
+        }
+
+        #[test]
+        fn final_absence_after_zombie_with_unreadable_tasks_is_ended() {
+            assert_eq!(
+                classify_final_in(
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Err("gone".into())),
+                    None
+                ),
+                Ok(true)
+            );
+        }
+
+        #[test]
+        fn final_read_error_is_not_absence() {
+            let reason = unclassified(classify_final_in(
+                Some("boot-a"),
+                Some(NS),
+                Some(Ok(7)),
+                None,
+                None,
+                Some(Err("EIO".into())),
+            ));
+            assert!(
+                reason.starts_with("cannot classify exact process incarnation: "),
+                "{reason}"
+            );
+        }
+
+        #[test]
+        fn final_presence_keeps_the_zombie_leader_refusal() {
+            let reason = unclassified(classify_final_in(
+                Some("boot-a"),
+                Some(NS),
+                Some(Ok(7)),
+                stat(100, 7, 'Z'),
+                Some(Ok(vec![7, 9])),
+                Some(Ok(7)),
+            ));
+            assert!(reason.contains("running threads"), "{reason}");
+        }
+
+        #[test]
+        fn final_absence_never_overrides_the_namespace_gate() {
+            assert_eq!(
+                classify_final_in(
+                    Some("boot-a"),
+                    Some(OTHER_NS),
+                    Some(Ok(7)),
+                    None,
+                    None,
+                    None
+                ),
+                Err(ProcessEndError::ForeignPidNamespace {
+                    recorded: NS.into(),
+                    observer: OTHER_NS.into(),
+                })
+            );
+        }
+
+        #[test]
+        fn a_final_absence_changes_only_cases_that_were_unclassified() {
+            let ok_stat = stat(100, 7, 'S');
+            let cases: Vec<(
+                Option<&str>,
+                Option<&str>,
+                Option<Result<u32, String>>,
+                Option<ObservedStat>,
+                Option<Result<Vec<u32>, String>>,
+            )> = vec![
+                (Some("boot-b"), Some(NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-b"), Some(OTHER_NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(OTHER_NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(OTHER_NS), None, None, None),
+                (Some("boot-a"), None, Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(NS), None, None, None),
+                (Some("boot-a"), Some(NS), Some(Ok(3)), None, None),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(101, 7, 'S'),
+                    None,
+                ),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 9, 'S'),
+                    None,
+                ),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'X'),
+                    None,
+                ),
+                (None, Some(NS), Some(Ok(7)), stat(5, 7, 'S'), None),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Ok(vec![7])),
+                ),
+                // Cases that were Unclassified after the gate.
+                (Some("boot-a"), Some(NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(NS), Some(Ok(7)), None, None),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Ok(vec![7, 9])),
+                ),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Err("x".into())),
+                ),
+                (Some("boot-a"), Some(NS), Some(Err("x".into())), None, None),
+            ];
+            for (boot, observer, group, stat_view, tasks) in cases {
+                let before = classify_in(boot, observer, group.clone(), stat_view, tasks.clone());
+                let after = classify_final_in(boot, observer, group, stat_view, tasks, None);
+                match &before {
+                    Err(ProcessEndError::Unclassified(reason))
+                        if reason.starts_with("cannot classify exact process incarnation") =>
+                    {
+                        assert_eq!(after, Ok(true));
+                    }
+                    _ => assert_eq!(after, before),
+                }
+            }
+        }
+
+        #[test]
+        fn esrch_and_not_found_both_mean_the_process_is_gone() {
+            let esrch = std::io::Error::from_raw_os_error(PROC_READ_TASK_EXITED_ERRNO);
+            assert!(io_error_is_process_gone(&esrch));
+            let absent = std::io::Error::from(std::io::ErrorKind::NotFound);
+            assert!(io_error_is_process_gone(&absent));
+            let denied = std::io::Error::from_raw_os_error(libc::EACCES);
+            assert!(!io_error_is_process_gone(&denied));
         }
 
         #[test]

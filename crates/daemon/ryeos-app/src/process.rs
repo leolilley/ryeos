@@ -591,7 +591,9 @@ pub fn thread_process_identity_matches(pid: i64, pgid: i64, thread_id: &str) -> 
     let environ_path = std::path::PathBuf::from(format!("/proc/{pid}/environ"));
     let environ = match std::fs::read(&environ_path) {
         Ok(environ) => environ,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if lillux::process_control::io_error_is_process_gone(&error) => {
+            return Ok(false);
+        }
         Err(error) => {
             return Err(error)
                 .with_context(|| format!("read runtime identity from {}", environ_path.display()));
@@ -1481,7 +1483,7 @@ fn read_boot_id() -> std::io::Result<String> {
 }
 
 fn read_process_stat(pid: i64) -> std::io::Result<ProcessStat> {
-    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    let raw = lillux::process_control::read_proc_pid_stat_to_string(pid)?;
     // `comm` is parenthesized and may itself contain spaces or `)`. Split at
     // the final close-paren; the remaining fields then start at field 3.
     let close = raw.rfind(')').ok_or_else(|| {
@@ -1542,18 +1544,23 @@ fn require_live_pidfd(pidfd: BorrowedFd<'_>) -> std::result::Result<(), Identity
     }
 }
 
+/// The verdict for a failed stat read: a process that is absent or was reaped
+/// mid-read is already dead; any other failure leaves liveness unavailable.
+#[cfg(target_os = "linux")]
+fn stat_read_error_verdict(error: std::io::Error) -> IdentityPinError {
+    if lillux::process_control::io_error_is_process_gone(&error) {
+        IdentityPinError::AlreadyDead
+    } else {
+        IdentityPinError::Unavailable
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn read_verified_process_stat(
     pid: i64,
     pidfd: BorrowedFd<'_>,
 ) -> std::result::Result<ProcessStat, IdentityPinError> {
-    let stat = read_process_stat(pid).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            IdentityPinError::AlreadyDead
-        } else {
-            IdentityPinError::Unavailable
-        }
-    })?;
+    let stat = read_process_stat(pid).map_err(stat_read_error_verdict)?;
     // Probe *after* the numeric procfs lookup. If the pidfd's task exited and
     // the number was recycled before/during that lookup, the old pidfd returns
     // ESRCH and the replacement's stat record is discarded.
@@ -1920,6 +1927,50 @@ mod tests {
     /// by pid evidence when it was observed in this namespace.
     fn own_namespace() -> String {
         lillux::process_control::current_pid_namespace().unwrap()
+    }
+
+    /// Counts lines that read a process stat file by a raw procfs path.
+    fn raw_stat_read_lines(text: &str) -> usize {
+        text.lines()
+            .filter(|line| line.contains("\"/proc/") && line.contains("/stat\""))
+            .count()
+    }
+
+    #[test]
+    fn every_daemon_stat_read_goes_through_the_lillux_helper() {
+        let source = include_str!("process.rs");
+        let production = source
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .expect("test module marker")
+            .0;
+        // Positive control: the scan finds the pattern in a planted read.
+        let planted = concat!(
+            "let raw = std::fs::read_to_string(format!(\"/proc/",
+            "{pid}/stat\"))?;"
+        );
+        assert_eq!(raw_stat_read_lines(planted), 1);
+        assert_eq!(raw_stat_read_lines(production), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stat_read_reaped_mid_read_is_already_dead() {
+        let reaped =
+            std::io::Error::from_raw_os_error(lillux::process_control::PROC_READ_TASK_EXITED_ERRNO);
+        assert!(matches!(
+            stat_read_error_verdict(reaped),
+            IdentityPinError::AlreadyDead
+        ));
+        let absent = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(matches!(
+            stat_read_error_verdict(absent),
+            IdentityPinError::AlreadyDead
+        ));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(matches!(
+            stat_read_error_verdict(denied),
+            IdentityPinError::Unavailable
+        ));
     }
 
     /// An identity retained by its PID-namespace init whose init no longer
