@@ -700,10 +700,14 @@ mod tests {
         std::fs::create_dir_all(&app_root).unwrap();
         let path = dir.path().join("config/platform-unlock");
         let (_source, guard) = create_offered_source(&path, &app_root).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        std::fs::write(&path, "ab".repeat(32)).unwrap();
+        // The replacement is written beside the created file and renamed over
+        // it, so it is a different file at the same path.
+        let replacement = dir.path().join("config/platform-unlock.replacement");
+        std::fs::write(&replacement, "ab".repeat(32)).unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
         drop(guard);
         assert!(path.exists(), "a replacement file is not the created one");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ab".repeat(32));
     }
 
     #[test]

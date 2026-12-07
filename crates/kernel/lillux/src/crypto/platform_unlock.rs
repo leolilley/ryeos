@@ -315,14 +315,22 @@ pub fn create_source_file(
     create_source_file_tracked(path, excluded_roots).map(|_| ())
 }
 
+/// Largest file a removal reads to compare with what a creation wrote; the
+/// created source is 64 hex characters.
+const MAX_CREATED_SOURCE_BYTES: u64 = 4096;
+
 /// A platform unlock file this process created, with the identity (device and
-/// inode) the file had when it was created. It lets the creator remove exactly
-/// that file later and never a file that has since taken its place.
+/// inode) and content digest the file had when it was created. It lets the
+/// creator remove exactly that file later and never a file that has since
+/// taken its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatedSourceFile {
     path: PathBuf,
     device: u64,
     inode: u64,
+    /// SHA-256 of the bytes written. A freed inode number can be reused by a
+    /// later file, so a match also needs the content this creation wrote.
+    content_digest: String,
 }
 
 impl CreatedSourceFile {
@@ -350,7 +358,13 @@ impl CreatedSourceFile {
         if !metadata.file_type().is_file()
             || metadata.dev() != self.device
             || metadata.ino() != self.inode
+            || metadata.len() > MAX_CREATED_SOURCE_BYTES
         {
+            return Ok(false);
+        }
+        let mut content = Zeroizing::new(Vec::new());
+        std::io::Read::read_to_end(&mut (&file), &mut content)?;
+        if crate::sha256_hex(&content) != self.content_digest {
             return Ok(false);
         }
         crate::atomic_fs::remove_file_durable(&self.path)
@@ -387,6 +401,7 @@ pub fn create_source_file_tracked(
         path: path.to_path_buf(),
         device,
         inode,
+        content_digest: crate::sha256_hex(text.as_bytes()),
     })
 }
 
