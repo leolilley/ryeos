@@ -6,10 +6,7 @@ name: Clean host first run
 # reads one other run's artifacts and writes nothing anywhere: no secrets, no
 # repository access.
 #
-# Dispatched with a run id, or, before this workflow exists on the default
-# branch (a dispatch needs it there), by a push to the opt-in branch below
-# whose head commit message has "rehearsal-run: <id>" as a line. A push
-# without that line runs nothing.
+# Dispatched with the run id of the rehearsal to check.
 on:
   workflow_dispatch:
     inputs:
@@ -17,8 +14,6 @@ on:
         description: Run id of a publish-ryeosd rehearsal whose staged archives are checked
         required: true
         type: string
-  push:
-    branches: [work/d28-clean-host-steps]
 
 permissions:
   contents: none
@@ -31,7 +26,6 @@ concurrency:
 jobs:
   steps-1-to-5:
     name: Steps 1 to 5 on a clean host
-    if: "${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'rehearsal-run:') }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -39,15 +33,11 @@ jobs:
         id: run
         env:
           INPUT_RUN_ID: ${{ inputs.run_id }}
-          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
           id="$INPUT_RUN_ID"
-          if [ -z "$id" ]; then
-            id="$(printf '%s\n' "$HEAD_MESSAGE" | sed -n 's/^rehearsal-run: \([0-9]\{1,20\}\)$/\1/p' | head -n 1)"
-          fi
           case "$id" in
-            ''|*[!0-9]*) echo "::error::no rehearsal run id: pass run_id or put 'rehearsal-run: <id>' on a line of the head commit message"; exit 1 ;;
+            ''|*[!0-9]*) echo "::error::run_id must be the numeric id of a rehearsal run"; exit 1 ;;
           esac
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
