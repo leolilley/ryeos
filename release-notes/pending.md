@@ -391,7 +391,7 @@ Operator steps:
 
 ### bundle-resign environment-qualification
 
-The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) names this release's `Cargo.lock`, which changes in this release (among them the workspace-internal dependency of `web-tools` on `ryeos-http-egress`; no new external crate).
+The environment-qualification bundle is re-signed because its Cargo vendor lock intent (`config:development/ryeos/cargo-vendor-lock-intent`) names this release's `Cargo.lock`, which changes in this release: the workspace-internal dependency of `web-tools` on `ryeos-http-egress` (no new external crate), and `serde_json` 1.0.149 to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 
 Detector: D3b
 Operator steps:
