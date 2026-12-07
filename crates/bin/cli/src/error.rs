@@ -12,6 +12,20 @@ pub enum CliConfigError {
     },
 }
 
+/// Why `text`, typed by an operator, is not a key fingerprint (exactly 64
+/// lowercase hex, without prefix), or `None` when it is one. When only the case
+/// is wrong the reason names the lowercased form; `prefix` is re-attached to it
+/// so the suggestion reads like what was typed.
+pub(crate) fn typed_fingerprint_refusal(text: &str, prefix: &str) -> Option<String> {
+    let error = lillux::crypto::Fingerprint::parse(text).err()?;
+    let lower = text.to_ascii_lowercase();
+    if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+        Some(format!("{error}; did you mean `{prefix}{lower}`?"))
+    } else {
+        Some(error.to_string())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Transport errors — network / signing failures, owned by the shared client
 // transport

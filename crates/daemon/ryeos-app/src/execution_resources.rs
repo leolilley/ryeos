@@ -242,6 +242,13 @@ pub const JOB_MEMORY_LIMIT_EXCEEDED: &str = "job_memory_limit_exceeded";
 /// be read; the exit-derived outcome then stands unchanged.
 pub const MEMORY_EVENTS_UNAVAILABLE: &str = "memory_events_unavailable";
 
+/// The reason recorded under [`MEMORY_EVENTS_UNAVAILABLE`] when the kernel
+/// killed in a job's scope for memory but the scope recorded no limit of its
+/// own. The runner at job end and the reconciler of a dead thread both record
+/// this one text.
+pub const UNBOUNDED_KILL_REASON: &str =
+    "the scope was killed for memory but recorded no limit of its own";
+
 /// Completion metadata key: the kernel killed in the job's scope for a limit
 /// that was not the job's own (an enclosing cgroup's, or a global OOM).
 pub const MEMORY_KILLED_BY_ENCLOSING_OOM: &str = "memory_killed_by_enclosing_oom";
@@ -287,10 +294,7 @@ pub fn apply_job_memory_outcome(
                     insert_metadata(
                         completion,
                         MEMORY_EVENTS_UNAVAILABLE,
-                        serde_json::Value::String(
-                            "the scope was killed for memory but recorded no limit of its own"
-                                .to_owned(),
-                        ),
+                        serde_json::Value::String(UNBOUNDED_KILL_REASON.to_owned()),
                     );
                     return;
                 }

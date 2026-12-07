@@ -608,6 +608,11 @@ covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
+[tests.remote_worker_run_refusals_e2e]
+covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**"]
+authority = true
+
 [tests.required_caps_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-executor"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]

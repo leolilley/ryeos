@@ -776,12 +776,8 @@ pub fn principal_storage_key(principal_id: &str) -> anyhow::Result<&str> {
     let raw = principal_id
         .strip_prefix("fp:")
         .ok_or_else(|| anyhow!("principal id must be in fp:<64 lowercase hex> format"))?;
-    if raw.len() != 64
-        || !raw
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        anyhow::bail!("principal id must be in fp:<64 lowercase hex> format");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(raw) {
+        anyhow::bail!("principal id must be in fp:<64 lowercase hex> format: {error}");
     }
     Ok(raw)
 }
@@ -2727,6 +2723,18 @@ pub(crate) fn advance_verified_deployed_project_ref_in_directory(
 mod tests {
     use super::*;
     use crate::signer::TestSigner;
+
+    #[test]
+    fn principal_storage_key_refuses_uppercase_fingerprint() {
+        let error = principal_storage_key(&format!("fp:{}", "AB".repeat(32)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("principal id must be in fp:<64 lowercase hex> format"),
+            "{error}"
+        );
+        assert!(principal_storage_key(&format!("fp:{}", "ab".repeat(32))).is_ok());
+    }
 
     fn make_signed_ref() -> SignedRef {
         SignedRef::new(

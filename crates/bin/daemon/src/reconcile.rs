@@ -595,7 +595,7 @@ fn settle_dead_identity(
                 );
                 memory_marker = Some((
                     ryeos_app::execution_resources::MEMORY_EVENTS_UNAVAILABLE,
-                    json!(UNBOUNDED_KILL_REASON),
+                    json!(ryeos_app::execution_resources::UNBOUNDED_KILL_REASON),
                 ));
             }
         }
@@ -608,11 +608,6 @@ fn settle_dead_identity(
         retire_error,
     }
 }
-
-/// Why a kill with no limit of its own is reported as unavailable evidence;
-/// the runner records the same text.
-const UNBOUNDED_KILL_REASON: &str =
-    "the scope was killed for memory but recorded no limit of its own";
 
 /// The params that finalize a reconciled dead thread as failed. The memory
 /// marker, when the scope's record showed a kill that was not at its own

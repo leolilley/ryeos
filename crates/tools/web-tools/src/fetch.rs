@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
+
+use crate::envelope::Refusal;
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use scraper::Html;
@@ -262,10 +264,13 @@ fn build_client(
 /// private blocking turned off, which is an operator decision.
 fn check_not_proxied(url: &Url, env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<()> {
     match ryeos_http_egress::proxy_for(url, env) {
-        Some(proxy) => Err(anyhow!(
-            "fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. To fetch through a proxy, the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml` and the tool call passes `block_private_networks: false`",
+        Some(proxy) => Err(Refusal::new(
+            "fetch_proxy_unchecked",
+            format!("fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. To fetch through a proxy, the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml` and the tool call passes `block_private_networks: false`",
             url.host_str().unwrap_or("the target")
-        )),
+            ),
+        )
+        .into()),
         None => Ok(()),
     }
 }
@@ -291,7 +296,11 @@ fn checked_resolution(
     }
     for addr in &addrs {
         if (net.blocked)(addr.ip()) {
-            anyhow::bail!("target resolves to private or local address: {}", addr.ip());
+            return Err(Refusal::new(
+                "fetch_private_address",
+                format!("target resolves to private or local address: {}", addr.ip()),
+            )
+            .into());
         }
     }
     Ok((resolver_host, addrs))
@@ -805,6 +814,27 @@ println!("{x}");</code></pre><p>Done</p><ul><li>Last</li></ul></body></html>"#,
             "{text}"
         );
         assert_eq!(lookups.get(), 2);
+    }
+
+    #[test]
+    fn the_refusals_carry_a_stable_code_in_the_envelope() {
+        use crate::envelope::ErrorEnvelope;
+        let env = lookup(&[("HTTP_PROXY", "http://proxy.internal:3128")]);
+        let url = parse_http_url("http://public.example/").unwrap();
+        let err = match build_client(&url, Duration::from_secs(2), true, &system_with(&env)) {
+            Ok(_) => panic!("a proxied target must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(
+            ErrorEnvelope::from_error(&err).code,
+            Some("fetch_proxy_unchecked")
+        );
+        let private = parse_http_url("http://10.1.2.3/").unwrap();
+        let err = checked_resolution(&private, &Network::system()).unwrap_err();
+        assert_eq!(
+            ErrorEnvelope::from_error(&err).code,
+            Some("fetch_private_address")
+        );
     }
 
     #[test]
