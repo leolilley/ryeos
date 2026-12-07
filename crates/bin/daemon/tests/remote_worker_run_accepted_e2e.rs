@@ -52,11 +52,11 @@ const KEY_VALUE: &str = "stub-key-remote-worker-accepted-0123456789";
 const URL_VALUE: &str = "http://127.0.0.1:9";
 
 /// The target's grant for U1: what START calls on the target, and nothing
-/// else. Each entry and the call that needs it:
+/// else. The readiness probe, launch status and thread read need no
+/// capability. Each entry and the call that needs it:
 const NARROW_SCOPES: &[&str] = &[
-    // readiness probe (`inspect_target_readiness`)
-    "ryeos.execute.service.node/status",
-    // object push of the source generation
+    // the head check before a push, and the object push of the source generation
+    "ryeos.execute.service.project/status",
     "ryeos.execute.service.objects/has",
     "ryeos.execute.service.objects/put",
     // the project head the pushed generation is published under
@@ -70,10 +70,8 @@ const NARROW_SCOPES: &[&str] = &[
     "ryeos.runtime.dedicated_session.start",
     "ryeos.runtime.dedicated_session.command",
     "ryeos.runtime.dedicated_session.terminate",
-    // launch acceptance verification: the bound launch, its thread and the
-    // admitted capsule object read from the thread's result root
-    "ryeos.execute.service.launch/status",
-    "ryeos.execute.service.threads/get",
+    // launch acceptance verification: the admitted capsule object, read from
+    // the thread's result root
     "ryeos.execute.service.objects/get",
 ];
 
