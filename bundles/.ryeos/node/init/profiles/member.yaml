@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T03:23:56Z:7410fbc44679eb101beb3ac4493ba29febba5dc306084ed9afa9f87b538ed8dc:w7jcP9XILNjSCYG4oR8AOf0ns6iywMLv8uuqenE3W8XetpEijo6kuNxngS+g7w6BUGCC9AOSUHNlfJX+VYu6BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T14:47:04Z:0dbaf5bbb8430299ac552b329de4af3e14d1502e469bde956b5374cc943fad45:ZnmWmC0BKuTGYjKal1FOXN3dMr9+OcGC2EF22QUdRYnbbCV/JG1LWXY2fd9Kc/5h6CMyfrLYGiIzo8r1W2wIAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -433,6 +433,37 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    operator_recovery: none
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).

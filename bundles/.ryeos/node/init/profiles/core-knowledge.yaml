@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T03:23:56Z:c466875c35d25eb66021c94dc03a3b1a652b543d2d676f6d89d6b56bf6dcee2c:T7ZqJ9Qq5g/kswz/mEYTOtgi7jXaLPokdq7LdOQEQXND/Qeh1BfvACFgvV+Ue4LVrxwwzh982TJfIX80QvXRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T14:47:03Z:565c38268aad215031540c4195ab2943cb927e99ec6c0bee7ce3d1aba5c41036:HnrWXBd2FYBktRUzTUBMkVttx62IYtGMmujOTxZbMYBpwm3zZW80Qo+ywSOdTQy6InNVvBCR6V+DDFwYwKAXCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -386,6 +386,37 @@ policies:
         verified_artifact_file_bytes: 268435456
         verified_artifact_total_bytes: 1073741824
         verified_artifact_files: 4096
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    operator_recovery: any_active_record_key
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).

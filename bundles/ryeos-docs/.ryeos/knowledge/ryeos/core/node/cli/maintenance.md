@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T08:42:59Z:e144f1881ac18e2ce43a044533e1f0430026b24acb792da2487d96e0c2339b8a:RLZlBqr4zrxNzK2yyeZ6iCyxTO8OGkBuYaLCO1s69wHzKYj7/yh5HT62jfiTlYQGE2OjRn4ckhtwiU2HhlEBDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T09:32:07Z:07db9ffb736cf8e3f5dbec49d6af06cd87f5332bd43891eb6d6a5f08ee07049c:Z2iaO48blypVTDKsegsE8o+CS0kxd+gVQvw7dc3GAan/HQO4QCint7YKnVDSeHdMQe1kgWov6R68X54r9JqJDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, maintenance, reset, capacity]
@@ -258,6 +258,31 @@ existed cannot say which sections were chosen: the cut lists every section
 that differs from the profile and needs each named with `--keep-section` or
 `--reset-section`. Nothing is reset silently. The pinned request digest
 covers the carried result, so a rerun after a crash reproduces it exactly.
+
+When `ryeos node upgrade --confirm` or `ryeos node reset policy-generation`
+replaces the generation and `--reset-section` takes the profile's body for a section you had applied, the
+node first records that section in a node-signed
+`.ryeos/node/policy-sections-not-reapplied.json`: its name, the digest of your
+value and the digest of the shipped value (none when the profile has no such
+section). A section named in `--keep-section` is not recorded. `ryeos node
+doctor` lists each recorded section in its `operator_sections_not_reapplied`
+row until you apply your own value again with `ryeos node policy-apply
+<section> <source.yaml>`, or accept the shipped value:
+
+```
+ryeos node policy-apply --accept-shipped <section> [--accept-shipped <section> ...] [--source <bundle tree>] [--app-root <dir>] [--json]
+```
+
+It runs on a stopped node as the signed offline operation
+`node.policy.accept-shipped`, signed by the node's own operator (it is local
+signer only, authority-bearing, and is never delegated or queued for a
+daemon). The request pins each section and the digest of the shipped value read
+from `--source` (default: the bundle tree beside the running binary). The
+operation installs no policy and writes a node-signed
+`.ryeos/node/policy-shipped-acceptances.json` naming each section, the digest
+of the shipped value accepted and the digest of the request. A shipped value that has
+changed since is not accepted. A section the upgrade did not reset is refused
+with `policy_section_not_pending_acceptance`.
 
 The capacity issuance pins the `native_capacity` policy it was granted under.
 When the resulting generation's `native_capacity` differs from the policy in

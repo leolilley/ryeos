@@ -1,17 +1,17 @@
-<!-- ryeos:signed:2026-12-05T23:57:13Z:27b81af14ee035378ae3178a9d82cf7624e5e12faa7f7b13512dd73cc79c1a73:YpOewWocM6OmLs8cVoCrjAcBdiYHKeV0CHxmdtQrhIR/ihwx0k5/n5ErJXCQ64P5Ckqet9viA54UqeJFqhqBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T22:19:15Z:031f458138b5ca2e65bfe31c1e6c52d92a0c18fecbc9bbd754dea1c7ccfbdd78:ZtgtXy48vmsPXoIdpSAaZJBi8/ypTKaEIGdjcIlwWznicwjpPvWHzEahJoMTX2ZKb2eQZtvXmIMtUP+oW9o5Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
 title: "RyeOS UI Frame Contract v2"
 description: "The closed widget-primitive set and view-binding schema renderers implement; content composes against this, never against client source"
 entry_type: reference
-version: "2.7.0"
+version: "2.8.0"
 ```
 
 # RyeOS UI Frame Contract v2
 
 Frame contract version `2.5.0`, implemented with UI binding contract
-`ryeos.ui.binding.v18` and timeline contract `ryeos.timeline.v1` (the
+`ryeos.ui.binding.v19` and timeline contract `ryeos.timeline.v1` (the
 `timeline-v1` document). A renderer and the daemon cut over together: the
 frame, the binding contract and the timeline contract each have exactly one
 version in force, and there is no reader for an earlier one.
@@ -40,8 +40,9 @@ mode flag.
 | `timeline` | the daemon-folded timeline | items of the timeline contract: `{item: entry\|cluster\|recap, ...}` |
 | `field` | multi-source entity/relation evidence field | `ryeos.ui.field.facts.v1` documents |
 | `document` | one file's text | projected `path`, `content`, `truncated?` |
+| `hero` | one record at display size | the first record of its source collection, read through the `hero` block |
 
-The view kind schema closes `widget` to these eight: a view naming any other
+The view kind schema closes `widget` to these nine: a view naming any other
 widget is refused when it is read.
 
 Engine chrome (not content-targetable in v1): notice, tile chrome.
@@ -54,7 +55,7 @@ block below), and a view's `completion` source drives the suggestion rows.
 ## View binding schema (`view:` items)
 
 ```yaml
-widget: rows | table | sections | key_value | text | timeline | field | document
+widget: rows | table | sections | key_value | text | timeline | field | document | hero
 sources:
   default:                    # channel name; multi-source views use additional named channels
     ref: <service ref>        # substrate services; never session-gated wrappers
@@ -219,6 +220,47 @@ palette; content never names colors). A tone map's optional `missing` tone is
 used when the configured field is absent; `default` is used when the field is
 present but unmapped.
 
+### Hero widget
+
+A `hero` view draws one record large, read-only: the first record of its
+source collection. Its `hero` block names the parts, every word signed view
+data or a record field:
+
+```yaml
+hero:
+  eyebrow:  [<part>]          # small caps above the title; a step's position is appended
+  title:    [<part>]          # required
+  line:     [<part>]          # the sentence under the title
+  numerals: [{label, field, format?: count|count_compact|amount}
+             | {label, unavailable: {producer, reason}}]   # at most 4
+  actions:  [<affordance id>] # at most 4, the view's own affordances
+  quiet:    [<part>]
+  provenance: {signer: <field>, parts: [<part>]}
+  units:    {<unit>: {symbol?, decimals?}}
+```
+
+A `<part>` is `{text}` or `{field, present?, labels?}`; present parts are
+joined with a middle dot and a part whose field is absent is dropped with its
+separator. A numeral whose field is absent draws a dash, never 0. A numeral
+naming `unavailable` is static: it names the producer that will supply it and
+the client makes no request for it. An `amount` is `{unit, value}` with a
+canonical decimal value, written by its unit's entry (`$4.18` with a symbol,
+`4.18 usd` without one); a unit with no entry is written plainly,
+`<value> <unit>` at two decimals. An absent or malformed amount draws a dash,
+and amounts of different units are never summed. The provenance line is drawn only when the
+record's `signer` field is a verified signer fact `{fingerprint, name?,
+trusted: true}`; an unsigned or untrusted record draws none.
+
+An affordance may be `primary: true` (at most one per view) and may name a
+`key`: `enter`, `esc`, `1` to `9`, or one lowercase letter, scoped to the
+page, never repeated in a view. The binding compile refuses a view that breaks
+either rule, or whose hero names an affordance it does not have, with a typed
+code (`ui_view_more_than_one_primary`, `ui_view_key_outside_set`,
+`ui_view_duplicate_key`, `ui_view_invalid_hero`). The terminal draws a hero as
+a stacked text block with no border: eyebrow, title, line, the numerals on one
+row, the actions as key chips with the primary first and marked, the quiet and
+provenance lines.
+
 ### Timeline widget
 
 A `timeline` view reads the daemon timeline service
@@ -352,7 +394,7 @@ style:
   choose `top` or `right`. Its chip carries `authored_in_project` from the
   daemon's authorship marker, which the item cannot remove.
 
-The view model (`ryeos.ui.vm.v3`) carries the result as the Surface chip on each
+The view model (`ryeos.ui.vm.v4`) carries the result as the Surface chip on each
 switcher entry (`mark`, `authored_in_project`, `fingerprint`), `chrome.switcher.edge`,
 `status_bar.edge`, and `status_bar.key_hints` (at most seven `{keys, word}` pairs
 for the focused context, replacing the single hint string).
