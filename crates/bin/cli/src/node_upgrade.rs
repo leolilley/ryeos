@@ -2309,7 +2309,7 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// the operator-authored provider configs' tariff and charge-cap documents
 /// (6), the files left in the removed key links directory (7), the
 /// registry pin records' node fingerprints (8) and the stored remote pins'
-/// vault fingerprints (9).
+/// vault fingerprints (10).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);

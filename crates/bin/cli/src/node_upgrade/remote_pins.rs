@@ -1,4 +1,4 @@
-//! D8 reader 9: the vault fingerprint of each stored remote pin.
+//! D8 reader 10: the vault fingerprint of each stored remote pin.
 //!
 //! Mirrors `RemoteConfig::validate` in `ryeos-api`'s `remote/config.rs`: a
 //! pin whose `remote.vault_fingerprint` is not written `sha256:<hex>` does
