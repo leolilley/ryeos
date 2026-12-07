@@ -225,6 +225,30 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(owner.text_check(root, self.config, "host-capability-ownership"),
                              ([], 1))
 
+    def test_os_calls_stay_inside_lillux_and_the_pinned_list_only_shrinks(self):
+        rule = self.config["text_checks"]["os-calls-outside-lillux"][0]
+        pinned = [value for value in rule["exclude"] if value.startswith("crates/") and value.endswith(".rs")]
+        self.assertEqual(pinned, sorted(pinned))
+        for value in pinned:
+            self.assertTrue((ROOT / value).is_file(), f"pinned file is gone, drop it: {value}")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("crates/kernel/lillux/src", "crates/kernel/lillux-sqlite/src",
+                         "crates/app/src", "crates/app/tests"):
+                (root / name).mkdir(parents=True)
+            planted = "fn f() { unsafe { libc::getpid() }; }\n"
+            (root / "crates/kernel/lillux/src/a.rs").write_text(planted)
+            (root / "crates/kernel/lillux-sqlite/src/a.rs").write_text(planted)
+            (root / "crates/app/tests/a.rs").write_text(planted)
+            (root / "crates/app/src/ok.rs").write_text("fn f() { std::process::id(); }\n")
+            plain = {**rule, "exclude": [value for value in rule["exclude"] if value not in pinned]}
+            self.config["text_checks"]["os-calls-outside-lillux"] = [plain]
+            self.assertEqual(owner.text_check(root, self.config, "os-calls-outside-lillux"), ([], 1))
+            for text in ("nix::unistd::getpid();", "extern \"C\" { fn f(); }", "use libc::c_int;"):
+                (root / "crates/app/src/bad.rs").write_text(text + "\n")
+                findings, _ = owner.text_check(root, self.config, "os-calls-outside-lillux")
+                self.assertEqual(findings, ["crates/app/src/bad.rs:1: forbidden text"], text)
+
     def test_entries_reuse_existing_python_without_new_worker_grants(self):
         import yaml
         worker = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/worker-environment.yaml").read_text())

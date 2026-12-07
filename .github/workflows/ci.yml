@@ -562,6 +562,9 @@ jobs:
       - name: Check CLI presentation boundaries
         run: python3 .ryeos/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
+      - name: Check direct system calls stay inside Lillux
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/os-calls-outside-lillux.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
+
       - name: Check shell terminal presentation
         timeout-minutes: 3
         run: ./scripts/pkg/test-ryeos-terminal.sh
