@@ -1225,8 +1225,9 @@ fn add_key_classes(view: &mut HostCapabilities, app_root: &Path) {
                     ProofSource::Measured,
                     HOST_PROVIDER,
                     format!(
-                        "{role}: {}{source}{}",
+                        "{role}: {}{source}; person_unlock: {}{}",
                         entry.class,
+                        entry.person_unlock,
                         entry
                             .note
                             .map(|note| format!(": {note}"))

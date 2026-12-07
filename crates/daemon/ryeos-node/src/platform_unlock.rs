@@ -32,6 +32,8 @@ pub const RELEASE_AUTHORITY_PROFILE: &str = "release-authority";
 pub const CLASS_PLATFORM_HELD: &str = "platform_held";
 /// Flag naming the kind of an explicit `--platform-unlock-file`.
 pub const KIND_FLAG: &str = "--platform-unlock-kind";
+/// Flag naming the file a node key password is read from.
+pub const NODE_KEY_PASSWORD_FILE_FLAG: &str = "--node-key-password-file";
 
 /// Where a platform_held source comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +254,22 @@ pub fn install_init_source(app_root: &Path, source: &PlatformUnlockSource) -> Re
         }
     })?;
     source_reader::install_platform_held_unlock(&secret).map_err(anyhow::Error::new)
+}
+
+/// Read the node key password `ryeos init --node-key-password-file` names,
+/// under exactly the checks a platform unlock source file passes: an absolute
+/// path, not a link, a regular file owned by the caller with mode 0600 and
+/// one link, outside the app root (which holds everything a credential backup
+/// copies), read once. The password is held in memory only: it is never put
+/// in the environment and never kept or copied under the app root. A file
+/// that fails a check is refused `node_key_password_file_refused` with the
+/// same reason word a source refusal carries. Its strength is judged by init.
+pub fn read_node_key_password_file(
+    path: &Path,
+    app_root: &Path,
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    source_reader::read_password_file(path, &[app_root])
+        .map_err(|refusal| anyhow!("node_key_password_file_refused: reason={refusal}"))
 }
 
 /// Create the platform unlock file an interactive init offered, at the path
@@ -922,6 +940,41 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 0);
         provider();
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_node_key_password_file_that_breaks_the_source_rules_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("node");
+        std::fs::create_dir_all(&app_root).unwrap();
+        let good = source_file(dir.path(), "password", b"a long node password\n", 0o600);
+        assert_eq!(
+            read_node_key_password_file(&good, &app_root)
+                .unwrap()
+                .as_slice(),
+            b"a long node password"
+        );
+        let loose = source_file(dir.path(), "loose", b"a long node password", 0o640);
+        let real = source_file(dir.path(), "real", b"a long node password", 0o600);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let inside = source_file(&app_root, "password", b"a long node password", 0o600);
+        for (path, reason) in [
+            (loose, "mode_not_0600"),
+            (link, "symlink"),
+            (inside, "inside_excluded_root"),
+            (PathBuf::from("relative/password"), "not_absolute"),
+        ] {
+            let message = format!(
+                "{:#}",
+                read_node_key_password_file(&path, &app_root).unwrap_err()
+            );
+            assert!(
+                message.starts_with(&format!("node_key_password_file_refused: reason={reason}")),
+                "{message}"
+            );
+            assert!(!message.contains("a long node password"), "{message}");
+        }
     }
 
     #[test]

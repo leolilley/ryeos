@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T16:59:28Z:46bdf1415cdfa71dc34a99c6404b4c6fa35479008983577ad4acb53e39e9b7e2:PgIKlW1ut+5jsylc2hYpJ+sa5Nh4R5DdVOvK9+nIsF9Zc1NgbTKUMCHPeVAITszChuWwdkQ7MJcLdw7CwFcQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-06T22:49:35Z:578215b9cabe7769b6314ba87b842cfe527170bf75cdc6f4ea2c3f552a9b85fc:9yGzihxMimUtxMPchtVVVJu89HRmHokww28pVR6YLkd/CNXyDDaD+QSJeUwnWfQkvNLonQyoPLGGfhhQnzkFBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -33,7 +33,7 @@ Signed command aliases still use their declared selector-to-service mappings.
 ### `ryeos init`
 
 ```bash
-ryeos init [--node-profile <name> --host-class <class>] [--source <dir>] [--app-root <dir>] [--trust-file <file>]... [--invalidate-binding <section>/<id>]...
+ryeos init [--node-profile <name> --host-class <class>] [--source <dir>] [--app-root <dir>] [--trust-file <file>]... [--invalidate-binding <section>/<id>]... [--node-key-password-file <path>]
 ```
 
 Without `--source`, init reads the bundle tree beside the running binary
@@ -58,6 +58,23 @@ Development usage:
 ```bash
 ryeos init --source bundles --node-profile standard --host-class local --trust-file .dev-keys/PUBLISHER_DEV_TRUST.toml
 ```
+
+`--node-key-password-file <path>` is opt-in: the node's identity, authoring
+and vault keys are also sealed under that password, in a password slot beside
+their platform slot, both written when init creates each key. The platform
+source still opens them, so unattended starts keep working; the password lets
+`ryeos node unlock` open a node started without its platform source. The file
+is read exactly as a `--platform-unlock-file` is: an absolute path to a
+regular file you own, mode exactly 0600, not a link, outside the app root,
+read once and never copied into the node (`node_key_password_file_refused`
+with the same reason word otherwise). The password must have at least 12
+characters (`node_key_password_too_short`) and must not be the operator key's
+password (`node_key_password_reuses_operator`); both are checked before any key
+is written. An interactive init offers the same option explicitly (no
+default) and asks for the password twice at the terminal. The operator key is
+unchanged. The init output says that a node that loses both its platform
+source and this password cannot be recovered. Only keys init creates get the
+slot: an existing key cannot gain it (`node_key_password_existing_key`).
 
 ### `ryeos start`
 
@@ -235,7 +252,17 @@ ryeos node unlock [--app-root <dir>]
 A node whose identity key opens only with a password (a key imported with
 `--slot password`), or whose platform secret was not supplied or not yet
 delivered (`--platform-unlock-file` naming a file that does not exist), starts
-**locked**. The daemon is up on its local control socket and answers
+**locked**. A password opens it only when its identity key has a password
+slot: a key imported with `--slot password`, or a node initialised with
+`ryeos init --node-key-password-file` (or the interactive offer), whose
+identity, authoring and vault keys carry the password slot beside the
+platform slot. `ryeos node doctor` shows `person_unlock: available` for such a
+key. For a node whose identity key has no password slot
+(`person_unlock: absent`) the locked status, the `node_locked` refusals and
+the doctor say to restart the node with its platform unlock source supplied,
+not to run `ryeos node unlock`; `node.unlock` on such a node is refused
+`node_unlock_no_password_slot` before any password is checked, and that
+refusal never counts toward the wait. The daemon is up on its local control socket and answers
 `lifecycle.status` (the startup message reads `node_locked`),
 `lifecycle.identity_proof` (the unsigned `locked` form, so `ryeos stop` still
 stops it) and `node.unlock`. Every other method, on either local socket, is

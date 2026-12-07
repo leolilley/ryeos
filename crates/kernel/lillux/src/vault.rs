@@ -222,12 +222,22 @@ pub fn read_secret_key_with(
 /// unlock slots. File mode 0600 on Unix.
 pub fn write_secret_key(path: &Path, sk: &VaultSecretKey) -> Result<()> {
     let slots = crate::crypto::key_file::process_slots()?;
+    write_secret_key_with_slots(path, sk, &slots)
+}
+
+/// [`write_secret_key`] with exactly `slots` (not the process unlock), such
+/// as a platform slot and a password slot written in one sealing.
+pub fn write_secret_key_with_slots(
+    path: &Path,
+    sk: &VaultSecretKey,
+    slots: &[crate::crypto::key_file::SlotSpec],
+) -> Result<()> {
     let seed = zeroize::Zeroizing::new(sk.to_bytes());
     let bytes = crate::crypto::key_file::seal(
         crate::crypto::key_file::KeyFileAlgorithm::X25519,
         &seed,
         VAULT_KEY_ROLE,
-        &slots,
+        slots,
     )?;
     crate::atomic_write_private(path, &bytes)
         .with_context(|| format!("write private key {}", path.display()))

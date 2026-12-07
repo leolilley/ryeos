@@ -238,6 +238,27 @@ fn read_file(
     )
 }
 
+/// Read a password from a file under exactly the checks a file source passes
+/// (absolute, not a link, a regular file owned by the caller with mode 0600
+/// and one link, outside every excluded root, bounded), read once. One
+/// trailing newline is dropped. No length floor applies here: the caller
+/// judges the password's strength. The content is returned zeroized on drop
+/// and is never written anywhere.
+pub fn read_password_file(
+    path: &Path,
+    excluded_roots: &[&Path],
+) -> Result<Zeroizing<Vec<u8>>, PlatformUnlockRefusal> {
+    let mut raw = read_file(path, excluded_roots)?;
+    if raw.ends_with(b"\r\n") {
+        let new_len = raw.len() - 2;
+        raw.truncate(new_len);
+    } else if raw.ends_with(b"\n") {
+        let new_len = raw.len() - 1;
+        raw.truncate(new_len);
+    }
+    Ok(raw)
+}
+
 /// `path` with its longest existing prefix resolved through every link: the
 /// canonical form a file that does not exist yet would have.
 fn resolve_for_check(path: &Path) -> PathBuf {
@@ -478,6 +499,39 @@ mod tests {
         assert_eq!(first.0.len(), 40);
         let second = read_source(&PlatformUnlockSource::File(with_newline), &[]).unwrap();
         assert_eq!(second.0.len(), 33);
+    }
+
+    #[test]
+    fn a_password_file_passes_the_source_checks_without_the_length_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_source(dir.path(), "password", b"twelve chars\n", 0o600);
+        assert_eq!(
+            read_password_file(&path, &[]).unwrap().as_slice(),
+            b"twelve chars"
+        );
+        let loose = write_source(dir.path(), "loose", b"twelve chars", 0o644);
+        assert_eq!(
+            read_password_file(&loose, &[]).unwrap_err().reason(),
+            "mode_not_0600"
+        );
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(
+            read_password_file(&link, &[]).unwrap_err().reason(),
+            "symlink"
+        );
+        assert_eq!(
+            read_password_file(&path, &[dir.path()])
+                .unwrap_err()
+                .reason(),
+            "inside_excluded_root"
+        );
+        assert_eq!(
+            read_password_file(Path::new("relative"), &[])
+                .unwrap_err()
+                .reason(),
+            "not_absolute"
+        );
     }
 
     #[test]

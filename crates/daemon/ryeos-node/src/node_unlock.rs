@@ -46,6 +46,43 @@ pub const CODE_NOT_LOCKED: &str = "node_unlock_not_needed";
 pub const CODE_PARAMS_INVALID: &str = "node_unlock_params_invalid";
 /// The key file could not be checked for a reason other than a wrong password.
 pub const CODE_FAILED: &str = "node_unlock_failed";
+/// The node identity key has no password slot, so no password can open it:
+/// the node opens only with its platform source.
+pub const CODE_NO_PASSWORD_SLOT: &str = "node_unlock_no_password_slot";
+
+/// The startup message of a locked node whose identity key has a password
+/// slot.
+pub const LOCKED_MESSAGE_PASSWORD: &str =
+    "node_locked: the node key is locked; run `ryeos node unlock` to unlock it";
+/// The startup message of a locked node whose identity key has no password
+/// slot: only its platform source opens it.
+pub const LOCKED_MESSAGE_PLATFORM_ONLY: &str = "node_locked: the node key is locked and has no \
+     password slot; restart the node with its platform unlock source supplied";
+
+/// Whether the key file at `path` has a password slot, read from its clear
+/// header (nothing is unsealed). A file that cannot be read or parsed is
+/// refused with the reason.
+pub fn key_file_has_password_slot(path: &Path) -> Result<bool> {
+    let bytes = lillux::read_regular_file_bounded_no_follow(
+        path,
+        lillux::crypto::key_file::MAX_KEY_FILE_BYTES,
+    )
+    .with_context(|| format!("read {}", path.display()))?;
+    let header = lillux::crypto::key_file::read_header(&bytes)
+        .map_err(anyhow::Error::new)
+        .with_context(|| format!("key file {}", path.display()))?;
+    Ok(header.slot_kinds.iter().any(|kind| kind == "password"))
+}
+
+/// The startup message for a node locked on the identity key at `path`:
+/// it names `ryeos node unlock` only when a password can open the key, and
+/// otherwise says to restart with the platform source.
+pub fn locked_message(identity_key_path: &Path) -> &'static str {
+    match key_file_has_password_slot(identity_key_path) {
+        Ok(false) => LOCKED_MESSAGE_PLATFORM_ONLY,
+        _ => LOCKED_MESSAGE_PASSWORD,
+    }
+}
 
 /// The first wrong password costs this long; each further one doubles it.
 const BACKOFF_BASE: Duration = Duration::from_secs(1);
@@ -89,6 +126,7 @@ pub enum AttemptOutcome {
     PeerRefused,
     RateLimited,
     NotLocked,
+    NoPasswordSlot,
     Failed,
 }
 
@@ -165,6 +203,27 @@ impl NodeUnlockGate {
         self.state.lock().map(|state| state.locked).unwrap_or(true)
     }
 
+    /// Whether a person's password can open the node: the identity key has a
+    /// password slot. A key whose header cannot be read counts as having one,
+    /// so the wording never hides `ryeos node unlock` from a node it might
+    /// open; the unlock itself still refuses typed.
+    pub fn person_unlock_available(&self) -> bool {
+        key_file_has_password_slot(&self.identity_key_path).unwrap_or(true)
+    }
+
+    /// The refusal text for a method a locked node does not answer.
+    pub fn locked_refusal(&self, method: &str) -> String {
+        if self.person_unlock_available() {
+            format!(
+                "node_locked: the daemon restarted; run `ryeos node unlock` ({method} is refused until then)"
+            )
+        } else {
+            format!(
+                "node_locked: the node key has no password slot; restart the node with its platform unlock source supplied ({method} is refused until then)"
+            )
+        }
+    }
+
     /// Mark the node unlocked by other means (the platform secret arrived).
     pub fn mark_unlocked(&self) {
         if let Ok(mut state) = self.state.lock() {
@@ -194,10 +253,13 @@ impl NodeUnlockGate {
 
     /// Try to unlock the node with `password`, typed by the peer.
     ///
-    /// The peer's account must be the node account or the operator's. A wrong
-    /// password counts toward the wait before the next try; an attempt made
-    /// inside that wait is refused without checking the password. Argon2
-    /// runs while the gate's lock is held, so attempts are serialized.
+    /// The peer's account must be the node account or the operator's. A node
+    /// whose identity key has no password slot refuses
+    /// `node_unlock_no_password_slot` before any Argon2 work, and that refusal
+    /// does not count toward the wait. A wrong password counts toward the
+    /// wait before the next try; an attempt made inside that wait is refused
+    /// without checking the password. Argon2 runs while the gate's lock is
+    /// held, so attempts are serialized.
     pub fn unlock(
         &self,
         peer: lillux::PeerCredentials,
@@ -225,6 +287,27 @@ impl NodeUnlockGate {
                     .to_owned(),
                 retry_after: None,
             });
+        }
+        match key_file_has_password_slot(&self.identity_key_path) {
+            Ok(true) => {}
+            Ok(false) => {
+                Self::record(&mut state, peer, AttemptOutcome::NoPasswordSlot);
+                return Err(UnlockRefusal {
+                    code: CODE_NO_PASSWORD_SLOT,
+                    message: "the node key has no password slot, so no password opens it; \
+                              restart the node with its platform unlock source supplied"
+                        .to_owned(),
+                    retry_after: None,
+                });
+            }
+            Err(error) => {
+                Self::record(&mut state, peer, AttemptOutcome::Failed);
+                return Err(UnlockRefusal {
+                    code: CODE_FAILED,
+                    message: format!("check the node key: {error:#}"),
+                    retry_after: None,
+                });
+            }
         }
         if let Some(not_before) = state.not_before
             && now < not_before
@@ -478,6 +561,90 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn a_node_without_a_password_slot_is_refused_typed_and_never_backs_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        key_file::create_path(
+            &path,
+            KeyFileAlgorithm::Ed25519,
+            &[8u8; 32],
+            "node",
+            &[SlotSpec::supplied_secret([3u8; 32])],
+        )
+        .unwrap();
+        let uid = lillux::current_process_credentials().uid;
+        let gate = NodeUnlockGate::locked(
+            path.clone(),
+            UnlockAccounts {
+                node_uid: uid,
+                operator_uid: None,
+            },
+        );
+        let start = Instant::now();
+        for _ in 0..3 {
+            let refusal = gate
+                .unlock(peer(uid), &typed("any password at all"), start)
+                .unwrap_err();
+            assert_eq!(refusal.code, CODE_NO_PASSWORD_SLOT);
+            assert_eq!(refusal.retry_after, None);
+            assert!(
+                refusal.message.contains("platform unlock source"),
+                "{}",
+                refusal.message
+            );
+        }
+        assert!(gate.is_locked());
+        let state = gate.state.lock().unwrap();
+        assert_eq!(state.consecutive_failures, 0);
+        assert_eq!(state.not_before, None);
+        drop(state);
+        assert!(
+            gate.attempts()
+                .iter()
+                .all(|attempt| attempt.outcome == AttemptOutcome::NoPasswordSlot)
+        );
+        // The locked wording sends a person to the platform source, not to
+        // `ryeos node unlock`.
+        assert!(!gate.person_unlock_available());
+        assert_eq!(locked_message(&path), LOCKED_MESSAGE_PLATFORM_ONLY);
+        assert!(!locked_message(&path).contains("ryeos node unlock"));
+        let refused = gate.locked_refusal("system.health");
+        assert!(refused.starts_with("node_locked"), "{refused}");
+        assert!(!refused.contains("ryeos node unlock"), "{refused}");
+        assert!(refused.contains("platform unlock source"), "{refused}");
+    }
+
+    #[test]
+    fn a_node_with_a_password_slot_names_ryeos_node_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        key_file::create_path(
+            &path,
+            KeyFileAlgorithm::Ed25519,
+            &[9u8; 32],
+            "node",
+            &[
+                SlotSpec::supplied_secret([3u8; 32]),
+                SlotSpec::password(b"a node key password"),
+            ],
+        )
+        .unwrap();
+        let gate = NodeUnlockGate::locked(
+            path.clone(),
+            UnlockAccounts {
+                node_uid: 1000,
+                operator_uid: None,
+            },
+        );
+        assert!(gate.person_unlock_available());
+        assert_eq!(locked_message(&path), LOCKED_MESSAGE_PASSWORD);
+        assert!(
+            gate.locked_refusal("system.health")
+                .contains("ryeos node unlock")
+        );
     }
 
     #[test]

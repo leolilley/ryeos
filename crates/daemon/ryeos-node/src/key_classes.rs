@@ -50,6 +50,25 @@ pub struct RoleClass {
     pub slots: Vec<String>,
     /// What the class means for who can use the key, when it is not obvious.
     pub note: Option<&'static str>,
+    /// `available` when the key file has a password slot, so a person can
+    /// unlock it (`ryeos node unlock` for the node's identity key) even where
+    /// a platform slot also opens it; `absent` otherwise. Read from the clear
+    /// header; nothing is unsealed.
+    pub person_unlock: &'static str,
+}
+
+/// A role whose key file has a password slot.
+pub const PERSON_UNLOCK_AVAILABLE: &str = "available";
+/// A role whose key file has no password slot (or no key file).
+pub const PERSON_UNLOCK_ABSENT: &str = "absent";
+
+/// Whether slot kinds include a password slot, as the report words it.
+pub fn person_unlock_of_slots(slot_kinds: &[String]) -> &'static str {
+    if slot_kinds.iter().any(|kind| kind == "password") {
+        PERSON_UNLOCK_AVAILABLE
+    } else {
+        PERSON_UNLOCK_ABSENT
+    }
 }
 
 /// What a platform held operator key means: the platform that holds the
@@ -112,6 +131,7 @@ pub fn discover(app_root: &Path) -> (KeyClassReport, KeyCustodyAchieved) {
                         class: class.as_str().to_owned(),
                         source_kind: (class == StorageClass::PlatformHeld)
                             .then(|| source_kind.clone()),
+                        person_unlock: person_unlock_of_slots(&slots),
                         slots,
                         note: None,
                     }
@@ -119,6 +139,7 @@ pub fn discover(app_root: &Path) -> (KeyClassReport, KeyCustodyAchieved) {
                 None => RoleClass {
                     class: "unclassified".to_owned(),
                     source_kind: None,
+                    person_unlock: person_unlock_of_slots(&slots),
                     slots,
                     note: None,
                 },
@@ -128,6 +149,7 @@ pub fn discover(app_root: &Path) -> (KeyClassReport, KeyCustodyAchieved) {
                 source_kind: None,
                 slots: Vec::new(),
                 note: None,
+                person_unlock: PERSON_UNLOCK_ABSENT,
             },
         };
         let mut entry = entry;
@@ -205,6 +227,7 @@ pub fn apply_memory_only(
                 source_kind: None,
                 slots: Vec::new(),
                 note: None,
+                person_unlock: PERSON_UNLOCK_ABSENT,
             },
         );
         report.memory_only_roles.push(role.as_str().to_owned());
@@ -316,6 +339,47 @@ mod tests {
         );
         assert!(!achieved.roles.contains_key(&KeyRole::Authoring));
         assert!(!achieved.roles.contains_key(&KeyRole::Vault));
+    }
+
+    #[test]
+    fn person_unlock_is_available_only_for_a_key_file_with_a_password_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = ryeos_engine::roots::RuntimeRoot::new(dir.path().to_path_buf());
+        let identity = root.node_signing_key_path();
+        let authoring = root.authoring_signing_key_path();
+        for path in [&identity, &authoring] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        // Both slots: still platform held (the weaker slot decides), and a
+        // person can unlock it.
+        key_file::create_path(
+            &identity,
+            KeyFileAlgorithm::Ed25519,
+            &[5u8; 32],
+            "node",
+            &[
+                SlotSpec::supplied_secret([6u8; 32]),
+                SlotSpec::password(b"a node key password"),
+            ],
+        )
+        .unwrap();
+        key_file::create_path(
+            &authoring,
+            KeyFileAlgorithm::Ed25519,
+            &[7u8; 32],
+            "node",
+            &[SlotSpec::supplied_secret([6u8; 32])],
+        )
+        .unwrap();
+        let (report, _) = discover(dir.path());
+        assert_eq!(report.roles["identity"].class, "platform_held");
+        assert_eq!(report.roles["identity"].person_unlock, "available");
+        assert_eq!(report.roles["authoring"].class, "platform_held");
+        assert_eq!(report.roles["authoring"].person_unlock, "absent");
+        assert_eq!(report.roles["vault"].person_unlock, "absent");
+        let text = serde_json::to_value(&report).unwrap();
+        assert_eq!(text["roles"]["identity"]["person_unlock"], "available");
+        assert_eq!(text["roles"]["authoring"]["person_unlock"], "absent");
     }
 
     #[test]
