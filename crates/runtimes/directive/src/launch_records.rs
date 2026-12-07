@@ -224,6 +224,7 @@ mod tests {
         let high = ReasoningConfig {
             mode: ryeos_directive_definition::ReasoningMode::Enabled,
             effort: Some("high".to_string()),
+            max_effort: None,
         };
         let recorded = frame("sys", None);
         let changed_effort = frame("sys", Some(high));

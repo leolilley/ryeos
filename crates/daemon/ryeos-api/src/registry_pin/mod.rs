@@ -190,11 +190,20 @@ fn strip_fingerprint(raw: &str) -> &str {
     raw.strip_prefix("fp:").unwrap_or(raw)
 }
 
-fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
-    if lillux::valid_hash(fingerprint) {
-        Ok(())
-    } else {
-        Err("node_fingerprint must be 64 lowercase hex digits".to_owned())
+/// `typed_prefix` is `Some` when an operator typed the value, so the refusal
+/// can name the lowercased form; a stored record gets only the parser's reason.
+fn check_fingerprint(fingerprint: &str, typed_prefix: Option<&str>) -> Result<(), String> {
+    let reason = match typed_prefix {
+        Some(prefix) => crate::read_envelope::typed_fingerprint_refusal(fingerprint, prefix),
+        None => lillux::crypto::Fingerprint::parse(fingerprint)
+            .err()
+            .map(|error| error.to_string()),
+    };
+    match reason {
+        None => Ok(()),
+        Some(reason) => Err(format!(
+            "node_fingerprint must be 64 lowercase hex digits: {reason}"
+        )),
     }
 }
 
@@ -212,7 +221,12 @@ pub fn write_registry_pin(
     let path = registry_pin_path(app_root, name)?;
     check_url(url).map_err(RegistryError::PinInputInvalid)?;
     let fingerprint = strip_fingerprint(node_fingerprint);
-    check_fingerprint(fingerprint).map_err(RegistryError::PinInputInvalid)?;
+    let prefix = if fingerprint.len() == node_fingerprint.len() {
+        ""
+    } else {
+        "fp:"
+    };
+    check_fingerprint(fingerprint, Some(prefix)).map_err(RegistryError::PinInputInvalid)?;
     let record = RegistryPinRecord {
         schema: REGISTRY_PIN_SCHEMA.to_owned(),
         name: name.to_owned(),
@@ -471,7 +485,7 @@ fn parse_registry_pin(
         )));
     }
     check_url(&record.url).map_err(|reason| invalid(format!("has an unusable url: {reason}")))?;
-    check_fingerprint(&record.node_fingerprint).map_err(invalid)?;
+    check_fingerprint(&record.node_fingerprint, None).map_err(invalid)?;
     Ok(RegistryPin {
         name: record.name,
         url: record.url,
