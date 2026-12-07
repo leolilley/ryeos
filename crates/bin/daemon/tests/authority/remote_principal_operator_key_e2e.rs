@@ -4,7 +4,7 @@
 //! bound to one origin site, each with the same grant and each carrying a
 //! valid origin forwarding co-signature:
 //!
-//! * a key linked to the controller operator's owner, which resolves to that
+//! * a key the controller operator's principal record adds, which resolves to that
 //!   owner but is not registered as an operator signer: an operator-only
 //!   service refuses it (the execute route's generic `service_refused`, which
 //!   withholds the typed inner code from a non-operator);
@@ -13,7 +13,7 @@
 //!   the same service admits it and answers with the operator's unshaped
 //!   result;
 //! * a key registered as an Operator-role signer and then retired: refused
-//!   like the linked key.
+//!   like the added key.
 //!
 //! `credential-profiles/list` stands for the operator-only services: it
 //! answers an operator in full and refuses any other key at the operator
@@ -40,7 +40,7 @@ const GRANT: [&str; 3] = [
     "ryeos.write.project.live",
 ];
 
-fn linked_key() -> SigningKey {
+fn added_key() -> SigningKey {
     SigningKey::from_bytes(&[81_u8; 32])
 }
 
@@ -127,28 +127,20 @@ fn authorize_remote_principal(
     Ok(())
 }
 
-/// Link `added` to the owner the controller's operator acts for. A linked key
+/// Pin the controller operator's record adding `added`. A key the record adds
 /// resolves to that owner but holds no operator standing.
-fn link_to_controller_owner(
+fn add_to_controller_record(
     state_path: &Path,
     fixture: &FastFixture,
     added: &SigningKey,
 ) -> Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
-    let owner = trust
-        .owner_for(&format!("fp:{}", fingerprint(&fixture.user)))
-        .map_err(|error| anyhow::anyhow!("controller operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
@@ -229,7 +221,7 @@ impl Controller {
             move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> Result<()> {
                 authorize_forwarding_node(state_path, fixture, &plant_origin)?;
                 let origin_site = site_of(&plant_origin);
-                link_to_controller_owner(state_path, fixture, &linked_key())?;
+                add_to_controller_record(state_path, fixture, &added_key())?;
                 register_operator_signer(state_path, &active_operator_key());
                 let retired = register_operator_signer(state_path, &retired_operator_key());
                 ryeos_engine::test_support::set_signer_status(
@@ -237,7 +229,7 @@ impl Controller {
                     &retired,
                     ryeos_engine::trust::SignerStatus::Retired,
                 );
-                for key in [linked_key(), active_operator_key(), retired_operator_key()] {
+                for key in [added_key(), active_operator_key(), retired_operator_key()] {
                     authorize_remote_principal(state_path, fixture, &key, &origin_site)?;
                 }
                 Ok(())
@@ -284,12 +276,12 @@ fn is_not_operator_refusal(status: reqwest::StatusCode, body: &Value) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_linked_to_the_operators_owner_is_refused_as_not_the_operator() {
+async fn a_key_the_operators_record_adds_is_refused_as_not_the_operator() {
     let controller = Controller::start().await;
-    let (status, body) = controller.call_as(&linked_key()).await;
+    let (status, body) = controller.call_as(&added_key()).await;
     assert!(
         is_not_operator_refusal(status, &body),
-        "a linked key is not the operator: {status} {body:#}"
+        "a key the record adds is not the operator: {status} {body:#}"
     );
 }
 

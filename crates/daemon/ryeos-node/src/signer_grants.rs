@@ -152,7 +152,6 @@ pub fn end_moved_enrolments(
     node: &NodeIdentity,
     operator_fingerprint: &str,
     request_digest: &str,
-    now_secs: u64,
 ) -> Result<SignerGrantsEnded> {
     use ryeos_node_runtime::identity::{GrantFileState, inspect_authorized_keys};
     use ryeos_node_runtime::node_policy::sections::self_enrolment::EnrolmentEvidence;
@@ -176,7 +175,7 @@ pub fn end_moved_enrolments(
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     for (fingerprint, recorded_owner) in enrolled {
         let still_owned = trust
-            .owner_for_at(&fingerprint, now_secs)
+            .owner_for(&fingerprint)
             .is_ok_and(|owner| owner.principal.to_string() == recorded_owner);
         if still_owned {
             continue;
@@ -245,7 +244,6 @@ mod tests {
             "2026-01-01T00:00:00Z",
             &GrantTerms {
                 expires_at: GrantExpiry::At(4_102_444_800),
-                offline_constraints: Vec::new(),
                 authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
             },
             rig.node.signing_key(),
@@ -267,7 +265,6 @@ mod tests {
             &rig.node,
             &fp(operator),
             &"c".repeat(64),
-            lillux::time::unix_secs_now(),
         )
         .unwrap()
     }
