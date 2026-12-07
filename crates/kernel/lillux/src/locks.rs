@@ -1139,6 +1139,31 @@ pub(crate) fn linux_flock_holder_pid(_file: &fs::File) -> Option<i64> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    /// Re-acquire a lock this test just closed. Another test thread in this
+    /// binary that is between fork and exec in a plain process spawn holds a
+    /// copy of the closed descriptor until its exec, and the kernel names this
+    /// process as the flock holder for that window. Retry briefly only while
+    /// the refusal names this process; any other holder fails at once.
+    fn acquire_after_own_close(path: &Path) -> ExactExclusiveFileLock {
+        let own = std::process::id().to_string();
+        let started = std::time::Instant::now();
+        loop {
+            match ExactExclusiveFileLock::acquire(path) {
+                Ok(lock) => return lock,
+                Err(error) => {
+                    let own_window = error
+                        .downcast_ref::<ExactLockHeld>()
+                        .is_some_and(|held| held.holder == own);
+                    if !own_window || started.elapsed() > std::time::Duration::from_secs(5) {
+                        panic!("re-acquire after the close: {error:#}");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
+    }
+
     // Host close controls only: no native admission or account settlement proof.
     #[cfg(target_os = "linux")]
     #[test]
@@ -1170,7 +1195,7 @@ mod tests {
                 .unwrap()
         );
         assert!(lock.ensure_path_binding(&path).is_err());
-        let replacement = ExactExclusiveFileLock::acquire(&path).unwrap();
+        let replacement = acquire_after_own_close(&path);
         // Cached physical success must not close the newly acquired descriptor.
         assert!(
             lock.try_retire_registered_target(crate::time::MonotonicDeadline::after(
