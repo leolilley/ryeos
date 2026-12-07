@@ -2028,6 +2028,58 @@ mod tests {
     }
 
     #[test]
+    fn the_refusing_field_round_trips_signed_and_leaves_other_reports_unchanged() {
+        use lillux::crypto::{Signer as _, SigningKey};
+        use ryeos_engine::isolation::{IsolationRefusing, IsolationRefusingCause};
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let refusing = IsolationRefusing {
+            cause: IsolationRefusingCause::AppArmorUserNamespaces,
+            reason: "run `ryeos node host setup --confirm`".to_owned(),
+        };
+        let mut refusing_report = report(HostCapabilities::default(), Vec::new());
+        refusing_report.isolation_refusing = Some(refusing.clone());
+        let plain = report(HostCapabilities::default(), Vec::new());
+
+        // A report without the field never names it, so its bytes and digest
+        // are those of a report written before the field existed.
+        let plain_value = serde_json::to_value(&plain).unwrap();
+        assert!(plain_value.get("isolation_refusing").is_none());
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("isolation_refusing")
+        );
+        let mut old_value = serde_json::to_value(&refusing_report).unwrap();
+        assert!(old_value.get("isolation_refusing").is_some());
+        old_value
+            .as_object_mut()
+            .unwrap()
+            .remove("isolation_refusing");
+        assert_eq!(old_value, plain_value);
+        let old_digest = format!(
+            "sha256:{}",
+            lillux::sha256_hex(lillux::canonical_json(&old_value).unwrap().as_bytes())
+        );
+        assert_eq!(plain.digest().unwrap(), old_digest);
+        assert_ne!(refusing_report.digest().unwrap(), old_digest);
+
+        // A refusing report signs, serializes, reads back with the field, and
+        // its digest and signature still verify.
+        let signed = refusing_report.clone().sign(&signing_key).unwrap();
+        let bytes = serde_json::to_vec_pretty(&signed).unwrap();
+        let read: SignedNodeCapabilityReport = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(read.report.isolation_refusing, Some(refusing));
+        assert_eq!(read, signed);
+        assert_eq!(read.report.digest().unwrap(), read.digest);
+        assert!(lillux::signature::verify_signature(
+            &signed_message(&read.digest),
+            &read.signature,
+            &signing_key.verifying_key(),
+        ));
+        let _ = signing_key.sign(b"");
+    }
+
+    #[test]
     fn floor_admits_only_exact_named_capabilities() {
         let host = view(
             &["accounting", "storage:durable_root", "time"],
