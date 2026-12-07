@@ -2641,6 +2641,14 @@ pub(crate) fn prepare_managed_dispatch_effect(
         .project_authority
         .workspace_outputs()
         .context("managed durable action requires admitted retained products")?;
+    // The retained products are this path's whole effect; a head advance or a
+    // live-project write is a write beyond it, refused with the same code.
+    refuse_declared_writes(
+        &resolved.item_ref,
+        &capsule.project_authority,
+        &capsule.effective_caps,
+        true,
+    )?;
     let (subject_ref, launch_authority_digest, caller_authority_digest) =
         dispatch_subject_components_from_capsule(capsule)?;
     if subject_ref != resolved.item_ref {
@@ -2720,29 +2728,43 @@ fn refuse_callee_writes_beyond_result(
     project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
     effective_caps: &[String],
 ) -> Result<()> {
+    refuse_declared_writes(subject_ref, project_authority, effective_caps, false)
+}
+
+/// The writes a recorded dispatch's callee declares beyond its result. The
+/// managed durable path retains declared products as its entire effect, so it
+/// asks with `allow_retained_products`; every other write is refused on both
+/// paths.
+fn refuse_declared_writes(
+    subject_ref: &str,
+    project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    effective_caps: &[String],
+    allow_retained_products: bool,
+) -> Result<()> {
     use ryeos_state::objects::{
         ExecutionProjectAuthority, PinnedProjectRealization, PinnedTerminalPublication,
     };
-    let declared_write = if project_authority.workspace_outputs().is_some() {
-        Some("workspace outputs")
-    } else if matches!(
-        project_authority,
-        ExecutionProjectAuthority::PinnedGeneration {
-            realization: PinnedProjectRealization::Cow {
-                terminal_publication: PinnedTerminalPublication::AdvanceHead { .. },
-            },
-            ..
-        }
-    ) {
-        Some("a project generation published as the new head")
-    } else if effective_caps
-        .iter()
-        .any(|cap| cap == ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY)
-    {
-        Some("live project writes")
-    } else {
-        None
-    };
+    let declared_write =
+        if !allow_retained_products && project_authority.workspace_outputs().is_some() {
+            Some("workspace outputs")
+        } else if matches!(
+            project_authority,
+            ExecutionProjectAuthority::PinnedGeneration {
+                realization: PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::AdvanceHead { .. },
+                },
+                ..
+            }
+        ) {
+            Some("a project generation published as the new head")
+        } else if effective_caps
+            .iter()
+            .any(|cap| cap == ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY)
+        {
+            Some("live project writes")
+        } else {
+            None
+        };
     if let Some(write) = declared_write {
         anyhow::bail!(
             "{DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT}: a recorded node's result must be its entire effect; this callee declares {write} (`{subject_ref}`); use a live step for it"
@@ -11863,6 +11885,68 @@ mod tests {
             assert!(message.contains(expected), "{message}");
             assert!(message.contains("`tool:test/audit`"), "{message}");
         }
+    }
+
+    /// The managed durable path retains declared products as its whole effect,
+    /// so it admits them, but a head advance or a live-project write is still a
+    /// write beyond the result and is refused with the same code.
+    #[test]
+    fn a_managed_durable_callee_may_not_advance_the_head_or_write_the_live_project() {
+        use ryeos_state::objects::{
+            EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
+            PinnedTerminalPublication,
+        };
+        let pinned = |terminal_publication| {
+            ExecutionProjectAuthority::pinned(
+                "test-project".to_owned(),
+                Some(PathBuf::from("/tmp/test-project")),
+                "a".repeat(64),
+                PinnedProjectRealization::Cow {
+                    terminal_publication,
+                },
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+        };
+        let execute = vec!["ryeos.execute.tool.test/audit".to_owned()];
+        refuse_declared_writes(
+            "tool:test/audit",
+            &pinned(PinnedTerminalPublication::RetainResult),
+            &execute,
+            true,
+        )
+        .unwrap();
+        let advance = refuse_declared_writes(
+            "tool:test/audit",
+            &pinned(PinnedTerminalPublication::AdvanceHead {
+                head_ref: "main".to_owned(),
+                expected_hash: "b".repeat(64),
+            }),
+            &execute,
+            true,
+        )
+        .expect_err("a managed callee advancing the head is refused");
+        assert!(
+            advance
+                .to_string()
+                .starts_with(DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT),
+            "{advance}"
+        );
+        assert!(advance.to_string().contains("new head"), "{advance}");
+        let live = refuse_declared_writes(
+            "tool:test/audit",
+            &pinned(PinnedTerminalPublication::RetainResult),
+            &[ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY.to_owned()],
+            true,
+        )
+        .expect_err("a managed callee with live-project write authority is refused");
+        assert!(
+            live.to_string()
+                .starts_with(DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT),
+            "{live}"
+        );
+        assert!(live.to_string().contains("live project writes"), "{live}");
     }
 
     fn timed_out_completion() -> ExecutionCompletion {
