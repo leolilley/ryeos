@@ -31,7 +31,7 @@ use lillux::crypto::SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
-    BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
+    ApplyMode, BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
 };
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
@@ -234,6 +234,7 @@ async fn get_signed(b: &DaemonHarness, path: &str) -> (u16, Value) {
 fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedArguments {
     let installed = installed_bundle_names(app_root(b)).expect("installed names");
     BundleApplyStagedArguments {
+        mode: ApplyMode::NextStart,
         name: name.to_owned(),
         staged_digest: digest.to_owned(),
         replace: false,
@@ -506,6 +507,166 @@ async fn ryeos_start_leaves_an_apply_queued_and_uncounted_for_the_daemons_start(
         "the start pass counted an attempt"
     );
     assert!(stage_dir(&b, &digest).is_dir(), "the stage was touched");
+}
+
+/// Run `ryeos <args>` against the harness node's app root, printing text.
+fn ryeos_text(b: &DaemonHarness, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(common::ryeos_binary())
+        .args(args)
+        .env("RYEOS_APP_ROOT", &b.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", b.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos")
+}
+
+fn printed(output: &std::process::Output) -> String {
+    format!(
+        "exit={:?}\nstdout={}\nstderr={}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// The recorded result of the one receipt for `OPERATION` on the stopped or
+/// running node `b`.
+fn only_apply_receipt(b: &DaemonHarness) -> Value {
+    let node = ryeos_node_runtime::identity::NodeIdentity::load(
+        &RuntimeRoot::new(app_root(b).to_path_buf()).node_signing_key_path(),
+    )
+    .expect("node identity");
+    let receipts =
+        ryeos_node::offline_operation::read_receipts(app_root(b), &node).expect("read the ledger");
+    let mut applies: Vec<_> = receipts
+        .receipts
+        .into_iter()
+        .filter(|receipt| receipt.body.request.body.operation == OPERATION)
+        .collect();
+    assert_eq!(applies.len(), 1, "apply receipts: {applies:#?}");
+    applies.remove(0).body.result
+}
+
+/// Point the harness at the node a CLI command started: it binds its own
+/// endpoint, which it publishes in `daemon.json`.
+fn follow_the_cli_started_node(b: &mut DaemonHarness) {
+    b.bind = common::read_actual_bind(&b.state_path.join("daemon.json"))
+        .expect("the CLI-started node published its endpoint");
+}
+
+/// `apply --now` is one command: it queues the request, stops the running
+/// node, starts it so its own startup applies the request, and prints the
+/// receipt. The node it leaves running is the CLI's, not the harness's, so the
+/// test reads the volume and stops it with `ryeos stop`.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_now_stops_and_starts_the_node_and_prints_the_applied_receipt() {
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    assert!(stage_dir(&b, &digest).is_dir());
+
+    let out = ryeos_text(
+        &b,
+        &[
+            "node",
+            "bundle-staging",
+            "apply",
+            "--name",
+            BUNDLE,
+            "--digest",
+            &digest,
+            "--now",
+            "--wait-secs",
+            "60",
+        ],
+    );
+    let text = printed(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.lines().any(|line| line.trim() == "applied"), "{text}");
+
+    let result = only_apply_receipt(&b);
+    assert_eq!(result["outcome"], "applied", "{result:#}");
+    assert_eq!(result["staged_digest"], digest, "{result:#}");
+    assert!(b.state_path.join(".ryeos/bundles").join(BUNDLE).is_dir());
+    assert!(
+        !stage_dir(&b, &digest).exists(),
+        "the stage was not removed"
+    );
+    // The node the command started serves the bundle.
+    follow_the_cli_started_node(&mut b);
+    let listed = listing(&b).await;
+    assert!(is_installed(&listed, BUNDLE), "{listed:#}");
+
+    let stopped = ryeos_text(&b, &["stop"]);
+    assert!(stopped.status.success(), "{}", printed(&stopped));
+}
+
+/// A node that is already stopped is only started: `apply --now` has nothing
+/// to stop, starts the node, and prints the applied receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_now_on_a_stopped_node_only_starts_it() {
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let stopped = ryeos_text(&b, &["stop"]);
+    assert!(stopped.status.success(), "{}", printed(&stopped));
+
+    let out = ryeos_text(
+        &b,
+        &[
+            "node",
+            "bundle-staging",
+            "apply",
+            "--name",
+            BUNDLE,
+            "--digest",
+            &digest,
+            "--now",
+        ],
+    );
+    let text = printed(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.lines().any(|line| line.trim() == "applied"), "{text}");
+    let result = only_apply_receipt(&b);
+    assert_eq!(result["outcome"], "applied", "{result:#}");
+    follow_the_cli_started_node(&mut b);
+    let listed = listing(&b).await;
+    assert!(is_installed(&listed, BUNDLE), "{listed:#}");
+
+    let stopped = ryeos_text(&b, &["stop"]);
+    assert!(stopped.status.success(), "{}", printed(&stopped));
+}
+
+/// A refusal is printed with its closed code and the command exits non-zero;
+/// the node it started keeps running without the bundle.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_now_prints_a_refusal_with_its_code_and_exits_non_zero() {
+    let (b, _fixture) = start_puller().await;
+    let missing = "0".repeat(64);
+
+    let out = ryeos_text(
+        &b,
+        &[
+            "node",
+            "bundle-staging",
+            "apply",
+            "--name",
+            BUNDLE,
+            "--digest",
+            &missing,
+            "--now",
+        ],
+    );
+    let text = printed(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.lines().any(|line| line.trim() == "refused"), "{text}");
+    assert!(text.contains("stage_not_found"), "{text}");
+
+    let result = only_apply_receipt(&b);
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "stage_not_found", "{result:#}");
+    assert!(!b.state_path.join(".ryeos/bundles").join(BUNDLE).exists());
+
+    let stopped = ryeos_text(&b, &["stop"]);
+    assert!(stopped.status.success(), "{}", printed(&stopped));
 }
 
 /// The fingerprint of the key that signed the staged tree's manifest.
