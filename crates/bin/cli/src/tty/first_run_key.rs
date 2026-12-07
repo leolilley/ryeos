@@ -854,13 +854,15 @@ mod tests {
         for confirms in [vec![], vec![false]] {
             let dir = tempfile::tempdir().unwrap();
             put_plain_key(dir.path(), [10; 32]);
-            let mut ui = FakeUi::default();
-            ui.secrets = if confirms.is_empty() {
-                VecDeque::from([None])
-            } else {
-                VecDeque::from([Some("pw".to_owned()), Some("pw".to_owned())])
+            let mut ui = FakeUi {
+                secrets: if confirms.is_empty() {
+                    VecDeque::from([None])
+                } else {
+                    VecDeque::from([Some("pw".to_owned()), Some("pw".to_owned())])
+                },
+                confirms: confirms.into(),
+                ..FakeUi::default()
             };
-            ui.confirms = confirms.into();
             let error = run(&mut ui, dir.path(), &pinner()).unwrap_err();
             assert!(error.downcast_ref::<FirstRunKeyCancelled>().is_some());
             let path = ryeos_engine::roots::RuntimeRoot::new(dir.path().to_path_buf())
