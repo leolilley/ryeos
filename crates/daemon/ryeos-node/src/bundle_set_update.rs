@@ -822,7 +822,7 @@ pub fn prepare_from_cas(
     let catalog_rollback = resolution.admission.rollback;
     let binding = ryeos_app::bundle_publication::ReleasePolicyBinding {
         catalog_namespace: request.catalog_namespace.clone(),
-        bundle_publication_policy_section_digest: self
+        bundle_publication_policy_section_digest: inputs
             .policy
             .release_proof_policy()
             .bundle_publication_policy_section_digest
@@ -835,7 +835,7 @@ pub fn prepare_from_cas(
     let verified = consumer::verify_curated_set(
         &coordinate.set_attestation_hash,
         cas.as_ref(),
-        &inputs.policy,
+        inputs.policy,
         &proof,
         &proof,
         &binding,
@@ -909,7 +909,7 @@ pub fn prepare_from_cas(
             active_selection: expected_active.as_deref(),
         },
         cas.as_ref(),
-        &inputs.policy,
+        inputs.policy,
     )?;
 
     let transaction_id = lillux::sha256_hex(
@@ -1089,10 +1089,7 @@ pub fn live_identities(
     app_root: &Path,
 ) -> anyhow::Result<BTreeMap<String, InstalledBundleIdentity>> {
     let trees = app_root.join(ryeos_engine::AI_DIR).join("bundles");
-    let registrations = self
-        .app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("node/bundles");
+    let registrations = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     let mut out = BTreeMap::new();
     for entry in std::fs::read_dir(&registrations)? {
         let entry = entry?;
