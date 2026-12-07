@@ -680,13 +680,7 @@ async fn drive_operation(
             recovery_family,
         )?;
         let had_launch_contact = progress.target_request_digest.is_some();
-        if progress
-            .workflow_digest
-            .as_deref()
-            .is_some_and(|digest| digest != compiled.digest)
-        {
-            bail!("remote-worker workflow recompilation differs from retained launch contact");
-        }
+        ensure_retained_contact_matches(progress.workflow_digest.as_deref(), &compiled.digest)?;
         progress.workflow_digest = Some(compiled.digest.clone());
         let parameters = compiled.parameters.clone();
         let execution_policy = exact_snapshot_execution_policy(snapshot_hash)?;
@@ -702,13 +696,10 @@ async fn drive_operation(
             "target_product_selections": operation.target_product_selections,
             "target_product_selections_digest": operation.target_product_selections_digest,
         }))?;
-        if progress
-            .target_request_digest
-            .as_deref()
-            .is_some_and(|digest| digest != request_digest)
-        {
-            bail!("remote-worker workflow recompilation differs from retained launch contact");
-        }
+        ensure_retained_contact_matches(
+            progress.target_request_digest.as_deref(),
+            &request_digest,
+        )?;
         progress.target_request_digest = Some(request_digest.clone());
         reconcile_launch_acceptance(
             &state,
@@ -938,6 +929,25 @@ async fn drive_operation(
             Err(typed_remote_http_refusal(error))
         }
     }
+}
+
+/// Stable code of the refusal for a retained workflow whose launch contact
+/// was computed over a different workflow, policy or request than the one the
+/// current source compiles. The cure is to start the workflow again.
+const RETAINED_CONTACT_DIFFERS_CODE: &str = "remote_worker_retained_contact_differs";
+
+/// `Ok` when nothing was retained or the retained digest equals the
+/// recompiled one; otherwise the typed 409 refusal.
+fn ensure_retained_contact_matches(retained: Option<&str>, recompiled: &str) -> Result<()> {
+    if retained.is_some_and(|digest| digest != recompiled) {
+        return Err(anyhow::Error::new(typed_refusal(
+            RETAINED_CONTACT_DIFFERS_CODE,
+            409,
+            "remote-worker workflow recompilation differs from retained launch contact; \
+             cancel this workflow operation and start the workflow again",
+        )));
+    }
+    Ok(())
 }
 
 /// A target node's HTTP refusal (no grant, a missing scope, a rejected
@@ -3010,7 +3020,7 @@ fn exact_snapshot_execution_policy(
     let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { source, .. } =
         &mut policy.project
     else {
-        unreachable!("local pinned-capture constructor is pinned")
+        bail!("the local pinned-capture policy is not pinned");
     };
     *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
         hash: snapshot_hash.to_owned(),
@@ -3024,7 +3034,7 @@ fn exact_snapshot_execution_policy(
         ..
     } = &mut policy.environment
     else {
-        unreachable!("local pinned-capture constructor uses a project overlay")
+        bail!("the local pinned-capture policy does not use a project overlay");
     };
     *include_operator_vault = false;
     policy.validate()?;
@@ -3141,6 +3151,24 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_retained_contact_over_another_digest_is_a_typed_refusal() {
+        // Nothing retained, or the same digest: accepted.
+        ensure_retained_contact_matches(None, "new").unwrap();
+        ensure_retained_contact_matches(Some("new"), "new").unwrap();
+        // A START retained before a policy change carries the old digest.
+        let refused = ensure_retained_contact_matches(Some("old"), "new").unwrap_err();
+        match crate::handler_error::extract_handler_error(&refused) {
+            Some(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "remote_worker_retained_contact_differs");
+                assert_eq!(status, 409);
+                assert_eq!(body["code"], "remote_worker_retained_contact_differs");
+                assert_eq!(body["retryable"], false);
+            }
+            other => panic!("unexpected extraction: {other:?}"),
+        }
+    }
+
     #[test]
     fn start_launch_policy_does_not_expose_the_operator_vault() {
         let policy = exact_snapshot_execution_policy(&"a".repeat(64)).unwrap();

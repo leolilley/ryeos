@@ -110,6 +110,14 @@ A host below the floor is refused on one line that ends with the fix, and `ryeos
 
 A node started with `--app-root` and no matching `RYEOS_APP_ROOT` could write its local operator's project list, ryeos-ui settings, recent list and terminal home under the user's default data directory (`.local/share/ryeos`). Every node started with `ryeos start` was such a node, because its daemon runs under the host service with no `RYEOS_APP_ROOT`. Those files stay there; this release no longer reads or writes them. To keep them, move `.ryeos/config/projects.yaml`, the ryeos-ui settings `.ryeos/config/ryeos-ui.yaml`, and the ryeos-ui and ryeos-tty state files (`.ryeos/state/ryeos-ui/recent.yaml`, `.ryeos/state/ryeos-tty/home.yaml`) into the node's own app root, with the node stopped.
 
+## Remote worker start without the operator vault
+
+`ryeos remote worker run` now asks the target to launch the workflow with the project overlay that does not expose the target's operator vault, so the delegated principal needs no `ryeos.use.vault.operator` grant on the target. The worker still takes its credential from the target's own profile. A workflow operation started by an earlier build and not yet finished carries a launch contact computed over the old policy; the source refuses to continue it with the typed `remote_worker_retained_contact_differs` (HTTP 409).
+
+Detector: none: runtime remote-worker operations are rows of the node's sync-job store that no upgrade detector reads; only `resume` of an unfinished operation meets the refusal.
+Operator steps:
+- Cancel the unfinished workflow operation named in the refusal and start the workflow again with `ryeos remote worker run`; a finished operation and its receipt are unaffected.
+
 ## Cuts
 
 ### clean-cut
