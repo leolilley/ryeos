@@ -132,8 +132,8 @@ pub fn refuse_member_launch_capability(
 }
 
 /// Whether `grant` is judged by membership: issued by an admission token, not
-/// a peer node's, and not the operator's own key. A key linked to the operator's owner is judged
-/// by membership like any other.
+/// a peer node's, and not the operator's own key. Another key of the
+/// operator's principal is judged by membership like any other.
 fn judged_by_membership(
     state: &AppState,
     grant: &VerifiedAuthorizedKeyGrant,

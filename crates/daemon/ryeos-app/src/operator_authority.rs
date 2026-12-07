@@ -110,9 +110,9 @@ pub fn requesting_key(requested_by: &ryeos_engine::contracts::EffectivePrincipal
 /// Whether `key` (`fp:<hex>`) may receive the node's own secrets: the
 /// configured operator key, or a key this node's signer registry holds as an
 /// active `Operator`-role signer. A retired or revoked signer is refused, and
-/// so is a key that reaches the operator's principal only by a key link or a
-/// pinned record with no signer entry of its own: a link carries ownership,
-/// not authority.
+/// so is a key that reaches the operator's principal only by a pinned record
+/// with no signer entry of its own: a record carries ownership, not
+/// authority.
 pub fn may_receive_node_secrets(
     app_root: &std::path::Path,
     trust_store: &ryeos_engine::trust::TrustStore,
@@ -124,8 +124,8 @@ pub fn may_receive_node_secrets(
 /// Whether `key` (`fp:<hex>`) is the node's configured operator key or a key
 /// this node's signer registry holds as an active `Operator`-role signer. A
 /// retired or revoked signer is not, and neither is a key that reaches the
-/// operator's principal only by a key link or a pinned record: a link carries
-/// ownership, not authority, and a linked device key acts only on its own
+/// operator's principal only by a pinned record: a record carries ownership,
+/// not authority, and a device key the record adds acts only on its own
 /// grant. A failure to load the operator identity is never the operator.
 ///
 /// This is the one operator judgement. It is key-only, so it serves places
@@ -244,8 +244,8 @@ pub fn disclosure_class_for_key(
 
 /// Require a verified key that passes [`is_operator_key`], arriving as a
 /// local client or as an origin-bound `remote_principal`. Admission never reads
-/// the target-local private key. A key linked to the operator's owner is not
-/// the operator: it acts only on its own grant.
+/// the target-local private key. Another key of the operator's principal is
+/// not the operator: it acts only on its own grant.
 pub fn require_admitted_operator(
     state: &AppState,
     context: &HandlerContext,
