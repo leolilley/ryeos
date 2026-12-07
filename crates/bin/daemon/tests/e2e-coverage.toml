@@ -512,6 +512,10 @@ covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
+[tests.node_descriptor_e2e]
+covers = ["ryeos-api"]
+paths = ["crates/daemon/ryeos-api/src/published/node.rs", "crates/daemon/ryeos-api/src/remote/descriptor.rs", "crates/daemon/ryeos-api/src/remote/descriptor_fetch.rs", "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs"]
+
 [tests.operator_service_graph_caller_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/operator_authority.rs"]

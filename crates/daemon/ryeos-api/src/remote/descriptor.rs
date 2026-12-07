@@ -1,4 +1,4 @@
-//! Remote descriptor v2: a node-signed trust pin a remote operator hands to
+//! Remote descriptor v3: a node-signed trust pin a remote operator hands to
 //! other operators, and the in-daemon builder that produces it.
 //!
 //! The descriptor binds the remote's name, URL, site identity, vault
@@ -16,7 +16,11 @@ use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
 
 /// The only descriptor version this build reads and writes.
-pub const REMOTE_DESCRIPTOR_VERSION: u32 = 2;
+pub const REMOTE_DESCRIPTOR_VERSION: u32 = 3;
+
+/// The keyless lanes a descriptor may say the node serves. A name outside
+/// this list is refused when a descriptor is built.
+pub const KNOWN_SERVED_LANES: &[&str] = &["publication"];
 
 /// The one descriptor type, read and written by every party.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +47,16 @@ pub struct RemoteDescriptor {
     pub admission: Option<AdmissionDescriptor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<ProviderDescriptor>,
+    /// When the operator issued this descriptor, in unix seconds. Advice
+    /// for a reader; no pin expires by it.
+    pub issued_at: u64,
+    /// The distributed-substrate protocol versions this node speaks.
+    pub protocol_versions: Vec<u64>,
+    /// The keyless lanes this node serves (`publication`: the `/published`
+    /// reads). Advice only: a reader still verifies every signature itself,
+    /// and the live list is read from the lane, not from here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub serves: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,6 +92,8 @@ pub enum RemoteDescriptorError {
     WrongSigner { signer: String, pinned: String },
     /// The content or signature does not verify under the pinned key.
     Tampered(String),
+    /// A valid descriptor of a node other than the one the reader pinned.
+    FingerprintUnpinned { found: String, expected: String },
 }
 
 impl RemoteDescriptorError {
@@ -87,6 +103,7 @@ impl RemoteDescriptorError {
             Self::Malformed(_) => "remote_descriptor_malformed",
             Self::WrongSigner { .. } => "remote_descriptor_wrong_signer",
             Self::Tampered(_) => "remote_descriptor_tampered",
+            Self::FingerprintUnpinned { .. } => "remote_descriptor_fingerprint_unpinned",
         }
     }
 }
@@ -116,11 +133,71 @@ impl std::fmt::Display for RemoteDescriptorError {
                 "remote_descriptor_tampered: the descriptor {reason}. It was edited after \
                  signing or is damaged. {CURE}"
             ),
+            Self::FingerprintUnpinned { found, expected } => write!(
+                f,
+                "remote_descriptor_fingerprint_unpinned: the descriptor is a valid one for node \
+                 key {found}, not the pinned {expected}. Nothing was kept. Check the URL and the \
+                 fingerprint with the remote operator"
+            ),
         }
     }
 }
 
 impl std::error::Error for RemoteDescriptorError {}
+
+/// Where the descriptor the operator last issued is kept: node state, read by
+/// the keyless `/published/node` route.
+pub fn issued_descriptor_path(app_root: &std::path::Path) -> std::path::PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
+        .state()
+        .join("issued-remote-descriptor.yaml")
+}
+
+/// File mode of the issued descriptor: it is public, and the mode is set
+/// when the file is published, never left to the umask.
+const ISSUED_DESCRIPTOR_MODE: u32 = 0o644;
+
+/// Keep `signed_text` as this node's issued descriptor, replacing the last.
+pub fn store_issued_descriptor(app_root: &std::path::Path, signed_text: &str) -> Result<()> {
+    lillux::atomic_fs::atomic_write_with_mode(
+        &issued_descriptor_path(app_root),
+        signed_text.as_bytes(),
+        ISSUED_DESCRIPTOR_MODE,
+    )
+    .map_err(|e| anyhow::anyhow!("failed to store the issued descriptor: {e}"))
+}
+
+/// The issued descriptor text, `None` when the operator has issued none.
+pub fn read_issued_descriptor(app_root: &std::path::Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(issued_descriptor_path(app_root)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+const VAULT_FINGERPRINT_TAG: &str = "sha256:";
+
+/// The one wire form of a vault fingerprint, `sha256:<hex>` (decision 101):
+/// what a v3 descriptor carries and what the live `/public-key` answer
+/// reports. The node's own state holds the bare hex; this is the only place
+/// it is tagged, and nothing reads the bare form off the wire.
+pub fn tagged_vault_fingerprint(bare_hex: &str) -> String {
+    format!("{VAULT_FINGERPRINT_TAG}{bare_hex}")
+}
+
+/// Whether two wire vault fingerprints are the same value. Both sides are
+/// the tagged form; a bare value never equals a tagged one, so a peer that
+/// still answers bare is a mismatch, not a second accepted shape.
+pub fn vault_fingerprints_match(a: &str, b: &str) -> bool {
+    a == b
+}
+
+/// The content-hash identity of a signed descriptor document: the tagged
+/// SHA-256 of its exact text.
+pub fn descriptor_id(signed_text: &str) -> String {
+    format!("sha256:{}", lillux::sha256_hex(signed_text.as_bytes()))
+}
 
 impl RemoteDescriptor {
     /// Render the signed document.
@@ -142,6 +219,15 @@ impl RemoteDescriptor {
                 "version {} is not supported",
                 descriptor.version
             )));
+        }
+        if descriptor
+            .vault_fingerprint
+            .strip_prefix(VAULT_FINGERPRINT_TAG)
+            .is_none_or(str::is_empty)
+        {
+            return Err(RemoteDescriptorError::Malformed(
+                "vault_fingerprint must be written sha256:<hex>".to_owned(),
+            ));
         }
         let key = decode_node_key(&descriptor.node.public_key)
             .map_err(|e| RemoteDescriptorError::Malformed(format!("node.public_key: {e}")))?;
@@ -171,6 +257,34 @@ impl RemoteDescriptor {
                 tamper_reason(&other).to_string(),
             )),
         }
+    }
+}
+
+impl RemoteDescriptor {
+    /// Parse a signed descriptor and require that its node key is the one the
+    /// reader pinned out of band (`expected` is a fingerprint, with or without
+    /// a `fp:` prefix). The fingerprint is compared after the signature
+    /// verifies, so a forged document is told apart from a genuine one of
+    /// another node.
+    pub fn parse_signed_pinned(text: &str, expected: &str) -> Result<Self, RemoteDescriptorError> {
+        let descriptor = Self::parse_signed(text)?;
+        // The body names the node it describes: its site is the site of the
+        // key that signed it, so one node cannot serve another's descriptor
+        // as its own.
+        if descriptor.site_id != format!("site:{}", descriptor.node.fingerprint) {
+            return Err(RemoteDescriptorError::Malformed(format!(
+                "site_id {} is not the site of node {}",
+                descriptor.site_id, descriptor.node.fingerprint
+            )));
+        }
+        let expected = expected.strip_prefix("fp:").unwrap_or(expected);
+        if descriptor.node.fingerprint != expected {
+            return Err(RemoteDescriptorError::FingerprintUnpinned {
+                found: descriptor.node.fingerprint,
+                expected: expected.to_owned(),
+            });
+        }
+        Ok(descriptor)
     }
 }
 
@@ -212,6 +326,9 @@ pub struct DescriptorRequest {
     pub capabilities: Vec<String>,
     pub admission_mode: Option<String>,
     pub provider_name: Option<String>,
+    /// Keyless lanes to say this node serves; each must be in
+    /// `KNOWN_SERVED_LANES`.
+    pub serves: Vec<String>,
 }
 
 /// Build and sign the descriptor of this node. The hosted-node policy decides
@@ -269,6 +386,23 @@ pub fn build_signed_descriptor(
             bail!("admission_mode cannot be advertised while hosted-node admission is disabled")
         }
     };
+    let mut serves = request
+        .serves
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    serves.sort();
+    serves.dedup();
+    if let Some(unknown) = serves
+        .iter()
+        .find(|lane| !KNOWN_SERVED_LANES.contains(&lane.as_str()))
+    {
+        bail!(
+            "serves lane `{unknown}` is not one this node knows (known: {})",
+            KNOWN_SERVED_LANES.join(", ")
+        );
+    }
     let provider = request.provider_name.and_then(|name| {
         let name = name.trim().to_string();
         (!name.is_empty()).then_some(ProviderDescriptor { name })
@@ -278,7 +412,7 @@ pub fn build_signed_descriptor(
         name: name.to_string(),
         url,
         site_id: identity.site_id(),
-        vault_fingerprint: vault_fingerprint.to_string(),
+        vault_fingerprint: tagged_vault_fingerprint(vault_fingerprint),
         ingest_ignore: Some(ryeos_app::ignore::IgnoreConfig {
             patterns: hosted_policy.ingest_ignore_patterns.clone(),
         }),
@@ -293,6 +427,9 @@ pub fn build_signed_descriptor(
         capabilities,
         admission,
         provider,
+        issued_at: lillux::time::unix_secs_now(),
+        protocol_versions: vec![crate::remote::client::DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION],
+        serves,
     };
     let yaml = descriptor.render_signed(identity.signing_key())?;
     Ok((descriptor, yaml))
@@ -418,6 +555,138 @@ mod tests {
         let mut other_mode = request("https://node.example.com");
         other_mode.admission_mode = Some("provider_session".into());
         assert!(refuse(other_mode, policy(true, true)).contains("supports only one_time_token"));
+    }
+
+    #[test]
+    fn built_descriptor_states_its_protocol_lanes_and_issue_time() {
+        let (_dir, identity) = identity();
+        let mut asked = request("https://node.example.com");
+        asked.serves = vec![" publication ".into(), "publication".into()];
+        let before = lillux::time::unix_secs_now();
+        let (descriptor, yaml) =
+            build_signed_descriptor(asked, &identity, "sha256:vault", &policy(true, true)).unwrap();
+        assert_eq!(descriptor.version, 3);
+        assert_eq!(
+            descriptor.protocol_versions,
+            [crate::remote::client::DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION]
+        );
+        assert_eq!(descriptor.serves, ["publication"]);
+        assert!(descriptor.issued_at >= before);
+        assert_eq!(RemoteDescriptor::parse_signed(&yaml).unwrap(), descriptor);
+    }
+
+    #[test]
+    fn an_unknown_served_lane_is_refused() {
+        let (_dir, identity) = identity();
+        let mut asked = request("https://node.example.com");
+        asked.serves = vec!["telemetry".into()];
+        let err = build_signed_descriptor(asked, &identity, "sha256:vault", &policy(true, true))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("`telemetry` is not one this node knows"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn descriptor_id_is_the_tagged_hash_of_the_exact_text() {
+        let (_dir, identity) = identity();
+        let (_, yaml) = build("https://node.example.com", &identity);
+        let id = descriptor_id(&yaml);
+        assert!(id.starts_with("sha256:"));
+        assert_eq!(id, descriptor_id(&yaml));
+        assert_eq!(
+            id,
+            format!("sha256:{}", lillux::sha256_hex(yaml.as_bytes()))
+        );
+        assert_ne!(id, descriptor_id(&format!("{yaml}\n")));
+    }
+
+    #[test]
+    fn a_version_2_descriptor_is_refused_with_the_re_export_cure() {
+        let (_dir, identity) = identity();
+        let (mut descriptor, _) = build("https://node.example.com", &identity);
+        descriptor.version = 2;
+        let v2 = descriptor.render_signed(identity.signing_key()).unwrap();
+        let err = RemoteDescriptor::parse_signed(&v2).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_malformed");
+        assert!(err.to_string().contains("ryeos remote-descriptor"));
+    }
+
+    #[test]
+    fn a_descriptor_with_a_bare_vault_fingerprint_is_refused_at_parse() {
+        let (_dir, identity) = identity();
+        let (mut descriptor, _) = build("https://node.example.com", &identity);
+        descriptor.vault_fingerprint = "a".repeat(64);
+        let bare = descriptor.render_signed(identity.signing_key()).unwrap();
+        let err = RemoteDescriptor::parse_signed(&bare).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_malformed");
+        assert!(err.to_string().contains("sha256:<hex>"), "{err}");
+    }
+
+    #[test]
+    fn the_issued_descriptor_is_kept_and_read_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_issued_descriptor(dir.path()).unwrap(), None);
+        std::fs::create_dir_all(issued_descriptor_path(dir.path()).parent().unwrap()).unwrap();
+        store_issued_descriptor(dir.path(), "first").unwrap();
+        store_issued_descriptor(dir.path(), "second").unwrap();
+        assert_eq!(
+            read_issued_descriptor(dir.path()).unwrap().as_deref(),
+            Some("second")
+        );
+    }
+
+    #[test]
+    fn a_descriptor_of_another_node_is_refused_against_the_pinned_fingerprint() {
+        let (_dir, identity) = identity();
+        let (descriptor, yaml) = build("https://node.example.com", &identity);
+        let fp = descriptor.node.fingerprint.clone();
+        assert_eq!(
+            RemoteDescriptor::parse_signed_pinned(&yaml, &fp).unwrap(),
+            descriptor
+        );
+        assert!(RemoteDescriptor::parse_signed_pinned(&yaml, &format!("fp:{fp}")).is_ok());
+        let err = RemoteDescriptor::parse_signed_pinned(&yaml, &"0".repeat(64)).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_fingerprint_unpinned");
+        // An edited document is still told apart from a genuine other node's.
+        let edited = yaml.replace("https://node.example.com", "https://evil.example.com");
+        let err = RemoteDescriptor::parse_signed_pinned(&edited, &"0".repeat(64)).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_tampered");
+    }
+
+    #[test]
+    fn a_descriptor_whose_site_is_another_nodes_is_refused() {
+        let (_dir, identity) = identity();
+        let (mut descriptor, _) = build("https://node.example.com", &identity);
+        descriptor.site_id = format!("site:{}", "0".repeat(64));
+        let forged = descriptor.render_signed(identity.signing_key()).unwrap();
+        let fp = descriptor.node.fingerprint.clone();
+        let err = RemoteDescriptor::parse_signed_pinned(&forged, &fp).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_malformed");
+        assert!(err.to_string().contains("is not the site of node"), "{err}");
+    }
+
+    #[test]
+    fn the_vault_fingerprint_has_one_tagged_wire_form() {
+        assert_eq!(tagged_vault_fingerprint("abc"), "sha256:abc");
+        assert!(vault_fingerprints_match("sha256:abc", "sha256:abc"));
+        // One form only: a bare value is not the tagged one.
+        assert!(!vault_fingerprints_match("abc", "sha256:abc"));
+        assert!(!vault_fingerprints_match("sha256:abc", "sha256:abd"));
+        let (_dir, identity) = identity();
+        let (descriptor, _) = build_signed_descriptor(
+            request("https://node.example.com"),
+            &identity,
+            &"a".repeat(64),
+            &policy(true, true),
+        )
+        .unwrap();
+        assert_eq!(
+            descriptor.vault_fingerprint,
+            format!("sha256:{}", "a".repeat(64))
+        );
     }
 
     #[test]

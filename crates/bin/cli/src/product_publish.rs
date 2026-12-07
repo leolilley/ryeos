@@ -128,7 +128,7 @@ pub(crate) async fn run(
                 console.text(&error.render().to_string())?;
                 return Ok(());
             }
-            _ => return Err(local(error.to_string())),
+            _ => return Err(usage(error.to_string())),
         },
     };
     let plan = PublishPlan {
@@ -196,9 +196,10 @@ pub(crate) async fn publish<N: NodeCommands>(
         }
     };
     let resume = |error: CliError| {
-        local(format!(
-            "{error}; the producer thread is {thread_id}: resume with --from-thread {thread_id}"
-        ))
+        refused(
+            format!("{error}; the producer thread is {thread_id}"),
+            format!("resume with --from-thread {thread_id}"),
+        )
     };
     let thread = wait_for_thread(node, timing, &thread_id)
         .await
@@ -226,7 +227,7 @@ pub(crate) async fn publish<N: NodeCommands>(
     ) {
         (Some("captured"), Some(witness)) => witness,
         (state, _) => {
-            return Err(resume(local(format!(
+            return Err(resume(node_bug(format!(
                 "capture of product '{}' ended {}, not captured with a witness",
                 plan.product_name,
                 state.unwrap_or("without a state")
@@ -243,13 +244,13 @@ pub(crate) async fn publish<N: NodeCommands>(
     if find_key(&admitted, "subject_hash").as_deref() != Some(witness.as_str())
         || find_key(&admitted, "claim").as_deref() != Some("accepted")
     {
-        return Err(resume(local(format!(
+        return Err(resume(node_bug(format!(
             "the admission does not name witness {witness} as accepted: {admitted}"
         ))));
     }
     let admission = find_key(&admitted, "attestation_hash")
         .filter(|hash| is_hash(hash))
-        .ok_or_else(|| resume(local("the admission result has no attestation_hash")))?;
+        .ok_or_else(|| resume(node_bug("the admission result has no attestation_hash")))?;
 
     let mut result = json!({
         "producer_ref": plan.producer_ref,
@@ -275,11 +276,11 @@ pub(crate) async fn publish<N: NodeCommands>(
         .await
         .map_err(resume)?;
     let acceptance = hash_field(&pushed, "acceptance_hash")
-        .ok_or_else(|| resume(local("the push returned no acceptance_hash")))?;
+        .ok_or_else(|| resume(node_bug("the push returned no acceptance_hash")))?;
     if let Some(accepted) = hash_field(&pushed, "witness_hash")
         && accepted != witness
     {
-        return Err(resume(local(format!(
+        return Err(resume(node_bug(format!(
             "remote {remote} accepted witness {accepted}, not {witness}"
         ))));
     }
@@ -312,15 +313,19 @@ async fn activate<N: NodeCommands>(
             return Ok(());
         }
         if matches!(state, "failed" | "cancelled") {
-            return Err(local(format!(
-                "activation {activation} ended {state}: {out}"
-            )));
+            return Err(refused(
+                format!("activation {activation} ended {state}: {out}"),
+                crate::error::fix::RESULT,
+            ));
         }
         if waited >= timing.timeout {
-            return Err(local(format!(
-                "activation {activation} did not complete within {}s (state {state})",
-                timing.timeout.as_secs()
-            )));
+            return Err(refused(
+                format!(
+                    "activation {activation} did not complete within {}s (state {state})",
+                    timing.timeout.as_secs()
+                ),
+                "retry the publish; if it times out again, run `ryeos node doctor`",
+            ));
         }
         node.pause(timing.poll).await;
         waited += timing.poll;
@@ -343,7 +348,7 @@ async fn launch<N: NodeCommands>(node: &mut N, plan: &PublishPlan) -> Result<Str
         .get("thread_id")
         .and_then(Value::as_str)
         .ok_or_else(|| {
-            local(format!(
+            node_bug(format!(
                 "the producer launch was accepted without a thread_id: {launched}"
             ))
         })?
@@ -375,17 +380,26 @@ async fn wait_for_thread<N: NodeCommands>(
             .to_owned();
         if TERMINAL.contains(&status.as_str()) {
             if status != "completed" {
-                return Err(local(format!(
-                    "producer thread {thread_id} ended {status}, so there is no product to capture"
-                )));
+                return Err(refused(
+                    format!(
+                        "producer thread {thread_id} ended {status}, so there is no product to capture"
+                    ),
+                    crate::error::fix::RESULT,
+                ));
             }
             return Ok(view);
         }
         if waited >= timing.timeout {
-            return Err(local(format!(
-                "producer thread {thread_id} is not terminal after {}s (status {status})",
-                timing.timeout.as_secs()
-            )));
+            return Err(refused(
+                format!(
+                    "producer thread {thread_id} is not terminal after {}s (status {status})",
+                    timing.timeout.as_secs()
+                ),
+                format!(
+                    "it may still finish: follow it with `ryeos thread tail {thread_id}`, then \
+                     resume with --from-thread {thread_id}"
+                ),
+            ));
         }
         node.pause(timing.poll).await;
         waited += timing.poll;
@@ -420,10 +434,21 @@ fn find_key(value: &Value, key: &str) -> Option<String> {
     }
 }
 
-fn local(detail: impl Into<String>) -> CliError {
+fn refused(detail: impl Into<String>, fix: impl Into<String>) -> CliError {
     CliError::Local {
         detail: detail.into(),
+        fix: fix.into(),
     }
+}
+
+/// The arguments did not fit the command.
+fn usage(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::USAGE)
+}
+
+/// The node's answer was not what this CLI and the node agree on.
+fn node_bug(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::BUG)
 }
 
 struct DaemonCommands<'a> {
@@ -628,10 +653,14 @@ mod tests {
             &timing(),
         )
         .await
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("ended refused"), "{error}");
-        assert!(error.contains("--from-thread T-producer"), "{error}");
+        .unwrap_err();
+        assert!(error.to_string().contains("ended refused"), "{error}");
+        assert!(error.to_string().contains("T-producer"), "{error}");
+        assert_eq!(
+            error.diagnostic().fix(),
+            Some("resume with --from-thread T-producer"),
+            "{error:?}"
+        );
         assert_eq!(node.calls.len(), 2, "nothing after the failed capture");
     }
 

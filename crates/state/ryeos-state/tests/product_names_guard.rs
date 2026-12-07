@@ -46,6 +46,7 @@ const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/codex_device_login.rs",
         word: "codex",
+        // A failed login's fix names the command to re-run once, in LOGIN_VERB.
         count: 10,
         removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
