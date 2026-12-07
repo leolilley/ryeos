@@ -406,22 +406,49 @@ where
 
 // ── Signer registry fixtures ────────────────────────────────────────
 
-/// Write the minimal public identity document for `node_key` under
-/// `app_root` unless the node already has one, so a fixture that created
-/// only the private key can load the signer registry.
-pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &VerifyingKey) {
+/// Write the node's self-signed public identity document for `node_key`
+/// under `app_root` unless the node already has one, so a fixture that
+/// created only the private key can load the signer registry and its
+/// unopened node fingerprint cross-checks. The document is the one a node
+/// writes: its canonical body signed by the node key.
+pub fn write_node_public_identity(
+    app_root: &std::path::Path,
+    node_key: &lillux::crypto::SigningKey,
+) {
+    use lillux::crypto::Signer as _;
     let public_path = crate::trust::node_public_identity_path(app_root);
     if public_path.exists() {
         return;
     }
+    let node_vk = node_key.verifying_key();
+    let principal_id = format!("fp:{}", crate::trust::compute_fingerprint(&node_vk));
+    let signing_key = format!(
+        "ed25519:{}",
+        base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
+    );
+    let created_at = "2026-01-01T00:00:00Z";
+    let payload = lillux::canonical_json(&serde_json::json!({
+        "kind": "identity/v1",
+        "principal_id": principal_id,
+        "signing_key": signing_key,
+        "created_at": created_at,
+    }))
+    .expect("canonical fixture public identity");
+    let signature = node_key.sign(payload.as_bytes());
     let doc = serde_json::json!({
         "kind": "identity/v1",
-        "principal_id": format!("fp:{}", crate::trust::compute_fingerprint(node_vk)),
-        "signing_key": format!(
-            "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
-        ),
+        "principal_id": principal_id,
+        "signing_key": signing_key,
+        "created_at": created_at,
+        "_signature": {
+            "signer": principal_id,
+            "sig": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            "signed_at": created_at,
+        },
     });
+    if let Some(parent) = public_path.parent() {
+        std::fs::create_dir_all(parent).expect("create fixture identity dir");
+    }
     std::fs::write(&public_path, doc.to_string()).expect("write fixture public identity");
 }
 
@@ -446,7 +473,7 @@ pub fn pin_signer(
     } else {
         lillux::crypto::create_signing_key(&key_path).expect("create fixture node key")
     };
-    write_node_public_identity(app_root, &node_key.verifying_key());
+    write_node_public_identity(app_root, &node_key);
     pin_signer_with_node_key(app_root, &node_key, verifying_key, label, role, scope)
 }
 

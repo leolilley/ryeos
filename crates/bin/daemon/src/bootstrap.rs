@@ -143,6 +143,27 @@ pub fn verify_initialized(config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Open the node key and establish it for this process: the opened key, the
+/// key file's clear header and the node's verified public identity must all
+/// name one key, or the start is refused `node_identity_mismatch`. From here
+/// on every trust decision in this process uses the opened key's fingerprint
+/// from memory. A public identity that is absent is first written from the
+/// opened key, as daemon-local repair writes it. A node with no key file is
+/// left to the init checks, which refuse it with their guidance.
+pub fn establish_node_identity(config: &Config) -> Result<Option<NodeIdentity>> {
+    if !config.node_signing_key_path.exists() {
+        return Ok(None);
+    }
+    let node_identity = NodeIdentity::load(&config.node_signing_key_path)?;
+    let identity_path = ryeos_engine::trust::node_public_identity_path(&config.app_root);
+    if !identity_path.exists() {
+        node_identity.write_public_identity(&identity_path)?;
+    }
+    ryeos_node_runtime::identity::establish_opened_node_identity(&config.app_root, &node_identity)
+        .context("the node identity sources disagree; the daemon does not start")?;
+    Ok(Some(node_identity))
+}
+
 /// Repair daemon-local artifacts after init-state verification.
 ///
 /// `ryeos init` is the single authoritative path for operator artifacts
@@ -204,6 +225,8 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
         node_identity.write_public_identity(&identity_path)?;
         tracing::info!(path = %identity_path.display(), "wrote node public identity");
     }
+    ryeos_node_runtime::identity::establish_opened_node_identity(&config.app_root, &node_identity)
+        .context("the node identity sources disagree; the daemon does not start")?;
 
     // ── 4b. Signer registry. A bad record refuses startup with its typed
     //    code. The pinned operator must have a record in it. ──
@@ -798,5 +821,142 @@ mod runtime_socket_pin_tests {
         assert_eq!(source.matches(&control).count(), 1);
         let withheld = format!("daemon_socket,{control}node_policy");
         assert!(source.contains(&withheld));
+    }
+}
+
+#[cfg(test)]
+mod node_identity_start_tests {
+    use super::*;
+    use ryeos_node_runtime::identity::{
+        NODE_IDENTITY_MISMATCH, NodeIdentityRefusal, node_fingerprint_for_trust,
+    };
+
+    fn config_for(root: &Path) -> Config {
+        Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: root.join("runtime.sqlite3"),
+            uds_path: root.join("test.sock"),
+            app_root: root.to_path_buf(),
+            node_signing_key_path: ryeos_engine::roots::RuntimeRoot::new(root.to_path_buf())
+                .node_signing_key_path(),
+            authorized_keys_dir: root.join("auth"),
+        }
+    }
+
+    /// A node root with an openable key file and, unless `public` is false,
+    /// its self-signed public identity.
+    fn node(public: bool) -> (tempfile::TempDir, Config, NodeIdentity) {
+        let root = tempfile::tempdir().unwrap();
+        let config = config_for(root.path());
+        fs::create_dir_all(config.node_signing_key_path.parent().unwrap()).unwrap();
+        let identity = NodeIdentity::create(&config.node_signing_key_path).unwrap();
+        if public {
+            identity
+                .write_public_identity(&ryeos_engine::trust::node_public_identity_path(root.path()))
+                .unwrap();
+        }
+        (root, config, identity)
+    }
+
+    fn swap_header(config: &Config, other: &lillux::crypto::SigningKey) {
+        use base64::Engine as _;
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config.node_signing_key_path).unwrap()).unwrap();
+        document["public"] = serde_json::Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        fs::write(
+            &config.node_signing_key_path,
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn swap_public_identity(root: &Path, other: &lillux::crypto::SigningKey) {
+        NodeIdentity::from_signing_key(other.clone())
+            .unwrap()
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(root))
+            .unwrap();
+    }
+
+    fn code(error: &anyhow::Error) -> Option<&'static str> {
+        NodeIdentityRefusal::find(error).map(NodeIdentityRefusal::code)
+    }
+
+    #[test]
+    fn an_untampered_node_starts_and_decides_trust_with_the_opened_key() {
+        let (root, config, identity) = node(true);
+        let opened = establish_node_identity(&config).unwrap().unwrap();
+        assert_eq!(opened.fingerprint(), identity.fingerprint());
+        assert_eq!(
+            node_fingerprint_for_trust(root.path()).unwrap(),
+            identity.fingerprint()
+        );
+    }
+
+    #[test]
+    fn an_absent_public_identity_is_written_from_the_opened_key() {
+        let (root, config, identity) = node(false);
+        establish_node_identity(&config).unwrap().unwrap();
+        assert!(ryeos_engine::trust::node_public_identity_path(root.path()).is_file());
+        assert_eq!(
+            node_fingerprint_for_trust(root.path()).unwrap(),
+            identity.fingerprint()
+        );
+    }
+
+    #[test]
+    fn a_node_with_no_key_file_is_left_to_the_init_checks() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            establish_node_identity(&config_for(root.path()))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_public_identity_for_another_key_refuses_the_start_typed() {
+        let (root, config, _identity) = node(true);
+        swap_public_identity(
+            root.path(),
+            &lillux::crypto::SigningKey::from_bytes(&[51u8; 32]),
+        );
+        let refused = establish_node_identity(&config).unwrap_err();
+        assert_eq!(code(&refused), Some(NODE_IDENTITY_MISMATCH), "{refused:#}");
+    }
+
+    #[test]
+    fn a_header_only_swap_refuses_the_start() {
+        let (root, config, _identity) = node(true);
+        swap_header(
+            &config,
+            &lillux::crypto::SigningKey::from_bytes(&[52u8; 32]),
+        );
+        // The header is bound into the sealed key file, so the key no longer
+        // opens; either way the start is refused and nothing is established.
+        establish_node_identity(&config).unwrap_err();
+        let unopened = node_fingerprint_for_trust(root.path()).unwrap_err();
+        assert_eq!(
+            code(&unopened),
+            Some(NODE_IDENTITY_MISMATCH),
+            "{unopened:#}"
+        );
+    }
+
+    #[test]
+    fn a_header_and_public_identity_swap_agrees_unopened_but_refuses_the_start() {
+        let (root, config, _identity) = node(true);
+        let other = lillux::crypto::SigningKey::from_bytes(&[53u8; 32]);
+        swap_header(&config, &other);
+        swap_public_identity(root.path(), &other);
+        establish_node_identity(&config).unwrap_err();
+        // Nothing was established: the grant-nothing read sees two agreeing
+        // sources, which is all a stopped-node check can see.
+        assert_eq!(
+            node_fingerprint_for_trust(root.path()).unwrap(),
+            lillux::crypto::fingerprint(&other.verifying_key())
+        );
     }
 }

@@ -1071,9 +1071,11 @@ fn check_host_access_signers(
     trust_store: &ryeos_engine::trust::TrustStore,
     body: &Value,
 ) -> Result<()> {
+    // Refusal-only and offline: the unopened read cross-checked with the
+    // node's verified public identity.
+    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint_unopened(app_root)?;
     let policy: ryeos_node_runtime::node_policy::sections::host_access::NodeHostAccessPolicy =
         serde_json::from_value(body.clone()).context("parse node host_access policy input")?;
-    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint(app_root)?;
     for grant in &policy.grants {
         ensure!(
             grant.signer != node_key,
@@ -2921,6 +2923,41 @@ mod tests {
     use ryeos_node_runtime::identity::NodeIdentity;
     use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 
+    /// The offline host_access check refuses a node whose key file header
+    /// names a key its verified public identity does not, rather than
+    /// judging "the node's own key" from the header.
+    #[test]
+    fn host_access_signers_refuse_a_swapped_key_file_header_typed() {
+        use base64::Engine as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let runtime = RuntimeRoot::new(tmp.path().to_path_buf());
+        let key_path = runtime.node_signing_key_path();
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let node = NodeIdentity::create(&key_path).unwrap();
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(tmp.path()))
+            .unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[45u8; 32]);
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+        document["public"] = Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let refused = check_host_access_signers(
+            tmp.path(),
+            &ryeos_engine::trust::TrustStore::empty(),
+            &serde_json::json!({}),
+        )
+        .unwrap_err();
+        assert_eq!(
+            ryeos_node_runtime::identity::NodeIdentityRefusal::find(&refused)
+                .map(ryeos_node_runtime::identity::NodeIdentityRefusal::code),
+            Some(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
+    }
+
     #[test]
     fn a_policy_apply_admits_an_import_root_declared_after_init() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3023,6 +3060,10 @@ managed_activation:
         let state = tmp.path().to_path_buf();
         let node =
             NodeIdentity::create(&RuntimeRoot::new(state.clone()).node_signing_key_path()).unwrap();
+        // Recompose holds the opened node key, checked against the node's
+        // public identity, so the fixture writes that identity too.
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(&state))
+            .unwrap();
         let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
         let request = |bindings: serde_json::Value| RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),

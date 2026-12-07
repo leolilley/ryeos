@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T22:49:35Z:578215b9cabe7769b6314ba87b842cfe527170bf75cdc6f4ea2c3f552a9b85fc:9yGzihxMimUtxMPchtVVVJu89HRmHokww28pVR6YLkd/CNXyDDaD+QSJeUwnWfQkvNLonQyoPLGGfhhQnzkFBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T07:35:39Z:448f305d93438235a7806abf74c074cc0d36e7ead08d389b7beeaade66e17b3e:okJjhR8PqHRvSF4KVvyPwFZtQEm3IU3A+kvVIc4pKzKZk1HRvvruf817Ux3fwjKgeyvO8KZkwXefcJsZdEQ+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -279,6 +279,16 @@ password is refused `node_unlock_wrong`; the next attempt waits 1 s, then 2 s,
 `retry_after_ms`), and every attempt (time, account, process, outcome; never
 the password) is written to the node's standard error. A correct password
 unlocks the node, which then finishes starting.
+
+At every start, and when an unlock completes one, the daemon checks that the
+key it opened, the public key in the key file's header and the node's public
+identity (whose self-signature must verify) name one key, and refuses the
+start `node_identity_mismatch` otherwise; offline operations waiting for a
+locked node are applied once the unlock completes the start. Stopped-node
+checks (`ryeos start`'s pre-launch check, `ryeos node doctor`) read the header
+without opening the key, cross-checked only with the public identity, so a
+full substitution of a stopped node's key file and public identity is caught
+only when the key is opened, or by peers that pinned the node.
 
 A locked daemon stays up and answers status for as long as it is locked, and never exits on its own, so a supervisor sees an active service. The unlock lives only in the daemon's memory, so the daemon relocks whenever it restarts and `ryeos node unlock` reopens it (keys sealed under a platform secret are re-read from their source at each start, so only password-only keys relock). A restart starts locked again: a
 kernel keyring cannot keep it across a restart, because a restarted daemon and

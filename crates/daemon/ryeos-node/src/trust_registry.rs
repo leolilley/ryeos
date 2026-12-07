@@ -752,6 +752,14 @@ fn write_steps(
 /// retires: everything it signed that the node holds now ([`held_by`]),
 /// signed by the node key like every registry record, mode 0600.
 fn write_retired_holdings(app_root: &Path, node_key: &SigningKey, fingerprint: &str) -> Result<()> {
+    // The registrations read below are judged node-signed against the key
+    // this step signs with, held for the process once its header and public
+    // identity agree with it.
+    ryeos_node_runtime::identity::establish_opened_node_identity(
+        app_root,
+        &ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key.clone())?,
+    )
+    .context("the node identity sources disagree; the retirement is not recorded")?;
     let digests = held_by(app_root, fingerprint)
         .with_context(|| format!("record what retired signer {fingerprint} still verifies"))?;
     let holdings = RetiredHoldings::new(fingerprint, digests);
@@ -886,21 +894,11 @@ mod tests {
     use super::*;
 
     fn node_setup() -> (tempfile::TempDir, SigningKey) {
-        use base64::Engine as _;
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
-        let node_vk = node.verifying_key();
-        let doc = serde_json::json!({
-            "kind": "identity/v1",
-            "principal_id": format!("fp:{}", ryeos_engine::trust::compute_fingerprint(&node_vk)),
-            "signing_key": format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
-            ),
-        });
-        std::fs::write(dir.join("public-identity.json"), doc.to_string()).unwrap();
+        ryeos_engine::test_support::write_node_public_identity(root.path(), &node);
         (root, node)
     }
 

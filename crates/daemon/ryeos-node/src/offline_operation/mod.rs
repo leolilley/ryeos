@@ -35,8 +35,8 @@ pub mod table;
 
 pub use apply::{
     ApplyOptions, ApplyReport, LocalApplied, LocalDraft, ReceiptsRead, StopReason, apply_local,
-    apply_pending_offline_operations, apply_with_options, read_facts, read_ledger,
-    read_node_fingerprint, read_receipts,
+    apply_pending_offline_operations, apply_pending_offline_operations_holding_lock,
+    apply_with_options, read_facts, read_ledger, read_node_fingerprint, read_receipts,
 };
 pub use envelope::{WildcardGrant, authorized_keys_dir, local_operator};
 pub use host::{
