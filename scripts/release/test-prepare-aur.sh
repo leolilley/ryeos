@@ -110,7 +110,6 @@ mv "$bundle_root/.ryeos/node/init/profiles/hosted-workflow.yaml" \
     "$tmp/hosted-workflow.yaml"
 tar -C "$tmp" -czf "$tmp/missing-init-profile.tar.gz" \
     ryeos-bundles-1.2.3-x86_64
-missing_profile_sha="$(sha256sum "$tmp/missing-init-profile.tar.gz" | awk '{print $1}')"
 make_manifest "$tmp/v1.2.3.tar.gz" "$tmp/missing-init-profile.tar.gz"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
@@ -134,7 +133,6 @@ sed -i '/^exact_bundles:$/a\  - unexpected' \
 profile_contract_archive="$profile_contract_fixture/ryeos-bundles-1.2.3-x86_64.tar.gz"
 tar -C "$tmp" -czf "$profile_contract_archive" \
     ryeos-bundles-1.2.3-x86_64
-profile_contract_sha="$(sha256sum "$profile_contract_archive" | awk '{print $1}')"
 make_manifest "$tmp/v1.2.3.tar.gz" "$profile_contract_archive"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
@@ -152,7 +150,6 @@ mv "$profile_contract_fixture/standard.yaml" \
 mkdir "$bundle_root/.ryeos/node/init/legacy-seed"
 legacy_init_archive="$tmp/legacy-init-input.tar.gz"
 tar -C "$tmp" -czf "$legacy_init_archive" ryeos-bundles-1.2.3-x86_64
-legacy_init_sha="$(sha256sum "$legacy_init_archive" | awk '{print $1}')"
 make_manifest "$tmp/v1.2.3.tar.gz" "$legacy_init_archive"
 if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     --tag v1.2.3 \
