@@ -257,6 +257,12 @@ pub enum BuildAndLaunchError {
     /// (bundle events / vault). Mapped to `DispatchError::CapabilityRejected`.
     #[error("{reason}")]
     CapabilityRejected { reason: String },
+    /// A launch declares a node requirement this node's signed capability
+    /// report does not meet, or cannot be judged against. Mapped to
+    /// `DispatchError::NodeRequirementRefused`, keeping its code and unmet
+    /// entries as data.
+    #[error("{}", .0.message)]
+    NodeRequirementRefused(ryeos_app::node_requirement_admission::NodeRequirementRefused),
     #[error("{0}")]
     LaunchPreparation(#[source] Box<DispatchError>),
     #[error("launch `{thread_id}` was cancelled before {stage}: {detail}")]
@@ -343,6 +349,7 @@ impl BuildAndLaunchError {
                 }
             }
             Self::CapabilityRejected { reason } => DispatchError::CapabilityRejected { reason },
+            Self::NodeRequirementRefused(refused) => DispatchError::NodeRequirementRefused(refused),
             Self::LaunchCancelled { stage, .. } => DispatchError::LaunchCancelled { stage },
             Self::Materialization(error) => DispatchError::RuntimeMaterializationFailed {
                 executor_ref: executor_ref.to_owned(),
@@ -378,6 +385,7 @@ impl BuildAndLaunchError {
             | Self::Materialization(_)
             | Self::MissingSecrets { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::LaunchCancelled { .. }
             | Self::RuntimeCleanupUnresolved { .. } => false,
         }
@@ -405,6 +413,7 @@ impl BuildAndLaunchError {
             Self::Materialization(_)
             | Self::MissingSecrets { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::LaunchCancelled { .. }
             | Self::RuntimeCleanupUnresolved { .. } => false,
             Self::LaunchPreparation(error) => error.retryable(),
@@ -428,6 +437,16 @@ fn retained_launch_failure(error: &BuildAndLaunchError) -> Value {
             "runtime_error": runtime_error,
             "cleanup": { "code": "cleanup_unproved" },
         }),
+        BuildAndLaunchError::NodeRequirementRefused(refused) => {
+            let mut failure = json!({
+                "code": refused.code.as_str(),
+                "message": refused.message,
+            });
+            if let Some(details) = refused.details() {
+                failure["details"] = details;
+            }
+            failure
+        }
         other => json!({
             "code": "launch_failure",
             "message": format!("{other:#}"),
@@ -4604,15 +4623,10 @@ fn admit_launch_node_requirements(
         ),
     )
     .map_err(|error| {
-        if error
-            .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
-            .is_some()
+        match error.downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
         {
-            BuildAndLaunchError::CapabilityRejected {
-                reason: format!("{error:#}"),
-            }
-        } else {
-            BuildAndLaunchError::Internal(error)
+            Some(refused) => BuildAndLaunchError::NodeRequirementRefused(refused.clone()),
+            None => BuildAndLaunchError::Internal(error),
         }
     })
 }
@@ -6850,6 +6864,9 @@ fn admission_stage_for(
         }
         BuildAndLaunchError::CapabilityRejected { .. } => {
             (Stage::Authority, "capability_rejected".to_string())
+        }
+        BuildAndLaunchError::NodeRequirementRefused(refused) => {
+            (Stage::Authority, refused.code.as_str().to_owned())
         }
         BuildAndLaunchError::LaunchPreparation(inner) => {
             (Stage::Preparation, inner.code().to_owned())
@@ -15274,9 +15291,10 @@ mod tests {
             Some(&requires),
         )
         .unwrap_err();
-        let BuildAndLaunchError::CapabilityRejected { reason } = error else {
-            panic!("not a capability refusal");
+        let BuildAndLaunchError::NodeRequirementRefused(refused) = error else {
+            panic!("not a node requirement refusal");
         };
+        let reason = refused.message;
         assert!(
             reason.contains("requires.credential_kinds.credential_profile credential:private_home"),
             "{reason}"
@@ -15296,10 +15314,10 @@ mod tests {
             Some(&requires),
         )
         .unwrap_err();
-        assert!(matches!(
-            error,
-            BuildAndLaunchError::CapabilityRejected { .. }
-        ));
+        let BuildAndLaunchError::NodeRequirementRefused(refused) = &error else {
+            panic!("not a node requirement refusal: {error}");
+        };
+        assert_eq!(refused.code.as_str(), "node_capability_report_absent");
         assert!(!error.retryable_launch_interruption());
         // A report that cannot be read just now is not a refusal: it is a
         // transient interruption, so a recovered execution stays recoverable
@@ -15330,6 +15348,35 @@ mod tests {
         .unwrap();
     }
 
+    /// Retry follows the type: every node requirement refusal is final, and
+    /// only an unreadable report is retryable.
+    #[test]
+    fn only_an_unreadable_report_is_a_retryable_launch_interruption() {
+        use ryeos_app::node_requirement_admission::{
+            NodeReportUnreadable, NodeRequirementRefused, NodeRequirementRefusedCode as Code,
+        };
+        for code in [
+            Code::Unmet,
+            Code::ReportAbsent,
+            Code::ReportInvalid,
+            Code::ReportUnreadablePersistent,
+            Code::CredentialKindRefused,
+            Code::DeclarationInvalid,
+        ] {
+            let error = BuildAndLaunchError::NodeRequirementRefused(NodeRequirementRefused::new(
+                code,
+                "launch refused",
+            ));
+            assert!(!error.retryable_launch_interruption(), "{}", code.as_str());
+            assert!(!error.node_report_unreadable(), "{}", code.as_str());
+        }
+        let unreadable = BuildAndLaunchError::Internal(anyhow::Error::new(NodeReportUnreadable(
+            "state directory busy".to_owned(),
+        )));
+        assert!(unreadable.retryable_launch_interruption());
+        assert!(unreadable.node_report_unreadable());
+    }
+
     #[test]
     fn a_report_that_does_not_stand_refuses_the_launch_permanently() {
         use ryeos_app::node_requirement_admission::NodeCapabilityReportReader;
@@ -15349,11 +15396,90 @@ mod tests {
             Some(&requires),
         )
         .unwrap_err();
-        let BuildAndLaunchError::CapabilityRejected { reason } = &error else {
-            panic!("not a capability refusal: {error}");
+        let BuildAndLaunchError::NodeRequirementRefused(refused) = &error else {
+            panic!("not a node requirement refusal: {error}");
         };
-        assert!(reason.contains("signature is invalid"), "{reason}");
+        assert_eq!(refused.code.as_str(), "node_capability_report_invalid");
+        assert!(
+            refused.message.contains("signature is invalid"),
+            "{}",
+            refused.message
+        );
         assert!(!error.retryable_launch_interruption());
+    }
+
+    /// A launch requiring a job-scope guarantee the node's report refuses
+    /// leaves the admission as a typed refusal whose code and unmet entries
+    /// are data on the launch failure, the dispatch error, its wire body and
+    /// the stored failure record, never a prefix of the message.
+    #[test]
+    fn a_launch_requiring_an_unenforceable_job_guarantee_carries_its_code_and_unmet_entries() {
+        use ryeos_app::node_requirement_admission::NodeCapabilityReportReader;
+        for (name, reason) in [
+            (
+                "limits:job_memory",
+                "no delegated cgroup subtree holds a memory ceiling",
+            ),
+            (
+                "isolation:job_controls",
+                "this host cannot hide the cgroup filesystem from a job",
+            ),
+        ] {
+            let requires = json!({"node": [{"name": name, "accept": ["measured", "trusted"]}]});
+            let extensions = ryeos_app::extension_state::ExtensionState::new();
+            extensions.insert(std::sync::Arc::new(NodeCapabilityReportReader::new(
+                move || {
+                    let mut view = lillux::process_control::HostCapabilities::default();
+                    view.refuse(name, reason);
+                    Ok(view)
+                },
+            )));
+            let error = admit_launch_node_requirements(
+                &extensions,
+                "T-unenforceable",
+                "tool:fixture/job",
+                Some(&requires),
+            )
+            .unwrap_err();
+            let BuildAndLaunchError::NodeRequirementRefused(refused) = &error else {
+                panic!("not a node requirement refusal: {error}");
+            };
+            assert_eq!(refused.code.as_str(), "node_requirement_unmet");
+            let [unmet] = refused.unmet.as_slice() else {
+                panic!("expected one unmet entry: {:?}", refused.unmet);
+            };
+            assert_eq!(unmet.list, "requires.node");
+            assert_eq!(unmet.label, name);
+            assert_eq!(unmet.names, [name]);
+            assert_eq!(unmet.reason, reason);
+            // The failure the launch leaves on its thread.
+            let retained = retained_launch_failure(&error);
+            assert_eq!(retained["code"], "node_requirement_unmet");
+            assert_eq!(
+                retained["details"]["unmet"][0],
+                json!({
+                    "list": "requires.node",
+                    "label": name,
+                    "names": [name],
+                    "reason": reason,
+                })
+            );
+            // The dispatch error and its wire body.
+            let dispatch = error.into_dispatch_error("tool:fixture/job");
+            assert_eq!(dispatch.code(), "node_requirement_unmet");
+            let body = crate::structured_error::dispatch_error_value(&dispatch);
+            assert_eq!(body["code"], "node_requirement_unmet");
+            assert_eq!(body["details"]["unmet"][0]["label"], name);
+            assert_eq!(body["details"]["unmet"][0]["names"], json!([name]));
+            assert_eq!(body["details"]["unmet"][0]["reason"], reason);
+            assert!(
+                !body["error"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("node_requirement_unmet"),
+                "the code is a field, never a message prefix"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]

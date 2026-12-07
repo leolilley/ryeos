@@ -1,0 +1,56 @@
+# ryeos:signed:2026-12-06T03:27:00Z:75099f5b011ffe77162b62aa0904caedf06b45d7e6aafc4619df53b963dfee46:rMiK7xH8bF/XEEtxQKjN6qiI67IXUbWBGpk51x9t5N40LIhKLCE3FsxmXw08YidK2D9+ohspjwlJa0mKLxV6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: home-hero
+title: Project
+version: "1.0.0"
+description: >-
+  The first registered project at display size: its name, where it lives,
+  and Enter to open its Surface. Numbers whose producer is not joined onto
+  the project record yet are shown as unavailable and are never requested.
+
+widget: hero
+sources:
+  default:
+    ref: service:projects/list
+    collection: projects
+affordances:
+  - id: open-project
+    label: Enter
+    primary: true
+    key: enter
+    enabled_when: { field: registered, equals: true }
+    presentation_operation: surface_opening
+    invoke:
+      plane: rye
+      ref: service:projects/open
+      args:
+        placement: { kind: new_surface }
+        local_id: "{record.local_id}"
+        selection:
+          kind: authored
+          surface_ref: surface:ryeos/ui/project
+        creation_request_id: "{record.creation_request_id}"
+      notice: "Opened {result.project.name}."
+hero:
+  eyebrow:
+    - text: Project
+  title:
+    - field: name
+  line:
+    - field: root
+      present: tail_first
+    - field: added_at
+      present: time_relative
+  numerals:
+    - label: Spend today
+      unavailable:
+        producer: W-65
+        reason: the projects read does not carry the project's window totals yet
+    - label: Tokens today
+      unavailable:
+        producer: W-65
+        reason: the projects read does not carry the project's window totals yet
+  actions: [open-project]
+  provenance:
+    signer: signer
+  units:
+    usd: { symbol: "$" }

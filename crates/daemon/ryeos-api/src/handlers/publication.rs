@@ -68,14 +68,13 @@ pub(crate) fn operator_caller(ctx: &HandlerContext, state: &AppState) -> Handler
                 .into(),
         ));
     }
-    let fingerprint = ctx
-        .fingerprint
-        .strip_prefix("fp:")
-        .filter(|value| lillux::valid_hash(value))
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            HandlerError::BadRequest("the caller is not a fingerprinted principal".into())
-        })?;
+    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        HandlerError::BadRequest(format!(
+            "the caller is not a fingerprinted principal: {error}"
+        ))
+    })?;
+    let fingerprint = fingerprint.to_owned();
     let is_operator = state
         .engine
         .trust_store
