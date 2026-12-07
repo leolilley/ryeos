@@ -3489,11 +3489,10 @@ mod tests {
                     verify_item_signature(content, &header, &envelope, &daemon, &bundle_ctx());
                 let at_runtime =
                     verify_item_signature(content, &header, &envelope, &runtime, &bundle_ctx());
-                let stands = match (limit, index) {
-                    (PrincipalEventKind::RetireKey, 0 | 1) => true,
-                    (PrincipalEventKind::RevokeKey, 1) => true,
-                    _ => false,
-                };
+                let stands = matches!(
+                    (limit, index),
+                    (PrincipalEventKind::RetireKey, 0 | 1) | (PrincipalEventKind::RevokeKey, 1)
+                );
                 assert_eq!(at_daemon.is_ok(), stands, "daemon, {limit:?}, item {index}");
                 assert_eq!(
                     at_runtime.is_ok(),
