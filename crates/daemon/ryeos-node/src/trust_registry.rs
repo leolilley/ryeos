@@ -2092,6 +2092,8 @@ composed_value_contract:
             spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
             kinds: vec!["tool".into(), "knowledge".into()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         apply_change(
             root.path(),

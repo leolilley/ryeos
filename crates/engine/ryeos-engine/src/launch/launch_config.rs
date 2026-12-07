@@ -1823,6 +1823,8 @@ composer: handler:ryeos/core/identity
                 spaces: vec![space],
                 kinds: vec!["*".to_string()],
                 projects: Vec::new(),
+                namespaces: Vec::new(),
+                runtime_authority: BTreeMap::new(),
             },
             SignerStatus::Active,
         );

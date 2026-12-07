@@ -62,6 +62,8 @@ fn registry_record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> Si
             spaces: vec![SignerSpace::Bundle],
             kinds: vec!["*".to_owned()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         },
         status,
     );

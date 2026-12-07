@@ -495,6 +495,8 @@ fn node_root_scope() -> SignerScope {
         spaces: vec![SignerSpace::Node],
         kinds: vec![ALL_KINDS.to_string()],
         projects: Vec::new(),
+        namespaces: Vec::new(),
+        runtime_authority: BTreeMap::new(),
     }
 }
 

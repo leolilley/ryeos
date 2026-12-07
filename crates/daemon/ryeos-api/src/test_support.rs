@@ -506,6 +506,8 @@ pub fn add_operator_role_signer(
             spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
             kinds: vec!["*".to_owned()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         },
         status,
     );

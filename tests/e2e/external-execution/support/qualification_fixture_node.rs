@@ -135,6 +135,8 @@ pub fn link_remote_operator(
             spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
             kinds: vec!["*".to_owned()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         },
         ryeos_engine::trust::SignerStatus::Active,
     );
