@@ -208,6 +208,15 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init there writes this release's profiles, whose authorization section is at schema 3.
 - A node that keeps its own policy: run `ryeos node reset policy-generation`, or edit the section to schema 3 without `single_use_grant_max_lifetime_secs` and apply it.
 
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/approval_ceiling.rs::SCHEMA
+
+The approval_ceiling policy section is read at schema 2, which adds the required `request_ttl_ms`: how long a pending worker approval request stays open, in milliseconds from the daemon accepting it. It replaces a fixed 15 minutes in the daemon; there is no default, and a section that omits it (or carries null) is refused with the structured code `approval_ttl_undeclared`. `0` is allowed and means approvals are effectively refused; `ryeos node doctor` names it. The value is at most seven days. A schema-1 section is refused by number. Shipped profiles declare 900000 (the former 15 minutes), and `ryeos init` prints the value with its source, the profile.
+
+Detector: D4
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init there writes this release's profiles, whose approval_ceiling section is at schema 2 with `request_ttl_ms: 900000`.
+- A node that keeps its own policy: run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root), or edit the section to schema 2 with the `request_ttl_ms` you want and apply it.
+
 ### version crates/engine/ryeos-engine/src/authority/isolation/policy.rs::ISOLATION_POLICY_VERSION
 
 The isolation policy is version 12. Its `enclosure_inits` list names each trusted init by name and by the sha256 of its executable (`{name, sha256}`), and the node trusts a hosted node's container init only when the bytes read through `/proc/1/exe` match an entry by name and digest. The release image pins `tini` 0.19.0-3+b8 and checks its digest at build; every shipped init profile lists that one entry. A version-11 isolation body (the three bare names `catatonit`, `dumb-init`, `tini`) is refused by its schema number, not read.

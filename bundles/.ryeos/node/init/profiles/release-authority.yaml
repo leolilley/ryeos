@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T22:04:09Z:3d162793b1ded28dc07722e214da37ab5bbbc687fc7c12ca0a55a768f9bd554a:9r7q+ZNY0iRRP7IOxQiFzLB3kRNlw7sCIefmT+Szlmj1t2atRhL2m6/mHFGLHtlEFvXiy8Mygs4Z54kbcOYgDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T11:22:41Z:67667398ffd7f27a298fb882d70a773f09f119e665765fcebefade17a9434a49:HvRZKKwd9SvnQeoGBtRn/7zd7keoca3PLFWEkd64RcflBTYfo6nKi0xT0ozfR8TeJCED+Dgl9WliaAJoeClvAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -246,7 +246,13 @@ policies:
     item_authored_retention: allow
     minimum_terminal_for: null
   approval_ceiling:
-    schema: 1
+    schema: 2
+    # How long a pending worker approval request stays open, in milliseconds
+    # from the daemon accepting it. Required, with no daemon default: a policy
+    # that omits it is refused (`approval_ttl_undeclared`). 0 is allowed and
+    # means every request expires on acceptance, so approvals are effectively
+    # refused. At most seven days.
+    request_ttl_ms: 900000
     # Which classes of worker approval request an owner may accept on this node.
     # Narrow-only: `allow` still needs the admitted profile to allow it, and
     # `refuse` is final. A class not listed is refused, so no class is accepted
