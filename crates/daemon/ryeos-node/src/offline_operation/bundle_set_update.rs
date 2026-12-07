@@ -703,4 +703,65 @@ mod tests {
         from_ledger(&keys, &receipts, &digest, &selection()).unwrap();
         assert_eq!(receipts.0[0].body.result["catalog_rollback"], "allowed");
     }
+
+    // ----- the node-under-request signer has one construction site -----
+
+    /// Source files that build a `NodeUnderRequest` outside test code.
+    fn constructors(files: &[(String, String)]) -> Vec<String> {
+        files
+            .iter()
+            .filter(|(_, source)| {
+                source
+                    .split("#[cfg(test)]")
+                    .next()
+                    .is_some_and(|production| production.contains("NodeUnderRequest::new("))
+            })
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    fn source_files(directory: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                source_files(&path, out);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                out.push((
+                    path.to_string_lossy().into_owned(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_offline_apply_builds_a_node_under_request_signer() {
+        let mut files = Vec::new();
+        source_files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let found = constructors(&files);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].ends_with("offline_operation/bundle_set_apply.rs"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn the_guard_flags_a_planted_second_construction_site() {
+        let planted = vec![
+            (
+                "src/elsewhere.rs".to_owned(),
+                "fn sneaky() { NodeUnderRequest::new(n, o, r); }".to_owned(),
+            ),
+            (
+                "src/tests_only.rs".to_owned(),
+                "#[cfg(test)] mod t { fn x() { NodeUnderRequest::new(n, o, r); } }".to_owned(),
+            ),
+        ];
+        // The production call is flagged; one inside test code is not.
+        assert_eq!(constructors(&planted), vec!["src/elsewhere.rs".to_owned()]);
+    }
 }
