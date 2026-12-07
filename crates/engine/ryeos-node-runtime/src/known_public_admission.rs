@@ -308,8 +308,10 @@ mod tests {
         }
     }
 
-    fn solo(fingerprint: &str) -> PrincipalId {
-        PrincipalId::solo(&format!("fp:{fingerprint}")).unwrap()
+    /// A principal of someone else: any well-formed principal id the node's
+    /// own keys do not own.
+    fn another_principal() -> PrincipalId {
+        format!("pid:v1:{}", "2".repeat(64)).parse().unwrap()
     }
 
     const PERSON: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -319,7 +321,7 @@ mod tests {
         let node = node();
         let _known = ryeos_engine::trust::treat_as_known_public(&node.publisher_fp());
         let trust = node.trust(SignerStatus::Active);
-        let person = solo(PERSON);
+        let person = another_principal();
         for subject in [
             AdmissionSubject::Key(PERSON),
             AdmissionSubject::Key(&format!("fp:{PERSON}")),
@@ -341,7 +343,9 @@ mod tests {
         let trust = node.trust(SignerStatus::Active);
         let operator = node.operator.fingerprint().to_owned();
         let own = node.node.fingerprint().to_owned();
-        let operator_principal = solo(&operator);
+        // The operator's principal is the ownership resolver's answer for its
+        // key, as the judgement itself reads it.
+        let operator_principal = trust.owner_for(&operator).unwrap().principal;
         for subject in [
             AdmissionSubject::Key(&operator),
             AdmissionSubject::Key(&format!("fp:{operator}")),
