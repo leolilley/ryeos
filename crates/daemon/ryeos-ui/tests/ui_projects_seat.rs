@@ -275,6 +275,39 @@ async fn project_open_refuses_the_predecessor_request_shape() {
     );
 }
 
+/// The local operator's project registry is the node's own: it lands under
+/// the app root the daemon serves (`config.app_root`), never under a root
+/// looked up from the process environment or the user's data directory,
+/// which for a host-service daemon is the user's default app root.
+#[tokio::test]
+async fn the_operators_project_registry_lands_under_the_nodes_own_app_root() {
+    let (_tmp, _state_owner, state) = build_test_state();
+    let app_root = state.config.app_root.clone();
+    let project = tempfile::tempdir().expect("project directory");
+    let operator_ctx = local_operator_context(&state, vec!["*".into()]);
+    let state = Arc::new(state);
+
+    let added = ryeos_ui::handlers::ui_projects::handle_projects_add(
+        json!({ "root": project.path().display().to_string(), "name": "app-root-pin" }),
+        operator_ctx.clone(),
+        state.clone(),
+    )
+    .await
+    .expect("the operator adds a project");
+    assert_eq!(added["created"], true);
+
+    let registry = app_root.join(".ryeos/config/projects.yaml");
+    let text = std::fs::read_to_string(&registry)
+        .unwrap_or_else(|error| panic!("{} was not written: {error}", registry.display()));
+    assert!(text.contains("app-root-pin"), "{text}");
+
+    let listed =
+        ryeos_ui::handlers::ui_projects::handle_projects_list(json!(null), operator_ctx, state)
+            .await
+            .expect("list projects");
+    assert_eq!(listed["projects"].as_array().unwrap().len(), 1, "{listed}");
+}
+
 #[tokio::test]
 async fn projects_add_refuses_roots_that_expose_the_node_app_root() {
     let (_tmp, _state_owner, state) = build_test_state();
