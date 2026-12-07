@@ -145,7 +145,9 @@ fn record_lifecycle_contact(
             LifecycleContactOperation::ReconcileTermination
         }
     };
-    let guard = root.lock_exclusive_with_timeout(lillux::time::Duration::from_secs(5))?;
+    let guard = root
+        .lock_exclusive_with_timeout(lillux::time::Duration::from_secs(5))
+        .context("state root lock not acquired within 5s")?;
     guard.ensure_protects(root)?;
     let prior = root.open_pinned_regular(OsStr::new(LIFECYCLE_CONTACTS_FILE), false)?;
     let mut log = if let Some(file) = &prior {
@@ -352,21 +354,48 @@ struct FailureRecord {
 /// diagnostics, and this adapter holds no real credentials.
 static OPENED_STATE_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// Where a failure that happened before the state root was opened is left:
+/// the directory this variable names (the test harness points it at the
+/// provider state root), else the system temporary directory.
+const FAILURE_DIR_ENV: &str = "RYEOS_SYNTHETIC_ADAPTER_FAILURE_DIR";
+
 fn main() {
     if let Err(error) = run() {
         let message = format!("{error:#}");
         eprintln!("ryeos-synthetic-external-lifecycle-adapter: {message}");
-        if let Some(root) = OPENED_STATE_ROOT.get() {
-            let operation = std::env::args().nth(1).unwrap_or_default();
-            let name = format!(
-                "adapter-failure-{}-{}.txt",
-                operation.replace(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-', "_"),
-                std::process::id()
-            );
-            let _ = std::fs::write(root.join(name), message.as_bytes());
-        }
+        let operation = std::env::args().nth(1).unwrap_or_default();
+        let _ = write_failure_record(
+            OPENED_STATE_ROOT.get().map(PathBuf::as_path),
+            std::env::var_os(FAILURE_DIR_ENV).map(PathBuf::from),
+            &operation,
+            &message,
+        );
         std::process::exit(126);
     }
+}
+
+/// Leave the full error chain as `adapter-failure-<operation>-<pid>.txt`: in
+/// the opened state root when there is one, else in `fallback_dir`, else the
+/// system temporary directory. Returns the file written.
+fn write_failure_record(
+    opened_root: Option<&Path>,
+    fallback_dir: Option<PathBuf>,
+    operation: &str,
+    message: &str,
+) -> std::io::Result<PathBuf> {
+    let directory = match (opened_root, fallback_dir) {
+        (Some(root), _) => root.to_path_buf(),
+        (None, Some(directory)) => directory,
+        (None, None) => std::env::temp_dir(),
+    };
+    let name = format!(
+        "adapter-failure-{}-{}.txt",
+        operation.replace(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-', "_"),
+        std::process::id()
+    );
+    let path = directory.join(name);
+    std::fs::write(&path, message.as_bytes())?;
+    Ok(path)
 }
 
 fn run() -> Result<()> {
@@ -1557,8 +1586,14 @@ fn serve_occurrence(
     let occurrence =
         lillux::PinnedDirectory::open(path)?.context("synthetic occurrence disappeared")?;
     occurrence.require_owner_private_directory()?;
-    let phase_lock =
-        occurrence.lock_exclusive_with_timeout(lillux::time::Duration::from_secs(30))?;
+    let phase_lock = occurrence
+        .lock_exclusive_with_timeout(lillux::time::Duration::from_secs(30))
+        .with_context(|| {
+            format!(
+                "occurrence lock {} not acquired within 30s",
+                occurrence.path().display()
+            )
+        })?;
     phase_lock.ensure_protects(&occurrence)?;
     let activation: ActivationRecord = read_document(&occurrence, ACTIVATION_FILE)?;
     activation.validate()?;
@@ -2248,7 +2283,9 @@ fn wait_for_document<T: for<'de> Deserialize<'de> + Serialize>(
         }
         ensure!(
             !deadline.has_elapsed(),
-            "synthetic lifecycle observation timed out"
+            "document {name} in {} not ready within {}ms",
+            directory.path().display(),
+            timeout.as_millis()
         );
         lillux::time::sleep(
             deadline
@@ -2654,6 +2691,43 @@ mod tests {
             };
             reconcile_activation(&self.root, &request, &self.bound, &activation).unwrap()
         }
+    }
+
+    #[test]
+    fn failure_record_keeps_the_error_chain_without_an_opened_state_root() {
+        let fallback = tempfile::tempdir().unwrap();
+        let error = anyhow::anyhow!("root cause")
+            .context("occurrence lock /x not acquired within 30s")
+            .context("outer step");
+        let message = format!("{error:#}");
+        let path = write_failure_record(
+            None,
+            Some(fallback.path().to_path_buf()),
+            "operate",
+            &message,
+        )
+        .unwrap();
+        assert_eq!(path.parent().unwrap(), fallback.path());
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("adapter-failure-operate-") && name.ends_with(".txt"),
+            "{name}"
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            "outer step: occurrence lock /x not acquired within 30s: root cause"
+        );
+        // An opened state root wins over the fallback.
+        let opened = tempfile::tempdir().unwrap();
+        let path = write_failure_record(
+            Some(opened.path()),
+            Some(fallback.path().to_path_buf()),
+            "inspect",
+            "x",
+        )
+        .unwrap();
+        assert_eq!(path.parent().unwrap(), opened.path());
     }
 
     #[test]
