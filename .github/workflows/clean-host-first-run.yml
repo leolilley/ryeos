@@ -62,6 +62,8 @@ jobs:
         env:
           RUN_ID: ${{ steps.run.outputs.id }}
           ARCHIVES: ${{ runner.temp }}/archives
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -u
           fail=0
@@ -71,40 +73,51 @@ jobs:
 
           line "### Clean host first run, steps 1 to 5 (rehearsal run $RUN_ID)"
 
-          # 1. Find the release: the staged archives of the named run.
-          bundles="$(find "$ARCHIVES" -name 'ryeos-bundles-*.tar.gz' | head -n 1)"
-          if [ -n "$bundles" ]; then
-            pass 1 "release archives found: $(cd "$ARCHIVES" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')"
+          # 1. Find the release: the run must be a successful publish-ryeosd
+          # rehearsal and its artifacts must be the staged rehearsal archives.
+          meta="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '[.name, .path, .head_sha, .event, .status, .conclusion] | @tsv' 2>&1)"
+          IFS=$'\t' read -r rname rpath rsha revent rstatus rconclusion <<< "$meta"
+          staged="$(find "$ARCHIVES" -maxdepth 1 -type d -name 'rehearsal-staged-*' | head -n 1)"
+          files="$(cd "$ARCHIVES" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')"
+          if [ "${rpath:-}" = ".github/workflows/publish-ryeosd.yml" ] && [ "${rstatus:-}" = completed ] \
+             && [ "${rconclusion:-}" = success ] && [ -n "$staged" ] && [ "$(basename "$staged")" = "rehearsal-staged-${rsha:-none}" ]; then
+            pass 1 "run $RUN_ID is a successful publish-ryeosd rehearsal at ${rsha}, event ${revent}; artifacts: $files"
           else
-            bad 1 "no ryeos-bundles-*.tar.gz in the run's artifacts: $(cd "$ARCHIVES" && find . -type f | sort | tr '\n' ' ')"
+            bad 1 "run $RUN_ID is not a successful publish-ryeosd rehearsal with its staged artifacts (workflow '${rname:-?}', path '${rpath:-?}', status '${rstatus:-?}', conclusion '${rconclusion:-?}', head '${rsha:-?}', staged dir '${staged:-none}'): $meta; files: $files"
           fi
 
-          # 2. Both archives present and their checksums verify.
-          node="$(find "$ARCHIVES" -type f \( -name 'ryeosd*' -o -name 'ryeos-node*' \) | head -n 1)"
-          sums_ok=1
-          checked=0
-          while IFS= read -r sumfile; do
-            checked=$((checked + 1))
-            if ! (cd "$(dirname "$sumfile")" && sha256sum -c "$(basename "$sumfile")" >/dev/null 2>&1); then
-              sums_ok=0
+          # 2. Each archive has its own .sha256 and it verifies. This is
+          # transfer integrity only; signatures are checked at step 6.
+          bundles=""; node=""; archives=0; unverified=""
+          while IFS= read -r f; do
+            archives=$((archives + 1))
+            case "$f" in *ryeos-bundles-*) bundles="$f" ;; esac
+            case "$f" in *ryeosd*|*ryeos-node*) node="$f" ;; esac
+            if [ ! -f "$f.sha256" ] || ! (cd "$(dirname "$f")" && sha256sum -c "$(basename "$f").sha256" >/dev/null 2>&1); then
+              unverified="$unverified $(basename "$f")"
             fi
-          done < <(find "$ARCHIVES" -name '*.sha256')
-          if [ -n "$bundles" ] && [ -n "$node" ] && [ "$checked" -gt 0 ] && [ "$sums_ok" = 1 ]; then
-            pass 2 "bundles archive and node binaries present, $checked checksum file(s) verified"
+          done < <(find "$ARCHIVES" -type f \( -name '*.tar.gz' -o -name '*.tar.zst' -o -name '*.tgz' \) | sort)
+          if [ -n "$bundles" ] && [ -n "$node" ] && [ -z "$unverified" ]; then
+            pass 2 "$archives archive(s), each verified against its own .sha256 (transfer integrity only; signatures are checked at step 6)"
           else
-            bad 2 "bundles archive: ${bundles:-missing}; node binaries: ${node:-missing}; checksum files: $checked; all verified: $sums_ok"
+            bad 2 "bundles archive: ${bundles:-missing}; node archive: ${node:-missing}; archives: $archives; without a verifying .sha256:${unverified:- none}"
           fi
           line "step 2 note: where a host without the AUR package places the bundles archive is not stated by the archive; recorded as found"
 
-          # 3. Linux 6.9+ on x86-64 with glibc.
+          # 3. Linux 6.9 or later on x86-64, glibc at the node's floor (the
+          # lillux host floor: kernel 6.9, glibc 2.34).
           kernel="$(uname -r)"
           arch="$(uname -m)"
-          glibc="$(ldd --version 2>&1 | head -n 1)"
+          glibc="$(getconf GNU_LIBC_VERSION 2>&1)"
+          gv="${glibc#glibc }"; gmajor="${gv%%.*}"; grest="${gv#*.}"; gminor="${grest%%[!0-9]*}"
           major="${kernel%%.*}"; rest="${kernel#*.}"; minor="${rest%%[!0-9]*}"
-          if [ "$arch" = x86_64 ] && { [ "$major" -gt 6 ] || { [ "$major" -eq 6 ] && [ "$minor" -ge 9 ]; }; }; then
-            pass 3 "kernel $kernel, $arch, $glibc"
+          kok=0; gok=0
+          if [ "$major" -gt 6 ] || { [ "$major" -eq 6 ] && [ "$minor" -ge 9 ]; }; then kok=1; fi
+          if [ "$gmajor" -gt 2 ] || { [ "$gmajor" -eq 2 ] && [ "$gminor" -ge 34 ]; }; then gok=1; fi
+          if [ "$arch" = x86_64 ] && [ "$kok" = 1 ] && [ "$gok" = 1 ]; then
+            pass 3 "kernel $kernel (floor 6.9), $arch, $glibc (floor 2.34)"
           else
-            bad 3 "kernel $kernel, $arch, $glibc: the first run needs Linux 6.9 or later on x86-64"
+            bad 3 "kernel $kernel (floor 6.9, ok=$kok), $arch (x86_64 needed), $glibc (floor 2.34, ok=$gok)"
           fi
 
           # 4. python3 on PATH.
@@ -114,22 +127,21 @@ jobs:
             bad 4 "python3 is not on PATH"
           fi
 
-          # 5. A terminal of at least 40x12 and unprivileged user, mount and pid namespaces.
+          # 5. A pty at 40x12 can be made, the user is unprivileged, and
+          # unprivileged user, mount and pid namespaces are allowed.
           size="$(script -qec 'stty cols 40 rows 12; stty size' /dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
           if [ "$size" = "12 40" ] && [ "$(id -u)" -ne 0 ]; then
             term=ok
           else
-            term="terminal at 40x12 reports '${size:-none}', uid $(id -u)"
+            term="pty at 40x12 reports '${size:-none}', uid $(id -u)"
           fi
-          if unshare --user --map-root-user --mount --pid --fork true 2>/dev/null; then
-            ns=ok
-          else
-            ns="unprivileged user, mount and pid namespaces refused"
-          fi
+          nserr="$(unshare --user --map-root-user --mount --pid --fork true 2>&1)" && ns=ok || ns="refused: ${nserr:-no message}"
+          apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>&1)"
+          maxns="$(sysctl -n user.max_user_namespaces 2>&1)"
           if [ "$term" = ok ] && [ "$ns" = ok ]; then
-            pass 5 "pty at 40x12, unprivileged user, user/mount/pid namespaces; the new mount API is probed by the archive's own init at step 6"
+            pass 5 "a pty can be made at 40x12 (not a user's terminal), unprivileged user, user/mount/pid namespaces allowed; kernel.apparmor_restrict_unprivileged_userns=$apparmor, user.max_user_namespaces=$maxns; the new mount API is probed by the archive's own init at step 6"
           else
-            bad 5 "terminal: $term; namespaces: $ns"
+            bad 5 "pty: $term; namespaces: $ns; kernel.apparmor_restrict_unprivileged_userns=$apparmor, user.max_user_namespaces=$maxns"
           fi
 
           line "steps 6 to 12 are not run here"
