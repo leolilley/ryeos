@@ -101,7 +101,7 @@ pub enum EndorsementRefusal {
     #[error(
         "endorsement_endorser_not_operator: {endorser} is not an active operator in this \
          node's signer registry. Only the configured operator key or an Active Operator-role \
-         signer may endorse; a key linked to the operator's identity is not one. To let this \
+         signer may endorse; another key of the operator's principal is not one. To let this \
          key endorse, register it as an Operator signer with `ryeos trust pin --role operator \
          <key>`, which makes it a full operator on this node (see the signers with \
          `ryeos trust list`)"

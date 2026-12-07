@@ -39,7 +39,7 @@ struct RecoveryKeyArgs {
 #[command(
     name = "ryeos node backup create",
     about = "Write a signed backup of a stopped node's credentials",
-    long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, grant-use ledger, signer registry, key links, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. A platform unlock source (the secret a platform-held node's key files are sealed under) is NOT part of the backup: keep it in the platform's secret store, apart from this backup. If the source is lost, the node's identity cannot be recovered, and a restore onto a host without it refuses at start with `key_file_locked`, naming the missing platform unlock source. The node must be stopped. --out is a new file outside the app root.",
+    long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, signer registry, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. A platform unlock source (the secret a platform-held node's key files are sealed under) is NOT part of the backup: keep it in the platform's secret store, apart from this backup. If the source is lost, the node's identity cannot be recovered, and a restore onto a host without it refuses at start with `key_file_locked`, naming the missing platform unlock source. The node must be stopped. --out is a new file outside the app root.",
     no_binary_name = true
 )]
 struct CreateArgs {
@@ -74,7 +74,7 @@ struct VerifyArgs {
 #[command(
     name = "ryeos node authorization export-revocations",
     about = "Write a signed export of every revocation the node holds",
-    long_about = "Writes a node-signed export of the signer registry and its event chain, every grant tombstone, delegation revocation, spent grant use, principal unpin tombstone and key-link revocation. It reads only finished files and runs on a live node. A restore applies it before any grant, so a grant revoked after a backup was taken stays revoked.",
+    long_about = "Writes a node-signed export of the signer registry and its event chain, every grant tombstone, delegation revocation and principal unpin tombstone. It reads only finished files and runs on a live node. A restore applies it before any grant, so a grant revoked after a backup was taken stays revoked.",
     no_binary_name = true
 )]
 struct ExportArgs {

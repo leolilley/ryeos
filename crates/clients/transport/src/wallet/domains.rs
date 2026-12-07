@@ -28,8 +28,6 @@ pub const HTTP_REQUEST_DOMAIN: &str = "ryeos-request-v1";
 pub const OFFLINE_OPERATION_DOMAIN: &str = "ryeos-offline-operation-request-v1";
 /// Offline-operation requests that change authority.
 pub const OFFLINE_OPERATION_AUTHORITY_DOMAIN: &str = "ryeos-offline-operation-authority-request-v1";
-/// A key link, signed by each side.
-pub const KEY_LINK_DOMAIN: &str = "ryeos-key-link-v1";
 /// A remote delegation.
 pub const REMOTE_DELEGATION_DOMAIN: &str = "ryeos-remote-delegation-v1";
 /// An endorsement.
@@ -47,7 +45,6 @@ pub const SIGNING_DOMAINS: &[(&str, Framing)] = &[
     (HTTP_REQUEST_DOMAIN, Framing::DigestOfPrefixed),
     (OFFLINE_OPERATION_DOMAIN, Framing::Prefixed),
     (OFFLINE_OPERATION_AUTHORITY_DOMAIN, Framing::Prefixed),
-    (KEY_LINK_DOMAIN, Framing::DigestOfPrefixed),
     (REMOTE_DELEGATION_DOMAIN, Framing::DigestOfPrefixed),
     (ENDORSEMENT_DOMAIN, Framing::DigestOfPrefixed),
     (PUBLICATION_OPERATOR_DOMAIN, Framing::Prefixed),
@@ -108,8 +105,8 @@ mod tests {
             b"ryeos-offline-operation-request-v1\nbody"
         );
         assert_eq!(
-            frame(KEY_LINK_DOMAIN, b"body").unwrap(),
-            lillux::sha256_hex(b"ryeos-key-link-v1\nbody").into_bytes()
+            frame(REMOTE_DELEGATION_DOMAIN, b"body").unwrap(),
+            lillux::sha256_hex(b"ryeos-remote-delegation-v1\nbody").into_bytes()
         );
         assert_eq!(
             frame("not-a-domain", b"body").unwrap_err().code(),
@@ -172,7 +169,7 @@ mod tests {
             );
         }
         assert!(requires_step_up("a-domain-nobody-classified"));
-        assert!(requires_step_up(KEY_LINK_DOMAIN));
+        assert!(requires_step_up(REMOTE_DELEGATION_DOMAIN));
         assert!(requires_step_up(PRINCIPAL_EVENT_DOMAIN));
         assert!(!NOT_STEP_UP.contains(&PRINCIPAL_EVENT_DOMAIN));
         assert!(requires_step_up(OFFLINE_OPERATION_AUTHORITY_DOMAIN));

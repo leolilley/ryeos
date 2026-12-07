@@ -1760,7 +1760,6 @@ const AUTHORITY_WRITES: &[&str] = &[
     "apply_registry_pin",
     "apply_registry_unpin",
     "remove_registry_pin",
-    "write_key_link",
     // Delegations: write and revoke.
     "remote_delegation|delegation_lib::store_delegation",
     "remote_delegation|delegation_lib::write_tombstone",
@@ -1771,6 +1770,7 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Node-policy apply.
     "publish_policy_update",
     "apply_pending_offline_operations",
+    "apply_pending_offline_operations_holding_lock",
     "offline_operation::apply_with_options",
     "offline_operation::apply_local",
     // Enrolment: minting an admission token and claiming one.

@@ -722,6 +722,9 @@ mod tests {
             &root.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
+        identity
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(root))
+            .unwrap();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: identity.fingerprint().to_owned(),

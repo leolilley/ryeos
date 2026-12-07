@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T18:37:37Z:f0d8866a6fb2cf3a63d1b66b107cd89043f65c188f7688a764749539a38744dc:iaqocuMExkvSSuAlDQdMyEii/4ULemrozDP+j3wzyCSWZAUbeG2S+lmsx8yhGaGod9j9VojaEKkkNqjbvE3FBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T10:58:49Z:8236a1c708bcb7db4cce9c6d51fea618abacc1113eff4f94fe1332423019fc0c:+iUejijWCypHnn40OPXtWd/fLrV//SSfv+5S6d8N8VtvloJzcnP0CQ3HnWMGf78pyp31ZJtfa2a/Vr4ulMYbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -63,7 +63,7 @@ sign with a person key:
   opens the key in its own process, signs, and lets the key go. Nothing is
   cached beyond the command.
 
-Authority-bearing signing (principal-record events, key links, delegations,
+Authority-bearing signing (principal-record events, delegations,
 endorsements, publication records, admission claims, and offline operations the
 node's table marks authority-bearing) asks for the password again even while the
 wallet is unlocked (step-up). A signing domain is step-up unless it is
@@ -339,12 +339,11 @@ display and is never parsed back into authority.
 
 An owner is a different name: the principal that owns projects,
 `pid:v1:<sha256 of the key's inception record>`. Every key in a key's rotation
-lineage speaks for the same owner, and so does a key joined to it by a key
-link (see the CLI reference, "Rotation and keys"). A link carries ownership
-only, never scope, and expires. It is renewed by making a new link for the
-same key and owner before the old one ends; while both are live the owner does
-not change, and the old one lapses or is withdrawn by its id. A key with
-neither lineage nor link is its own owner.
+lineage speaks for the same owner, and so does a key that a principal record
+the node has pinned lists as active (see the CLI reference, "Rotation and
+keys"). A record carries ownership only, never scope: what the key may do comes
+from its own grant, and the grant's expiry limits it. A key with neither
+lineage nor record is its own owner.
 
 A grant's `label` is free text for people. Two grants may share a label and
 stay distinct, and code never matches on a label. The configured operator's

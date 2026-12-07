@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T22:49:35Z:a690265383f8d67db5cb963223e1f632be0e8eae63ea1de8367a35e204302b53:r0bd8rVcICpAxFGfa14gg76fz9NHl3t26CF7EUTtrWjgppdwOijnaNGtwO+XhgqE1cJSVupj+42fmoRpGjFSAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T10:58:49Z:b08030f0d78ba6f37d006bbfa02adfabc7b6d0c62abd65c33719f94d46778c2e:U6ZxaNfvZNmsr9RMm/lOLWes6RnkKx03z5dYtuBdFK4lJ8FamyE3wd0pFFCLYtjgrMmDgm5HiaMVVewx8TYCAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -174,9 +174,9 @@ person's unlock to the node's daemon keys. Opt-in only:
 ## Who the operator is
 
 The node's operator is its configured operator key or an Active Operator-role
-signer in the node's signer registry. A key linked to your operator identity
-(a key link or a pinned principal record) is not the operator: a linked device
-acts on its own grant. To give a key on another of your nodes operator
+signer in the node's signer registry. Another key of your principal (one your
+pinned principal record adds) is not the operator: such a device acts on its
+own grant. To give a key on another of your nodes operator
 authority here, re-pin or re-issue the work under your operator key
 (preferred), or register the key with `ryeos trust pin --role operator <key>`,
 which gives that key full operator authority on this node.

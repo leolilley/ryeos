@@ -1,6 +1,6 @@
 // Every production call that writes a record binding a public key to a role
 // (a signer record, the node's public identity, a remote pin, an
-// authorized-key grant, the operator's records, a principal pin, a key link)
+// authorized-key grant, the operator's records, a principal pin)
 // is listed here by file and enclosing function. A key entering a role is
 // admitted from Lillux's key-role table at these writers or before them, so
 // no new writer lands unseen. A listed writer that no longer exists fails too:
@@ -9,7 +9,7 @@
 // The writers are found by this search, which the list mirrors:
 //   git grep -n -E '\b(write_authorized_key_toml\w*|create_authorized_key_toml\w*|
 //     reconcile_authorized_key_toml_scopes_for_subject|write_principal_pin|
-//     write_key_link|write_remote_pin|pin_remote|write_public_identity\w*|
+//     write_remote_pin|pin_remote|write_public_identity\w*|
 //     write_operator_records\w*|record_init_signers|Change::Pin|Change::Succeed|
 //     SignerRecord::new)\b' -- crates
 // over the production text of each file (the part outside `#[cfg(test)]`
@@ -27,7 +27,6 @@ const WRITERS: &[&str] = &[
     "create_authorized_key_toml",
     "reconcile_authorized_key_toml_scopes_for_subject",
     "write_principal_pin",
-    "write_key_link",
     "write_remote_pin",
     "pin_remote",
     "write_public_identity",
@@ -49,6 +48,13 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/bin/daemon/src/bootstrap.rs",
         "<no function>",
         "write_authorized_key_toml",
+    ),
+    // The daemon's start writes an absent public identity from the node key
+    // it just opened, before checking the two agree, as repair does.
+    (
+        "crates/bin/daemon/src/bootstrap.rs",
+        "establish_node_identity",
+        "write_public_identity",
     ),
     (
         "crates/bin/daemon/src/bootstrap.rs",
@@ -109,16 +115,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/daemon/ryeos-node/src/init.rs",
         "run_init_under_lock_on_storage",
         "write_public_identity",
-    ),
-    (
-        "crates/daemon/ryeos-node/src/key_link.rs",
-        "<no function>",
-        "write_key_link",
-    ),
-    (
-        "crates/daemon/ryeos-node/src/key_link.rs",
-        "link_key",
-        "write_key_link",
     ),
     (
         "crates/daemon/ryeos-node/src/key_rotation.rs",
@@ -372,16 +368,16 @@ fn every_production_writer_of_a_role_bearing_key_record_is_listed() {
 
 #[test]
 fn a_planted_writer_is_found() {
-    let planted = "fn plant() {\n    write_key_link(root, key, &stored)?;\n}\n";
-    let offset = planted.find("write_key_link").unwrap();
+    let planted = "fn plant() {\n    write_principal_pin(root, key, &stored)?;\n}\n";
+    let offset = planted.find("write_principal_pin").unwrap();
     assert_eq!(
-        writer_at(planted, offset, "write_key_link").as_deref(),
-        Some("write_key_link")
+        writer_at(planted, offset, "write_principal_pin").as_deref(),
+        Some("write_principal_pin")
     );
     assert_eq!(enclosing_function(planted, offset), "plant");
-    let definition = "pub fn write_key_link(\n";
-    let offset = definition.find("write_key_link").unwrap();
-    assert_eq!(writer_at(definition, offset, "write_key_link"), None);
+    let definition = "pub fn write_principal_pin(\n";
+    let offset = definition.find("write_principal_pin").unwrap();
+    assert_eq!(writer_at(definition, offset, "write_principal_pin"), None);
 }
 
 /// The principal pin writer, the pin reader and the pin plan each judge a

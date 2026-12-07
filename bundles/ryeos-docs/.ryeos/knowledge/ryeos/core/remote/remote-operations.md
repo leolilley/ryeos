@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:37:07Z:af1951c22d1c924201b7e960dd1d7b27246015e424a82d05d711a82970d560f1:WHokLTyDKXo9kDDkzP6K8uPMtX6Z4WRhfEYu0Rs085HmDmZEVk8/3QFL5XmpjUwJ2vEaNqjamlWVG09V62TmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T10:58:49Z:12117a48a5fc76d21fdb15f1af3a02367a8b045cfe853c48d5d5a61b9d836470:XSZm3KyUtt6fqiV+RAh08QBo3DlztnR34B3TVgrhJsxjW25IgiyAcLOlQStCh+hF4+0avuDiltwJPf9fUHgbAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -491,8 +491,8 @@ same site whose scopes name the offline-operations routes
 the exact `ryeos.offline.node.*` scopes it may sign. The origin operator's
 key must also be registered on the controller as an Active Operator-role
 signer (`ryeos trust pin --role operator <key>`): a forwarded key is the
-operator there only by being that key itself, and a key linked to the
-controller operator's owner acts only on its own grant. Queueing a request and stopping
+operator there only by being that key itself, and another key of the
+controller operator's principal acts only on its own grant. Queueing a request and stopping
 the node are separate scopes: a delivery that asks for `--stop` is refused
 with `offline_stop_scope_required` (403, before anything is queued) unless the
 caller holds the exact `ryeos.execute.service.offline-operations/stop` scope.

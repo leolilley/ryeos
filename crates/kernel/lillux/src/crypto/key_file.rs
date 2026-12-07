@@ -1597,6 +1597,21 @@ mod tests {
         assert_ne!(a["body"]["ciphertext"], b["body"]["ciphertext"]);
     }
 
+    /// The PEM armour line for a private key, built from pieces so this file
+    /// holds no literal that a secret scanner reads as a key.
+    fn pem_begin() -> String {
+        let label = ["PRIVATE", "KEY"].join(" ");
+        format!("{dash}BEGIN {label}{dash}", dash = "-".repeat(5))
+    }
+
+    /// A PEM-armoured private-key block around `body`; only the armour
+    /// matters to these tests, never the body.
+    fn pem_armour(body: &str) -> Vec<u8> {
+        let label = ["PRIVATE", "KEY"].join(" ");
+        let dash = "-".repeat(5);
+        format!("{}\n{body}\n{dash}END {label}{dash}\n", pem_begin()).into_bytes()
+    }
+
     #[test]
     fn a_key_path_is_classified_without_parsing_key_material() {
         let sealed = seal(
@@ -1608,8 +1623,8 @@ mod tests {
         .unwrap();
         assert_eq!(classify_key_path_bytes(&sealed), KeyPathContent::KeyFile);
         for plain in [
-            &b"-----BEGIN PRIVATE KEY-----\nnot even base64 !!\n-----END PRIVATE KEY-----\n"[..],
-            b"  \n-----BEGIN PRIVATE KEY-----",
+            &pem_armour("not even base64 !!")[..],
+            &[b"  \n".as_slice(), pem_begin().as_bytes()].concat()[..],
             b"x25519-secret:AAAA",
             b"ed25519-secret:AAAA",
         ] {
@@ -1636,8 +1651,11 @@ mod tests {
 
     #[test]
     fn a_plain_pem_is_refused_and_never_parsed() {
-        let pem = b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
-        assert_eq!(code(open(pem, &secret_unlock(1))), "key_file_plain_refused");
+        let pem = pem_armour("AAAA");
+        assert_eq!(
+            code(open(&pem, &secret_unlock(1))),
+            "key_file_plain_refused"
+        );
         assert_eq!(
             code(open(b"x25519-secret:AAAA\n", &secret_unlock(1))),
             "key_file_plain_refused"

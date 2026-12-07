@@ -17,7 +17,6 @@ pub mod init;
 pub mod init_check;
 pub mod journal_view;
 pub mod key_classes;
-pub mod key_link;
 pub mod key_rotation;
 pub mod lifecycle_marker;
 pub mod lifecycle_wire;

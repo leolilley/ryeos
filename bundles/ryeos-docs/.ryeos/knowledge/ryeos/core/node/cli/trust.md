@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T19:06:34Z:622d01e45ad7c6d650cf06f2a82b922348aa257c06b4e94943af595fba5b9c8a:MWlnec5/C19xyRTe1xruCN5+R4HLatoO2U9TamOsm0Bp7mEWAcBQeEVIrWFx2UH4UMvHZbIct8G9RAgzlKSwBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T10:58:49Z:5588eebba7e5773273ab0b867cf0eb5599f7adb1927b654e8a4224101a552018:Nl/0wDBVc2Zs4OYSASSrwrNyqRRn6iiXJZNtfZ9m/38Ct4bfTbs/+9MaiMZaF9ngs+Gb4/2A8+gUpWBKKPnRCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -107,9 +107,9 @@ file, a link, or inside an app root's `.ryeos/node`
 `vouch` events are not authored by these verbs.
 
 A key added this way is owned by the principal, which a grant does not give: a
-grant gives scopes, not ownership. Until a node pins the extended record, a
-key link (`ryeos key link`) stays the way to make a second key act for the same
-owner there.
+grant gives scopes, not ownership. Until a node pins the extended record
+(`ryeos trust principal pin`), the added key does not act for the same owner
+there: pinning the record is the only way a second key joins its owner.
 
 ### Project registrations
 

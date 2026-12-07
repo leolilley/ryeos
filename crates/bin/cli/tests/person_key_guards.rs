@@ -90,7 +90,6 @@ fn the_cli_files_that_use_the_person_key_resolver_are_pinned() {
             "crates/bin/cli/src/lifecycle_bundle_resign.rs",
             "crates/bin/cli/src/lifecycle_bundle_staging.rs",
             "crates/bin/cli/src/lifecycle_commands.rs",
-            "crates/bin/cli/src/lifecycle_key_link.rs",
             "crates/bin/cli/src/lifecycle_offline_operation.rs",
             "crates/bin/cli/src/lifecycle_principal_authoring.rs",
             "crates/bin/cli/src/lifecycle_registry.rs",

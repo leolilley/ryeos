@@ -4060,6 +4060,15 @@ async fn run(
     let process_started_at = lillux::time::iso8601_now();
     // The publisher's launch data, read before `cli` is consumed below.
     let bundle_publisher = cli.bundle_publisher_launch();
+    // The node controller is the daemon from its first step: a trust decision
+    // for an app root whose opened node key this process has not established
+    // is refused, never read from a file. Offline application establishes the
+    // key before it judges anything, and the start establishes it right after
+    // the locked-start wait; nothing between reads the node fingerprint. The
+    // standalone subcommands are not marked.
+    if cli.command.is_none() {
+        ryeos_node_runtime::identity::mark_daemon_process();
+    }
 
     #[cfg(feature = "handoff-test-support")]
     let handoff_phase_gate = build_handoff_phase_gate(&cli)?;
@@ -4324,8 +4333,9 @@ async fn run(
     // have starts locked, before any key is opened: it serves the lifecycle
     // reads and `node.unlock` on the control socket and nothing else, and
     // goes on only once `ryeos node unlock` has unlocked it.
-    match locked_start::wait_until_unlocked(&config, &process_started_at).await {
-        Ok(locked_start::LockedStart::NotLocked | locked_start::LockedStart::Unlocked) => {}
+    let unlocked_now = match locked_start::wait_until_unlocked(&config, &process_started_at).await {
+        Ok(locked_start::LockedStart::NotLocked) => false,
+        Ok(locked_start::LockedStart::Unlocked) => true,
         Ok(locked_start::LockedStart::Shutdown) => {
             composition.record_exit("signal", None, None);
             return Ok(());
@@ -4334,6 +4344,44 @@ async fn run(
             let detail = format!("locked start: {error:#}");
             composition.record_exit("startup_failed", Some(&detail), Some(&error));
             return Err(error);
+        }
+    };
+
+    // The node key now opens (it was not locked, or an unlock completed the
+    // start). Before any recovery, check or serving, the opened key, the key
+    // file's header and the public identity must agree, and every later
+    // trust decision in this process uses the opened key's fingerprint.
+    let opened_identity = match bootstrap::establish_node_identity(&config) {
+        Ok(opened) => opened,
+        Err(error) => {
+            let detail = format!("node identity: {error:#}");
+            composition.record_exit("startup_failed", Some(&detail), Some(&error));
+            return Err(error);
+        }
+    };
+    // A locked node's key could not be opened when offline operations were
+    // applied at the top of this start, so its requests waited. Now that the
+    // unlock completed the start they are applied, under the state lock this
+    // daemon holds and with the key it just established, before anything
+    // else reads the node's state.
+    if unlocked_now && let Some(node) = &opened_identity {
+        let host = offline_host::DaemonOfflineHost::from_cli(&cli, Some(&provider_environment));
+        let held_lock = composition
+            .process_state_lock
+            .as_ref()
+            .context("daemon state lock is absent")?;
+        match ryeos_node::offline_operation::apply_pending_offline_operations_holding_lock(
+            &config.app_root,
+            &host,
+            node,
+            held_lock,
+        ) {
+            Ok(applied) => {
+                for line in applied.log_lines() {
+                    eprintln!("{line}");
+                }
+            }
+            Err(error) => eprintln!("offline-operations: not applied: {error:#}"),
         }
     }
 
@@ -9338,6 +9386,8 @@ async fn run_service_standalone(
     bootstrap::verify_initialized(config)?;
 
     let identity = NodeIdentity::load(&config.node_signing_key_path)?;
+    ryeos_node_runtime::identity::establish_opened_node_identity(&config.app_root, &identity)
+        .context("the node identity sources disagree; standalone execution does not start")?;
     let repaired_bundles = ryeos_app::bundle_transaction::reconcile_all_bundle_transactions(
         &config.app_root,
         identity.signing_key(),

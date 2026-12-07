@@ -29,6 +29,7 @@ pub mod signal {
 pub mod locks;
 pub mod loopback;
 pub mod network;
+pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
 pub mod progress;
@@ -46,6 +47,7 @@ pub mod task;
 pub mod test_hooks;
 pub mod time;
 pub mod tree_entry;
+pub mod userns_probe;
 pub mod vault;
 pub mod wallet_host;
 
@@ -97,7 +99,7 @@ pub use sandbox::{
 pub use atomic_fs::{
     AtomicMutationError, AtomicMutationResult, atomic_exchange_paths, atomic_write,
     atomic_write_private, atomic_write_with_mode, create_dir_exact_mode, open_append_exact_mode,
-    remove_dir_all_durable, remove_file_durable, rename_path_durable,
+    remove_dir_all_durable, remove_empty_dir_durable, remove_file_durable, rename_path_durable,
     rename_path_noreplace_durable, sync_tree_durable,
 };
 #[cfg(all(unix, feature = "test-support"))]

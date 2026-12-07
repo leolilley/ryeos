@@ -1071,9 +1071,11 @@ fn check_host_access_signers(
     trust_store: &ryeos_engine::trust::TrustStore,
     body: &Value,
 ) -> Result<()> {
+    // Refusal-only and offline: the unopened read cross-checked with the
+    // node's verified public identity.
+    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint_unopened(app_root)?;
     let policy: ryeos_node_runtime::node_policy::sections::host_access::NodeHostAccessPolicy =
         serde_json::from_value(body.clone()).context("parse node host_access policy input")?;
-    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint(app_root)?;
     for grant in &policy.grants {
         ensure!(
             grant.signer != node_key,
@@ -1700,8 +1702,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             ctx.app_root,
             ctx.node,
         )?;
-    // Read once: it dates the grant's signed `created_at`, its expiry and the
-    // single-use ceiling, so issue and use measure from one value.
+    // Read once: it dates the grant's signed `created_at` and its expiry.
     let issued_at = lillux::time::unix_secs_now();
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
@@ -1711,13 +1712,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
-        offline_constraints: Vec::new(),
     };
-    // The table decides which arguments a grant may bind.
-    super::table::validate_grant_constraints(
-        &terms.offline_constraints,
-        policy.single_use_grant_not_after_ceiling(issued_at),
-    )?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1912,70 +1907,7 @@ pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(outcome)?)
 }
 
-// ── Key links ────────────────────────────────────────────────────────────
-
-/// The pair-signed link `node.key.link` pins. Both keys signed it where their
-/// private halves are; the node holds neither.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KeyLinkArguments {
-    pub link: ryeos_engine::trust::SignedKeyLink,
-}
-
-impl KeyLinkArguments {
-    pub fn validate(&self) -> Result<()> {
-        self.link.verify()?;
-        Ok(())
-    }
-}
-
-/// Which links `node.key.unlink` withdraws: one by id, or every link one key
-/// signed (the cleanup after that key is compromised).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KeyUnlinkArguments {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link_id: Option<String>,
-    /// `fp:<hex>` of the linking key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signed_by: Option<String>,
-    pub reason: String,
-}
-
-impl KeyUnlinkArguments {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.link_id.is_some() != self.signed_by.is_some(),
-            "name exactly one of link_id and signed_by"
-        );
-        if let Some(id) = &self.link_id {
-            ensure!(
-                id.len() == 64
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "link_id is not a lowercase SHA-256 digest"
-            );
-        }
-        if let Some(signer) = &self.signed_by {
-            let hex = signer.strip_prefix("fp:").unwrap_or_default();
-            ensure!(
-                hex.len() == 64
-                    && hex
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "signed_by is not a canonical `fp:` key"
-            );
-        }
-        ensure!(
-            !self.reason.trim().is_empty()
-                && self.reason.len() <= 1024
-                && !self.reason.contains('\0'),
-            "a reason of 1 to 1024 bytes is required"
-        );
-        Ok(())
-    }
-}
+// ── Pinned principal records ─────────────────────────────────────────────
 
 /// End the enrolled grant of every self-enrolled key the change just made no
 /// longer belongs to the owner its grant records. Runs in the same operation
@@ -1991,53 +1923,8 @@ fn end_moved_enrolments(
         ctx.node,
         &operator_fp,
         ctx.request_digest,
-        lillux::time::unix_secs_now(),
     )
 }
-
-pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let arguments: KeyLinkArguments = ctx.arguments()?;
-    arguments.validate()?;
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
-        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
-    // A delegated request names the grant it was signed under, and the
-    // receipt records it.
-    let grant_digest = ctx.request.signer_grant_digest.clone();
-    let linked_at = lillux::time::unix_secs_now();
-    let outcome =
-        crate::key_link::link_key(ctx.app_root, ctx.node, &trust, arguments.link, linked_at)?;
-    let linked_key = outcome.key.clone();
-    let mut receipt = serde_json::to_value(outcome)?;
-    let fields = receipt
-        .as_object_mut()
-        .context("the link outcome is not a JSON object")?;
-    fields.insert("grant_digest".to_owned(), json!(grant_digest));
-    fields.insert("linked_key".to_owned(), json!(linked_key));
-    fields.insert("linked_at".to_owned(), json!(linked_at));
-    Ok(receipt)
-}
-
-pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let arguments: KeyUnlinkArguments = ctx.arguments()?;
-    arguments.validate()?;
-    let selector = match (arguments.link_id, arguments.signed_by) {
-        (Some(id), None) => crate::key_link::UnlinkSelector::Id(id),
-        (None, Some(signer)) => crate::key_link::UnlinkSelector::SignedBy(signer),
-        _ => bail!("name exactly one of link_id and signed_by"),
-    };
-    let revoked_by = operator_public(ctx)?.principal_id();
-    let outcome = crate::key_link::unlink_keys(
-        ctx.app_root,
-        ctx.node,
-        &selector,
-        &revoked_by,
-        &arguments.reason,
-        lillux::time::unix_secs_now(),
-    )?;
-    Ok(serde_json::to_value(outcome)?)
-}
-
-// ── Pinned principal records ─────────────────────────────────────────────
 
 /// The head a principal record must have for `node.principal.pin` to pin it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -2922,6 +2809,41 @@ mod tests {
     use ryeos_node_runtime::identity::NodeIdentity;
     use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 
+    /// The offline host_access check refuses a node whose key file header
+    /// names a key its verified public identity does not, rather than
+    /// judging "the node's own key" from the header.
+    #[test]
+    fn host_access_signers_refuse_a_swapped_key_file_header_typed() {
+        use base64::Engine as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let runtime = RuntimeRoot::new(tmp.path().to_path_buf());
+        let key_path = runtime.node_signing_key_path();
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let node = NodeIdentity::create(&key_path).unwrap();
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(tmp.path()))
+            .unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[45u8; 32]);
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+        document["public"] = Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let refused = check_host_access_signers(
+            tmp.path(),
+            &ryeos_engine::trust::TrustStore::empty(),
+            &serde_json::json!({}),
+        )
+        .unwrap_err();
+        assert_eq!(
+            ryeos_node_runtime::identity::NodeIdentityRefusal::find(&refused)
+                .map(ryeos_node_runtime::identity::NodeIdentityRefusal::code),
+            Some(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
+    }
+
     #[test]
     fn a_policy_apply_admits_an_import_root_declared_after_init() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3024,6 +2946,10 @@ managed_activation:
         let state = tmp.path().to_path_buf();
         let node =
             NodeIdentity::create(&RuntimeRoot::new(state.clone()).node_signing_key_path()).unwrap();
+        // Recompose holds the opened node key, checked against the node's
+        // public identity, so the fixture writes that identity too.
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(&state))
+            .unwrap();
         let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
         let request = |bindings: serde_json::Value| RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),

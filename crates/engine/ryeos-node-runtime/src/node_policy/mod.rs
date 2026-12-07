@@ -441,10 +441,11 @@ pub fn load_snapshot(
     trust_store: &ryeos_engine::trust::TrustStore,
     table: &NodePolicyTable,
 ) -> anyhow::Result<NodePolicySnapshot> {
+    // Compiling the policy needs no unlocked key: a process holding the
+    // opened node key uses its fingerprint, any other process the unopened
+    // read cross-checked with the verified public identity.
+    let fingerprint = crate::identity::node_fingerprint_for_trust(app_root)?;
     let generation = generation::load_policy_generation(app_root, trust_store, table)?;
-    // The fingerprint comes from the key file's clear header: compiling the
-    // policy needs no unlocked key, so a locked node can still read it.
-    let fingerprint = crate::identity::node_identity_fingerprint(app_root)?;
     compile_generation(app_root, table, &generation, &fingerprint)
 }
 
@@ -503,5 +504,38 @@ mod schema_refusal_tests {
         }
         assert_eq!(without_schema, ["maintenance"]);
         assert_eq!(checked + without_schema.len(), table.sections().count());
+    }
+}
+
+#[cfg(test)]
+mod node_fingerprint_tests {
+    use super::*;
+
+    /// Compiling the policy refuses a node whose key file header names a key
+    /// its verified public identity does not, before any policy is read.
+    #[test]
+    fn a_swapped_key_file_header_refuses_the_policy_snapshot_typed() {
+        let root = tempfile::tempdir().unwrap();
+        let key_path = ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
+            .node_signing_key_path();
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let identity = crate::identity::NodeIdentity::create(&key_path).unwrap();
+        identity
+            .write_public_identity(&ryeos_engine::trust::node_public_identity_path(root.path()))
+            .unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[41u8; 32]);
+        crate::identity::swap_node_key_file_header_for_tests(root.path(), &other.verifying_key());
+        let refused = load_snapshot(
+            root.path(),
+            &ryeos_engine::trust::TrustStore::empty(),
+            &NodePolicyTable::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::identity::NodeIdentityRefusal::find(&refused)
+                .map(crate::identity::NodeIdentityRefusal::code),
+            Some(crate::identity::NODE_IDENTITY_MISMATCH),
+            "{refused:#}"
+        );
     }
 }

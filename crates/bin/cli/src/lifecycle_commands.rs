@@ -422,26 +422,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "meta",
     },
     LocalCommandDescriptor {
-        tokens: &["key", "link-body"],
-        summary: "Build the body of a key link from the two public keys",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["key", "link-sign"],
-        summary: "Sign a key-link body with one private key",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["key", "link"],
-        summary: "Pin a signed key link on a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["key", "unlink"],
-        summary: "Withdraw a key link, or every link one key signed, on a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
         tokens: &["project", "register"],
         summary: "Register a live checkout under its project name on a stopped node",
         category: "maintenance",
@@ -768,10 +748,6 @@ pub async fn try_dispatch(
         }
         ("bundle", Some("resign")) => {
             crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {
-            crate::lifecycle_key_link::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("project", Some(verb @ ("register" | "unregister"))) => {
@@ -5709,6 +5685,9 @@ type HostAccessInspection = (
 );
 
 fn inspect_host_access(app_root: &std::path::Path) -> Result<HostAccessInspection> {
+    // A stopped-node report grants nothing: the unopened read cross-checked
+    // with the node's verified public identity, refused on disagreement.
+    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint_unopened(app_root)?;
     let snapshot = crate::node_descriptors::load_verified_policy_snapshot(app_root)?;
     let policy = snapshot
         .require::<ryeos_node_runtime::node_policy::sections::host_access::NodeHostAccessPolicy>()?
@@ -5717,7 +5696,6 @@ fn inspect_host_access(app_root: &std::path::Path) -> Result<HostAccessInspectio
         .require::<ryeos_engine::isolation::IsolationPolicy>()?
         .clone();
     let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
-    let node_key = ryeos_node_runtime::identity::node_identity_fingerprint(app_root)?;
     Ok((policy, lane, trust_store, node_key))
 }
 
@@ -6783,8 +6761,8 @@ fn bundle_publisher_service_check(
 
 /// Every `Operator`-role signer this node holds as active. Such a signer is
 /// the node's operator wherever the node asks, exactly as the configured
-/// operator key is; a key linked to the operator's owner is not, and acts only
-/// on its own grant. The row names each active signer so the operator sees who
+/// operator key is; another key of the operator's principal is not, and acts
+/// only on its own grant. The row names each active signer so the operator sees who
 /// holds that standing, and the cure for a key that should have it.
 fn operator_signers_check(
     records: &[ryeos_engine::trust::SignerRecord],
@@ -6819,7 +6797,7 @@ fn operator_signers_check(
         OK,
         serde_json::json!({
             "signers": active,
-            "note": "each active Operator-role signer is the operator on this node; a key linked to the operator's owner is not, and acts only on its own grant",
+            "note": "each active Operator-role signer is the operator on this node; another key of the operator's principal is not, and acts only on its own grant",
             "fix": "to give another key operator standing, run `ryeos trust pin --role operator <key>`",
         }),
     )
@@ -7069,7 +7047,10 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
             }),
         )
     });
-    rows.push(key_link_row(app_root, &node_key, &graph));
+    rows.push(crate::doctor_record_keys::key_links_retired(app_root));
+    rows.push(crate::doctor_record_keys::principal_keys_without_grant(
+        app_root,
+    ));
     rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
@@ -7592,80 +7573,6 @@ fn bundle_state_checks(
         ),
     });
     checks
-}
-
-/// The `key_links` doctor row: every pinned key link grouped by the key that
-/// signed it, with its state. A link into an owner stops working when it
-/// expires, so one that ends within 30 days or already has is a warning.
-fn key_link_row(
-    app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
-    graph: &ryeos_engine::trust::SuccessionGraph,
-) -> ryeos_core_tools::actions::doctor::CheckResult {
-    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
-    let ledger = match ryeos_engine::trust::KeyLinkLedger::load(app_root, node_key) {
-        Ok(ledger) => ledger,
-        Err(error) => {
-            return check(
-                "key_links",
-                FAIL,
-                serde_json::json!({ "error": error.to_string() }),
-            );
-        }
-    };
-    let now = lillux::time::unix_secs_now();
-    let mut by_signer: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
-        std::collections::BTreeMap::new();
-    let mut attention = 0_usize;
-    for stored in &ledger.links {
-        let body = &stored.link.body;
-        let (created, not_after) = body.times().unwrap_or((0, 0));
-        let revoked = ledger.is_revoked(&stored.id);
-        let lineage = body.key_fingerprint().ok().is_some_and(|key| {
-            graph.node(key).is_some_and(|node| {
-                node.predecessor.is_some() || graph.successors(key).next().is_some()
-            })
-        });
-        let state = if revoked {
-            "revoked"
-        } else if lineage {
-            "ignored_lineage_wins"
-        } else if not_after <= now {
-            "expired"
-        } else if created > now {
-            "not_yet_valid"
-        } else if not_after - now <= ryeos_engine::trust::LINK_EXPIRY_WARNING_SECS {
-            "expires_within_30_days"
-        } else {
-            "active"
-        };
-        if matches!(
-            state,
-            "expired" | "expires_within_30_days" | "ignored_lineage_wins"
-        ) {
-            attention += 1;
-        }
-        by_signer
-            .entry(body.linked_by.clone())
-            .or_default()
-            .push(serde_json::json!({
-                "id": stored.id,
-                "key": body.key,
-                "principal": body.principal,
-                "not_after": body.not_after,
-                "state": state,
-            }));
-    }
-    let detail = serde_json::json!({
-        "links_by_signer": by_signer,
-        "tombstones": ledger.tombstones.len(),
-        "note": "a link joins a key to a principal's owner; renew one before it expires with `ryeos key link-body`, `link-sign` and `link`, and withdraw a compromised signer's links with `ryeos key unlink --signed-by`",
-    });
-    if attention == 0 {
-        check("key_links", OK, detail)
-    } else {
-        check("key_links", WARN, detail)
-    }
 }
 
 /// The detail of the `principals` row: each pinned principal with its head
@@ -8763,6 +8670,43 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// A node root holding a key file and its self-signed public identity,
+    /// whose key file header has then been swapped to name another key.
+    fn node_with_a_swapped_key_file_header() -> tempfile::TempDir {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let key_path = ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
+            .node_signing_key_path();
+        std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+        node.write_public_identity(&ryeos_engine::trust::node_public_identity_path(root.path()))
+            .unwrap();
+        let other = lillux::crypto::SigningKey::from_bytes(&[47u8; 32]);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&key_path).unwrap()).unwrap();
+        document["public"] = serde_json::Value::String(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes())
+        ));
+        std::fs::write(&key_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        root
+    }
+
+    /// The doctor's host_access row fails, naming the typed refusal, for a
+    /// node whose key file header disagrees with its public identity: it
+    /// never judges "the node's own key" from the header alone.
+    #[test]
+    fn doctor_host_access_refuses_a_swapped_key_file_header_typed() {
+        let root = node_with_a_swapped_key_file_header();
+        let row = super::host_access_check(root.path());
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        let error = row.detail["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains(ryeos_node_runtime::identity::NODE_IDENTITY_MISMATCH),
+            "{error}"
+        );
+    }
 
     #[test]
     fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {
@@ -10625,7 +10569,6 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
-                offline_constraints: Vec::new(),
             })),
         }
     }

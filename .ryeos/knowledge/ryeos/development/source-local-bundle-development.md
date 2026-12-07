@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:ae2aed4e6005a16d5fd587fe52e933836b0e8c599ece0a88f813fe6bfdb8d7a3:faoDvaJ+m6M3hxTEZ+wlR4J+uAK1J/kiuLMH4zdSiQrnEH9SmI8Ofv16AhQqsIRf/7CBFpQsAisKI16iB7fkDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T11:06:49Z:bb07398cbf44e14948816e708ecdff5f9666e84d5dbbfa621cd7f4fd6d1a008f:e9j4KBVJJ5XvYYyJGfDf/FxU1nQnnm8m+85TDgSCU3R5+o4Q2WcLd2ROm4W8XtD5GKbbWvxBpeM04k6DpLweCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -1499,15 +1499,16 @@ refuses any other source. The browser renderer, whose Rune dependencies come
 from git, is therefore its own Cargo workspace with its own lock
 (`crates/clients/rune`), outside what the release chain vendors.
 
-Current release-authority acquisition (2026-11-28) used this entry and the
-crates.io-only root lock (sha256 `ae121e683588ac61fca4e4df2b27ca65f79849dc874d3df24ce1fb045e14ba23`,
-437 locked registry entries). A node import under a declared `release-imports`
-root measured 1,199 entries, 75,080,176 bytes and manifest
-`2a91ea6de6974818aa6276fd997ca0de4cfb4c60b1fecb9d1273822a57af7a16`
-(request `7613eabd5c19eb9c5b1f31cdb466cf18968538728f05ff82138d34d76d01802e`,
-staging `upload-18ec49ba25536d1e-5aff-3`). The signed registry-production Tool
-pins this measured input. Any change to the root lock's registry packages
-needs a new acquisition, import and pin.
+Current release-authority acquisition (2026-12-08) used this entry and the
+crates.io-only root lock (sha256 `2203b4ac1ecdb5899cbd3c892cc44a2ddb4359137b688ebe648a8ea5832ffd67`,
+439 locked registry entries). A node import under a declared `release-imports`
+root measured 1,205 entries, 75,166,409 bytes and manifest
+`6b9fc070a1734a186724dca643e3ec4070c0cbb15958641accef0c46bfad6494`
+(request `093698dbb3e850ba153c6f0ceef77ba8fe4b52e291bdfe4d8b314bac35af1570`,
+staging `upload-18eef401221ce1ee-1321-1`). The signed registry-production Tool
+pins this measured input, and records the lock it was acquired for in a
+`# registry-inputs lock_sha256:` line below its header. Any change to the root
+lock's registry packages needs a new acquisition, import and pin.
 
 The signed `registry-production/assemble` Tool takes the same lock and public
 selection Config plus `config:development/ryeos/registry-production` for project

@@ -13,6 +13,7 @@ pub mod dispatcher;
 mod doctor_external_bindings;
 mod doctor_external_status;
 mod doctor_public_routes;
+mod doctor_record_keys;
 mod doctor_recording_depths;
 #[cfg(feature = "model-provider-setup")]
 mod doctor_spend_route;
@@ -35,7 +36,6 @@ mod lifecycle_external_retire;
 mod lifecycle_external_snapshot_compose;
 mod lifecycle_host_access;
 mod lifecycle_key_import;
-mod lifecycle_key_link;
 mod lifecycle_key_rotation;
 mod lifecycle_offline_operation;
 mod lifecycle_principal_authoring;

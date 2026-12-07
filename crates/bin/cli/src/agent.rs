@@ -640,7 +640,7 @@ mod tests {
     use lillux::wallet_host::Zeroizing;
     use ryeos_client_transport::wallet::WALLET_PASSWORD_WRONG;
     use ryeos_client_transport::wallet::domains::{
-        HTTP_REQUEST_DOMAIN, KEY_LINK_DOMAIN, NOT_STEP_UP, SIGNING_DOMAINS,
+        HTTP_REQUEST_DOMAIN, NOT_STEP_UP, REMOTE_DELEGATION_DOMAIN, SIGNING_DOMAINS,
     };
 
     use super::*;
@@ -766,18 +766,24 @@ mod tests {
         let now = Instant::now();
         let mut state = unlocked(&fx, now);
         assert_eq!(
-            sign(&mut state, &fx, KEY_LINK_DOMAIN, None, now)
+            sign(&mut state, &fx, REMOTE_DELEGATION_DOMAIN, None, now)
                 .unwrap_err()
                 .code(),
             WALLET_STEP_UP_REQUIRED
         );
         assert_eq!(
-            sign(&mut state, &fx, KEY_LINK_DOMAIN, Some(b"wrong"), now)
-                .unwrap_err()
-                .code(),
+            sign(
+                &mut state,
+                &fx,
+                REMOTE_DELEGATION_DOMAIN,
+                Some(b"wrong"),
+                now
+            )
+            .unwrap_err()
+            .code(),
             WALLET_PASSWORD_WRONG
         );
-        sign(&mut state, &fx, KEY_LINK_DOMAIN, Some(b"pw"), now).unwrap();
+        sign(&mut state, &fx, REMOTE_DELEGATION_DOMAIN, Some(b"pw"), now).unwrap();
     }
 
     #[test]
@@ -847,16 +853,28 @@ mod tests {
         let mut state = unlocked(&fx, now);
         for _ in 0..4 {
             assert_eq!(
-                sign(&mut state, &fx, KEY_LINK_DOMAIN, Some(b"wrong"), now)
-                    .unwrap_err()
-                    .code(),
+                sign(
+                    &mut state,
+                    &fx,
+                    REMOTE_DELEGATION_DOMAIN,
+                    Some(b"wrong"),
+                    now
+                )
+                .unwrap_err()
+                .code(),
                 WALLET_PASSWORD_WRONG
             );
         }
         assert_eq!(
-            sign(&mut state, &fx, KEY_LINK_DOMAIN, Some(b"wrong"), now)
-                .unwrap_err()
-                .code(),
+            sign(
+                &mut state,
+                &fx,
+                REMOTE_DELEGATION_DOMAIN,
+                Some(b"wrong"),
+                now
+            )
+            .unwrap_err()
+            .code(),
             WALLET_LOCKED
         );
         assert!(!state.is_unlocked());
@@ -1012,10 +1030,12 @@ mod tests {
         .unwrap();
         // A step-up domain is refused by the agent, the resolver asks, and the
         // retried request carries the password.
-        let stepped = signer.sign_in_domain(KEY_LINK_DOMAIN, b"payload").unwrap();
+        let stepped = signer
+            .sign_in_domain(REMOTE_DELEGATION_DOMAIN, b"payload")
+            .unwrap();
         lillux::crypto::verify_ed25519(
             &fx.key.verifying_key(),
-            &frame(KEY_LINK_DOMAIN, b"payload").unwrap(),
+            &frame(REMOTE_DELEGATION_DOMAIN, b"payload").unwrap(),
             &stepped,
         )
         .unwrap();
@@ -1031,7 +1051,7 @@ mod tests {
             .iter()
             .map(|entry| entry["domain"].as_str().unwrap())
             .collect();
-        assert_eq!(domains, [HTTP_REQUEST_DOMAIN, KEY_LINK_DOMAIN]);
+        assert_eq!(domains, [HTTP_REQUEST_DOMAIN, REMOTE_DELEGATION_DOMAIN]);
     }
 
     #[test]

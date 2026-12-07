@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:37:07Z:c697e0130ce43834930f2f4c23e6ff989d2872131959d4ca36409ddf514ad268:SYTOBHYWxgvs2L9G94Ir1sTS0BsxpmaKtQPeCspC5/v19YYRpXjU1IE13lludK/DyXv6clFv4z/8LuDknioGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T10:58:49Z:ae292e78fe22a5b434919eb1cf3c14fc1dac1766f8d2ad2ddb9bbb6cd910db21:7e6TakgTkbKZEkn1RXOqDpiOSRZqxH9863eMZX2HL7COz+4C+zLIBwNrtlqx2qmjCTzCWhrS9Go+7H7jOrLeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, operator, endorsement]
@@ -51,7 +51,7 @@ removed, and after five wrong passwords in a row.
 Signing for a command goes through one resolver. With an agent that holds the
 key, the agent signs; a key it does not hold is refused `wallet_locked`. With no
 agent, the command asks for the password and signs in its own process. Signing
-that changes authority (key links, delegations, endorsements, publication
+that changes authority (principal-record events, delegations, endorsements, publication
 records, admission claims, and offline operations marked authority-bearing in
 `ryeos node offline-operation list`) asks for the password again even while the
 agent is unlocked; with the agent that is a second prompt, and without a
