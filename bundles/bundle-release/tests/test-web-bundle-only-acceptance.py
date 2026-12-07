@@ -129,7 +129,8 @@ class WebBundleOnlyAcceptance(unittest.TestCase):
         self.assertIn("const MAX_UPLOAD_ENTRIES", catalog_handler)
         self.assertIn("const MAX_BLOB_CHUNK_BYTES", catalog_handler)
         self.assertIn("ctx.require_verified()", catalog_handler)
-        self.assertIn("catalog.require_uploader(&ctx.fingerprint)?", catalog_handler)
+        self.assertIn("let uploader = caller_key_hex(&ctx)?;", catalog_handler)
+        self.assertIn(".require_uploader(&uploader)", catalog_handler)
 
     def test_exact_resolve_fetch_and_apply_are_complete(self):
         coordinate = self.case["resolved_coordinate"]
