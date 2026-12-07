@@ -3618,13 +3618,17 @@ mod tests {
         assert!(refused.result.stderr.contains("not a new launch"));
         let running = pending.release_after_attachment().unwrap();
         assert_eq!(running.scope_recovery(), Some(&recovery));
+        // The workload creates the marker before it finishes writing it, so
+        // wait for its contents, not merely for the file to appear.
+        let mut seen = Vec::new();
         for _ in 0..100 {
-            if marker.exists() {
+            seen = std::fs::read(&marker).unwrap_or_default();
+            if seen == b"ran" {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(std::fs::read(&marker).unwrap(), b"ran");
+        assert_eq!(seen, b"ran");
         let running = match running.wait_for_natural_exit(Duration::from_millis(100)) {
             Ok(_) => panic!("live scoped descendant was misreported as natural exit"),
             Err(running) => running,
