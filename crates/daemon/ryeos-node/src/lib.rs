@@ -16,7 +16,6 @@ pub mod host_runtime;
 pub mod init;
 pub mod init_check;
 pub mod journal_view;
-pub mod key_link;
 pub mod key_rotation;
 pub mod lifecycle_marker;
 pub mod lifecycle_wire;
@@ -36,6 +35,7 @@ pub mod status;
 pub mod stop;
 pub mod supervision;
 pub mod trust_registry;
+pub mod unreapplied_sections;
 pub mod upgrade_lock;
 
 use std::net::SocketAddr;

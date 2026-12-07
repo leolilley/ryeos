@@ -499,6 +499,9 @@ fn build_and_launch_error(
         BuildAndLaunchError::CapabilityRejected { reason } => dispatch_error(
             ryeos_executor::dispatch_error::DispatchError::CapabilityRejected { reason },
         ),
+        BuildAndLaunchError::NodeRequirementRefused(refused) => dispatch_error(
+            ryeos_executor::dispatch_error::DispatchError::NodeRequirementRefused(refused),
+        ),
         BuildAndLaunchError::LaunchPreparation(error) => dispatch_error(*error),
         BuildAndLaunchError::LaunchCancelled { stage, .. } => {
             dispatch_error(ryeos_executor::dispatch_error::DispatchError::LaunchCancelled { stage })

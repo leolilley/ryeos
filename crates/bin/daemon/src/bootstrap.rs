@@ -132,6 +132,27 @@ fn create_directory_layout(config: &Config) -> Result<()> {
 ///
 /// No bundle names are checked — the engine is agnostic about what's
 /// installed. Any registered bundle contributes its kinds and items.
+/// Refuse to start a node that still holds key link files. Key links no
+/// longer join a key to an owner; the refusal lists each file (the key it
+/// joined, the principal and the expiry) before anything is removed, and
+/// names the cure. The files are read for that list only and grant nothing.
+/// An absent or empty links directory passes.
+fn refuse_retired_key_links(app_root: &std::path::Path) -> Result<()> {
+    let found = ryeos_engine::trust::retired_key_links(app_root).map_err(|error| {
+        anyhow::anyhow!(
+            "{}: the retired key links directory cannot be read: {error}",
+            ryeos_engine::trust::KEY_LINKS_RETIRED
+        )
+    })?;
+    if !found.is_empty() {
+        bail!(
+            "{}",
+            ryeos_engine::trust::key_links_retired_message(app_root, &found)
+        );
+    }
+    Ok(())
+}
+
 pub fn verify_initialized(config: &Config) -> Result<()> {
     ryeos_node::require_initialized(&config.app_root)?;
     ryeos_node::verify_init_completion(&config.app_root)?
@@ -204,6 +225,10 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
         node_identity.write_public_identity(&identity_path)?;
         tracing::info!(path = %identity_path.display(), "wrote node public identity");
     }
+
+    // ── 4a. Key links no longer join a key to an owner. A node that still
+    //    holds their files refuses to start, listing each, until it is cured. ──
+    refuse_retired_key_links(&config.app_root)?;
 
     // ── 4b. Signer registry. A bad record refuses startup with its typed
     //    code. The pinned operator must have a record in it. ──
@@ -290,7 +315,7 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
 /// general policy is disabled.
 /// Every optional Cargo feature of this daemon, with whether it is compiled
 /// in. The capability report lists the compiled ones.
-const COMPILED_FEATURES: [(&str, bool); 6] = [
+const COMPILED_FEATURES: [(&str, bool); 7] = [
     (
         "crash-qualification-test-support",
         cfg!(feature = "crash-qualification-test-support"),
@@ -299,6 +324,7 @@ const COMPILED_FEATURES: [(&str, bool); 6] = [
         "handoff-test-support",
         cfg!(feature = "handoff-test-support"),
     ),
+    ("dev-ui-assets", cfg!(feature = "dev-ui-assets")),
     ("latency-profiling", cfg!(feature = "latency-profiling")),
     ("test-support", cfg!(feature = "test-support")),
     (
@@ -769,6 +795,41 @@ mod tests {
             compiled_features().contains(&"scheduling".to_owned()),
             cfg!(feature = "scheduling")
         );
+    }
+
+    #[test]
+    fn start_refuses_a_link_file_or_a_withdrawal_alone_and_passes_an_empty_directory() {
+        let root = tempfile::tempdir().unwrap();
+        refuse_retired_key_links(root.path()).unwrap();
+        let dir = ryeos_engine::trust::retired_key_links_dir(root.path());
+        std::fs::create_dir_all(dir.join("revoked")).unwrap();
+        refuse_retired_key_links(root.path()).unwrap();
+
+        std::fs::write(
+            dir.join("revoked/bb.json"),
+            "{\"link_id\":\"bb\",\"revoked_at\":\"2026-02-01T00:00:00Z\"}",
+        )
+        .unwrap();
+        let refusal = refuse_retired_key_links(root.path())
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.starts_with("key_links_retired: "), "{refusal}");
+        assert!(refusal.contains("withdrawal of link bb"), "{refusal}");
+
+        std::fs::write(
+            dir.join("aa.json"),
+            "{\"link\":{\"body\":{\"key\":\"fp:11\",\"principal\":\"pid:v1:22\",\
+             \"not_after\":\"2027-01-01T00:00:00Z\"}}}",
+        )
+        .unwrap();
+        let refusal = refuse_retired_key_links(root.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("key fp:11 joined to pid:v1:22, until 2027-01-01T00:00:00Z"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("ryeos trust principal pin"), "{refusal}");
     }
 
     #[test]

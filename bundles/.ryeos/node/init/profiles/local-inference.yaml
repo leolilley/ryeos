@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T04:25:25Z:0137a16dbfa4e0045c3e57017d2ce3f8f947523c3cb9fd8e229402511e727f96:7lZxK5gxRjLNayxd66wFyfa7HhOKWn35/YTzb/XG6M/d9VTQf5JTuTZGWTkwDNuuPwY4F10NAKGkQYka0WbHDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T08:52:40Z:13daeeee555b3ff429ac5e54de8b92947cef84a2e5cced48b4755682df6b0147:9Nepv6GBKU/EpvVKCubF2Q4Es5GBjhU7vYvBfJyUYSERDuhD4hFqAgfbT7QBNfdDMhMfl+8myBspC0MxI72aDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -434,6 +434,37 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    operator_recovery: any_active_record_key
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).
@@ -446,13 +477,12 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 2
+    schema: 3
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

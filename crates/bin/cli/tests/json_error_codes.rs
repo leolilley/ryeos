@@ -27,7 +27,8 @@ fn run(home: &Path, args: &[&str]) -> Output {
         .expect("run ryeos")
 }
 
-/// The whole of stdout is one `{"error": {...}}` object; returns it.
+/// The whole of stdout is one `{"error": {...}}` object, with the same fix
+/// the text diagnostic names on stderr; returns it.
 fn error_object(output: &Output) -> serde_json::Value {
     assert_eq!(
         output.status.code(),
@@ -43,7 +44,7 @@ fn error_object(output: &Output) -> serde_json::Value {
     let error = value["error"].as_object().expect("an error object");
     for key in error.keys() {
         assert!(
-            matches!(key.as_str(), "code" | "message" | "details"),
+            matches!(key.as_str(), "code" | "message" | "fix" | "details"),
             "unexpected key {key}"
         );
     }
@@ -58,6 +59,12 @@ fn error_object(output: &Output) -> serde_json::Value {
     assert!(
         stderr.contains(message.lines().next().unwrap()),
         "stderr keeps the text: {stderr}"
+    );
+    let fix = error["fix"].as_str().expect("a fix");
+    assert!(!fix.is_empty(), "every failure names its fix");
+    assert!(
+        stderr.contains(fix),
+        "the object's fix is the one stderr names: {stderr}"
     );
     value
 }
@@ -110,6 +117,13 @@ fn node_upgrade_reports_its_typed_refusal_code() {
     );
     let value = error_object(&output);
     assert_eq!(value["error"]["code"], "upgrade_node_not_initialized");
+    assert!(
+        value["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("a new node needs `ryeos init`"),
+        "{value}"
+    );
 }
 
 #[test]
@@ -139,6 +153,10 @@ fn node_policy_apply_reports_its_unreadable_source_code() {
     );
     let value = error_object(&output);
     assert_eq!(value["error"]["code"], "policy_source_unreadable");
+    assert_eq!(
+        value["error"]["fix"],
+        "check that the policy source names a readable file, then retry"
+    );
 }
 
 #[test]

@@ -71,16 +71,19 @@ pub(crate) enum ResignError {
     },
     #[error(
         "bundle_resign_registry_publisher_invalid: --registry-publisher must be 64 hex \
-         characters, optionally prefixed `fp:`, got `{0}`"
+         characters, optionally prefixed `fp:`, got `{named}`: {reason}"
     )]
-    RegistryPublisherInvalid(String),
+    RegistryPublisherInvalid { named: String, reason: String },
     #[error(
         "bundle_resign_source_in_node_state: --source {source_path} is, holds or sits inside a \
          node's state or installed bundles; nothing was written"
     )]
     SourceInNodeState { source_path: PathBuf },
-    #[error("signing_key_fingerprint_invalid: --fingerprint must be 64 hex characters, got `{0}`")]
-    FingerprintInvalid(String),
+    #[error(
+        "signing_key_fingerprint_invalid: --fingerprint must be 64 lowercase hex characters, got \
+         `{named}`: {reason}"
+    )]
+    FingerprintInvalid { named: String, reason: String },
     /// The key path broke the client key rules; keeps the transport's own
     /// `client_key_unreadable` text and type.
     #[error("{0}")]
@@ -113,9 +116,9 @@ impl ResignError {
             Self::RegistryPublisherKeyMismatch { .. } => {
                 "bundle_resign_registry_publisher_key_mismatch"
             }
-            Self::RegistryPublisherInvalid(_) => "bundle_resign_registry_publisher_invalid",
+            Self::RegistryPublisherInvalid { .. } => "bundle_resign_registry_publisher_invalid",
             Self::SourceInNodeState { .. } => "bundle_resign_source_in_node_state",
-            Self::FingerprintInvalid(_) => "signing_key_fingerprint_invalid",
+            Self::FingerprintInvalid { .. } => "signing_key_fingerprint_invalid",
             Self::KeyPath(_) => "client_key_unreadable",
             Self::KeyUnreadable { .. } => "signing_key_unreadable",
             Self::FingerprintMismatch { .. } => "signing_key_fingerprint_mismatch",
@@ -170,14 +173,20 @@ pub(crate) struct ResignOutcome {
     pub validated: usize,
 }
 
-/// The fingerprint a caller names: 64 hex characters, with an optional `fp:`
-/// prefix, lowercased.
+/// The fingerprint a caller names: 64 lowercase hex characters, with an
+/// optional `fp:` prefix. Uppercase is refused, not folded.
 fn named_fingerprint(named: &str) -> Result<String, ResignError> {
-    let hex = named.strip_prefix("fp:").unwrap_or(named).to_lowercase();
-    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(ResignError::FingerprintInvalid(named.to_owned()));
+    let (prefix, hex) = match named.strip_prefix("fp:") {
+        Some(hex) => ("fp:", hex),
+        None => ("", named),
+    };
+    if let Some(reason) = crate::error::typed_fingerprint_refusal(hex, prefix) {
+        return Err(ResignError::FingerprintInvalid {
+            named: named.to_owned(),
+            reason,
+        });
     }
-    Ok(hex)
+    Ok(hex.to_owned())
 }
 
 /// Bind each registry root's publisher to the caller's explicit naming,
@@ -199,14 +208,16 @@ fn bind_registry_publishers(
     let named = publishers
         .iter()
         .map(|publisher| {
-            let hex = publisher
-                .strip_prefix("fp:")
-                .unwrap_or(publisher)
-                .to_lowercase();
-            if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-                Ok(hex)
-            } else {
-                Err(ResignError::RegistryPublisherInvalid(publisher.clone()))
+            let (prefix, hex) = match publisher.strip_prefix("fp:") {
+                Some(hex) => ("fp:", hex),
+                None => ("", publisher.as_str()),
+            };
+            match crate::error::typed_fingerprint_refusal(hex, prefix) {
+                None => Ok(hex.to_owned()),
+                Some(reason) => Err(ResignError::RegistryPublisherInvalid {
+                    named: publisher.clone(),
+                    reason,
+                }),
             }
         })
         .collect::<Result<Vec<String>, ResignError>>()?;
@@ -671,6 +682,24 @@ mod tests {
         assert_eq!(named_fingerprint(&format!("fp:{hex}")).unwrap(), hex);
     }
 
+    #[test]
+    fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let error = named_fingerprint(&format!("fp:{upper}")).unwrap_err();
+        assert_eq!(error.code(), "signing_key_fingerprint_invalid");
+        let text = error.to_string();
+        assert!(text.contains("64 lowercase hex"), "{text}");
+        assert!(
+            text.contains(&format!("did you mean `fp:{lower}`?")),
+            "{text}"
+        );
+        assert_eq!(
+            named_fingerprint(&upper).unwrap_err().code(),
+            "signing_key_fingerprint_invalid"
+        );
+    }
+
     fn host_triple() -> String {
         let output = std::process::Command::new("rustc")
             .args(["-vV"])
@@ -877,6 +906,17 @@ printf '%s\n' "$response"
         )
         .unwrap_err();
         assert_eq!(invalid.code(), "bundle_resign_registry_publisher_invalid");
+        let uppercase = bind_registry_publishers(
+            std::slice::from_ref(&root),
+            &[format!("fp:{}", "AB".repeat(32))],
+            &"0".repeat(64),
+        )
+        .unwrap_err();
+        assert_eq!(uppercase.code(), "bundle_resign_registry_publisher_invalid");
+        assert!(
+            uppercase.to_string().contains("64 lowercase hex"),
+            "{uppercase}"
+        );
 
         let bound = bind_registry_publishers(&[root], &[publisher], &"0".repeat(64)).unwrap();
         assert_eq!(bound.len(), 1);

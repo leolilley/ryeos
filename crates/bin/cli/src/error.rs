@@ -12,6 +12,20 @@ pub enum CliConfigError {
     },
 }
 
+/// Why `text`, typed by an operator, is not a key fingerprint (exactly 64
+/// lowercase hex, without prefix), or `None` when it is one. When only the case
+/// is wrong the reason names the lowercased form; `prefix` is re-attached to it
+/// so the suggestion reads like what was typed.
+pub(crate) fn typed_fingerprint_refusal(text: &str, prefix: &str) -> Option<String> {
+    let error = lillux::crypto::Fingerprint::parse(text).err()?;
+    let lower = text.to_ascii_lowercase();
+    if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+        Some(format!("{error}; did you mean `{prefix}{lower}`?"))
+    } else {
+        Some(error.to_string())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Transport errors — network / signing failures, owned by the shared client
 // transport
@@ -50,15 +64,21 @@ pub enum CliError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    /// Failure inside a hardcoded lifecycle/bootstrap command.
-    /// These run in-process without daemon dispatch.
+    /// A refusal or failure the CLI itself found, in-process. `detail` is the
+    /// cause and `fix` what to do about it; the site that refuses names both.
     #[error("{detail}")]
-    Local { detail: String },
+    Local { detail: String, fix: String },
 
     /// The local node cannot serve a daemon-backed command, and why. The exit
     /// status carries `state`, so a calling program need not read the text.
+    /// `detail` is the cause and `fix` what to do about it; the preflight
+    /// that finds the state names both.
     #[error("{detail}")]
-    NodeState { state: NodeUnready, detail: String },
+    NodeState {
+        state: NodeUnready,
+        detail: String,
+        fix: String,
+    },
 
     /// A local refusal that carries its own stable code (see [`CodedRefusal`]).
     #[error(transparent)]
@@ -82,13 +102,15 @@ pub enum CliError {
 
 /// A refusal that names its cause by a stable machine code, so a program
 /// reading `--json` need not parse the text. The code is snake_case, checked
-/// when the refusal is built; `details` carries any typed fields the source
-/// refusal had (a daemon's, for instance).
+/// when the refusal is built; `fix` is what to do about it, required like
+/// every refusal's; `details` carries any typed fields the source refusal had
+/// (a daemon's, for instance).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{message}")]
 pub struct CodedRefusal {
     code: String,
     message: String,
+    fix: String,
     details: Option<serde_json::Value>,
 }
 
@@ -99,6 +121,7 @@ impl CodedRefusal {
     pub fn new(
         code: impl Into<String>,
         message: impl Into<String>,
+        fix: impl Into<String>,
         details: Option<serde_json::Value>,
     ) -> Result<Self, String> {
         let code = code.into();
@@ -111,6 +134,7 @@ impl CodedRefusal {
         Ok(Self {
             code,
             message: message.into(),
+            fix: fix.into(),
             details,
         })
     }
@@ -121,6 +145,10 @@ impl CodedRefusal {
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    pub fn fix(&self) -> &str {
+        &self.fix
     }
 
     pub fn details(&self) -> Option<&serde_json::Value> {
@@ -137,6 +165,26 @@ fn is_snake_case_code(code: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         && !code.ends_with('_')
         && !code.contains("__")
+}
+
+/// Fixes shared by many refusals. A refusal with a more particular remedy
+/// names its own.
+pub mod fix {
+    /// The arguments did not fit the command.
+    pub const USAGE: &str = "check the arguments with `ryeos help <command>`, then retry";
+    /// Something the CLI relies on was not as it must be: not the person's to
+    /// repair.
+    pub const BUG: &str = "this is a ryeos bug: report it with the command and this message";
+    /// An installed bundle declares something this CLI cannot run.
+    pub const BUNDLE: &str = "the command's bundle declares something this ryeos cannot run: \
+                              update the bundle, or report it to its publisher";
+    /// The local node's own files or state could not be read or used.
+    pub const NODE: &str = "run `ryeos node doctor` for the cause, then retry";
+    /// The command ran and its result is a failure that names its own cause.
+    pub const RESULT: &str = "the command ran and reported this failure: correct what it names, \
+                              then retry";
+    /// The terminal session ended under the command.
+    pub const TERMINAL: &str = "run the command again in a terminal that stays open";
 }
 
 /// Why the local node cannot serve a daemon-backed command.
@@ -159,11 +207,14 @@ impl CliError {
     /// bundle-resign refusals, the trust registry's, or the transport's
     /// unusable client key. Nothing is read out of message text, so rewording
     /// a message never changes a code. The message is `context` (when given)
-    /// followed by the whole chain, so the text is what it always was.
+    /// followed by the whole chain, so the text is what it always was. `fix`
+    /// is the calling command's own; a carried [`CodedRefusal`] keeps its own
+    /// fix instead.
     pub fn from_local_chain(
         context: Option<&str>,
         error: &(dyn std::error::Error + 'static),
         rendered: String,
+        fix: &str,
     ) -> Self {
         let message = match context {
             Some(context) => format!("{context}: {rendered}"),
@@ -172,20 +223,26 @@ impl CliError {
         let mut layer: Option<&(dyn std::error::Error + 'static)> = Some(error);
         while let Some(current) = layer {
             if let Some(code) = typed_code_of(current) {
-                let details = current
-                    .downcast_ref::<CodedRefusal>()
-                    .and_then(|carried| carried.details.clone());
-                return match CodedRefusal::new(code, message.clone(), details) {
+                let carried = current.downcast_ref::<CodedRefusal>();
+                let details = carried.and_then(|carried| carried.details.clone());
+                let fix = carried.map_or(fix, |carried| carried.fix.as_str());
+                return match CodedRefusal::new(code, message.clone(), fix, details) {
                     Ok(refusal) => Self::Refused(refusal),
                     // A typed source whose code is not a valid public code
                     // is a defect in that source, not a reason to lose the
                     // failure.
-                    Err(_) => Self::Local { detail: message },
+                    Err(_) => Self::Local {
+                        detail: message,
+                        fix: fix.to_owned(),
+                    },
                 };
             }
             layer = current.source();
         }
-        Self::Local { detail: message }
+        Self::Local {
+            detail: message,
+            fix: fix.to_owned(),
+        }
     }
 
     /// The stable machine code of this failure. A coded refusal keeps its own;
@@ -212,10 +269,15 @@ impl CliError {
         }
     }
 
-    /// `{"error":{"code","message","details"?}}`: the whole of stdout when a
-    /// `--json` command fails.
+    /// `{"error":{"code","message","fix","details"?}}`: the whole of stdout
+    /// when a `--json` command fails. `fix` is the diagnostic's own, so a
+    /// script reads the same fix the person at the terminal does.
     pub fn json_error(&self) -> serde_json::Value {
-        let mut error = serde_json::json!({ "code": self.code(), "message": self.to_string() });
+        let mut error = serde_json::json!({
+            "code": self.code(),
+            "message": self.to_string(),
+            "fix": self.diagnostic().fix().unwrap_or_default(),
+        });
         if let Self::Refused(refusal) = self
             && let Some(details) = refusal.details()
         {
@@ -224,50 +286,44 @@ impl CliError {
         serde_json::json!({ "error": error })
     }
 
+    /// The diagnostic `main` prints for an error the command did not report
+    /// itself: every arm names a headline and the fix.
     pub fn diagnostic(&self) -> crate::tty::Diagnostic {
-        let mut diagnostic = crate::tty::Diagnostic::error(self.to_string());
-        match self {
-            Self::Config(_) | Self::Dispatch(CliDispatchError::Config(_)) => {
-                diagnostic.heading = Some("CONFIGURATION FAILED".to_string());
-                diagnostic.hint = Some(crate::tty::Hint::new(
-                    "run `ryeos node doctor` for verified node diagnostics",
-                ));
+        let (heading, fix) = match self {
+            Self::Config(error) | Self::Dispatch(CliDispatchError::Config(error)) => {
+                ("CONFIGURATION FAILED", config_fix(error))
             }
-            Self::Transport(CliTransportError::DaemonJsonMissing { .. })
-            | Self::Transport(CliTransportError::Unreachable { .. })
-            | Self::Dispatch(CliDispatchError::Transport(
-                CliTransportError::DaemonJsonMissing { .. } | CliTransportError::Unreachable { .. },
-            )) => {
-                diagnostic.heading = Some("NODE UNAVAILABLE".to_string());
-                diagnostic.hint = Some(crate::tty::Hint::new(
-                    "run `ryeos node status`, then `ryeos start` if the node is offline",
-                ));
+            Self::Transport(error) | Self::Dispatch(CliDispatchError::Transport(error)) => {
+                transport_heading_and_fix(error)
             }
-            Self::Transport(CliTransportError::HttpError { status, .. })
-            | Self::Dispatch(CliDispatchError::Transport(CliTransportError::HttpError {
-                status,
-                ..
-            })) => {
-                diagnostic.heading = Some("DAEMON REQUEST FAILED".to_string());
-                diagnostic.context.push(format!("HTTP status {status}"));
-                diagnostic.hint = Some(crate::tty::Hint::new(
-                    "run `ryeos node doctor` for verified node diagnostics",
-                ));
-            }
-            Self::ProjectResolution(_) => {
-                diagnostic.heading = Some("PROJECT RESOLUTION FAILED".to_string());
-                diagnostic.hint = Some(crate::tty::Hint::new(
-                    "pass `--project <DIR>` or `--no-project` explicitly; either selector may appear before or after the command",
-                ));
-            }
-            Self::ProjectRequired(_) => {
-                diagnostic.heading = Some("PROJECT RESOLUTION FAILED".to_string());
-                diagnostic.hint = Some(crate::tty::Hint::new(
-                    "run from the intended project or pass `--project <DIR>` explicitly",
-                ));
-            }
-            Self::Reported { .. } => {}
-            _ => {}
+            Self::Io(_) => (
+                "COMMAND FAILED",
+                "check that the path it names exists and is readable, then retry".to_string(),
+            ),
+            Self::Local { fix, .. } => ("COMMAND FAILED", fix.clone()),
+            Self::Refused(refusal) => ("COMMAND FAILED", refusal.fix().to_owned()),
+            Self::NodeState { state, fix, .. } => (node_state_heading(*state), fix.clone()),
+            Self::Reported { .. } => ("COMMAND FAILED", "see the report above".to_string()),
+            Self::ProjectResolution(_) => (
+                "PROJECT RESOLUTION FAILED",
+                "pass `--project <DIR>` or `--no-project` explicitly; either selector may \
+                 appear before or after the command"
+                    .to_string(),
+            ),
+            Self::ProjectRequired(_) => (
+                "PROJECT RESOLUTION FAILED",
+                "run from the intended project or pass `--project <DIR>` explicitly".to_string(),
+            ),
+        };
+        let mut diagnostic =
+            crate::tty::Diagnostic::error(self.to_string(), fix).with_heading(heading);
+        if let Self::Transport(CliTransportError::HttpError { status, .. })
+        | Self::Dispatch(CliDispatchError::Transport(CliTransportError::HttpError {
+            status,
+            ..
+        })) = self
+        {
+            diagnostic = diagnostic.with_context(format!("HTTP status {status}"));
         }
         diagnostic
     }
@@ -321,15 +377,88 @@ fn transport_code(error: &CliTransportError) -> &'static str {
     }
 }
 
+fn config_fix(error: &CliConfigError) -> String {
+    match error {
+        CliConfigError::InvalidExecuteRef { path, .. } => {
+            format!("correct the `execute` ref in {path}, then retry")
+        }
+    }
+}
+
+fn node_state_heading(state: NodeUnready) -> &'static str {
+    match state {
+        NodeUnready::NotInitialized => "NODE NOT INITIALIZED",
+        NodeUnready::NotRunning => "NODE NOT RUNNING",
+        NodeUnready::Starting => "NODE STARTING",
+        NodeUnready::Unresponsive => "NODE UNRESPONSIVE",
+    }
+}
+
+fn transport_heading_and_fix(error: &CliTransportError) -> (&'static str, String) {
+    match error {
+        CliTransportError::DaemonJsonMissing { .. } | CliTransportError::Unreachable { .. } => (
+            "NODE UNAVAILABLE",
+            "run `ryeos node status`, then `ryeos start` if the node is offline".to_string(),
+        ),
+        CliTransportError::DaemonJsonMalformed { .. } => (
+            "NODE METADATA UNREADABLE",
+            "run `ryeos node status`; if no node is running, `ryeos start` writes it again"
+                .to_string(),
+        ),
+        CliTransportError::HttpError { status, .. } => ("DAEMON REQUEST FAILED", http_fix(*status)),
+        CliTransportError::BodyDecode { .. } => (
+            "DAEMON REPLY UNREADABLE",
+            "this `ryeos` and the running node may be from different releases: after an \
+             upgrade, restart the node with `ryeos stop` then `ryeos start`"
+                .to_string(),
+        ),
+        CliTransportError::SigningKeyMissing { .. } => (
+            "SIGNING KEY MISSING",
+            "run `ryeos init` to create this node's keys, or set RYEOS_CLIENT_KEY to a key \
+             you hold"
+                .to_string(),
+        ),
+        CliTransportError::SigningKeyUnloadable { .. } => (
+            "SIGNING KEY UNREADABLE",
+            "check the key file's permissions and contents: it must be the key `ryeos init` \
+             wrote, readable by you"
+                .to_string(),
+        ),
+        CliTransportError::ClientKeyUnreadable { .. } => (
+            "SIGNING KEY UNREADABLE",
+            "point RYEOS_CLIENT_KEY at a readable key file, or unset it to use this node's \
+             operator key"
+                .to_string(),
+        ),
+        CliTransportError::AudienceDiscoveryFailed { .. } => (
+            "REMOTE NODE UNREACHABLE",
+            "check the remote node's address and that it is online, then retry".to_string(),
+        ),
+    }
+}
+
+fn http_fix(status: u16) -> String {
+    match status {
+        401 | 403 => "the key in use may not run this: use the node's operator key, or ask the \
+                      node's operator for a grant"
+            .to_string(),
+        404 => "run `ryeos help` to see the commands this node serves".to_string(),
+        400..=499 => {
+            "check the command's arguments with `ryeos help <command>`, then retry".to_string()
+        }
+        _ => "run `ryeos node doctor`; the node's log has the detail".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_refusal_code_must_be_snake_case_and_not_a_cli_code() {
-        assert!(CodedRefusal::new("init_host_check_refused", "m", None).is_ok());
+        assert!(CodedRefusal::new("init_host_check_refused", "m", "f", None).is_ok());
         for bad in ["", "Init", "a b", "a__b", "a_", "1a", "cli_internal", "a-b"] {
-            assert!(CodedRefusal::new(bad, "m", None).is_err(), "{bad}");
+            assert!(CodedRefusal::new(bad, "m", "f", None).is_err(), "{bad}");
         }
     }
 
@@ -339,20 +468,39 @@ mod tests {
             anyhow::Error::new(crate::lifecycle_bundle_resign::ResignError::RegistryRootRequired)
                 .context("resign the bundle")
                 .context("load verified node config");
-        let error = CliError::from_local_chain(None, typed.as_ref(), format!("{typed:#}"));
+        let error =
+            CliError::from_local_chain(None, typed.as_ref(), format!("{typed:#}"), fix::NODE);
         assert_eq!(error.code(), "bundle_resign_registry_root_required");
         assert!(error.to_string().starts_with("load verified node config:"));
+        // A typed source that carries no fix of its own takes the command's.
+        assert_eq!(error.diagnostic().fix(), Some(fix::NODE));
         // Message text that merely looks like a code is not one.
         let lookalike = anyhow::anyhow!("trust_node_identity_unavailable: only words");
-        let error = CliError::from_local_chain(None, lookalike.as_ref(), format!("{lookalike:#}"));
+        let error = CliError::from_local_chain(
+            None,
+            lookalike.as_ref(),
+            format!("{lookalike:#}"),
+            fix::NODE,
+        );
         assert_eq!(error.code(), "cli_internal");
-        // An explicit carrier survives the same wrapping, details included.
-        let carried =
-            CodedRefusal::new("x_refused", "m", Some(serde_json::json!({"k": 1}))).unwrap();
+        assert_eq!(error.diagnostic().fix(), Some(fix::NODE));
+        // An explicit carrier survives the same wrapping, its own fix and
+        // details included.
+        let carried = CodedRefusal::new(
+            "x_refused",
+            "m",
+            "do the particular thing",
+            Some(serde_json::json!({"k": 1})),
+        )
+        .unwrap();
         let wrapped = anyhow::Error::new(carried).context("outer");
-        let error = CliError::from_local_chain(None, wrapped.as_ref(), format!("{wrapped:#}"));
+        let error =
+            CliError::from_local_chain(None, wrapped.as_ref(), format!("{wrapped:#}"), fix::NODE);
         assert_eq!(error.code(), "x_refused");
-        assert_eq!(error.json_error()["error"]["details"]["k"], 1);
+        assert_eq!(error.diagnostic().fix(), Some("do the particular thing"));
+        let json = error.json_error();
+        assert_eq!(json["error"]["fix"], "do the particular thing");
+        assert_eq!(json["error"]["details"]["k"], 1);
     }
 
     /// Every variant answers with a code that is valid and, unless the
@@ -361,7 +509,7 @@ mod tests {
     #[test]
     fn every_cli_error_variant_has_a_closed_code() {
         let refused =
-            CodedRefusal::new("x_refused", "m", Some(serde_json::json!({"k": 1}))).unwrap();
+            CodedRefusal::new("x_refused", "m", "f", Some(serde_json::json!({"k": 1}))).unwrap();
         let samples = vec![
             CliError::Config(CliConfigError::InvalidExecuteRef {
                 path: "p".into(),
@@ -369,11 +517,22 @@ mod tests {
                 detail: "d".into(),
             }),
             CliError::Io(std::io::Error::other("io")),
-            CliError::Local { detail: "d".into() },
+            CliError::Local {
+                detail: "d".into(),
+                fix: "f".into(),
+            },
             CliError::NodeState {
                 state: NodeUnready::NotRunning,
                 detail: "d".into(),
+                fix: "f".into(),
             },
+            CliError::Transport(CliTransportError::HttpError {
+                status: 500,
+                body: "b".into(),
+            }),
+            CliError::Dispatch(CliDispatchError::Transport(
+                CliTransportError::DaemonJsonMissing { path: "p".into() },
+            )),
             CliError::Reported { detail: "d".into() },
             CliError::ProjectResolution("p".into()),
             CliError::ProjectRequired("p".into()),
@@ -395,9 +554,21 @@ mod tests {
             let code = sample.code();
             assert!(is_snake_case_code(code), "{code}");
             assert_eq!(!code.starts_with("cli_"), expected_own, "{code}");
+            // Every failure's --json object names the diagnostic's own fix.
+            let json = sample.json_error();
+            assert_eq!(
+                json["error"]["fix"].as_str(),
+                sample.diagnostic().fix(),
+                "{code}"
+            );
+            assert!(
+                !json["error"]["fix"].as_str().unwrap_or_default().is_empty(),
+                "{code}"
+            );
         }
         let json = samples.last().unwrap().json_error();
         assert_eq!(json["error"]["code"], "x_refused");
+        assert_eq!(json["error"]["fix"], "f");
         assert_eq!(json["error"]["details"]["k"], 1);
     }
 
@@ -406,7 +577,7 @@ mod tests {
         let diagnostic =
             CliError::ProjectRequired("command 'bundle-smoke' requires a project".into())
                 .diagnostic();
-        let hint = diagnostic.hint.expect("project resolution hint").0;
+        let hint = diagnostic.fix().expect("project resolution fix");
         assert!(hint.contains("--project <DIR>"));
         assert!(!hint.contains("--no-project"));
     }
@@ -414,9 +585,66 @@ mod tests {
     #[test]
     fn optional_project_error_documents_both_global_selector_positions() {
         let diagnostic = CliError::ProjectResolution("project not found".into()).diagnostic();
-        let hint = diagnostic.hint.expect("project resolution hint").0;
+        let hint = diagnostic.fix().expect("project resolution fix");
         assert!(hint.contains("--project <DIR>"));
         assert!(hint.contains("--no-project"));
         assert!(hint.contains("before or after"));
+    }
+
+    #[test]
+    fn a_node_state_refusal_carries_its_producers_fix_and_a_headline() {
+        let diagnostic = CliError::NodeState {
+            state: NodeUnready::NotRunning,
+            detail: "ryeos is initialized but not running".into(),
+            fix: "run `ryeos start`".into(),
+        }
+        .diagnostic();
+        assert_eq!(diagnostic.heading.as_deref(), Some("NODE NOT RUNNING"));
+        assert_eq!(diagnostic.message, "ryeos is initialized but not running");
+        assert_eq!(diagnostic.fix(), Some("run `ryeos start`"));
+        assert_eq!(
+            crate::tty::diagnostic_lines(&diagnostic, crate::tty::TerminalCapabilities::plain(80)),
+            ["ERROR NODE NOT RUNNING: ryeos is initialized but not running - run `ryeos start`"]
+        );
+    }
+
+    #[test]
+    fn daemon_http_refusals_name_a_fix_for_their_status() {
+        let fix = |status| {
+            CliError::Transport(CliTransportError::HttpError {
+                status,
+                body: String::new(),
+            })
+            .diagnostic()
+            .fix()
+            .map(str::to_owned)
+            .expect("fix")
+        };
+        assert!(fix(403).contains("grant"));
+        assert!(fix(404).contains("`ryeos help`"));
+        assert!(fix(422).contains("`ryeos help <command>`"));
+        assert!(fix(500).contains("`ryeos node doctor`"));
+        let diagnostic = CliError::Transport(CliTransportError::HttpError {
+            status: 500,
+            body: String::new(),
+        })
+        .diagnostic();
+        assert_eq!(diagnostic.context, ["HTTP status 500"]);
+    }
+
+    #[test]
+    fn a_configuration_refusal_names_the_file_to_correct() {
+        let diagnostic = CliError::Config(CliConfigError::InvalidExecuteRef {
+            path: "/p/.ryeos/config.yaml".into(),
+            item_ref: "x".into(),
+            detail: "bad".into(),
+        })
+        .diagnostic();
+        assert_eq!(diagnostic.heading.as_deref(), Some("CONFIGURATION FAILED"));
+        assert!(
+            diagnostic
+                .fix()
+                .is_some_and(|fix| fix.contains("/p/.ryeos/config.yaml"))
+        );
     }
 }

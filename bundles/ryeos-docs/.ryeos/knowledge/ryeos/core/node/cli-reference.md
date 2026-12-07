@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T18:15:12Z:dee00d4af1bc42bf5510492662a598afe38b3360a8b16afc3ce8ee48cfbbf62c:VL7OzUrOPfYRbEMmClq3vUWGAkgZ9nksc7Pmkn3rMuhfThle3vX0XkH75EafbiJkGrmrgHe8o36FIYO8JH+ADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-07T23:42:06Z:e3d4390750e7347f7f7a782c29eb126fdeab714a123e9c36d05a1363c512fb50:+6VaPwh2l9pHO1f83lNKYKlJ3IsgKJ00kZlgFOXXVAiQ2DwbgBsWiLscmg4wePpvB7Nlq9VV7hJk+CaAtqihCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -91,7 +91,7 @@ stdout, and nothing else, and keeps the human text on stderr. The exit status
 is the one in the table above (1 for a local refusal).
 
 ```json
-{"error": {"code": "trust_node_identity_unavailable", "message": "...", "details": {}}}
+{"error": {"code": "trust_node_identity_unavailable", "message": "...", "fix": "...", "details": {}}}
 ```
 
 `code` is a stable snake_case name a program can branch on. It is the
@@ -106,7 +106,8 @@ Otherwise it is one of the CLI's own `cli_*` codes: `cli_config_invalid`,
 `cli_project_resolution_failed`, `cli_project_required`, `cli_reported`, and
 `cli_internal` for a local failure that names no cause of its own. `details`
 appears only when the source refusal carried typed fields. `message` is the
-same text as stderr's.
+same text as stderr's, and `fix` is the same fix: what to do about it, which
+every failure names.
 
 A command that fails with `cli_reported` has already printed its own complete
 result or diagnostic, so it writes no error object. `--json` is read as a flag

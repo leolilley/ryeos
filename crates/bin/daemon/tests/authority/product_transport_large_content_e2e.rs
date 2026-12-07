@@ -177,7 +177,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 /// Register `added` on HOSTED as an Active Operator-role signer, so HOSTED
 /// admits it as an operator when it arrives as an origin-bound remote
 /// principal. Only the configured operator key or an Operator signer here is
-/// an operator; a key linked to HOSTED's operator is not.
+/// an operator; another key of HOSTED's operator's principal is not.
 fn register_hosted_operator(state_path: &Path, added: &SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
@@ -1426,7 +1426,7 @@ fn delegate_wiring(state_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// ORIGIN's descriptor, as `ryeos remote-descriptor` exports it: version 2,
+/// ORIGIN's descriptor, as `ryeos remote-descriptor` exports it: version 3,
 /// signed by the node key it pins.
 fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
     let node = common::fast_fixture::node_signing_key();
@@ -1438,11 +1438,11 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
     )?
     .fingerprint();
     let descriptor = ryeos_api::remote::config::RemoteDescriptor {
-        version: 2,
+        version: 3,
         name: ORIGIN_REMOTE.to_owned(),
         url: Some(url.to_owned()),
         site_id: format!("site:{fingerprint}"),
-        vault_fingerprint: vault,
+        vault_fingerprint: ryeos_api::remote::descriptor::tagged_vault_fingerprint(&vault),
         node: ryeos_api::remote::config::RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
@@ -1454,6 +1454,9 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         capabilities: Vec::new(),
         admission: None,
         provider: None,
+        issued_at: 1,
+        protocol_versions: vec![2],
+        serves: vec![],
     };
     Ok(descriptor.render_signed(&node)?.into_bytes())
 }

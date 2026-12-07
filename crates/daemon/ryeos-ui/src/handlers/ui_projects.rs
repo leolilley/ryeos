@@ -2100,15 +2100,6 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
     left == right
 }
 
-/// Registering a project root writes the owner's project registry at a path
-/// the caller names, so every alias of projects/add declares live-project
-/// write beside its own execute capability (ruling 1.254 item 7). The signed
-/// items carry the same pair; a test pins them equal.
-const PROJECTS_ADD_CAPS: &[&str] = &[
-    "ryeos.execute.service.projects/add",
-    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
-];
-
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
         descriptor!($name, $service_ref, $endpoint, $handler, &[]);
@@ -2137,7 +2128,7 @@ descriptor!(
     "service:projects/add",
     "projects.add",
     handle_projects_add,
-    PROJECTS_ADD_CAPS
+    &["ryeos.execute.service.projects/add"]
 );
 descriptor!(
     PROJECTS_FORGET_DESCRIPTOR,
@@ -2169,7 +2160,7 @@ descriptor!(
     "service:ui/projects/add",
     "ui.projects.add",
     handle_projects_add,
-    PROJECTS_ADD_CAPS
+    &["ryeos.execute.service.projects/add"]
 );
 descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2194,7 +2185,7 @@ descriptor!(
     "service:ui/ryeos-ui/projects/add",
     "ui.ryeos.projects.add",
     handle_projects_add,
-    PROJECTS_ADD_CAPS
+    &["ryeos.execute.service.projects/add"]
 );
 descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2315,19 +2306,9 @@ mod tests {
             ),
         ] {
             let cap = format!("ryeos.execute.service.{operation}");
-            // Registering a project root also declares live-project write
-            // (ruling 1.254 item 7).
-            let expected: Vec<&str> = if operation == "projects/add" {
-                vec![
-                    cap.as_str(),
-                    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
-                ]
-            } else {
-                vec![cap.as_str()]
-            };
             assert_eq!(
                 descriptor.required_caps,
-                expected.as_slice(),
+                &[cap.as_str()],
                 "{}",
                 descriptor.service_ref
             );
@@ -2396,12 +2377,12 @@ mod tests {
     }
 
     /// A node registry with three active keys: `a`, `b` (a different
-    /// person), and `c`, which a live key link joins to `a`'s principal.
+    /// person), and `c`, which `a`'s pinned principal record adds.
     /// Returns the keys as `fp:` fingerprints in that order.
     fn person_registry() -> (ryeos_engine::trust::TrustStore, [String; 3]) {
         use ryeos_engine::trust::{
-            KeyLinkEntry, SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionGraph,
-            TrustStore, compute_fingerprint,
+            SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore, compute_fingerprint,
+            principal_pin_for_tests,
         };
         let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
         let keys =
@@ -2422,22 +2403,10 @@ mod tests {
                 )
             })
             .collect();
-        let principal = SuccessionGraph::default()
-            .ownership_of(&bare[0])
-            .unwrap()
-            .principal;
-        let link = KeyLinkEntry {
-            id: "link-test".into(),
-            principal,
-            key: bare[2].clone(),
-            linked_by: bare[0].clone(),
-            created_at_secs: 1,
-            not_after_secs: u64::MAX,
-        };
         let trust = TrustStore::from_registry(node, records)
             .unwrap()
             .with_succession_chain(&[])
-            .with_key_links(vec![link]);
+            .with_pinned_record_for_tests(principal_pin_for_tests(&keys[0], &[&keys[2]]));
         (trust, [0, 1, 2].map(|index| format!("fp:{}", bare[index])))
     }
 
@@ -2458,7 +2427,7 @@ mod tests {
         )
         .unwrap();
 
-        // Key C, joined to A's person, lists the same project from the same file.
+        // Key C, which A's record adds, lists the same project from the same file.
         let from_c = PrincipalStore::resolve_with(&resolver, &key_c).unwrap();
         assert_eq!(from_c.paths(), from_a.paths());
         let listed = from_c.load_projects().unwrap().projects;

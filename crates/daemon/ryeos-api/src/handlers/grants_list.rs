@@ -3,7 +3,8 @@
 //!
 //! The operator sees every grant file and every revocation tombstone. Any
 //! other verified key sees only the grants of keys whose owner is its own
-//! owner (its own grant and its linked keys' grants). The filter runs before
+//! owner (its own grant and the grants of the other keys its owner's pinned
+//! principal record adds). The filter runs before
 //! a row is built, so another owner's grant never reaches a row, a count, a
 //! revision or a cursor.
 //!
@@ -77,7 +78,7 @@ fn visible(state: &AppState, reach: &Reach, fingerprint: &str) -> bool {
     match reach {
         Reach::Everything => true,
         Reach::Owner(owner) => {
-            lillux::valid_hash(bare(fingerprint))
+            lillux::crypto::Fingerprint::parse(bare(fingerprint)).is_ok()
                 && ryeos_app::project_owner::owner_for(state, fingerprint)
                     .is_ok_and(|resolved| resolved.principal.to_string() == *owner)
         }

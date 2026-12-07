@@ -28,6 +28,10 @@ required-features = ["test-support"]
 default = []
 scheduling = ["dep:ryeos-scheduler", "dep:ryeos-scheduler-service", "ryeos-api/scheduling", "ryeos-node/scheduling", "ryeos-ui/scheduling"]
 model-provider-setup = ["ryeos-api/model-provider-setup"]
+# A development daemon that serves browser assets from the directory named by
+# RYEOS_UI_ASSET_DIR. Never enabled in a release build; without it the variable
+# is ignored.
+dev-ui-assets = ["ryeos-ui/dev-ui-assets"]
 # Propagate release-equivalent latency instrumentation and make the compiled
 # artifact profile observable through daemon build info.
 latency-profiling = ["ryeos-app/latency-profiling", "ryeos-engine/latency-profiling"]

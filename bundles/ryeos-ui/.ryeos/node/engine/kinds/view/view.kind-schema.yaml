@@ -1,6 +1,6 @@
-# ryeos:signed:2026-12-06T00:47:58Z:726e2683c5aa7a52443db6df411b5a766e32a1558091b57043b3bb4584d24b61:IqNHk9sdm71+2OUY99YEWhRvvd4h7xrmyK2ckVym1JKhtjmpovHDtnMhRtT/k0zDdQkQJ168//WmBaZOIEVADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T22:18:36Z:99dc93088dfb2708c3f8d6066daaa57e073cf7db75ac18643be439ec441f5a72:X2P2ZZ2y+5osBxpBbR/usmKM6EbZ7iReSkGJZ9RUG8O+ml5PtZDwNJwVTT9lFJkD0u3Q3SfXr1V4Gbk9tstRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
-version: "1.4.0"
+version: "1.5.0"
 # A project file may not take the ref of a view an installed bundle
 # supplies. Resolution refuses the ref, naming both files, so a project can
 # add its own views but never replace the node's.
@@ -82,6 +82,11 @@ composer_config:
     - name: input
       strategy: dict_merge_root_last
       expect_value_type: mapping
+    # The hero widget's block composes atomically: a child never inherits half
+    # of a hero's parts.
+    - name: hero
+      strategy: replace_root_last
+      expect_value_type: mapping
 
 composed_value_contract:
   root_type: mapping
@@ -91,7 +96,7 @@ composed_value_contract:
     widget:
       type: single
       prim: string
-      enum: [document, field, key_value, rows, sections, table, text, timeline]
+      enum: [document, field, hero, key_value, rows, sections, table, text, timeline]
   optional:
     local_projection:
       type: single
@@ -234,6 +239,13 @@ composed_value_contract:
               prim: string
               enum: [selection, input, tokens]
             requires_project: { type: single, prim: boolean }
+            # At most one primary per view (the daemon refuses more at
+            # compile); keys are scoped to the page.
+            primary: { type: single, prim: boolean }
+            key:
+              type: single
+              prim: string
+              enum: [enter, esc, "1", "2", "3", "4", "5", "6", "7", "8", "9", a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z]
             visible_when: { type: single, prim: mapping }
             enabled_when: { type: single, prim: mapping }
             disabled_reason: { type: single, prim: string }
@@ -258,7 +270,7 @@ composed_value_contract:
                   operation:
                     type: single
                     prim: string
-                    enum: [open_saved_view_set, save_active_view_set, save_particular_view_set, save_active_surface, save_particular_surface]
+                    enum: [open_saved_view_set, save_active_view_set, save_particular_view_set, save_active_surface, save_particular_surface, step_forward, step_back]
                   persist_affordance: { type: single, prim: string }
                   value: { type: single, prim: any }
                   merge: { type: single, prim: mapping }
@@ -269,6 +281,11 @@ composed_value_contract:
       type: single
       prim: mapping
     field_state:
+      type: single
+      prim: mapping
+    # The hero widget's parts. Its shape is closed by the client's typed block
+    # and checked against the view's own affordances when the binding compiles.
+    hero:
       type: single
       prim: mapping
     input:

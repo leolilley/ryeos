@@ -115,14 +115,10 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     let fingerprint = req.fingerprint.trim().to_owned();
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(HandlerError::BadRequest(
-            "fingerprint must be a lowercase SHA-256 digest".into(),
-        ));
+    if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(&fingerprint, "") {
+        return Err(HandlerError::BadRequest(format!(
+            "fingerprint must be a lowercase SHA-256 digest: {reason}"
+        )));
     }
     let operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
@@ -313,7 +309,6 @@ mod tests {
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(4_000_000_000),
-                offline_constraints: Vec::new(),
                 authorized_by: AuthorizedBy::principal_request(granted_by, None),
             },
             state.identity.signing_key(),
@@ -360,6 +355,30 @@ mod tests {
             .authorized_keys_dir
             .join(format!("{fingerprint}.toml"))
             .exists()
+    }
+
+    #[tokio::test]
+    async fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        let (_guard, state) = fixture();
+        let grantee = issue(&state, 5, &granter());
+        let error = handle(
+            request(&grantee.to_ascii_uppercase()),
+            context(granter()),
+            state.clone(),
+        )
+        .await
+        .unwrap_err();
+        match error {
+            HandlerError::BadRequest(message) => {
+                assert!(message.contains("lowercase SHA-256 digest"), "{message}");
+                assert!(
+                    message.contains(&format!("did you mean `{grantee}`?")),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a bad request, got {other:?}"),
+        }
+        assert!(grant_exists(&state, &grantee), "a refusal removes nothing");
     }
 
     #[tokio::test]
