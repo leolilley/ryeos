@@ -4,20 +4,7 @@ Notes for the next release. At release this file's content moves to
 `release-notes/v<version>.md` and this file starts again from this header.
 
 The release workflow (publish-ryeosd, job `qualify`) refuses a release while
-any cut since the last release has no entry under `## Release verification
-
-Every release now carries `ryeos-release-V.manifest.json` and a detached
-signature (`.sig`) from the official publisher key: the manifest names each
-archive's size and SHA-256. `deploy/install/ryeos-install.sh` and
-`scripts/release/prepare-aur.sh` verify the signature against the official key
-held inline in the script, and check every archive against the manifest, before
-they install or package anything. They no longer read the `.sha256` files. A
-binary cannot vouch for itself: the first binary you run is your first trust,
-so take it from the AUR package, the fetch script, or a build from the signed
-tag. The `ryeos install` command that verifies the same manifest arrives with
-its own release.
-
-## Cuts` here, in the
+any cut since the last release has no entry under `## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
 
@@ -39,6 +26,19 @@ older schema), `D8` (a stored record, such as principal pins, principal events, 
 crosses a minor or major version as a clean cut (every node reinstalls fresh)
 may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
 Other sections, such as known issues, are free text.
+
+## Release verification
+
+Every release now carries `ryeos-release-V.manifest.json` and a detached
+signature (`.sig`) from the official publisher key: the manifest names each
+archive's size and SHA-256. `deploy/install/ryeos-install.sh` and
+`scripts/release/prepare-aur.sh` verify the signature against the official key
+held inline in the script, and check every archive against the manifest, before
+they install or package anything. They no longer read the `.sha256` files. A
+binary cannot vouch for itself: the first binary you run is your first trust,
+so take it from the AUR package, the fetch script, or a build from the signed
+tag. The `ryeos install` command that verifies the same manifest arrives with
+its own release.
 
 ## Operator authority
 

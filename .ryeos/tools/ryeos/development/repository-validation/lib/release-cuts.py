@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-06T09:21:46Z:235581d65cfb75eb924f196ea45b1329dc89e248b2d938e215c07be1c34be27e:F6cQy6EEJyPyVBJ8ipDMPS6xrPVLyw8Fi6UWO0Qd6xlL7LyfutzA0ssAaZKj2AmYJQLFKiUmAG8bJdbt4PZUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T23:47:44Z:e2b48459a7c0b48040065d4ffa774c486a807c4365b5614cacc94df5071d99df:V2iROLCFJePr4fticuXwDs/ut1HOvpoWv+vVsr1XFBXZMa3q+8BS/HLhRi+xDOQAgIIqaMEvhsBa6IC0bqB3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -49,7 +49,12 @@ or `fresh-install-only`, or `none: <reason>` (the cut needs nothing on an
 existing node; the reason is free text and not empty). `check` exits 1 naming
 each cut with no entry, no steps or no valid detector; `report` lists the same
 and exits 0.
-Entries naming no current cut are listed as stale (never refused).
+Entries naming no current cut are listed as stale; a stale entry is not refused for
+being stale, but like every entry it is refused when its `Detector:` line is missing
+or invalid, so the rule holds for every entry under `## Cuts`, not only for the cuts
+of the range being checked. A heading (levels one to three, outside code fences)
+whose text holds an unbalanced backtick is refused in any notes file: text spliced
+into the middle of an inline code span leaves the rest of its sentence as a heading.
 
 A clean-cut release (every node reinstalls fresh; no upgrade path) may carry
 one `### clean-cut` entry with the reinstall steps in place of per-id entries,
@@ -546,6 +551,24 @@ def entries(files: dict[str, str]) -> tuple[dict[str, bool], dict[str, str | Non
     return found, problems
 
 
+def malformed_headings(files: dict[str, str]) -> list[str]:
+    """Headings (levels one to three, outside code fences) whose text holds an
+    unbalanced backtick: a heading is a short title, so an odd count means text
+    was spliced into the middle of an inline code span and the rest of the
+    sentence became a heading."""
+    found = []
+    for name, text in files.items():
+        fenced = False
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.startswith("```"):
+                fenced = not fenced
+            elif not fenced:
+                heading = re.match(r"^(#{1,3})\s+(.*?)\s*$", line)
+                if heading and heading.group(2).count("`") % 2:
+                    found.append(f"{name}:{number}: `{line.strip()}`")
+    return found
+
+
 def detail(cut: str) -> str:
     return f" ({CHANGES[cut]})" if cut in CHANGES else ""
 
@@ -568,6 +591,7 @@ def main() -> int:
     found = cuts(start, to)
     files = notes_files(to, args.version)
     have, detector_problems = entries(files)
+    malformed = malformed_headings(files)
     print(f"cuts from {start} to {to[:12]} (notes read: {', '.join(files) or 'none'}):")
     clean_cut, refusals = False, []
     if CLEAN_CUT in have:
@@ -597,14 +621,24 @@ def main() -> int:
             undetected.append(cut)
     if not found:
         print("  none")
+    stale_undetected = []
     for stale in sorted(set(have) - set(found) - {CLEAN_CUT}):
         print(f"  stale entry (no such cut in this range): {stale}")
+        if detector_problems.get(stale):
+            print(f"    {detector_problems[stale]}")
+            stale_undetected.append(stale)
     if missing:
         refusals.append(f"{len(missing)} cut(s) since {start} lack a release-notes entry with operator steps; "
                         f"add a `### <id>` entry with `Operator steps:` under `## {CUTS_SECTION}` in {PENDING}")
     for cut in undetected:
         refusals.append(f"the entry for `{cut}`: {detector_problems[cut]}; the `Detector:` line names how "
                         f"`ryeos node upgrade` detects this cut; allowed: {DETECTOR_HELP}")
+    for heading in malformed:
+        refusals.append(f"malformed heading {heading}: an odd number of backticks, so text was spliced into "
+                        "an inline code span and the rest of the sentence became a heading")
+    for stale in stale_undetected:
+        refusals.append(f"the stale entry for `{stale}`: {detector_problems[stale]}; every entry names how "
+                        f"`ryeos node upgrade` detects its cut; allowed: {DETECTOR_HELP}")
     for refusal in refusals:
         print(f"{'REFUSE' if args.command == 'check' else 'would refuse'}: {refusal}")
     if refusals and args.command == "check":

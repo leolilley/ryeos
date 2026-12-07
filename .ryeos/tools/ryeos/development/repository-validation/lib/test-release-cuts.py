@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-06T09:21:46Z:05e8759481bf54a3be52d5e591ad6653c3b7bb9594cbadc47275ca7d8f29cabb:dEMnLSbv/EO3JqAuANB7yiTZeLRRPyL7MDKLY5plG2tJ+Sj84p5xzoI6BHs2fpz62AJhlADPzm+rGQkeMSGbBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T23:47:45Z:7fc87089ce42a5bbd73116d9df45eed620d07649561de1d2da784d34a75b64a9:BRz2QL/FAbppMmQeyXwqSv05Al+sRv18EyOH18Whe+GAOS2ixi3pnjcBLQxtBTEhJ7SwjOozO/H9rkR0rFdeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -436,6 +436,66 @@ class ReleaseCuts(unittest.TestCase):
         result = self.repo.run("check", "0.6.0-rc.1")
         self.assert_passes(result)
         self.assertIn("stale entry (no such cut in this range): version crates/x.rs::GONE_SCHEMA 1->2", result.stdout)
+
+
+    # Every entry carries its Detector line, including one no current cut names:
+    # an entry with operator steps and no Detector once passed unseen.
+    def test_stale_entry_without_a_detector_is_refused(self):
+        stale = "version crates/x.rs::GONE_SCHEMA 1->2"
+        self.repo.write("release-notes/pending.md", entry(stale, "Operator steps:\n- nothing to do\n"))
+        self.repo.commit("notes")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_refused(result, f"the stale entry for `{stale}`: no `Detector:` line", "fresh-install-only")
+        self.assertIn(f"stale entry (no such cut in this range): {stale}", result.stdout)
+
+    def test_stale_entry_with_an_invalid_detector_is_refused(self):
+        stale = "version crates/x.rs::GONE_SCHEMA 1->2"
+        self.repo.write("release-notes/pending.md", entry(stale, "Detector: D9\nOperator steps:\n- nothing\n"))
+        self.repo.commit("notes")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "unknown detector `D9`")
+
+    def test_stale_entry_with_the_detector_after_its_steps_passes(self):
+        self.repo.write("release-notes/pending.md", entry(
+            "version crates/x.rs::GONE_SCHEMA 1->2",
+            "Operator steps:\n- None: a reader of an existing record.\n\nDetector: none: a reader of an existing record\n"))
+        self.repo.commit("notes")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
+
+    def test_report_lists_the_stale_detector_refusal_without_failing(self):
+        self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2", "Operator steps:\n- x\n"))
+        self.repo.commit("notes")
+        result = self.repo.run("report", None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("would refuse: the stale entry for `version crates/x.rs::GONE_SCHEMA 1->2`", result.stdout)
+
+    def test_a_clean_cut_entry_not_applicable_to_the_range_is_still_never_refused(self):
+        self.repo.write("release-notes/pending.md", "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n")
+        self.repo.commit("notes")
+        self.assertEqual(self.repo.run("check", "0.6.0-rc.1").returncode, 0)
+
+
+    # A paste inside an inline code span once turned the rest of a sentence into
+    # a `##` heading in pending.md; no entry or cut named it, so nothing refused it.
+    def test_a_heading_with_an_unbalanced_backtick_is_refused(self):
+        mangled = "## Cuts` here, in the"
+        self.repo.write("release-notes/pending.md",
+                        f"# Pending\n\nrefuses a release while any cut has no entry under `\n{mangled}\nversion's own notes file.\n")
+        self.repo.commit("notes")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_refused(result, "malformed heading release-notes/pending.md:4:", mangled, "odd number of backticks")
+
+    def test_report_lists_a_malformed_heading_without_failing(self):
+        self.repo.write("release-notes/pending.md", "# Pending\n\n## Cuts` here\n")
+        self.repo.commit("notes")
+        result = self.repo.run("report", None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("would refuse: malformed heading release-notes/pending.md:3:", result.stdout)
+
+    def test_balanced_backticks_and_fenced_comment_lines_are_not_malformed(self):
+        self.repo.write("release-notes/pending.md",
+                        "# Pending\n\n## The `ryeos node upgrade` command\n\n```\n## a shell comment with one `tick\n```\n")
+        self.repo.commit("notes")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
 
 
 class NotesBody(unittest.TestCase):
