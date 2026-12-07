@@ -67,6 +67,12 @@ pub const POST_SIGKILL_SETTLE_BOUND: Duration =
 /// `sigkill_failed`, where no signal was delivered.
 pub const SIGKILL_DELIVERED_UNSETTLED: &str = "sigkill_delivered_unsettled";
 
+/// [`KillResult::method`] when SIGKILL reached the exact pinned group and the
+/// only thing left in it is its own unreaped zombie leader, which holds no
+/// resources and is reaped by its parent. Recorded distinctly so the evidence
+/// is visible.
+pub const ZOMBIE_LEADER_ONLY: &str = "zombie_leader_only";
+
 /// Grace for stopping a launch whose metadata records no stop policy. Every
 /// managed subprocess launch records one, resolved from the signed execution
 /// config; this applies only where none was recorded (in-process handlers and
@@ -1720,24 +1726,80 @@ fn wait_for_target_exit(
     pidfd_has_exited(target)
 }
 
+/// What a probe of the pinned group found.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupExit {
+    /// The kernel no longer has the group.
+    Exited,
+    /// Only the unreaped zombie leader remains.
+    ZombieLeaderOnly,
+    /// Members remain.
+    Present,
+}
+
+/// Decide one probe of the group. `probe` is the zero-signal result. Where the
+/// group is still present and `zombie_only` is supplied (only after SIGKILL was
+/// delivered), the group counts as exited when its sole remaining member is
+/// its zombie leader; the leader's pidfd is probed again afterwards, so a
+/// leader reaped in between reads as exited and one that cannot be probed is
+/// a failure.
+#[cfg(target_os = "linux")]
+fn group_probe_outcome(
+    probe: SignalResult,
+    zombie_only: Option<&dyn Fn() -> std::result::Result<bool, String>>,
+    reprobe: &dyn Fn() -> SignalResult,
+) -> std::result::Result<GroupExit, ()> {
+    match probe {
+        SignalResult::AlreadyDead => Ok(GroupExit::Exited),
+        SignalResult::Delivered => match zombie_only.map(|check| check()) {
+            Some(Ok(true)) => match reprobe() {
+                SignalResult::Delivered => Ok(GroupExit::ZombieLeaderOnly),
+                SignalResult::AlreadyDead => Ok(GroupExit::Exited),
+                _ => Err(()),
+            },
+            _ => Ok(GroupExit::Present),
+        },
+        _ => Err(()),
+    }
+}
+
+/// Wait for the pinned group to leave. With `after_kill` (the group's recorded
+/// identity), a group left holding only its zombie leader also counts, which
+/// is sound only once SIGKILL was delivered: a process with SIGKILL pending
+/// cannot fork, so the member scan cannot miss a new member.
 #[cfg(target_os = "linux")]
 fn wait_for_group_exit(
     group: &PinnedProcess,
     deadline: std::time::Instant,
-) -> std::result::Result<bool, ()> {
+    after_kill: Option<&ExecutionProcessIdentity>,
+) -> std::result::Result<GroupExit, ()> {
+    let zombie_check = after_kill.map(|identity| {
+        let leader = u32::try_from(identity.group_leader_pid);
+        let ticks = u64::try_from(identity.group_leader_start_time_ticks);
+        move || match (leader.as_ref(), ticks.as_ref()) {
+            (Ok(leader), Ok(ticks)) => {
+                lillux::process_control::group_holds_only_zombie_leader(*leader, *ticks)
+            }
+            _ => Err("group leader coordinate is out of range".to_owned()),
+        }
+    });
+    let zombie_only = zombie_check
+        .as_ref()
+        .map(|check| check as &dyn Fn() -> std::result::Result<bool, String>);
+    let probe_once = || {
+        group_probe_outcome(signal_pinned_group(group, 0), zombie_only, &|| {
+            signal_pinned_group(group, 0)
+        })
+    };
     while std::time::Instant::now() < deadline {
-        match signal_pinned_group(group, 0) {
-            SignalResult::Delivered => {}
-            SignalResult::AlreadyDead => return Ok(true),
-            _ => return Err(()),
+        match probe_once()? {
+            GroupExit::Present => {}
+            settled => return Ok(settled),
         }
         std::thread::sleep(Duration::from_millis(KILL_POLL_INTERVAL_MS));
     }
-    match signal_pinned_group(group, 0) {
-        SignalResult::Delivered => Ok(false),
-        SignalResult::AlreadyDead => Ok(true),
-        _ => Err(()),
-    }
+    probe_once()
 }
 
 #[cfg(target_os = "linux")]
@@ -1793,12 +1855,12 @@ fn graceful_kill(
     // The target has exited. Leave the wrapper alive so Lillux can observe its
     // real exit status and perform owned group cleanup; wait only within the
     // caller's remaining grace, then force the pinned group if necessary.
-    match wait_for_group_exit(group, deadline) {
-        Ok(true) => KillResult {
+    match wait_for_group_exit(group, deadline, None) {
+        Ok(GroupExit::Exited | GroupExit::ZombieLeaderOnly) => KillResult {
             success: true,
             method: "terminated",
         },
-        Ok(false) => hard_kill_pinned_group(identity, group, "killed"),
+        Ok(GroupExit::Present) => hard_kill_pinned_group(identity, group, "killed"),
         Err(()) => KillResult {
             success: false,
             method: "group_wait_failed",
@@ -1820,7 +1882,7 @@ fn hard_kill_pinned_group(
 /// bound reports [`SIGKILL_DELIVERED_UNSETTLED`].
 #[cfg(target_os = "linux")]
 fn hard_kill_pinned_group_within(
-    _identity: &ExecutionProcessIdentity,
+    identity: &ExecutionProcessIdentity,
     group: &PinnedProcess,
     method: &'static str,
     settle: Duration,
@@ -1843,12 +1905,16 @@ fn hard_kill_pinned_group_within(
     let deadline = std::time::Instant::now()
         .checked_add(settle)
         .unwrap_or_else(std::time::Instant::now);
-    match wait_for_group_exit(group, deadline) {
-        Ok(true) => KillResult {
+    match wait_for_group_exit(group, deadline, Some(identity)) {
+        Ok(GroupExit::Exited) => KillResult {
             success: true,
             method,
         },
-        Ok(false) => KillResult {
+        Ok(GroupExit::ZombieLeaderOnly) => KillResult {
+            success: true,
+            method: ZOMBIE_LEADER_ONLY,
+        },
+        Ok(GroupExit::Present) => KillResult {
             success: false,
             method: SIGKILL_DELIVERED_UNSETTLED,
         },
@@ -1950,6 +2016,49 @@ mod tests {
         );
         assert_eq!(raw_stat_read_lines(planted), 1);
         assert_eq!(raw_stat_read_lines(production), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn group_probe_takes_the_zombie_leader_branch_only_when_proved() {
+        let delivered = || SignalResult::Delivered;
+        let gone = || SignalResult::AlreadyDead;
+        let yes = || Ok(true);
+        let no = || Ok(false);
+        let broken = || Err("denied".to_owned());
+        let yes_ref: &dyn Fn() -> std::result::Result<bool, String> = &yes;
+        let no_ref: &dyn Fn() -> std::result::Result<bool, String> = &no;
+        let broken_ref: &dyn Fn() -> std::result::Result<bool, String> = &broken;
+        assert_eq!(
+            group_probe_outcome(SignalResult::Delivered, Some(yes_ref), &delivered),
+            Ok(GroupExit::ZombieLeaderOnly)
+        );
+        // The leader reaped between the scan and the re-probe is exited.
+        assert_eq!(
+            group_probe_outcome(SignalResult::Delivered, Some(yes_ref), &gone),
+            Ok(GroupExit::Exited)
+        );
+        assert_eq!(
+            group_probe_outcome(SignalResult::Failed, Some(yes_ref), &delivered),
+            Err(())
+        );
+        assert_eq!(
+            group_probe_outcome(SignalResult::Delivered, Some(yes_ref), &|| {
+                SignalResult::Failed
+            }),
+            Err(())
+        );
+        // Members remain, the check errs, or no check applies (before SIGKILL).
+        for check in [Some(no_ref), Some(broken_ref), None] {
+            assert_eq!(
+                group_probe_outcome(SignalResult::Delivered, check, &delivered),
+                Ok(GroupExit::Present)
+            );
+        }
+        assert_eq!(
+            group_probe_outcome(SignalResult::AlreadyDead, None, &delivered),
+            Ok(GroupExit::Exited)
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -3001,7 +3110,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn hard_kill_reports_unsettled_group_distinctly() {
+    fn hard_kill_of_a_group_left_as_its_zombie_leader_is_exited() {
         let mut leader = unsafe {
             Command::new("sleep")
                 .arg("30")
@@ -3023,11 +3132,21 @@ mod tests {
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture identity");
         let group = pin_group_leader(&identity).expect("pin group leader");
 
-        // The test has not reaped the killed leader, so its zombie keeps the
-        // group present: SIGKILL was delivered, settlement is unobserved.
-        let unsettled = hard_kill_pinned_group_within(&identity, &group, "killed", Duration::ZERO);
-        assert!(!unsettled.success);
-        assert_eq!(unsettled.method, SIGKILL_DELIVERED_UNSETTLED);
+        // The test does not reap the killed leader, so its zombie keeps the
+        // group present to the kernel. It is the only member, so the kill
+        // counts as exited and says why. The leader may not yet be a zombie
+        // right after the signal, so repeat the kill until it is.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let settled = loop {
+            let result = hard_kill_pinned_group_within(&identity, &group, "killed", Duration::ZERO);
+            if result.method != SIGKILL_DELIVERED_UNSETTLED || std::time::Instant::now() > deadline
+            {
+                break result;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(settled.success);
+        assert_eq!(settled.method, ZOMBIE_LEADER_ONLY);
 
         leader.wait().expect("reap group leader");
         let settled = hard_kill_pinned_group_within(&identity, &group, "killed", Duration::ZERO);
