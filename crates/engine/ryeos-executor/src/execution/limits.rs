@@ -1590,4 +1590,84 @@ mod tests {
             "hold-back is stamped at launch"
         );
     }
+
+    /// A limits file signed by a key whose principal retired or revoked it
+    /// loads only when its content is held (retired) or vouched (both), the
+    /// way the daemon judges that key elsewhere. The loader is built from the
+    /// launch signer list the daemon derives from its full store.
+    #[test]
+    fn a_limits_file_signed_by_a_principal_limited_key_loads_only_when_held_or_vouched() {
+        use lillux::crypto::SigningKey;
+        use ryeos_engine::trust::{
+            PrincipalEventKind, principal_limited_publisher_store_for_tests,
+        };
+
+        let node = SigningKey::from_bytes(&[11u8; 32]);
+        let publisher = SigningKey::from_bytes(&[12u8; 32]);
+        let root = SigningKey::from_bytes(&[13u8; 32]);
+        let bodies = [
+            "defaults:\n  turns: 1\n",
+            "defaults:\n  turns: 2\n",
+            "defaults:\n  turns: 3\n",
+        ];
+        let signed =
+            bodies.map(|body| lillux::signature::sign_content(body, &publisher, "#", None));
+        let digest = |signed: &str| {
+            lillux::sha256_hex(lillux::signature::strip_signature_lines(signed).as_bytes())
+        };
+        let (held, vouched) = (digest(&signed[0]), digest(&signed[1]));
+        let loads = |limit: PrincipalEventKind, document: &str| {
+            let trust = principal_limited_publisher_store_for_tests(
+                &node.verifying_key(),
+                &publisher,
+                &root,
+                limit,
+                std::slice::from_ref(&vouched),
+                [held.clone()].into(),
+                None,
+            );
+            let entries = trust.launch_signer_entries(&trust, &ryeos_engine::trust::NO_PROJECT);
+            let tmp = tempfile::tempdir().unwrap();
+            let bundle = tmp.path().join("bundle");
+            write_limits_config(&bundle, document);
+            let loader = ryeos_runtime::verified_loader::VerifiedLoader::new(
+                tmp.path().join("project"),
+                vec![bundle],
+                &entries,
+            )
+            .unwrap();
+            match load_limits_config_from_loader(&loader, &runtime_declaration()) {
+                Ok(config) => {
+                    assert!(config.is_some(), "a loaded limits file is present");
+                    Ok(())
+                }
+                Err(error) => Err(format!("{error:#}")),
+            }
+        };
+        let refused = |result: Result<(), String>, case: &str| {
+            let message = result.expect_err(case);
+            assert!(
+                message.contains("trust_signer_retired_unheld"),
+                "{case}: {message}"
+            );
+        };
+
+        // Retired by the record: held and vouched content loads, other does not.
+        loads(PrincipalEventKind::RetireKey, &signed[0]).expect("retired: held loads");
+        loads(PrincipalEventKind::RetireKey, &signed[1]).expect("retired: vouched loads");
+        refused(
+            loads(PrincipalEventKind::RetireKey, &signed[2]),
+            "retired: neither held nor vouched is refused",
+        );
+        // Revoked by the record: only vouched content loads.
+        refused(
+            loads(PrincipalEventKind::RevokeKey, &signed[0]),
+            "revoked: held but not vouched is refused",
+        );
+        loads(PrincipalEventKind::RevokeKey, &signed[1]).expect("revoked: vouched loads");
+        refused(
+            loads(PrincipalEventKind::RevokeKey, &signed[2]),
+            "revoked: neither is refused",
+        );
+    }
 }

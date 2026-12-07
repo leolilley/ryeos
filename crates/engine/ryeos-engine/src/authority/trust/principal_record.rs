@@ -557,6 +557,18 @@ impl VerifiedPrincipalRecord {
             .is_some_and(|set| set.contains(&wanted))
     }
 
+    /// Every digest the record vouches for `fp` (`fp:<hex>`), as bare
+    /// lowercase hex: the vouched lists of every `retire_key`, `revoke_key`
+    /// or `vouch` event whose subject is `fp`. Sorted and unique.
+    pub fn vouched_bare_digests(&self, fp: &str) -> std::collections::BTreeSet<String> {
+        self.vouched
+            .get(fp)
+            .into_iter()
+            .flatten()
+            .map(Sha256Digest::to_bare_hex)
+            .collect()
+    }
+
     /// How a third party treats a statement `fp` made, identified by its
     /// digest. An active key stands. A retired key stands only for a
     /// statement the record vouches for `fp` (in the vouched list of the

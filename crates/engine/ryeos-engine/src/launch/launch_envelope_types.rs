@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use crate::effective_program::FinalizedEffectiveProgram;
 use crate::resolution::EffectiveDefinitionDigest;
 use crate::resolution::ResolutionOutput;
-use crate::trust::{TrustStore, TrustedSignerEntry, trusted_signers_digest};
+use crate::trust::{TrustedSignerEntry, trusted_signers_digest};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -323,16 +323,6 @@ impl EnvelopeRoots {
         }
         Ok(())
     }
-}
-
-/// Scoped signer entries for a trust store, without endorsements. A launch of
-/// a project builds its list with `TrustStore::launch_signer_entries` instead,
-/// so its authoring signers carry the request's frozen endorsements; this plain
-/// form is for trees that are not an operator's project (a release source
-/// generation, whose configs are publisher-signed and never authored). Like
-/// every launch list it carries each retired signer with its retirement.
-pub fn trusted_signer_entries(store: &TrustStore) -> Vec<TrustedSignerEntry> {
-    store.runtime_signer_entries()
 }
 
 /// Intentionally open payload — shape is kind-defined.

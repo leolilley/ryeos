@@ -809,26 +809,33 @@ pub struct TrustedSignerEntry {
     /// without endorsements digests exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endorsements: Option<super::EndorsementSnapshot>,
-    /// Present exactly when the signer is retired in the daemon's registry:
-    /// the retirement as the daemon judges it, so a runtime judges the same.
-    /// Absent for an active signer, so a list without a retired signer
-    /// digests exactly as before.
+    /// Present exactly when the daemon limits the signer's standing: retired
+    /// in its registry, or retired or revoked by a pinned principal record.
+    /// The limit as the daemon judges it, so a runtime judges the same.
+    /// Absent for a signer nothing limits, so a list without one digests
+    /// exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired: Option<RetiredEntry>,
 }
 
-/// A retired signer as handed to a runtime. The daemon decides whether the
-/// retirement binds holdings and which content it held; the runtime takes
-/// both from here and never derives them. The whole value is part of the
-/// signer entry, so the sealed signer-list digest changes with it.
+/// A signer whose standing the daemon limits, as handed to a runtime: retired
+/// in the registry, or retired or revoked by a pinned principal record (see
+/// `TrustStore::runtime_signer_entries`, which also combines the two). The
+/// daemon decides whether the limit binds holdings and which content the
+/// signer may still stand behind; the runtime takes both from here and never
+/// derives them. The whole value is part of the signer entry, so the sealed
+/// signer-list digest changes with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RetiredEntry {
     /// Whether the signer verifies only content in `holdings`. When false
-    /// the retired signer verifies anything it signed.
+    /// the retired signer verifies anything it signed. Always true for a
+    /// signer a principal record limits.
     pub binds_holdings: bool,
-    /// Digests of the content the daemon held when it retired the signer
-    /// (see `held_content_digests`). Empty unless `binds_holdings`.
+    /// Bare hex digests of the content the signer may still stand behind:
+    /// what the daemon held when it retired the signer (see
+    /// `held_content_digests`) and, for a key a principal record limits,
+    /// what the record vouches for it. Empty unless `binds_holdings`.
     pub holdings: std::collections::BTreeSet<String>,
 }
 

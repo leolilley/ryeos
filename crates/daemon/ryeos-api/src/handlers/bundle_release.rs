@@ -1191,6 +1191,28 @@ fn verified_calibration_product(
     )
 }
 
+/// The verified config loader for the release recipes and policies of the
+/// source generation at `source_root`. A release source generation is not an
+/// operator's project: no project identity, so no endorsements and no
+/// project-scoped admission. Its signer list still carries every limited
+/// signer's standing from `node_trust` (registry retirement and a principal
+/// record's retire or revoke), so these configs are judged as a launched
+/// runtime judges them.
+fn release_source_config_loader(
+    source_root: &Path,
+    node_config_root: Option<PathBuf>,
+    node_trust: &ryeos_engine::trust::TrustStore,
+) -> anyhow::Result<ryeos_runtime::verified_loader::VerifiedLoader> {
+    let trusted_signers =
+        node_trust.launch_signer_entries(node_trust, &ryeos_engine::trust::NO_PROJECT);
+    ryeos_runtime::verified_loader::VerifiedLoader::new_with_node_config(
+        source_root.to_path_buf(),
+        node_config_root,
+        calibration_source_bundle_roots(source_root),
+        &trusted_signers,
+    )
+}
+
 fn verified_calibration_environment(
     selected: &ryeos_node_runtime::calibration_policy::CalibrationEnvironmentSelection,
     source_generation: &ReleaseSourceGeneration,
@@ -1204,13 +1226,10 @@ fn verified_calibration_environment(
     selected.validate()?;
     let node_trust =
         ryeos_engine::trust::TrustStore::load_node_registry(state.config.runtime_root().as_path())?;
-    let trusted_signers =
-        ryeos_engine::launch::launch_envelope_types::trusted_signer_entries(&node_trust);
-    let loader = ryeos_runtime::verified_loader::VerifiedLoader::new_with_node_config(
-        source_generation.root().to_path_buf(),
+    let loader = release_source_config_loader(
+        source_generation.root(),
         state.engine.node_config_root(),
-        calibration_source_bundle_roots(source_generation.root()),
-        &trusted_signers,
+        &node_trust,
     )?;
     let python_runtime = verified_calibration_product(
         &selected.python_runtime,
@@ -5532,5 +5551,80 @@ mod tests {
             "{error:#}"
         );
         assert!(error.to_string().contains("extra"), "{error:#}");
+    }
+
+    /// A release recipe or policy config in a source generation, signed by a
+    /// key whose principal retired or revoked it, loads only when its content
+    /// is held (retired) or vouched (both), the way the daemon judges that
+    /// key elsewhere.
+    #[test]
+    fn a_release_config_signed_by_a_principal_limited_key_loads_only_when_held_or_vouched() {
+        use lillux::crypto::SigningKey;
+        use ryeos_engine::trust::{
+            PrincipalEventKind, principal_limited_publisher_store_for_tests,
+        };
+
+        let node = SigningKey::from_bytes(&[31u8; 32]);
+        let publisher = SigningKey::from_bytes(&[32u8; 32]);
+        let root = SigningKey::from_bytes(&[33u8; 32]);
+        let bodies = ["setting: 1\n", "setting: 2\n", "setting: 3\n"];
+        let signed =
+            bodies.map(|body| lillux::signature::sign_content(body, &publisher, "#", None));
+        let digest = |signed: &str| {
+            lillux::sha256_hex(lillux::signature::strip_signature_lines(signed).as_bytes())
+        };
+        let (held, vouched) = (digest(&signed[0]), digest(&signed[1]));
+        let loads = |limit: PrincipalEventKind, document: &str| {
+            let trust = principal_limited_publisher_store_for_tests(
+                &node.verifying_key(),
+                &publisher,
+                &root,
+                limit,
+                std::slice::from_ref(&vouched),
+                [held.clone()].into(),
+                None,
+            );
+            let tmp = tempfile::tempdir().unwrap();
+            let source = tmp.path().join("source");
+            let config_dir =
+                ryeos_engine::roots::RuntimeRoot::new(source.join("bundles/bundle-release"))
+                    .config()
+                    .join("development/ryeos");
+            std::fs::create_dir_all(&config_dir).unwrap();
+            std::fs::write(config_dir.join("settings.yaml"), document).unwrap();
+            let loader = release_source_config_loader(&source, None, &trust).unwrap();
+            match loader.load_config_strict_signed::<Value>("development/ryeos/settings") {
+                Ok(config) => {
+                    assert!(config.is_some(), "a loaded release config is present");
+                    Ok(())
+                }
+                Err(error) => Err(format!("{error:#}")),
+            }
+        };
+        let refused = |result: Result<(), String>, case: &str| {
+            let message = result.expect_err(case);
+            assert!(
+                message.contains("trust_signer_retired_unheld"),
+                "{case}: {message}"
+            );
+        };
+
+        // Retired by the record: held and vouched content loads, other does not.
+        loads(PrincipalEventKind::RetireKey, &signed[0]).expect("retired: held loads");
+        loads(PrincipalEventKind::RetireKey, &signed[1]).expect("retired: vouched loads");
+        refused(
+            loads(PrincipalEventKind::RetireKey, &signed[2]),
+            "retired: neither held nor vouched is refused",
+        );
+        // Revoked by the record: only vouched content loads.
+        refused(
+            loads(PrincipalEventKind::RevokeKey, &signed[0]),
+            "revoked: held but not vouched is refused",
+        );
+        loads(PrincipalEventKind::RevokeKey, &signed[1]).expect("revoked: vouched loads");
+        refused(
+            loads(PrincipalEventKind::RevokeKey, &signed[2]),
+            "revoked: neither is refused",
+        );
     }
 }

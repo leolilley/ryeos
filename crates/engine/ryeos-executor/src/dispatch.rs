@@ -10967,4 +10967,102 @@ runtime_authority:
             "root version must win over referenced item (first-write wins)"
         );
     }
+
+    /// A method runtime config signed by a key whose principal retired or
+    /// revoked it loads only when its content is held (retired) or vouched
+    /// (both), the way the daemon judges that key elsewhere. The loader is
+    /// built from the launch signer list the daemon derives from its full
+    /// store.
+    #[test]
+    fn a_method_runtime_config_signed_by_a_principal_limited_key_loads_only_when_held_or_vouched() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, principal_limited_publisher_store_for_tests,
+        };
+
+        let node = SigningKey::from_bytes(&[21u8; 32]);
+        let publisher = SigningKey::from_bytes(&[22u8; 32]);
+        let root = SigningKey::from_bytes(&[23u8; 32]);
+        let bodies = ["setting: 1\n", "setting: 2\n", "setting: 3\n"];
+        let signed =
+            bodies.map(|body| lillux::signature::sign_content(body, &publisher, "#", None));
+        let digest = |signed: &str| {
+            lillux::sha256_hex(lillux::signature::strip_signature_lines(signed).as_bytes())
+        };
+        let (held, vouched) = (digest(&signed[0]), digest(&signed[1]));
+        let requirements: BTreeMap<
+            String,
+            ryeos_engine::kind_registry::MethodRuntimeConfigRequirement,
+        > = [(
+            "settings".to_owned(),
+            ryeos_engine::kind_registry::MethodRuntimeConfigRequirement {
+                path: "example-runtime/settings".to_owned(),
+            },
+        )]
+        .into();
+        let loads = |limit: PrincipalEventKind, document: &str| {
+            let trust = principal_limited_publisher_store_for_tests(
+                &node.verifying_key(),
+                &publisher,
+                &root,
+                limit,
+                std::slice::from_ref(&vouched),
+                [held.clone()].into(),
+                None,
+            );
+            let entries = trust.launch_signer_entries(&trust, &ryeos_engine::trust::NO_PROJECT);
+            let tmp = tempfile::tempdir().unwrap();
+            let bundle = tmp.path().join("bundle");
+            let config_dir = ryeos_engine::roots::RuntimeRoot::new(bundle.clone())
+                .config()
+                .join("example-runtime");
+            std::fs::create_dir_all(&config_dir).unwrap();
+            std::fs::write(config_dir.join("settings.yaml"), document).unwrap();
+            let roots = ryeos_engine::item_resolution::ResolutionRoots::from_registered(
+                None,
+                &[ryeos_engine::item_resolution::RegisteredBundleRoot {
+                    name: "example-bundle".to_owned(),
+                    canonical_root: std::fs::canonicalize(&bundle).unwrap(),
+                    owned_namespaces: Vec::new(),
+                }],
+                ryeos_engine::contracts::LogicalProject::Absent(
+                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                ),
+            );
+            method_runtime_config_snapshot_with_proof(
+                "runtime",
+                &requirements,
+                &roots,
+                None,
+                &entries,
+                None,
+            )
+            .map(|snapshot| assert!(snapshot.values.contains_key("settings")))
+            .map_err(|error| format!("{error:?}"))
+        };
+        let refused = |result: Result<(), String>, case: &str| {
+            let message = result.expect_err(case);
+            assert!(
+                message.contains("trust_signer_retired_unheld"),
+                "{case}: {message}"
+            );
+        };
+
+        // Retired by the record: held and vouched content loads, other does not.
+        loads(PrincipalEventKind::RetireKey, &signed[0]).expect("retired: held loads");
+        loads(PrincipalEventKind::RetireKey, &signed[1]).expect("retired: vouched loads");
+        refused(
+            loads(PrincipalEventKind::RetireKey, &signed[2]),
+            "retired: neither held nor vouched is refused",
+        );
+        // Revoked by the record: only vouched content loads.
+        refused(
+            loads(PrincipalEventKind::RevokeKey, &signed[0]),
+            "revoked: held but not vouched is refused",
+        );
+        loads(PrincipalEventKind::RevokeKey, &signed[1]).expect("revoked: vouched loads");
+        refused(
+            loads(PrincipalEventKind::RevokeKey, &signed[2]),
+            "revoked: neither is refused",
+        );
+    }
 }

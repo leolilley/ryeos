@@ -456,6 +456,47 @@ impl SuccessionGraph {
             .map_err(|error| OwnerRefusal::NotAFingerprint(format!("{error:#}")))
     }
 
+    /// The content a pinned principal record still lets `fingerprint` (bare
+    /// hex) stand behind, as bare hex digests, or `None` when no record limits
+    /// it. This is [`Self::signing_principal_of`] with a digest, written out
+    /// as a set so a store without the graph (a launched runtime, a config
+    /// loader) can judge the same way: a key the record retired stands for
+    /// its principal-key holdings and every digest the record vouches for it;
+    /// a key the record revoked stands only for vouched digests; a key named
+    /// by records of two principals, or by a record its lineage disagrees
+    /// with, stands for nothing (`owner_record_conflict` for any digest). An
+    /// active key, and a key no record names, is not limited by records.
+    pub fn principal_standing_digests(&self, fingerprint: &str) -> Option<BTreeSet<String>> {
+        let (principal, state) = match self.single_record_hold(fingerprint) {
+            Ok(Some((principal, state, _))) => (principal, state),
+            Ok(None) => return None,
+            Err(_) => return Some(BTreeSet::new()),
+        };
+        match self.record_agrees_with_lineage(fingerprint, &principal) {
+            Ok(()) => {}
+            Err(OwnerRefusal::RecordConflict { .. }) => return Some(BTreeSet::new()),
+            // Any other failure answers no principal and refuses nothing,
+            // exactly as the digest form does.
+            Err(_) => return None,
+        }
+        if state == PrincipalKeyState::Active {
+            return None;
+        }
+        let named = format!("fp:{fingerprint}");
+        let mut digests: BTreeSet<String> = self
+            .pinned
+            .iter()
+            .filter(|entry| entry.principal == principal)
+            .flat_map(|entry| entry.record.vouched_bare_digests(&named))
+            .collect();
+        if state == PrincipalKeyState::Retired
+            && let Some(held) = self.principal_key_holdings.get(fingerprint)
+        {
+            digests.extend(held.iter().cloned());
+        }
+        Some(digests)
+    }
+
     /// Keys whose succession chain is corrupt (loops), for doctor.
     pub fn corrupt_chains(&self) -> Vec<OwnerRefusal> {
         self.nodes
