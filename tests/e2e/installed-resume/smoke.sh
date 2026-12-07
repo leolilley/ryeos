@@ -179,10 +179,25 @@ daemon_environment_check() {
     ryeos_term_fail "variables the unit lists are missing from the daemon's environment:$missing"
     return 1
   }
+  # The unit's main process is held to the same rule, so a launcher between
+  # systemd and the daemon cannot carry other variables unchecked.
+  unexpected=""
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    case " $allowed " in
+      *" $name "*) ;;
+      *) unexpected="$unexpected $name" ;;
+    esac
+  done < <(cut -d= -f1 <<<"$main_environ")
+  [[ -z "$unexpected" ]] || {
+    ryeos_term_fail "the unit's main process $main_pid started with variables the unit does not name and systemd does not add:$unexpected"
+    return 1
+  }
 }
 
 # A daemon that is killed instead of stopped leaves its jobs where they ran:
-# the service manager must not sweep them, and the next start settles them. The resumed thread has a fresh marked workload by now; kill the daemon
+# the service manager must not sweep them, and the next start settles them.
+# The resumed thread has a fresh marked workload by now; kill the daemon
 # with no graceful drain and no restart, through each manager's own force path
 # (systemd: kill the main process, then stop, so Restart=on-failure does not
 # fire; runit: run once, then kill, so the supervisor does not restart it).
