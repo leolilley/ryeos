@@ -6,7 +6,7 @@
 use lillux::crypto::Ed25519SigningKey;
 use lillux::signature::domains::SIGNING_DOMAINS;
 use lillux::signature::{
-    ItemContentFramed, refuse_framed_item_content, sign_content, sign_content_at,
+    Domain, ItemContentFramed, refuse_framed_item_content, sign_content, sign_content_at,
     sign_content_bounded, try_sign_content_at_with_options, try_sign_content_with_options,
 };
 
@@ -25,16 +25,26 @@ fn every_domain_framed_message_is_refused_as_item_content() {
             format!("{domain}\n"),
             domain.to_string(),
         ] {
-            let refused = try_sign_content_at_with_options(&content, &key(), "#", None, AT, false)
-                .unwrap_err();
+            let refused = try_sign_content_at_with_options(
+                &content,
+                Domain::Item,
+                &key(),
+                "#",
+                None,
+                AT,
+                false,
+            )
+            .unwrap_err();
             assert_eq!(refused, ItemContentFramed { domain });
             assert_eq!(refused.code(), "item_content_is_framed_message");
             assert_eq!(
-                try_sign_content_with_options(&content, &key(), "#", None, false).unwrap_err(),
+                try_sign_content_with_options(&content, Domain::Item, &key(), "#", None, false)
+                    .unwrap_err(),
                 refused
             );
             assert_eq!(
-                sign_content_bounded(&content, &key(), "#", None, 1 << 20).unwrap_err(),
+                sign_content_bounded(&content, Domain::Item, &key(), "#", None, 1 << 20)
+                    .unwrap_err(),
                 "item_content_is_framed_message"
             );
             assert!(refuse_framed_item_content(&content).is_err());
@@ -47,7 +57,10 @@ fn a_framed_message_after_a_shebang_envelope_is_checked_as_signed() {
     // The signed bytes are the shebang line then the rest, so a domain cannot
     // hide behind the envelope placement: the checked text is the signed text.
     let framed = "ryeos-endorsement-v2\nbody\n";
-    assert!(try_sign_content_at_with_options(framed, &key(), "#", None, AT, true).is_err());
+    assert!(
+        try_sign_content_at_with_options(framed, Domain::Item, &key(), "#", None, AT, true)
+            .is_err()
+    );
 }
 
 #[test]
@@ -62,12 +75,25 @@ fn ordinary_item_content_still_signs() {
             format!("prefix {domain}\nbody\n"),
             format!("{domain} \nbody\n"),
         ] {
-            let signed = try_sign_content_at_with_options(&content, &key(), "#", None, AT, false)
-                .unwrap_or_else(|refused| panic!("{content:?}: {refused}"));
+            let signed = try_sign_content_at_with_options(
+                &content,
+                Domain::Item,
+                &key(),
+                "#",
+                None,
+                AT,
+                false,
+            )
+            .unwrap_or_else(|refused| panic!("{content:?}: {refused}"));
             assert!(signed.ends_with(&content));
-            assert_eq!(signed, sign_content_at(&content, &key(), "#", None, AT));
-            assert!(sign_content_bounded(&content, &key(), "#", None, 1 << 20).is_ok());
-            assert!(sign_content(&content, &key(), "#", None).ends_with(&content));
+            assert_eq!(
+                signed,
+                sign_content_at(&content, Domain::Item, &key(), "#", None, AT)
+            );
+            assert!(
+                sign_content_bounded(&content, Domain::Item, &key(), "#", None, 1 << 20).is_ok()
+            );
+            assert!(sign_content(&content, Domain::Item, &key(), "#", None).ends_with(&content));
         }
     }
 }
@@ -83,11 +109,18 @@ fn the_domain_list_has_no_duplicates() {
 #[test]
 #[should_panic(expected = "item_content_is_framed_message")]
 fn the_infallible_signer_panics_rather_than_sign_a_framed_message() {
-    let _ = sign_content("ryeos-request-v1\nPOST\n", &key(), "#", None);
+    let _ = sign_content("ryeos-request-v1\nPOST\n", Domain::Item, &key(), "#", None);
 }
 
 #[test]
 #[should_panic(expected = "item_content_is_framed_message")]
 fn the_infallible_dated_signer_panics_rather_than_sign_a_framed_message() {
-    let _ = sign_content_at("ryeos-endorsement-v2\nbody", &key(), "#", None, AT);
+    let _ = sign_content_at(
+        "ryeos-endorsement-v2\nbody",
+        Domain::Item,
+        &key(),
+        "#",
+        None,
+        AT,
+    );
 }

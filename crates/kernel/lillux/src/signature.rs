@@ -1,4 +1,4 @@
-use crate::crypto::{Ed25519SigningKey, PublicKey};
+use crate::crypto::{Ed25519SigningKey, KeyAlgorithm};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
@@ -9,15 +9,11 @@ use sha2::{Digest, Sha256};
 /// all existing signatures — only change between major versions.
 pub const SIGNATURE_PREFIX: &str = "ryeos:signed:";
 
-#[derive(Debug, Clone)]
-pub struct SignatureHeader {
-    pub timestamp: String,
-    pub content_hash: String,
-    pub signature_b64: String,
-    pub signer_fingerprint: String,
-}
-
 pub mod domains;
+
+mod envelope;
+
+pub use envelope::*;
 
 /// An item whose content is a framed signing-domain message: its first line
 /// is a registered signing domain, so the item's content hash equals the
@@ -68,116 +64,6 @@ pub fn content_hash(content: &str) -> String {
     crate::cas::sha256_hex(content.as_bytes())
 }
 
-/// Like [`sign_content`] but takes the signed-at timestamp explicitly,
-/// for byte-deterministic test fixtures and snapshot golden files.
-///
-/// Production code paths should keep using [`sign_content`] which fills
-/// in `iso8601_now()`. Only test support and reproducible-build tools
-/// should call this.
-pub fn sign_content_at(
-    body: &str,
-    signing_key: &Ed25519SigningKey,
-    prefix: &str,
-    suffix: Option<&str>,
-    signed_at: &str,
-) -> String {
-    sign_content_at_with_options(body, signing_key, prefix, suffix, signed_at, false)
-}
-
-pub fn sign_content_at_with_options(
-    body: &str,
-    signing_key: &Ed25519SigningKey,
-    prefix: &str,
-    suffix: Option<&str>,
-    signed_at: &str,
-    after_shebang: bool,
-) -> String {
-    // Callers that sign a body they built themselves cannot start it with a
-    // signing domain; a caller signing content it did not author uses
-    // `try_sign_content_at_with_options` and reports the refusal.
-    match try_sign_content_at_with_options(
-        body,
-        signing_key,
-        prefix,
-        suffix,
-        signed_at,
-        after_shebang,
-    ) {
-        Ok(signed) => signed,
-        Err(refused) => panic!("{refused}"),
-    }
-}
-
-/// The item signer: like [`sign_content_at_with_options`] but refuses content
-/// that is a framed signing-domain message instead of panicking.
-pub fn try_sign_content_at_with_options(
-    body: &str,
-    signing_key: &Ed25519SigningKey,
-    prefix: &str,
-    suffix: Option<&str>,
-    signed_at: &str,
-    after_shebang: bool,
-) -> Result<String, ItemContentFramed> {
-    let fingerprint = signing_key.fingerprint().to_hex();
-    sign_content_at_core(
-        body,
-        &|hash| {
-            let signature = signing_key.sign(hash);
-            let mut fixed = [0u8; 64];
-            fixed.copy_from_slice(signature.as_bytes());
-            fixed
-        },
-        &fingerprint,
-        prefix,
-        suffix,
-        signed_at,
-        after_shebang,
-    )
-}
-
-fn sign_content_at_core(
-    body: &str,
-    sign: &dyn Fn(&[u8]) -> [u8; 64],
-    fingerprint: &str,
-    prefix: &str,
-    suffix: Option<&str>,
-    signed_at: &str,
-    after_shebang: bool,
-) -> Result<String, ItemContentFramed> {
-    let (shebang, rest) = split_shebang_body(body, after_shebang);
-    let newline = preferred_newline(body);
-    // The signature covers every byte of the file except its own line, so a
-    // shebang is signed like the rest of the body; `after_shebang` decides
-    // only where the signature line sits.
-    let signed_content = match shebang {
-        Some(shebang) => format!("{shebang}{newline}{rest}"),
-        None => rest.to_owned(),
-    };
-    refuse_framed_item_content(&signed_content)?;
-    let hash = content_hash(&signed_content);
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sign(hash.as_bytes()));
-    let fp = fingerprint;
-
-    let sig_line = match suffix {
-        Some(s) => format!("{prefix} {SIGNATURE_PREFIX}{signed_at}:{hash}:{sig_b64}:{fp} {s}"),
-        None => format!("{prefix} {SIGNATURE_PREFIX}{signed_at}:{hash}:{sig_b64}:{fp}"),
-    };
-
-    Ok(match shebang {
-        Some(shebang) => format!("{shebang}{newline}{sig_line}{newline}{rest}"),
-        None => format!("{sig_line}{newline}{rest}"),
-    })
-}
-
-pub fn sign_content(
-    body: &str,
-    signing_key: &Ed25519SigningKey,
-    prefix: &str,
-    suffix: Option<&str>,
-) -> String {
-    sign_content_with_options(body, signing_key, prefix, suffix, false)
-}
-
 struct FixedSignedAt {
     bytes: [u8; 32],
     used: usize,
@@ -208,6 +94,7 @@ pub(crate) fn fixed_hex_digest(input: &[u8]) -> [u8; 64] {
 /// the body, cryptographic work, or returned storage.
 pub fn sign_content_bounded(
     body: &str,
+    domain: Domain,
     signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
@@ -222,14 +109,16 @@ pub fn sign_content_bounded(
     crate::time::iso8601_now_into(&mut signed_at)
         .map_err(|_| "signature timestamp exceeds fixed storage")?;
     // Same envelope as sign_content_at_with_options with after_shebang=false:
-    // prefix + space + marker + timestamp + three colons + SHA256 hex (64)
-    // + Ed25519 base64 (88) + fingerprint hex (64) + optional suffix + newline.
+    // prefix + space + marker + timestamp + four colons + SHA256 hex (64)
+    // + algorithm tag + Ed25519 base64 (88) + fingerprint hex (64) + optional
+    // suffix + newline.
+    let algorithm_tag = KeyAlgorithm::Ed25519.tag();
     let envelope = prefix
         .len()
         .checked_add(1)
         .and_then(|n| n.checked_add(SIGNATURE_PREFIX.len()))
         .and_then(|n| n.checked_add(signed_at.used))
-        .and_then(|n| n.checked_add(3 + 64 + 88 + 64))
+        .and_then(|n| n.checked_add(4 + 64 + algorithm_tag.len() + 88 + 64))
         .and_then(|n| n.checked_add(newline.len()))
         .and_then(|n| match suffix {
             Some(s) => n.checked_add(1)?.checked_add(s.len()),
@@ -254,7 +143,16 @@ pub fn sign_content_bounded(
     // written below, and the final String checks the complete UTF-8 encoding.
     let mut output = unsafe { output.assume_init() };
     let hash = fixed_hex_digest(body.as_bytes());
-    let signature = signing_key.sign(&hash);
+    let fingerprint = fixed_hex_digest(signing_key.public_key().raw_bytes());
+    let (payload, payload_len) = signed_payload_fixed(
+        domain,
+        &signed_at.bytes[..signed_at.used],
+        &hash,
+        &fingerprint,
+        algorithm_tag,
+    )
+    .ok_or("signed payload exceeds fixed storage")?;
+    let signature = signing_key.sign(&payload[..payload_len]);
     let mut encoded = [0; 88];
     let encoded_len = base64::engine::general_purpose::STANDARD
         .encode_slice(signature.as_bytes(), &mut encoded)
@@ -262,7 +160,6 @@ pub fn sign_content_bounded(
     if encoded_len != encoded.len() {
         return Err("signature base64 length changed");
     }
-    let fingerprint = fixed_hex_digest(signing_key.public_key().raw_bytes());
     let mut used = 0;
     let mut append = |bytes: &[u8]| -> Result<(), &'static str> {
         if bytes.len() > output.len().saturating_sub(used) {
@@ -280,6 +177,8 @@ pub fn sign_content_bounded(
         b":",
         &hash,
         b":",
+        algorithm_tag.as_bytes(),
+        b":",
         &encoded,
         b":",
         &fingerprint,
@@ -296,41 +195,6 @@ pub fn sign_content_bounded(
         return Err("signature envelope differs from checked dimensions");
     }
     String::from_utf8(output.into_vec()).map_err(|_| "signed content is not UTF-8")
-}
-
-/// [`sign_content_with_options`] that refuses framed signing-domain content.
-pub fn try_sign_content_with_options(
-    body: &str,
-    signing_key: &Ed25519SigningKey,
-    prefix: &str,
-    suffix: Option<&str>,
-    after_shebang: bool,
-) -> Result<String, ItemContentFramed> {
-    try_sign_content_at_with_options(
-        body,
-        signing_key,
-        prefix,
-        suffix,
-        &crate::time::iso8601_now(),
-        after_shebang,
-    )
-}
-
-pub fn sign_content_with_options(
-    body: &str,
-    signing_key: &Ed25519SigningKey,
-    prefix: &str,
-    suffix: Option<&str>,
-    after_shebang: bool,
-) -> String {
-    sign_content_at_with_options(
-        body,
-        signing_key,
-        prefix,
-        suffix,
-        &crate::time::iso8601_now(),
-        after_shebang,
-    )
 }
 
 pub(crate) fn split_shebang_body(body: &str, after_shebang: bool) -> (Option<&str>, &str) {
@@ -355,35 +219,6 @@ pub(crate) fn preferred_newline(content: &str) -> &'static str {
         Some(index) if index > 0 && content.as_bytes()[index - 1] == b'\r' => "\r\n",
         _ => "\n",
     }
-}
-
-pub fn parse_signature_line(
-    line: &str,
-    prefix: &str,
-    suffix: Option<&str>,
-) -> Option<SignatureHeader> {
-    let trimmed = line.trim();
-
-    let after_prefix = trimmed.strip_prefix(prefix)?.trim_start();
-
-    let payload_area = after_prefix.strip_prefix(SIGNATURE_PREFIX)?;
-
-    let payload = match suffix {
-        Some(s) => payload_area.trim_end().strip_suffix(s)?.trim_end(),
-        None => payload_area.trim_end(),
-    };
-
-    let parts: Vec<&str> = payload.rsplitn(4, ':').collect();
-    if parts.len() != 4 {
-        return None;
-    }
-
-    Some(SignatureHeader {
-        timestamp: parts[3].to_string(),
-        content_hash: parts[2].to_string(),
-        signature_b64: parts[1].to_string(),
-        signer_fingerprint: parts[0].to_string(),
-    })
 }
 
 pub fn strip_signature_lines(content: &str) -> String {
@@ -429,181 +264,6 @@ pub fn strip_signature_lines_with_envelope(
         }
     }
     result
-}
-
-/// Remove the one signature envelope position accepted by item resolution and
-/// return the exact remaining source bytes, including line terminators. A
-/// signature-shaped line anywhere else is refused rather than silently
-/// deleting authored body content.
-pub fn strip_canonical_signature_with_envelope(
-    content: &str,
-    prefix: &str,
-    suffix: Option<&str>,
-    after_shebang: bool,
-) -> anyhow::Result<(String, Option<SignatureHeader>)> {
-    // Observe canonical positions without allocating a line table or a list of
-    // permitted indices. Iteration preserves str::lines()'s CRLF behavior.
-    let has_shebang = after_shebang
-        && content
-            .lines()
-            .next()
-            .is_some_and(|line| line.starts_with("#!"));
-    let mut header = None;
-    for (index, line) in content.lines().enumerate() {
-        if is_signature_line(line, prefix, suffix) {
-            let parsed = parse_signature_line(line, prefix, suffix)
-                .ok_or_else(|| anyhow::anyhow!("item contains a malformed signature envelope"))?;
-            if index != 0 && !(has_shebang && index == 1) {
-                anyhow::bail!("item contains a signature envelope outside its canonical position");
-            }
-            if header.replace(parsed).is_some() {
-                anyhow::bail!("item contains more than one signature envelope");
-            }
-        }
-    }
-    Ok((
-        strip_signature_lines_with_envelope(content, prefix, suffix),
-        header,
-    ))
-}
-
-/// Authenticate a required leading envelope and borrow its exact body. This
-/// non-shebang contract uses the same prefix/suffix parsing and signature-shaped
-/// line refusals as canonical item resolution. No body/header scratch allocation
-/// is needed. Caller-owned input, work and cryptography still need funding.
-pub fn verified_leading_body<'a>(
-    content: &'a str,
-    prefix: &str,
-    suffix: Option<&str>,
-    verifying_key: &PublicKey,
-    expected_fingerprint: &str,
-) -> anyhow::Result<&'a str> {
-    let (line, body) = content.split_once('\n').unwrap_or((content, ""));
-    anyhow::ensure!(
-        !body
-            .lines()
-            .any(|line| is_signature_line(line, prefix, suffix)),
-        "item contains a signature envelope outside its canonical position"
-    );
-    let payload = line
-        .trim()
-        .strip_prefix(prefix)
-        .map(str::trim_start)
-        .and_then(|line| line.strip_prefix(SIGNATURE_PREFIX))
-        .ok_or_else(|| {
-            anyhow::anyhow!("required leading signature envelope absent or malformed")
-        })?;
-    let payload = match suffix {
-        Some(suffix) => payload
-            .trim_end()
-            .strip_suffix(suffix)
-            .map(str::trim_end)
-            .ok_or_else(|| anyhow::anyhow!("required signature suffix absent"))?,
-        None => payload.trim_end(),
-    };
-    let mut fields = payload.rsplitn(4, ':');
-    let fingerprint = fields.next().unwrap_or("");
-    let signature = fields.next().unwrap_or("");
-    let hash = fields.next().unwrap_or("");
-    anyhow::ensure!(
-        fields.next().is_some(),
-        "malformed leading signature fields"
-    );
-    anyhow::ensure!(
-        is_valid_signature_for(
-            hash,
-            signature,
-            fingerprint,
-            body,
-            verifying_key,
-            expected_fingerprint
-        ),
-        "invalid leading signature"
-    );
-    Ok(body)
-}
-
-/// [`check_signature`] as a yes or no.
-pub fn verify_signature(
-    content_hash: &str,
-    signature_b64: &str,
-    verifying_key: &PublicKey,
-) -> bool {
-    check_signature(content_hash, signature_b64, verifying_key).is_ok()
-}
-
-/// Check a base64 Ed25519 signature over `content_hash` through Lillux's one
-/// strict path ([`crate::crypto::PublicKey::verify`]). The refusal keeps its
-/// code: `ed25519_signature_not_strict` for a signature only the non-strict
-/// rules accept, `signature_invalid`, or `signature_malformed`.
-pub fn check_signature(
-    content_hash: &str,
-    signature_b64: &str,
-    verifying_key: &PublicKey,
-) -> Result<(), crate::crypto::key::VerifyError> {
-    use crate::crypto::key::{KeyAlgorithm, KeySignature, VerifyError};
-    // Ed25519 signatures decode to exactly 64 bytes. Base64 decode_slice may
-    // conservatively require 66 slots for an 88-character padded encoding;
-    // retain that fixed scratch on the stack rather than allocating a Vec.
-    // Keep the accepted standard/URL-safe forms and their existing order.
-    let mut bytes = [0u8; 66];
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode_slice(signature_b64, &mut bytes)
-        .or_else(|_| {
-            let stripped = signature_b64.trim_end_matches('=');
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.decode_slice(stripped, &mut bytes)
-        })
-        .or_else(|_| {
-            base64::engine::general_purpose::URL_SAFE.decode_slice(signature_b64, &mut bytes)
-        });
-    let malformed = |found: usize| VerifyError::Malformed {
-        algorithm: KeyAlgorithm::Ed25519,
-        expected: 64,
-        found,
-    };
-    match decoded {
-        Ok(64) => {
-            let signature = KeySignature::from_bytes(&bytes[..64]).map_err(|_| malformed(64))?;
-            verifying_key.verify(content_hash.as_bytes(), &signature)
-        }
-        Ok(found) => Err(malformed(found)),
-        Err(_) => Err(malformed(0)),
-    }
-}
-
-/// Check whether a parsed signature's components represent a valid
-/// signature for the given body content and signer.
-///
-/// Returns `true` only when all three conditions hold:
-///   1. `content_hash` matches `content_hash(body)`,
-///   2. `signer_fingerprint` matches `expected_fingerprint`, and
-///   3. `signature_b64` verifies against the hash with `verifying_key`.
-///
-/// This accepts raw field values so it works with both
-/// `lillux::signature::SignatureHeader` and
-/// `ryeos_engine::contracts::SignatureHeader` (which have the same
-/// fields but are distinct types).
-///
-/// This is the single canonical validity check used by all idempotent
-/// signing paths (operator sign, bundle sign, and publish).
-pub fn is_valid_signature_for(
-    header_hash: &str,
-    signature_b64: &str,
-    signer_fingerprint: &str,
-    body: &str,
-    verifying_key: &PublicKey,
-    expected_fingerprint: &str,
-) -> bool {
-    // SHA256's canonical lowercase representation is exactly 64 ASCII bytes;
-    // retain it on the stack rather than allocating a verification-only String.
-    let expected_hash = fixed_hex_digest(body.as_bytes());
-    if header_hash.as_bytes() != expected_hash.as_slice() {
-        return false;
-    }
-    if signer_fingerprint != expected_fingerprint {
-        return false;
-    }
-    verify_signature(header_hash, signature_b64, verifying_key)
 }
 
 pub fn content_hash_after_signature(
@@ -685,517 +345,4 @@ pub(crate) fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) 
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn signing_matches_the_library_key_of_the_same_seed() {
-        use ed25519_dalek::Signer as _;
-        let library = ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]);
-        let opaque = Ed25519SigningKey::from_seed(&[5u8; 32]);
-        let body = "an item body\n";
-        let hash = content_hash(body);
-        let signature = base64::engine::general_purpose::STANDARD
-            .encode(library.sign(hash.as_bytes()).to_bytes());
-        let fingerprint = crate::sha256_hex(library.verifying_key().as_bytes());
-        assert_eq!(
-            sign_content_at(body, &opaque, "#", None, "2026-01-01T00:00:00Z"),
-            format!("# ryeos:signed:2026-01-01T00:00:00Z:{hash}:{signature}:{fingerprint}\n{body}")
-        );
-    }
-
-    #[test]
-    fn an_item_signature_valid_only_non_strictly_is_refused_not_strict() {
-        use base64::Engine as _;
-        let body = "an item body\n";
-        let hash = content_hash(body);
-        let (public, bytes) = crate::crypto::key::tests::non_strict_only_signature(hash.as_bytes());
-        let key = public;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let fingerprint = key.fingerprint().to_hex();
-        let refused = check_signature(&hash, &encoded, &key).unwrap_err();
-        assert_eq!(refused.code(), "ed25519_signature_not_strict");
-        assert!(!verify_signature(&hash, &encoded, &key));
-        assert!(!is_valid_signature_for(
-            &hash,
-            &encoded,
-            &fingerprint,
-            body,
-            &key,
-            &fingerprint
-        ));
-    }
-    use super::*;
-
-    #[test]
-    fn leading_verification_borrows_exact_body_and_refuses_embedded_envelopes() {
-        let key = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let fingerprint = key.fingerprint().to_hex();
-        for body in ["{\"text\":\"é\"}", "first\r\nsecond\r\n"] {
-            let signed = sign_content(body, &key, "#", None);
-            let borrowed =
-                verified_leading_body(&signed, "#", None, &key.public_key(), &fingerprint).unwrap();
-            assert_eq!(borrowed, body);
-            assert_eq!(
-                borrowed.as_ptr(),
-                signed[signed.find('\n').unwrap() + 1..].as_ptr()
-            );
-        }
-        // Even an authentically signed body cannot move another envelope into
-        // body content. Preserve canonical resolution's refusal, not stripping.
-        let embedded = sign_content("text\n# ryeos:signed malformed\n", &key, "#", None);
-        assert!(
-            verified_leading_body(&embedded, "#", None, &key.public_key(), &fingerprint).is_err()
-        );
-        let valid = sign_content("payload", &key, "#", None);
-        assert!(
-            verified_leading_body(&valid, "#", None, &key.public_key(), &"0".repeat(64)).is_err()
-        );
-    }
-
-    #[test]
-    fn bounded_signature_preserves_verified_envelopes_at_exact_limit() {
-        let key = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        for (body, prefix, suffix) in [
-            ("{\"claim\":\"é\"}", "#", None),
-            ("line one\r\nline two\r\n", "<!--", Some("-->")),
-        ] {
-            let ordinary = sign_content(body, &key, prefix, suffix);
-            let signed = sign_content_bounded(body, &key, prefix, suffix, ordinary.len()).unwrap();
-            assert_eq!(signed.len(), ordinary.len());
-            let (decoded, header) =
-                strip_canonical_signature_with_envelope(&signed, prefix, suffix, false).unwrap();
-            let header = header.unwrap();
-            assert_eq!(decoded, body);
-            assert!(is_valid_signature_for(
-                &header.content_hash,
-                &header.signature_b64,
-                &header.signer_fingerprint,
-                &decoded,
-                &key.public_key(),
-                &key.fingerprint().to_hex()
-            ));
-            assert!(sign_content_bounded(body, &key, prefix, suffix, ordinary.len() - 1).is_err());
-        }
-    }
-
-    #[test]
-    fn sign_and_parse_round_trip() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "print('hello')\n";
-        let signed = sign_content(body, &sk, "#", None);
-        let first_line = signed.lines().next().unwrap();
-        let header = parse_signature_line(first_line, "#", None).unwrap();
-        assert_eq!(header.content_hash, content_hash(body));
-        assert_eq!(header.signer_fingerprint, sk.fingerprint().to_hex());
-    }
-
-    #[test]
-    fn sign_with_html_envelope() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "# Hello\n";
-        let signed = sign_content(body, &sk, "<!--", Some("-->"));
-        let first_line = signed.lines().next().unwrap();
-        assert!(first_line.starts_with("<!-- ryeos:signed:"));
-        assert!(first_line.ends_with("-->"));
-        let header = parse_signature_line(first_line, "<!--", Some("-->")).unwrap();
-        assert_eq!(header.content_hash, content_hash(body));
-    }
-
-    #[test]
-    fn sign_with_shebang_keeps_shebang_first() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "#!/usr/bin/env python3\n# ryeos-tool:\n#   category: example\n";
-        let signed =
-            sign_content_at_with_options(body, &sk, "#", None, "2026-01-01T00:00:00Z", true);
-        let mut lines = signed.lines();
-        assert_eq!(lines.next().unwrap(), "#!/usr/bin/env python3");
-        let sig_line = lines.next().unwrap();
-        assert!(sig_line.starts_with("# ryeos:signed:"));
-        assert_eq!(lines.next().unwrap(), "# ryeos-tool:");
-
-        let header = parse_signature_line(sig_line, "#", None).unwrap();
-        assert_eq!(header.content_hash, content_hash(body));
-        assert_eq!(
-            content_hash_after_signature(&signed, "#", None, true).unwrap(),
-            content_hash(body)
-        );
-    }
-
-    #[test]
-    fn a_shebang_edited_after_signing_changes_the_signed_hash() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "#!/usr/bin/env python3\nprint('hello')\n";
-        let signed =
-            sign_content_at_with_options(body, &sk, "#", None, "2026-01-01T00:00:00Z", true);
-        let header = parse_signature_line(signed.lines().nth(1).unwrap(), "#", None).unwrap();
-        let edited = signed.replacen("#!/usr/bin/env python3", "#!/bin/sh", 1);
-        assert_ne!(
-            content_hash_after_signature(&edited, "#", None, true).unwrap(),
-            header.content_hash
-        );
-    }
-
-    #[test]
-    fn sign_without_after_shebang_keeps_existing_first_line_behavior() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "#!/usr/bin/env python3\nprint('hello')\n";
-        let signed =
-            sign_content_at_with_options(body, &sk, "#", None, "2026-01-01T00:00:00Z", false);
-        let mut lines = signed.lines();
-        assert!(lines.next().unwrap().starts_with("# ryeos:signed:"));
-        assert_eq!(lines.next().unwrap(), "#!/usr/bin/env python3");
-    }
-
-    #[test]
-    fn strip_signature_lines_removes_signed_lines() {
-        let content = "# ryeos:signed:2026-04-10T00:00:00Z:abc:sig:fp\nprint('hello')\n";
-        assert_eq!(strip_signature_lines(content), "print('hello')\n");
-    }
-
-    #[test]
-    fn strip_signature_lines_with_envelope_removes_malformed_placeholder() {
-        let content = "# ryeos:signed placeholder\nname: hello\n";
-
-        assert_eq!(
-            strip_signature_lines_with_envelope(content, "#", None),
-            "name: hello\n"
-        );
-    }
-
-    #[test]
-    fn strip_signature_lines_with_envelope_removes_html_placeholder_without_suffix() {
-        let content = "<!-- ryeos:signed placeholder\n```yaml\nname: hello\n```\nBody\n";
-
-        assert_eq!(
-            strip_signature_lines_with_envelope(content, "<!--", Some("-->")),
-            "```yaml\nname: hello\n```\nBody\n"
-        );
-    }
-
-    #[test]
-    fn canonical_strip_preserves_the_exact_body_used_by_resolution() {
-        let sk = Ed25519SigningKey::from_seed(&[7_u8; 32]);
-        let crlf = "name: fixture\r\nvalue: one\r\n";
-        let signed = sign_content_at(crlf, &sk, "#", None, "2026-01-01T00:00:00Z");
-        let (body, header) =
-            strip_canonical_signature_with_envelope(&signed, "#", None, false).unwrap();
-        assert_eq!(body, crlf);
-        assert_eq!(header.unwrap().content_hash, content_hash(crlf));
-        assert!(signed.starts_with("# ryeos:signed:"));
-        assert!(signed.contains("\r\nname: fixture\r\n"));
-    }
-
-    #[test]
-    fn canonical_strip_refuses_signature_shaped_body_content() {
-        let later = "name: fixture\n# ryeos:signed:2026-01-01T00:00:00Z:abc:sig:fp\n";
-        assert!(strip_canonical_signature_with_envelope(later, "#", None, false).is_err());
-
-        let malformed = "# ryeos:signed placeholder\nname: fixture\n";
-        assert!(strip_canonical_signature_with_envelope(malformed, "#", None, false).is_err());
-    }
-
-    #[test]
-    fn canonical_strip_accepts_only_the_post_shebang_position() {
-        let sk = Ed25519SigningKey::from_seed(&[9_u8; 32]);
-        let body = "#!/usr/bin/env python3\nprint('ok')\n";
-        let signed =
-            sign_content_at_with_options(body, &sk, "#", None, "2026-01-01T00:00:00Z", true);
-        let (stripped, header) =
-            strip_canonical_signature_with_envelope(&signed, "#", None, true).unwrap();
-        assert_eq!(stripped, body);
-        assert!(header.is_some());
-    }
-
-    #[test]
-    fn parse_signature_line_stays_strict_for_malformed_placeholder() {
-        assert!(parse_signature_line("# ryeos:signed placeholder", "#", None).is_none());
-        assert!(
-            parse_signature_line("<!-- ryeos:signed placeholder", "<!--", Some("-->")).is_none()
-        );
-    }
-
-    #[test]
-    fn fingerprint_is_full_sha256_hex() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let fp = sk.fingerprint().to_hex();
-        assert_eq!(fp.len(), 64);
-    }
-
-    #[test]
-    fn verify_signature_round_trip() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "test content\n";
-        let hash = content_hash(body);
-        let sig = sk.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-        assert!(verify_signature(&hash, &sig_b64, &sk.public_key()));
-    }
-
-    #[test]
-    fn verify_signature_rejects_tampered() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "test content\n";
-        let hash = content_hash(body);
-        let sig = sk.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-        assert!(!verify_signature("wrong_hash", &sig_b64, &sk.public_key()));
-    }
-
-    #[test]
-    fn content_hash_after_signature_finds_content() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "body content\n";
-        let signed = sign_content(body, &sk, "#", None);
-        let hash = content_hash_after_signature(&signed, "#", None, false).unwrap();
-        assert_eq!(hash, content_hash(body));
-    }
-
-    #[test]
-    fn content_hash_after_signature_with_html_envelope() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "markdown content\n";
-        let signed = sign_content(body, &sk, "<!--", Some("-->"));
-        let hash = content_hash_after_signature(&signed, "<!--", Some("-->"), false).unwrap();
-        assert_eq!(hash, content_hash(body));
-    }
-
-    #[test]
-    fn content_hash_after_signature_returns_none_when_absent() {
-        assert!(content_hash_after_signature("no sig here", "#", None, false).is_none());
-    }
-
-    #[test]
-    fn content_hash_after_signature_with_shebang() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "actual content\n";
-        let shebang = "#!/usr/bin/env python3\n";
-        let sig_line = {
-            let hash = content_hash(body);
-            let sig = sk.sign(hash.as_bytes());
-            let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-            let fp = sk.fingerprint().to_hex();
-            format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fp}")
-        };
-        let content = format!("{shebang}{sig_line}\n{body}");
-        let hash = content_hash_after_signature(&content, "#", None, true).unwrap();
-        assert_eq!(hash, content_hash(&format!("{shebang}{body}")));
-    }
-
-    #[test]
-    fn content_hash_after_signature_rejects_line_two_without_shebang() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "actual content\n";
-        let sig_line = {
-            let hash = content_hash(body);
-            let sig = sk.sign(hash.as_bytes());
-            let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-            let fp = sk.fingerprint().to_hex();
-            format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fp}")
-        };
-        let content = format!("not a shebang\n{sig_line}\n{body}");
-
-        assert!(content_hash_after_signature(&content, "#", None, true).is_none());
-    }
-
-    #[test]
-    fn strip_signature_lines_preserves_normal_lines() {
-        let content = "# normal comment\ncode here\n";
-        assert_eq!(strip_signature_lines(content), content);
-    }
-
-    #[test]
-    fn sign_content_at_is_byte_deterministic() {
-        let sk = Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let body = "deterministic body\n";
-        let a = sign_content_at(body, &sk, "#", None, "2026-01-01T00:00:00Z");
-        let b = sign_content_at(body, &sk, "#", None, "2026-01-01T00:00:00Z");
-        assert_eq!(a, b, "same inputs must produce identical bytes");
-    }
-
-    // ── verify hardening: wrong key / truncated / non-base64 signature ──
-
-    #[test]
-    fn verify_signature_rejects_wrong_key() {
-        // A signature made by one key must not verify against a different
-        // key's verifying half — even for the same hash.
-        let signer = Ed25519SigningKey::from_seed(&[1u8; 32]);
-        let other = Ed25519SigningKey::from_seed(&[2u8; 32]);
-        let hash = content_hash("payload\n");
-        let sig = signer.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-        assert!(!verify_signature(&hash, &sig_b64, &other.public_key()));
-    }
-
-    #[test]
-    fn verify_signature_rejects_truncated_signature() {
-        // A truncated envelope: the signature bytes are short of the
-        // 64-byte Ed25519 length, so `Signature::from_slice` rejects them.
-        let sk = Ed25519SigningKey::from_seed(&[7u8; 32]);
-        let hash = content_hash("payload\n");
-        let sig = sk.sign(hash.as_bytes());
-        let full = sig.as_bytes();
-        let truncated = base64::engine::general_purpose::STANDARD.encode(&full[..63]);
-        assert!(!verify_signature(&hash, &truncated, &sk.public_key()));
-    }
-
-    #[test]
-    fn verify_signature_refuses_oversized_decoded_payloads() {
-        let sk = Ed25519SigningKey::from_seed(&[7u8; 32]);
-        let hash = content_hash("payload\n");
-        // Exercise both wrong-size results within scratch and output overflow,
-        // through every accepted encoding branch. No prefix may be accepted.
-        for length in [65, 66, 67, 1024] {
-            let payload = vec![0xa5; length];
-            for engine in [
-                base64::engine::general_purpose::STANDARD,
-                base64::engine::general_purpose::URL_SAFE,
-                base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            ] {
-                assert!(!verify_signature(
-                    &hash,
-                    &engine.encode(&payload),
-                    &sk.public_key()
-                ));
-            }
-        }
-    }
-
-    #[test]
-    fn verify_signature_rejects_non_base64_payload() {
-        let sk = Ed25519SigningKey::from_seed(&[7u8; 32]);
-        let hash = content_hash("payload\n");
-        assert!(!verify_signature(
-            &hash,
-            "not*valid*base64",
-            &sk.public_key()
-        ));
-    }
-
-    #[test]
-    fn verify_signature_accepts_urlsafe_nopad_encoding() {
-        // The verifier falls back to URL-safe base64 with no padding, so a
-        // signature encoded that way must still verify.
-        let sk = Ed25519SigningKey::from_seed(&[9u8; 32]);
-        let hash = content_hash("payload\n");
-        let sig = sk.sign(hash.as_bytes());
-        let sig_url = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig.as_bytes());
-        assert!(verify_signature(&hash, &sig_url, &sk.public_key()));
-    }
-
-    // ── is_valid_signature_for: the canonical three-part validity check ──
-
-    fn signed_triple(body: &str, sk: &Ed25519SigningKey) -> (String, String, String) {
-        let hash = content_hash(body);
-        let sig = sk.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-        let fp = sk.fingerprint().to_hex();
-        (hash, sig_b64, fp)
-    }
-
-    #[test]
-    fn is_valid_signature_for_accepts_matching_triple() {
-        let sk = Ed25519SigningKey::from_seed(&[3u8; 32]);
-        let body = "authentic body\n";
-        let (hash, sig_b64, fp) = signed_triple(body, &sk);
-        assert!(is_valid_signature_for(
-            &hash,
-            &sig_b64,
-            &fp,
-            body,
-            &sk.public_key(),
-            &fp
-        ));
-    }
-
-    #[test]
-    fn is_valid_signature_for_rejects_tampered_body() {
-        // Header signs the original body; verifying against a mutated body
-        // fails at the content-hash comparison before any crypto check.
-        let sk = Ed25519SigningKey::from_seed(&[3u8; 32]);
-        let (hash, sig_b64, fp) = signed_triple("authentic body\n", &sk);
-        assert!(!is_valid_signature_for(
-            &hash,
-            &sig_b64,
-            &fp,
-            "TAMPERED body\n",
-            &sk.public_key(),
-            &fp
-        ));
-    }
-
-    #[test]
-    fn is_valid_signature_for_rejects_wrong_fingerprint() {
-        let sk = Ed25519SigningKey::from_seed(&[3u8; 32]);
-        let body = "authentic body\n";
-        let (hash, sig_b64, fp) = signed_triple(body, &sk);
-        let bogus_fp = "0".repeat(64);
-        assert!(!is_valid_signature_for(
-            &hash,
-            &sig_b64,
-            &bogus_fp,
-            body,
-            &sk.public_key(),
-            &fp
-        ));
-    }
-
-    #[test]
-    fn is_valid_signature_for_rejects_wrong_key() {
-        // Hash and fingerprint fields are internally consistent, but the
-        // verifying key belongs to a different signer, so the crypto check
-        // is the sole gate that fails.
-        let signer = Ed25519SigningKey::from_seed(&[3u8; 32]);
-        let other = Ed25519SigningKey::from_seed(&[4u8; 32]);
-        let body = "authentic body\n";
-        let (hash, sig_b64, fp) = signed_triple(body, &signer);
-        assert!(!is_valid_signature_for(
-            &hash,
-            &sig_b64,
-            &fp,
-            body,
-            &other.public_key(),
-            &fp
-        ));
-    }
-
-    #[test]
-    fn signed_document_tamper_detected_end_to_end() {
-        // Parse a real signed document's header, then validate it against a
-        // body whose content line was altered: detection must fire.
-        let sk = Ed25519SigningKey::from_seed(&[5u8; 32]);
-        let expected_fp = sk.fingerprint().to_hex();
-        let signed = sign_content("original line\n", &sk, "#", None);
-        let header = parse_signature_line(signed.lines().next().unwrap(), "#", None).unwrap();
-
-        assert!(
-            is_valid_signature_for(
-                &header.content_hash,
-                &header.signature_b64,
-                &header.signer_fingerprint,
-                "original line\n",
-                &sk.public_key(),
-                &expected_fp,
-            ),
-            "untampered document must validate"
-        );
-        assert!(
-            !is_valid_signature_for(
-                &header.content_hash,
-                &header.signature_b64,
-                &header.signer_fingerprint,
-                "tampered line\n",
-                &sk.public_key(),
-                &expected_fp,
-            ),
-            "post-signing body edit must be rejected"
-        );
-    }
-
-    #[test]
-    fn parse_signature_line_rejects_truncated_field_set() {
-        // A signature line carrying fewer than the four required
-        // colon-separated components (timestamp:hash:sig:fingerprint) is a
-        // truncated envelope and must not parse into a header.
-        let truncated = "# ryeos:signed:onlytwo:fields";
-        assert!(parse_signature_line(truncated, "#", None).is_none());
-    }
-}
+mod tests;

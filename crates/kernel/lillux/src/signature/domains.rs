@@ -21,4 +21,6 @@ pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-publication-v1",
     "ryeos-remote-delegation-v1",
     "ryeos-request-v1",
+    "ryeos-signed",
+    "ryeos-witness",
 ];

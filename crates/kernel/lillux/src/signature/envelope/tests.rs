@@ -10,9 +10,9 @@ const AT: &str = "2026-01-01T00:00:00Z";
 const BODY: &str = "golden body\n";
 const FP: &str = "b600306cfa76723fdec395e53a9b3d9fdb78b1e2d7a23c32fcbcd2dc6d0c4092";
 const HASH: &str = "00dfb2400a25348356dd2b948577f75fd3b9e77535864ba636f02699fcb6a6ed";
-const PAYLOAD_DIGEST: &str = "39ab7f9f67de9fffeed619240402814ac257cd6146f9544c88ed01988aed3c10";
+const PAYLOAD_DIGEST: &str = "8b7d8420f8bf7d1acdaf408d4fef1fa99249d7d9dc5576708fb85e048a904021";
 const SIG: &str =
-    "8C790t/GmXZgRb74HmRsNVr4oWrd4OBZwKT65oOLdHH9GvM6KkU14v1Rx/xIhCVw9fUAODrM1a/qeUtues/KDA==";
+    "ufGT1RAsFdjEKl4dlFPWQz9KjNaKeTRKfwBtZ5BPquV0N85ecIYOI5/IhRrA4073Kl1gmy4feOi6yaVngqcsCg==";
 
 fn key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&SEED)
@@ -22,9 +22,9 @@ fn public() -> PublicKey {
     key().public_key()
 }
 
-fn signed(domain: Domain) -> (String, SignatureHeaderV2) {
-    let line = sign_content_v2_at(BODY, domain, &key(), "#", None, AT);
-    let header = parse_signature_line_v2(line.lines().next().unwrap(), "#", None).unwrap();
+fn signed(domain: Domain) -> (String, SignatureHeader) {
+    let line = sign_content_at(BODY, domain, &key(), "#", None, AT);
+    let header = parse_signature_line(line.lines().next().unwrap(), "#", None).unwrap();
     (line, header)
 }
 
@@ -36,19 +36,19 @@ fn b64(bytes: &[u8]) -> String {
 fn golden_vector_matches_independent_ed25519() {
     // Vectors computed with python3 `cryptography` (Ed25519 is deterministic).
     let fingerprint = Fingerprint::parse(FP).unwrap();
-    let payload = signed_payload_v2(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::Ed25519);
+    let payload = signed_payload(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::Ed25519);
     assert_eq!(
         payload,
-        format!("ryeos-signed-v2\nitem\n{AT}\n{HASH}\n{FP}\ned25519").into_bytes()
+        format!("ryeos-signed\nitem\n{AT}\n{HASH}\n{FP}\ned25519").into_bytes()
     );
     assert_eq!(crate::cas::sha256_hex(&payload), PAYLOAD_DIGEST);
     assert_eq!(
-        signed_payload_v2_digest(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::Ed25519),
+        signed_payload_digest(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::Ed25519),
         PAYLOAD_DIGEST
     );
     // The digest names the domain: the same content under another domain differs.
     assert_ne!(
-        signed_payload_v2_digest(
+        signed_payload_digest(
             Domain::Evidence,
             AT,
             HASH,
@@ -59,10 +59,10 @@ fn golden_vector_matches_independent_ed25519() {
     );
     assert_eq!(public().fingerprint(), fingerprint);
     assert_eq!(content_hash(BODY), HASH);
-    let line = sign_content_v2_at(BODY, Domain::Item, &key(), "#", None, AT);
+    let line = sign_content_at(BODY, Domain::Item, &key(), "#", None, AT);
     assert_eq!(
         line,
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:{FP}\n{BODY}")
+        format!("# ryeos:signed:{AT}:{HASH}:ed25519:{SIG}:{FP}\n{BODY}")
     );
 }
 
@@ -90,23 +90,23 @@ fn round_trip_validates_under_the_signing_domain() {
     let (line, header) = signed(Domain::Item);
     assert_eq!(header.signed_at, AT);
     assert_eq!(header.signature.algorithm, KeyAlgorithm::Ed25519);
-    let (body, parsed) = strip_canonical_signature_v2(&line, "#", None, false).unwrap();
+    let (body, parsed) = strip_canonical_signature(&line, "#", None, false).unwrap();
     assert_eq!(body, BODY);
     assert_eq!(parsed.unwrap(), header);
-    assert!(is_valid_signature_v2_for(
+    assert!(is_valid_signature_for(
         Domain::Item,
         &header,
         &body,
         &public()
     ));
     let fingerprint = Fingerprint::parse(FP).unwrap();
-    assert!(is_valid_signature_v2_with_lookup(
+    assert!(is_valid_signature_with_lookup(
         Domain::Item,
         &header,
         BODY,
         |fp| (*fp == fingerprint).then(public)
     ));
-    assert!(!is_valid_signature_v2_with_lookup(
+    assert!(!is_valid_signature_with_lookup(
         Domain::Item,
         &header,
         BODY,
@@ -118,54 +118,39 @@ fn round_trip_validates_under_the_signing_domain() {
 fn an_edited_field_fails_verification() {
     let (_, header) = signed(Domain::Item);
     let key = public();
-    assert!(is_valid_signature_v2_for(Domain::Item, &header, BODY, &key));
+    assert!(is_valid_signature_for(Domain::Item, &header, BODY, &key));
 
     let mut edited = header.clone();
     edited.signed_at = "2026-01-02T00:00:00Z".into();
-    assert!(!is_valid_signature_v2_for(
-        Domain::Item,
-        &edited,
-        BODY,
-        &key
-    ));
+    assert!(!is_valid_signature_for(Domain::Item, &edited, BODY, &key));
 
     let mut edited = header.clone();
     edited.content_hash = content_hash("other\n");
-    assert!(!is_valid_signature_v2_for(
+    assert!(!is_valid_signature_for(
         Domain::Item,
         &edited,
         "other\n",
         &key
     ));
-    assert!(!is_valid_signature_v2_for(
-        Domain::Item,
-        &edited,
-        BODY,
-        &key
-    ));
+    assert!(!is_valid_signature_for(Domain::Item, &edited, BODY, &key));
 
     let mut edited = header.clone();
     edited.signer_fingerprint = Fingerprint::parse(&"0".repeat(64)).unwrap();
-    assert!(!is_valid_signature_v2_for(
-        Domain::Item,
-        &edited,
-        BODY,
-        &key
-    ));
+    assert!(!is_valid_signature_for(Domain::Item, &edited, BODY, &key));
     // The signature itself rejects a changed fingerprint even when the key
     // check is bypassed.
     assert_eq!(
-        verify_signature_v2(Domain::Item, &edited, &key),
+        verify_signature(Domain::Item, &edited, &key),
         Err(VerifyError::Invalid)
     );
 
-    assert!(!is_valid_signature_v2_for(
+    assert!(!is_valid_signature_for(
         Domain::Evidence,
         &header,
         BODY,
         &key
     ));
-    assert!(!is_valid_signature_v2_for(
+    assert!(!is_valid_signature_for(
         Domain::Item,
         &header,
         "edited\n",
@@ -179,7 +164,7 @@ fn a_signature_never_verifies_under_another_domain() {
     for signed_under in Domain::ALL {
         let (_, header) = signed(signed_under);
         for verified_under in Domain::ALL {
-            let ok = is_valid_signature_v2_for(verified_under, &header, BODY, &key);
+            let ok = is_valid_signature_for(verified_under, &header, BODY, &key);
             assert_eq!(
                 ok,
                 signed_under == verified_under,
@@ -190,26 +175,27 @@ fn a_signature_never_verifies_under_another_domain() {
 }
 
 #[test]
-fn a_v1_line_is_refused_with_a_typed_error() {
-    let v1 = sign_content_at(
-        "body\n",
-        &ed25519_dalek::SigningKey::from_bytes(&SEED),
-        "#",
-        None,
-        AT,
+fn an_old_four_field_line_fails_on_the_ordinary_path() {
+    // The line shape before the algorithm field: the content hash lands where
+    // the algorithm is read, so it is an unknown algorithm like any other.
+    let old = format!("# ryeos:signed:{AT}:{HASH}:{SIG}:{FP}");
+    let err = parse_signature_line(&old, "#", None).unwrap_err();
+    assert!(
+        matches!(err, SignatureEnvelopeError::AlgorithmUnknown { .. }),
+        "{err:?}"
     );
-    let err = parse_signature_line_v2(v1.lines().next().unwrap(), "#", None).unwrap_err();
-    assert_eq!(err, SignatureEnvelopeError::V1);
-    assert_eq!(err.code(), "signature_envelope_v1");
-    assert_eq!(err.to_string(), SIGNATURE_ENVELOPE_V1_MESSAGE);
-    let err = strip_canonical_signature_v2(&v1, "#", None, false).unwrap_err();
-    assert_eq!(err, SignatureEnvelopeError::V1);
+    let content = format!("{old}\nbody\n");
+    let err = strip_canonical_signature(&content, "#", None, false).unwrap_err();
+    assert!(
+        matches!(err, SignatureEnvelopeError::AlgorithmUnknown { .. }),
+        "{err:?}"
+    );
 }
 
 #[test]
 fn an_unknown_algorithm_is_a_typed_refusal_at_parse() {
-    let line = format!("# ryeos:signed:v2:{AT}:{HASH}:rsa4096:{SIG}:{FP}");
-    let err = parse_signature_line_v2(&line, "#", None).unwrap_err();
+    let line = format!("# ryeos:signed:{AT}:{HASH}:rsa4096:{SIG}:{FP}");
+    let err = parse_signature_line(&line, "#", None).unwrap_err();
     assert_eq!(
         err,
         SignatureEnvelopeError::AlgorithmUnknown {
@@ -223,14 +209,14 @@ fn an_unknown_algorithm_is_a_typed_refusal_at_parse() {
 fn malformed_lines_are_refused() {
     for line in [
         // fingerprint too short
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:abcd"),
+        format!("# ryeos:signed:{AT}:{HASH}:ed25519:{SIG}:abcd"),
         // signature is not base64
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:!!!:{FP}"),
+        format!("# ryeos:signed:{AT}:{HASH}:ed25519:!!!:{FP}"),
         // an empty field
-        format!("# ryeos:signed:v2:{AT}::ed25519:{SIG}:{FP}"),
+        format!("# ryeos:signed:{AT}::ed25519:{SIG}:{FP}"),
     ] {
         assert_eq!(
-            parse_signature_line_v2(&line, "#", None),
+            parse_signature_line(&line, "#", None),
             Err(SignatureEnvelopeError::Malformed),
             "{line}"
         );
@@ -240,10 +226,10 @@ fn malformed_lines_are_refused() {
 #[test]
 fn a_tagged_fingerprint_or_the_old_four_field_shape_is_refused() {
     for line in [
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:sha256:{FP}"),
-        format!("# ryeos:signed:v2:{AT}:{HASH}:{SIG}:{FP}"),
+        format!("# ryeos:signed:{AT}:{HASH}:ed25519:{SIG}:sha256:{FP}"),
+        format!("# ryeos:signed:{AT}:{HASH}:{SIG}:{FP}"),
     ] {
-        assert!(parse_signature_line_v2(&line, "#", None).is_err(), "{line}");
+        assert!(parse_signature_line(&line, "#", None).is_err(), "{line}");
     }
 }
 
@@ -255,13 +241,13 @@ fn the_algorithm_tag_is_bound_under_the_signature_and_must_equal_the_key() {
     let mut retagged = header.clone();
     retagged.signature.algorithm = KeyAlgorithm::P256;
     assert_eq!(
-        verify_signature_v2(Domain::Item, &retagged, &public()),
+        verify_signature(Domain::Item, &retagged, &public()),
         Err(VerifyError::AlgorithmMismatch {
             key: KeyAlgorithm::Ed25519,
             signature: KeyAlgorithm::P256
         })
     );
-    assert!(!is_valid_signature_v2_for(
+    assert!(!is_valid_signature_for(
         Domain::Item,
         &retagged,
         BODY,
@@ -277,7 +263,7 @@ fn a_p256_line_verifies_by_its_key_without_assuming_a_length() {
         EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
     let p256 = PublicKey::from_raw(KeyAlgorithm::P256, pair.public_key().as_ref()).unwrap();
     let fingerprint = p256.fingerprint();
-    let payload = signed_payload_v2(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::P256);
+    let payload = signed_payload(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::P256);
     let mut signature = pair.sign(&rng, &payload).unwrap().as_ref().to_vec();
     // ring emits low or high S; this path admits only low S, so sign again
     // until the key path accepts it.
@@ -291,18 +277,18 @@ fn a_p256_line_verifies_by_its_key_without_assuming_a_length() {
         signature = pair.sign(&rng, &payload).unwrap().as_ref().to_vec();
     }
     let line = format!(
-        "# ryeos:signed:v2:{AT}:{HASH}:p256:{}:{fingerprint}",
+        "# ryeos:signed:{AT}:{HASH}:p256:{}:{fingerprint}",
         b64(&signature)
     );
-    let header = parse_signature_line_v2(&line, "#", None).unwrap();
+    let header = parse_signature_line(&line, "#", None).unwrap();
     assert_eq!(header.signature.algorithm, KeyAlgorithm::P256);
     assert_eq!(header.signer_fingerprint, fingerprint);
-    assert!(verify_signature_v2(Domain::Item, &header, &p256).is_ok());
+    assert!(verify_signature(Domain::Item, &header, &p256).is_ok());
     // An Ed25519 key never verifies it, and an Ed25519 signature never
     // verifies under a p256 key.
-    assert!(verify_signature_v2(Domain::Item, &header, &public()).is_err());
+    assert!(verify_signature(Domain::Item, &header, &public()).is_err());
     let (_, ed_header) = signed(Domain::Item);
-    assert!(verify_signature_v2(Domain::Item, &ed_header, &p256).is_err());
+    assert!(verify_signature(Domain::Item, &ed_header, &p256).is_err());
 }
 
 #[test]
@@ -313,7 +299,7 @@ fn a_signature_of_the_wrong_length_for_its_key_is_refused() {
         crate::crypto::KeySignature::from_bytes(&header.signature.signature.as_bytes()[..63])
             .unwrap();
     assert!(matches!(
-        verify_signature_v2(Domain::Item, &short, &public()),
+        verify_signature(Domain::Item, &short, &public()),
         Err(VerifyError::Malformed { .. })
     ));
 }
@@ -327,11 +313,11 @@ fn round_trips_in_every_envelope() {
         ("/*", Some("*/"), "a { b: c }\n"),
     ] {
         for domain in Domain::ALL {
-            let line = sign_content_v2_at(body, domain, &key(), prefix, suffix, AT);
+            let line = sign_content_at(body, domain, &key(), prefix, suffix, AT);
             let (stripped, header) =
-                strip_canonical_signature_v2(&line, prefix, suffix, false).unwrap();
+                strip_canonical_signature(&line, prefix, suffix, false).unwrap();
             assert_eq!(stripped, body);
-            assert!(is_valid_signature_v2_for(
+            assert!(is_valid_signature_for(
                 domain,
                 &header.unwrap(),
                 &stripped,
@@ -344,18 +330,18 @@ fn round_trips_in_every_envelope() {
 #[test]
 fn shebang_placement_round_trips() {
     let body = "#!/bin/sh\necho hi\n";
-    let line = sign_content_v2_at_with_options(body, Domain::Item, &key(), "#", None, AT, true);
-    assert!(line.starts_with("#!/bin/sh\n# ryeos:signed:v2:"));
-    let (stripped, header) = strip_canonical_signature_v2(&line, "#", None, true).unwrap();
+    let line = sign_content_at_with_options(body, Domain::Item, &key(), "#", None, AT, true);
+    assert!(line.starts_with("#!/bin/sh\n# ryeos:signed:"));
+    let (stripped, header) = strip_canonical_signature(&line, "#", None, true).unwrap();
     assert_eq!(stripped, body);
-    assert!(is_valid_signature_v2_for(
+    assert!(is_valid_signature_for(
         Domain::Item,
         &header.unwrap(),
         &stripped,
         &public()
     ));
     assert_eq!(
-        strip_canonical_signature_v2(&line, "#", None, false).unwrap_err(),
+        strip_canonical_signature(&line, "#", None, false).unwrap_err(),
         SignatureEnvelopeError::OutOfPosition
     );
 }
@@ -365,7 +351,7 @@ fn a_second_signature_line_is_out_of_position() {
     let (line, _) = signed(Domain::Item);
     let doubled = format!("{}\n{line}", line.lines().next().unwrap());
     assert_eq!(
-        strip_canonical_signature_v2(&doubled, "#", None, false).unwrap_err(),
+        strip_canonical_signature(&doubled, "#", None, false).unwrap_err(),
         SignatureEnvelopeError::OutOfPosition
     );
 }
@@ -374,49 +360,49 @@ fn a_second_signature_line_is_out_of_position() {
 fn witness_signs_and_verifies_and_an_edited_field_fails() {
     let digest = "ab".repeat(32);
     let at = "2026-01-02T03:04:05Z";
-    let line = sign_witness_v2(&digest, at, 7, &key(), "#", None);
+    let line = sign_witness(&digest, at, 7, &key(), "#", None);
     // Golden vector computed with python3 `cryptography`.
     assert_eq!(
         line,
         format!(
-            "# ryeos:witness:v2:{at}:7:{digest}:ed25519:830fobWqzFS1AHoaQnJTWkMHh4Ss/77OkImfTr0YATiRGChkdFqMSlgGBAs6pV6rVHkMVFzwwJ8paepGnZi7Bw==:{FP}"
+            "# ryeos:witness:{at}:7:{digest}:ed25519:mIYto4hV91tWtmDL/5PPtLk+tP1+AYDQVzxkFSrPucVT52KxGnf9UZwCrM96YuRWPqe/P8sqWWVIUSszeXSpCQ==:{FP}"
         )
     );
     let fingerprint = Fingerprint::parse(FP).unwrap();
     assert_eq!(
-        crate::cas::sha256_hex(&witness_payload_v2(
+        crate::cas::sha256_hex(&witness_payload(
             &digest,
             at,
             7,
             &fingerprint,
             KeyAlgorithm::Ed25519
         )),
-        "5e30e36678f5af2d1518711a8d28a1e68bd7d82b61e100bb8c953aac1ea9d34a"
+        "6d8385c4331b0b6fecd4852e25e96b3281432fe42ba875ad846bde58441af430"
     );
-    let header = parse_witness_line_v2(&line, "#", None).unwrap();
+    let header = parse_witness_line(&line, "#", None).unwrap();
     assert_eq!(header.witness_seq, 7);
     let node = public();
-    assert!(verify_witness_v2(&header, &node));
+    assert!(verify_witness(&header, &node));
 
     let mut edited = header.clone();
     edited.witnessed_at = "2026-01-02T03:04:06Z".into();
-    assert!(!verify_witness_v2(&edited, &node));
+    assert!(!verify_witness(&edited, &node));
     let mut edited = header.clone();
     edited.witness_seq = 8;
-    assert!(!verify_witness_v2(&edited, &node));
+    assert!(!verify_witness(&edited, &node));
     let mut edited = header.clone();
     edited.envelope_digest = "cd".repeat(32);
-    assert!(!verify_witness_v2(&edited, &node));
+    assert!(!verify_witness(&edited, &node));
     let mut edited = header.clone();
     edited.node_fingerprint = Fingerprint::parse(&"0".repeat(64)).unwrap();
-    assert!(!verify_witness_v2(&edited, &node));
+    assert!(!verify_witness(&edited, &node));
     let mut edited = header.clone();
     edited.signature.algorithm = KeyAlgorithm::P256;
-    assert!(!verify_witness_v2(&edited, &node));
+    assert!(!verify_witness(&edited, &node));
     let other = Ed25519SigningKey::from_seed(&[43u8; 32]).public_key();
-    assert!(!verify_witness_v2(&header, &other));
+    assert!(!verify_witness(&header, &other));
 
-    let html = sign_witness_v2(&digest, at, 7, &key(), "<!--", Some("-->"));
-    let parsed = parse_witness_line_v2(&html, "<!--", Some("-->")).unwrap();
+    let html = sign_witness(&digest, at, 7, &key(), "<!--", Some("-->"));
+    let parsed = parse_witness_line(&html, "<!--", Some("-->")).unwrap();
     assert_eq!(parsed, header);
 }
