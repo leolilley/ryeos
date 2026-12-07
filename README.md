@@ -214,6 +214,11 @@ yay -S ryeos-bin
 ryeos
 ```
 
+`ryeos install` checks each release archive against the signed release
+manifest before it writes anything. A binary cannot vouch for itself, so the
+first binary you run is your first trust: take it from the AUR package, from
+the fetch script, or build it from the signed tag.
+
 ### Today (before `0.6.0` is tagged)
 
 Until `0.6.0` is tagged, build and run from a source checkout on a `runit`

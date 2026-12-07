@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T11:22:41Z:5149c61231fbcd2d5cba2505ee49daeba41a9b9438bcde8d3af0c22b91444cd6:7hOSGoa17O05TlzDe9IDJ1fDFAWtc3VJEsSS2nGd29lJ8XcerJ2KcesKkezUEuCUT1efKvA95NUkQsAv1O/EBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T14:49:40Z:9ef722804f59ed175b3fa818844bf27992c00233895ad76c616ad0591b315e1e:+TBzAPPrYH+znfCzfSWMbwWyZl7FyuDsdO6MGfO7nmi3AO/8qdQNfP9YFcXLNx9IWCzbr1SEtQQI5y8XeQM3Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -454,6 +454,37 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    operator_recovery: none
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).

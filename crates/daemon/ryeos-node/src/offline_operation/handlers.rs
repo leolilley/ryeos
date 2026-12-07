@@ -484,6 +484,19 @@ pub struct RegistryPinArguments {
     pub node_fingerprint: String,
 }
 
+/// Why `text` is not a key fingerprint (exactly 64 lowercase hex), or `None`
+/// when it is one. When only the case is wrong the reason names the
+/// lowercased form, since these arguments are typed by an operator.
+fn fingerprint_refusal(text: &str) -> Option<String> {
+    let error = lillux::crypto::Fingerprint::parse(text).err()?;
+    let lower = text.to_ascii_lowercase();
+    if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+        Some(format!("{error}; did you mean {lower}?"))
+    } else {
+        Some(error.to_string())
+    }
+}
+
 impl RegistryPinArguments {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -495,10 +508,9 @@ impl RegistryPinArguments {
             .node_fingerprint
             .strip_prefix("fp:")
             .unwrap_or(&self.node_fingerprint);
-        ensure!(
-            lillux::valid_hash(fingerprint),
-            "node_fingerprint must be 64 lowercase hex digits"
-        );
+        if let Some(reason) = fingerprint_refusal(fingerprint) {
+            bail!("node_fingerprint must be 64 lowercase hex digits: {reason}");
+        }
         ensure!(!self.url.is_empty(), "the registry url is empty");
         Ok(())
     }
@@ -1172,6 +1184,27 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
         "capacity_amendment": capacity_amendment,
         "before_ref": ctx.request.precondition.get(super::facts::FACT_POLICY_GENERATION),
         "after_ref": expected,
+    }))
+}
+
+/// Write the acceptance record for the sections and shipped digests the
+/// operator's request pinned, naming the request's digest.
+pub(super) fn policy_accept_shipped(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: crate::unreapplied_sections::AcceptShippedArguments = ctx.arguments()?;
+    arguments.validate()?;
+    // Accepting is the operator's act: the request must be the node's own
+    // operator's, not a delegated signer's.
+    ctx.operator_authorized()?;
+    let accepted = crate::unreapplied_sections::write_acceptances(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &arguments.sections,
+        ctx.request_digest,
+    )?;
+    Ok(json!({
+        "accepted": accepted,
+        "record": crate::unreapplied_sections::acceptances_path(ctx.app_root),
+        "signer_fingerprint": ctx.node.fingerprint(),
     }))
 }
 
@@ -2696,10 +2729,9 @@ pub struct AuthorizationRevokeArguments {
 
 impl AuthorizationRevokeArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            lillux::valid_hash(&self.fingerprint),
-            "the fingerprint must be a lowercase SHA-256 digest"
-        );
+        if let Some(reason) = fingerprint_refusal(&self.fingerprint) {
+            bail!("the fingerprint must be a lowercase SHA-256 digest: {reason}");
+        }
         let reason = self.reason.trim();
         ensure!(
             !reason.is_empty()
@@ -2805,6 +2837,29 @@ mod tests {
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::NodeIdentity;
     use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+
+    #[test]
+    fn operator_typed_uppercase_fingerprints_are_refused_with_the_lowercased_fix() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        let pin = RegistryPinArguments {
+            name: "main".into(),
+            url: "https://registry.example".into(),
+            node_fingerprint: format!("fp:{upper}"),
+        };
+        let revoke = AuthorizationRevokeArguments {
+            fingerprint: upper.clone(),
+            reason: "retired".into(),
+            keep_delegates: false,
+        };
+        for error in [
+            pin.validate().unwrap_err().to_string(),
+            revoke.validate().unwrap_err().to_string(),
+        ] {
+            assert!(error.contains("64 lowercase hex"), "{error}");
+            assert!(error.contains(&format!("did you mean {lower}?")), "{error}");
+        }
+    }
 
     #[test]
     fn a_policy_apply_admits_an_import_root_declared_after_init() {
