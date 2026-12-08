@@ -125,6 +125,18 @@ The web fetch tool's private-network check now also refuses shared address space
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
 
+## CLI errors under `--json`
+
+A failing command run with `--json` now writes
+`{"error": {"code", "message", "fix"}}` (plus `details` when the source refusal
+had typed fields) as the whole of stdout; `fix` is the same fix stderr names.
+stderr keeps the text and the exit status is unchanged. Programs that
+parsed the text for a refusal can read `code` instead. Typed refusals keep
+their own codes; every other failure has one of the CLI's `cli_*` codes. A
+command that already printed its own result or diagnostic (`cli_reported`)
+writes no error object. The codes are listed in the CLI reference under
+"Failures with `--json`".
+
 ## Local operator files and the app root
 
 A node started with `--app-root` and no matching `RYEOS_APP_ROOT` could write its local operator's project list, ryeos-ui settings, recent list and terminal home under the user's default data directory (`.local/share/ryeos`). Every node started with `ryeos start` was such a node, because its daemon runs under the host service with no `RYEOS_APP_ROOT`. Those files stay there; this release no longer reads or writes them. To keep them, move `.ryeos/config/projects.yaml`, the ryeos-ui settings `.ryeos/config/ryeos-ui.yaml`, and the ryeos-ui and ryeos-tty state files (`.ryeos/state/ryeos-ui/recent.yaml`, `.ryeos/state/ryeos-tty/home.yaml`) into the node's own app root, with the node stopped.

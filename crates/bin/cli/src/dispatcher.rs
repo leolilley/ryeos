@@ -212,18 +212,22 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     let snapshot = match &snapshot {
         Ok(snapshot) => snapshot,
         Err(err) => {
-            return Err(CliError::Local {
-                detail: format!("load verified node config: {err:#}"),
-                fix: crate::error::fix::NODE.into(),
-            });
+            return Err(CliError::from_local_chain(
+                Some("load verified node config"),
+                err.as_ref(),
+                format!("{err:#}"),
+                crate::error::fix::NODE,
+            ));
         }
     };
     let node_policy =
         crate::node_descriptors::load_verified_policy_snapshot(&app_root).map_err(|error| {
-            CliError::Local {
-                detail: format!("load verified node policy: {error:#}"),
-                fix: crate::error::fix::NODE.into(),
-            }
+            CliError::from_local_chain(
+                Some("load verified node policy"),
+                error.as_ref(),
+                format!("{error:#}"),
+                crate::error::fix::NODE,
+            )
         })?;
     let command_registration = node_policy
         .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()
@@ -890,6 +894,19 @@ fn rest_with_global_no_project(rest: &[String], no_project: bool) -> Vec<String>
         normalized.push("--no-project".to_string());
     }
     normalized
+}
+
+/// Whether the command line asks for the structured `--json` output, so a
+/// failure is rendered as the whole of stdout.
+pub fn json_output_requested(rest: &[String]) -> bool {
+    // Tokens after `--` are values, never flags.
+    rest.iter()
+        .take_while(|token| token.as_str() != "--")
+        .any(|token| {
+            token
+                .strip_prefix("--json")
+                .is_some_and(|tail| tail.is_empty() || tail == "=true")
+        })
 }
 
 pub fn forces_plain_output(rest: &[String]) -> bool {

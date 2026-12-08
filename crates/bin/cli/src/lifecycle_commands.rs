@@ -1416,7 +1416,18 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
     // generation is computed, while another process applies an upgrade.
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
     let policy =
-        crate::offline_apply::read_input(&source, "policy source", POLICY_SOURCE_MAX_BYTES)?;
+        crate::offline_apply::read_input(&source, "policy source", POLICY_SOURCE_MAX_BYTES)
+            .map_err(|error| {
+                anyhow::Error::new(
+                    crate::error::CodedRefusal::new(
+                        "policy_source_unreadable",
+                        format!("{error:#}"),
+                        "check that the policy source names a readable file, then retry",
+                        None,
+                    )
+                    .expect("a fixed snake_case code"),
+                )
+            })?;
     // The request pins the generation it will publish. Computing it writes
     // nothing; the operation recomputes and refuses before any change if the
     // node's policy moved in between.
@@ -2480,10 +2491,7 @@ fn map_local_err_with(fix: &'static str) -> impl Fn(anyhow::Error) -> CliError {
         } else {
             fix
         };
-        CliError::Local {
-            detail: format!("{e:#}"),
-            fix: fix.to_string(),
-        }
+        CliError::from_local_chain(None, e.as_ref(), format!("{e:#}"), fix)
     }
 }
 

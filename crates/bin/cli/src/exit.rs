@@ -20,7 +20,7 @@ impl CliError {
             CliError::Dispatch(d) => d.exit_code(),
             CliError::Transport(t) => transport_exit_code(t),
             CliError::Io(_) => EX_SOFTWARE,
-            CliError::Local { .. } => 1,
+            CliError::Local { .. } | CliError::Refused(_) => 1,
             CliError::NodeState { state, .. } => node_state_exit_code(*state),
             CliError::Reported { .. } => 1,
             CliError::ProjectResolution(_) | CliError::ProjectRequired(_) => EX_USAGE,
