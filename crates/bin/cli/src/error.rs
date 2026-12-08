@@ -226,6 +226,13 @@ fn transport_heading_and_fix(error: &CliTransportError) -> (&'static str, String
              operator key"
                 .to_string(),
         ),
+        CliTransportError::ResponseTooLarge(_) => (
+            "DAEMON REPLY TOO LARGE",
+            "the node (or the address in use) answered with more data than this `ryeos` reads: \
+             check that the address is your node, and that this `ryeos` and the node are from \
+             the same release"
+                .to_string(),
+        ),
         CliTransportError::AudienceDiscoveryFailed { .. } => (
             "REMOTE NODE UNREACHABLE",
             "check the remote node's address and that it is online, then retry".to_string(),
