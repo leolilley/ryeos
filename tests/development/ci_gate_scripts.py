@@ -216,6 +216,11 @@ class TouchedPackages(unittest.TestCase):
         self.assertIn("test_packages=ERROR", done.stdout.splitlines())
 
 
+# Two source guards of ryeos-state, as fixtures: a file that reads another file.
+GUARD_NAMES = ("principal_owner_guard", "project_head_key_guard")
+GUARD_TEXT = '// guard\nfn scan() { std::fs::read_to_string("crates/a/src/lib.rs").unwrap(); }\n'
+
+
 class E2ESelection(unittest.TestCase):
     """Which daemon end-to-end binaries a merge gate runs, from the coverage map."""
 
@@ -893,7 +898,7 @@ class DeltaSince(unittest.TestCase):
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
         "crates/state/ryeos-state/Cargo.toml": '[package]\nname = "ryeos-state"\nversion = "0"\n',
         "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-k\n",
-        **{f"crates/state/ryeos-state/tests/{binary}.rs": "// guard\n" for _, binary in classify_mod.SOURCE_GUARD_TESTS},
+        **{f"crates/state/ryeos-state/tests/{name}.rs": GUARD_TEXT for name in GUARD_NAMES},
     }
     BASE_FILES["Cargo.toml"] = (
         '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon", "crates/state/ryeos-state"]\n'
@@ -1072,8 +1077,8 @@ class DeltaSince(unittest.TestCase):
         self.assertIn("pkg-a (branch) depends on pkg-b (next)", found)
 
     def test_guard_test_change_regates_a_rust_branch(self):
-        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
-        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: "// guard changed\n"})
+        guard = f"crates/state/ryeos-state/tests/{GUARD_NAMES[0]}.rs"
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: GUARD_TEXT + "// changed\n"})
         regate, found = self.regate(old)
         self.assertTrue(regate, found)
         self.assertTrue(any("source guard test" in line for line in found), found)
@@ -1084,8 +1089,8 @@ class DeltaSince(unittest.TestCase):
         self.assertTrue(regate, found)
 
     def test_guard_test_change_on_the_branch_regates_when_next_changes_rust(self):
-        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
-        old = self.scenario({guard: "// guard changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        guard = f"crates/state/ryeos-state/tests/{GUARD_NAMES[0]}.rs"
+        old = self.scenario({guard: GUARD_TEXT + "// changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
         regate, found = self.regate(old)
         self.assertTrue(regate, found)
 
@@ -1140,6 +1145,15 @@ class DeltaSince(unittest.TestCase):
             ("braced quoted variable", "- run: bash \"${GITHUB_WORKSPACE}/newroot/x\"\n", ["newroot/x"]),
             ("pwd prefix", "- run: bash $PWD/newroot/tool.py\n", ["newroot/tool.py"]),
             ("stacked prefix", "- run: bash $A/${B}/newroot/x\n", ["newroot/x"]),
+            ("command-substitution pwd", "- run: bash $(pwd)/newroot/tool.py\n", ["newroot/tool.py"]),
+            ("backtick pwd", "- run: bash `pwd`/newroot/tool.py\n", ["newroot/tool.py"]),
+            ("quote before the slash", "- run: bash \"$ROOT\"/newroot/x\n", ["newroot/x"]),
+            ("single quote before the slash", "- run: bash '$ROOT'/newroot/x\n", ["newroot/x"]),
+            ("quoted command substitution", "- run: bash \"$(pwd)\"/newroot/x\n", ["newroot/x"]),
+            ("braced default", "- run: bash ${ROOT:-.}/newroot/x\n", ["newroot/x"]),
+            ("quoted braced default", "- run: bash \"${ROOT:-/work}\"/newroot/x\n", ["newroot/x"]),
+            ("wiring command-substitution pwd", "- run: bash $(pwd)/scripts/ci/a.sh\n", []),
+            ("wiring quote before the slash", "- run: bash \"$ROOT\"/scripts/ci/a.sh\n", []),
             # A token naming nothing tracked resolves to its nearest tracked directory.
             ("cut glob stem", "- run: for t in a; do bash newroot/prefix-$t.sh; done\n", ["newroot/"]),
             ("glob in a name", "- run: python3 newroot/to*.py\n", ["newroot/"]),
@@ -1511,43 +1525,171 @@ class Readers(unittest.TestCase):
 
 
 class SourceGuards(unittest.TestCase):
-    """Workspace source guards run on any Rust change under crates/."""
+    """Source guards run when a changed path is in a guard's scope."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        write(self.root, "Cargo.toml", '[workspace]\nmembers = ["crates/state/ryeos-state", "crates/other"]\n')
-        write(self.root, "crates/state/ryeos-state/Cargo.toml", '[package]\nname = "ryeos-state"\n')
-        write(self.root, "crates/other/Cargo.toml", '[package]\nname = "other"\n')
-        for _, binary in classify_mod.SOURCE_GUARD_TESTS:
-            write(self.root, f"crates/state/ryeos-state/tests/{binary}.rs", "a")
+        members = ["crates/state/ryeos-state", "crates/tools/core-tools", "crates/bin/cli", "crates/other", "crates/bin/daemon"]
+        write(self.root, "Cargo.toml", "[workspace]\nmembers = " + json.dumps(members) + "\n")
+        for member, name in zip(members, ("ryeos-state", "core-tools", "ryeos-cli", "other", "ryeosd")):
+            write(self.root, f"{member}/Cargo.toml", f'[package]\nname = "{name}"\n')
+        write(self.root, "crates/bin/cli/src/lib.rs", "pub fn f() {}\n")
+        write(self.root, "bundles/core/.ryeos/x.yaml", "a: 1\n")
+        write(self.root, "tests/support/helper.rs", "// helper\n")
+        # The two guards of incident one: each reads the CLI's source.
+        write(self.root, "crates/state/ryeos-state/tests/product_names_guard.rs",
+              'fn t() { std::fs::read_to_string("crates/bin/cli/src/lib.rs").unwrap(); }\n')
+        write(self.root, "crates/tools/core-tools/tests/operator_key_sites_guard.rs",
+              'fn t() { for e in std::fs::read_dir(root().join("crates/bin/cli")) {} }\n')
 
-    def guards(self) -> list[str]:
-        return [a for _, b in classify_mod.SOURCE_GUARD_TESTS for a in ("--test", b)]
+    def selected(self, paths, packages=None):
+        out = classify_mod.add_source_guards(str(self.root), paths, [] if packages is None else packages)
+        return {p["package"]: p["args"] for p in out}
 
-    def test_another_crates_rust_change_adds_the_guards(self):
-        packages = [{"package": "other", "manifest": None, "args": []}]
-        out = classify_mod.add_source_guards(str(self.root), ["crates/other/src/lib.rs"], packages)
-        self.assertEqual(out, [packages[0], {"package": "ryeos-state", "manifest": None, "args": self.guards()}])
+    def test_a_cli_change_selects_the_guards_that_read_the_cli(self):
+        self.assertEqual(
+            self.selected(["crates/bin/cli/src/lib.rs"]),
+            {"ryeos-state": ["--test", "product_names_guard"], "core-tools": ["--test", "operator_key_sites_guard"]},
+        )
+
+    def test_the_real_guards_of_incident_one_are_selected_by_a_cli_change(self):
+        repo = Path(__file__).resolve().parents[2]
+        out = classify_mod.add_source_guards(str(repo), ["crates/bin/cli/src/lib.rs"], [])
+        binaries = {a for p in out for a in p["args"] if a != "--test"}
+        self.assertIn("product_names_guard", binaries)
+        self.assertIn("operator_key_sites_guard", binaries)
 
     def test_a_whole_package_run_already_covers_them(self):
         packages = [{"package": "ryeos-state", "manifest": None, "args": []}]
-        out = classify_mod.add_source_guards(str(self.root), ["crates/state/ryeos-state/src/lib.rs"], packages)
-        self.assertEqual(out, [{"package": "ryeos-state", "manifest": None, "args": []}])
+        self.assertEqual(self.selected(["crates/bin/cli/src/lib.rs"], packages)["ryeos-state"], [])
 
-    def test_non_rust_changes_add_nothing(self):
-        out = classify_mod.add_source_guards(str(self.root), ["crates/other/Cargo.toml", "docs/a.rs"], [])
-        self.assertEqual(out, [])
+    def test_a_narrowed_package_run_gains_the_guard(self):
+        packages = [{"package": "ryeos-state", "manifest": None, "args": ["--test", "other_test"]}]
+        self.assertEqual(self.selected(["crates/bin/cli/src/lib.rs"], packages)["ryeos-state"],
+                         ["--test", "other_test", "--test", "product_names_guard"])
 
-    def test_a_missing_guard_is_an_error(self):
-        (self.root / f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs").unlink()
-        with self.assertRaises(RuntimeError):
-            classify_mod.add_source_guards(str(self.root), ["crates/other/src/lib.rs"], [])
+    def test_changes_outside_every_scope_add_nothing(self):
+        self.assertEqual(self.selected(["docs/a.md", "crates/other/Cargo.toml"]), {})
 
-    def test_the_listed_guards_exist_in_this_repository(self):
+    def test_a_declared_scope_replaces_the_default(self):
+        write(self.root, "crates/other/tests/narrow_guard.rs",
+              "// source-guard-scans: bundles/core/**\nfn t() { std::fs::read_to_string(p()); }\n")
+        self.assertNotIn("other", self.selected(["crates/bin/cli/src/lib.rs"]))
+        self.assertEqual(self.selected(["bundles/core/.ryeos/x.yaml"])["other"], ["--test", "narrow_guard"])
+
+    def test_a_directory_a_guard_names_selects_non_rust_files_under_it(self):
+        write(self.root, "crates/other/tests/yaml_guard.rs",
+              'fn t() { std::fs::read_dir("bundles/core/.ryeos").unwrap(); }\n')
+        self.assertEqual(self.selected(["bundles/core/.ryeos/x.yaml"])["other"], ["--test", "yaml_guard"])
+
+    def test_a_helper_included_by_a_path_attribute_selects_the_guard(self):
+        write(self.root, "crates/other/tests/helper_guard.rs",
+              '#[path = "../../../tests/support/helper.rs"]\nmod helper;\nfn t() { std::fs::read_to_string("x"); }\n')
+        self.assertEqual(self.selected(["tests/support/helper.rs"])["other"], ["--test", "helper_guard"])
+
+    def test_a_test_that_reads_nothing_is_not_a_guard(self):
+        write(self.root, "crates/other/tests/quiet_guard.rs", "fn t() { assert!(true); }\n")
+        self.assertNotIn("other", self.selected(["crates/bin/cli/src/lib.rs"]))
+
+    def test_the_daemon_packages_guards_are_left_to_the_coverage_map(self):
+        write(self.root, "crates/bin/daemon/tests/service_guard.rs", "fn t() { std::fs::read_to_string(p()); }\n")
+        self.assertNotIn("ryeosd", self.selected(["crates/bin/cli/src/lib.rs"]))
+
+    def test_a_manifest_that_renames_the_test_target_names_it(self):
+        write(self.root, "crates/other/Cargo.toml",
+              '[package]\nname = "other"\n\n[[test]]\nname = "renamed"\npath = "tests/odd_guard.rs"\n')
+        write(self.root, "crates/other/tests/odd_guard.rs", "fn t() { std::fs::read_to_string(p()); }\n")
+        self.assertEqual(self.selected(["crates/bin/cli/src/lib.rs"])["other"], ["--test", "renamed"])
+
+    def test_guard_files_are_the_discovered_tests_and_the_listed_inputs(self):
+        self.assertEqual(
+            classify_mod.guard_files(str(self.root), [
+                "crates/state/ryeos-state/tests/product_names_guard.rs", "crates/bin/cli/src/lib.rs",
+                classify_mod.GUARD_INPUT_FILES[0],
+            ]),
+            sorted(["crates/state/ryeos-state/tests/product_names_guard.rs", classify_mod.GUARD_INPUT_FILES[0]]),
+        )
+
+
+class GuardAndTypeCoverage(E2ESelection):
+    """--check-e2e-coverage holds a guard's declaration and a `types` root to the tree."""
+
+    MAP = E2ESelection.MAP.replace(
+        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n',
+        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\ntypes = ["Widget"]\n',
+    )
+    BASE_FILES = {
+        **E2ESelection.BASE_FILES,
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+        "crates/b/src/model.rs": "pub struct Widget {\n    pub id: String,\n    pub inner: Inner,\n}\n",
+        "crates/b/src/inner.rs": "pub struct Inner {\n    pub deep: Deeper,\n}\n",
+        "crates/b/src/deeper.rs": "pub struct Deeper {\n    pub n: u32,\n}\n",
+        "crates/b/src/other.rs": "pub struct Other {}\n",
+        "crates/a/tests/scan_guard.rs": "fn t() { std::fs::read_to_string(\"crates/b/src/model.rs\").unwrap(); }\n",
+    }
+
+    def faults(self, changed=None):
+        root, _ = self.repo(changed or {})
+        return classify_mod.check_e2e_coverage(root)[0]
+
+    # (b) a shared type a test serialises without naming it.
+    def test_a_field_added_inside_the_struct_selects_the_test(self):
+        changed = {"crates/b/src/model.rs": "pub struct Widget {\n    pub id: String,\n    pub inner: Inner,\n    pub extra: u8,\n}\n"}
+        self.assertEqual(self.select(changed), (["two_e2e"], []))
+
+    def test_a_type_the_root_names_selects_the_test(self):
+        self.assertEqual(self.select({"crates/b/src/inner.rs": "pub struct Inner {\n    pub deep: Deeper,\n    pub k: u8,\n}\n"}),
+                         (["two_e2e"], []))
+
+    def test_a_type_two_levels_down_is_not_followed(self):
+        self.assertEqual(self.select({"crates/b/src/deeper.rs": "pub struct Deeper {\n    pub n: u64,\n}\n"}), ([], ["pkg-b"]))
+
+    def test_an_unrelated_type_in_the_same_crate_does_not_select(self):
+        self.assertEqual(self.select({"crates/b/src/other.rs": "pub struct Other {\n    pub z: u8,\n}\n"}), ([], ["pkg-b"]))
+
+    def test_a_type_name_in_a_comment_or_string_is_not_a_definition(self):
+        text = 'pub struct Other {}\n// pub struct Widget {}\nconst S: &str = "struct Widget {";\n'
+        self.assertEqual(self.select({"crates/b/src/other.rs": text}), ([], ["pkg-b"]))
+
+    def test_the_real_thread_detail_change_selects_the_tree_and_list_reads(self):
         repo = Path(__file__).resolve().parents[2]
-        classify_mod.add_source_guards(str(repo), ["crates/x/src/lib.rs"], [])
+        selected, _, _ = classify_mod.select_e2e_tests(
+            str(repo), ["crates/daemon/ryeos-app/src/state_store/types.rs"])
+        self.assertIn("threads_tree_read_e2e", selected)
+        self.assertIn("threads_list_read_e2e", selected)
+
+    def test_a_root_no_definition_names_is_a_fault(self):
+        gone = self.MAP.replace('types = ["Widget"]', 'types = ["Gone"]')
+        faults = self.faults({"crates/bin/daemon/tests/e2e-coverage.toml": gone})
+        self.assertTrue(any("types names 'Gone'" in f for f in faults), faults)
+
+    def test_a_types_entry_that_is_not_a_type_name_is_an_error(self):
+        bad = self.MAP.replace('types = ["Widget"]', 'types = ["widget"]')
+        root, paths = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad, "crates/a/src/lib.rs": "pub fn f() { }\n"})
+        with self.assertRaises(ValueError):
+            classify_mod.select_e2e_tests(root, paths)
+
+    def test_a_clean_tree_has_no_guard_or_type_fault(self):
+        self.assertEqual([f for f in self.faults() if "guard" in f or "types" in f], [])
+
+    # (a) a declaration must say everything the guard names.
+    def test_a_declared_scope_that_matches_no_file_is_a_fault(self):
+        guard = "// source-guard-scans: nowhere/**\nfn t() { std::fs::read_to_string(p()); }\n"
+        faults = self.faults({"crates/a/tests/scan_guard.rs": guard})
+        self.assertTrue(any("matches no tracked file" in f and "scan_guard.rs" in f for f in faults), faults)
+
+    def test_a_declared_scope_that_leaves_out_a_named_path_is_a_fault(self):
+        guard = ("// source-guard-scans: crates/a/**\n"
+                 'fn t() { std::fs::read_to_string("crates/b/src/model.rs").unwrap(); }\n')
+        faults = self.faults({"crates/a/tests/scan_guard.rs": guard})
+        self.assertTrue(any("does not cover it" in f and "crates/b/src/model.rs" in f for f in faults), faults)
+
+    def test_a_declared_scope_that_covers_what_the_guard_names_is_clean(self):
+        guard = ("// source-guard-scans: crates/b/**\n"
+                 'fn t() { std::fs::read_to_string("crates/b/src/model.rs").unwrap(); }\n')
+        self.assertEqual([f for f in self.faults({"crates/a/tests/scan_guard.rs": guard}) if "scan_guard" in f], [])
 
 
 class Digest(unittest.TestCase):

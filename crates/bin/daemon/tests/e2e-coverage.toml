@@ -16,6 +16,13 @@
 #         depends on transitively. A wide crate is named in `covers` only
 #         where the test exists to exercise that crate; otherwise the specific
 #         modules the test drives are listed here.
+# types:  Rust type names the test's responses serialise or hash without the
+#         test naming them (a test that compares a revision over a payload
+#         never mentions the payload's struct). The test is selected when a
+#         changed file defines a listed type or a type its definition names
+#         (one level: a field's type, a variant's payload), found by search on
+#         each run. A type nested two levels down is not followed: list it too.
+#         Every name must be defined in crates/ (--check-e2e-coverage).
 #
 # [full_ci.<suite>] names the suites that only a full CI runs, because they
 # take hours and need real isolation or crash features: `process_scope` (the
@@ -743,11 +750,13 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
 [tests.threads_list_read_e2e]
 covers = []
 paths = ["bundles/core/.ryeos/services/threads/list.yaml", "crates/daemon/ryeos-api/src/handlers/threads_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/state/ryeos-state/src/queries.rs"]
+types = ["ThreadDetail"]
 authority = true
 
 [tests.threads_tree_read_e2e]
 covers = []
 paths = ["bundles/core/.ryeos/services/threads/tree.yaml", "crates/daemon/ryeos-api/src/handlers/threads_tree.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_tree_read.rs"]
+types = ["ThreadDetail"]
 authority = true
 
 [tests.tool_arguments_schema_e2e]

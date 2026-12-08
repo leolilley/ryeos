@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:55Z:0febe09286c2beb80ef854888f0c7c1a1d31ad1df576e21c1ff3a4bed54d4a03:SVZ+IRJOFxEUIBm9mYJtSCUjC4nXZXwmACA2c9uxGUoh0EhDEsAKVnfe5Xtr8mZLgW9IRaLDa5ECHzb+NW/ZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-08T01:36:57Z:04c7b7f83bcf9b4793e360b89f2aadc0bf6fd3f78a961c2bf601652690c5677f:x9PsXfoafHBinzOSw111DoCQqXZ5/26bhsAoaDWMUTumBPlZwhc8VFDyu6zNbKSaP34HApKy7fwm6xqdOvuzBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -26,6 +26,12 @@ And `test_sharded=true|false`: whether those packages' measured test seconds
 (workspace-test-binary-seconds.yaml) exceed [merge_gate] sharded_budget_seconds
 in the coverage map, in which case the merge gate runs the workspace archive
 and its shards instead of the changed-crates job; any fault yields `true`.
+
+A source guard is a test that reads repository files outside its own package
+(`tests/*guard*.rs` that reads files, or any `tests/*.rs` with a
+`// source-guard-scans: <globs>` line). Its package runs `--test <guard>`
+whenever a changed path is in the guard's scope: the declared globs, else every
+Rust file under crates/ plus the paths its text names (`source_guards`).
 
 It also prints `e2e_tests=<json>` and `e2e_shards=<json>`: the daemon
 end-to-end test binaries the merge gate must build and run, chosen from the
@@ -109,10 +115,16 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 # it, so they run whenever one changes, not only when their own package does.
 # Each entry is (package, test binary); the package must be a root-workspace
 # member and the binary its tests/<binary>.rs.
-SOURCE_GUARD_TESTS = (
-    ("ryeos-state", "principal_owner_guard"),
-    ("ryeos-state", "project_head_key_guard"),
-)
+# Source guards are test files that read repository files outside their own
+# package (a guard named `*guard*.rs` under a package's tests/ that reads files,
+# or any tests/*.rs carrying a `// source-guard-scans: <globs>` line). Which
+# changed paths select one is its scope: the globs it declares, else every Rust
+# file under crates/ plus each path its text names (see `guard_scope`).
+GUARD_READS = re.compile(r"\b(?:read_to_string|read_dir|WalkDir|fs::read|include_str!)")
+GUARD_HEADER = re.compile(r"^//\s*source-guard-scans:\s*(.+?)\s*$", re.MULTILINE)
+GUARD_DEFAULT_SCOPE = ("crates/**/*.rs",)
+GUARD_LITERAL = re.compile(r'"([A-Za-z0-9_.\-/]+)"')
+GUARD_TREE_ROOTS = ("crates", "bundles", "clients", "deploy", "scripts", "tests", ".ryeos", ".github")
 
 
 def git(root: str, *args: str) -> bytes:
@@ -387,28 +399,103 @@ def touched_packages(root: str, base: str, paths: list[str], rule: str) -> list[
             entry["args"] = [a for t in sorted(e2e_targets.get(name, ())) for a in ("--test", t)] + LIB_AND_BIN_ARGS
     return [found[name] for name in sorted(found)]
 
+def guard_scope(root: Path, text: str) -> tuple[list[str], str]:
+    """The globs of changed paths that select a guard, and how they were found.
+
+    A `// source-guard-scans: a, b` line declares them and replaces everything
+    else (a guard that really reads less may say so; the coverage check holds
+    the declaration to every path the guard names). Without one the scope is
+    every Rust file under crates/ (a guard that walks the tree reads them all,
+    and the paths it names are often allowlists, not its scan) plus each path
+    the text names that exists here: a file exactly, a directory with
+    everything under it, a leading `../` ignored (a `#[path]` helper), and a
+    bare top-level tree such as "crates" or "bundles".
+    """
+    header = GUARD_HEADER.search(text)
+    if header:
+        return [g.strip() for g in header.group(1).split(",") if g.strip()], "declared"
+    globs = set(GUARD_DEFAULT_SCOPE)
+    for literal in guard_literals(root, text):
+        globs.add(literal + "/**" if (root / literal).is_dir() else literal)
+    return sorted(globs), "inferred"
+
+
+def guard_literals(root: Path, text: str) -> list[str]:
+    """Repository paths (relative to `root`, existing) that a test's string literals name."""
+    found = set()
+    for literal in GUARD_LITERAL.findall(text):
+        while literal.startswith(("../", "./")):
+            literal = literal[literal.index("/") + 1 :]
+        literal = literal.strip("/")
+        if not literal or (("/" not in literal) and literal not in GUARD_TREE_ROOTS):
+            continue
+        if (root / literal).exists():
+            found.add(literal)
+    return sorted(found)
+
+
+def test_target_name(root: Path, package_dir: str, stem: str) -> str:
+    """The cargo test target built from tests/<stem>.rs: its [[test]] name when
+    the manifest maps the file, else the stem."""
+    manifest = root / package_dir / "Cargo.toml"
+    if manifest.is_file():
+        for entry in tomllib.loads(manifest.read_text()).get("test", []):
+            if isinstance(entry, dict) and entry.get("path") == f"tests/{stem}.rs" and isinstance(entry.get("name"), str):
+                return entry["name"]
+    return stem
+
+
+def source_guards(root: Path) -> list[dict]:
+    """Every source guard test of a root-workspace package, with its scope."""
+    out = []
+    for tests_dir in sorted((root / "crates").rglob("tests")):
+        relative = tests_dir.relative_to(root)
+        if not tests_dir.is_dir() or "target" in relative.parts:
+            continue
+        for test in sorted(tests_dir.glob("*.rs")):
+            text = test.read_text(errors="replace")
+            declared = GUARD_HEADER.search(text) is not None
+            if not declared and ("guard" not in test.stem or not GUARD_READS.search(text)):
+                continue
+            rel = test.relative_to(root).as_posix()
+            owner = owning_package(root, rel)
+            if owner is None or owner[2] is not None or (root / owner[1]) != tests_dir.parent:
+                continue  # not a package's own tests/ directory, or not a root-workspace package
+            globs, how = guard_scope(root, text)
+            out.append({
+                "package": owner[0],
+                "directory": owner[1],
+                "path": rel,
+                "binary": test_target_name(root, owner[1], test.stem),
+                "scope": globs,
+                "scope_from": how,
+                "patterns": [glob_regex(g) for g in globs],
+                "text": text,
+            })
+    return out
+
+
 def add_source_guards(root: str, paths: list[str], packages: list[dict]) -> list[dict]:
-    """Add the workspace source guards when any Rust file under crates/ changed.
+    """Add every source guard whose scope contains a changed path.
 
     A package already selected whole (no narrowing args) runs its guards
-    anyway. A listed guard whose test file is missing raises, so a renamed
-    guard is a classifier error, never a silently skipped check.
+    anyway. The daemon package's guards are daemon test binaries and are
+    chosen by the coverage map, not here.
     """
-    if not any(p.startswith("crates/") and p.endswith(".rs") for p in paths):
-        return packages
     top = Path(root).resolve()
-    members = workspace_packages(top)
     by_name = {p["package"]: p for p in packages}
-    for package, binary in SOURCE_GUARD_TESTS:
-        if package not in members or not (top / members[package] / "tests" / f"{binary}.rs").is_file():
-            raise RuntimeError(f"source guard {package}/tests/{binary}.rs not found")
-        entry = by_name.get(package)
+    for guard in source_guards(top):
+        if guard["package"] in HEAVY_E2E_PACKAGES:
+            continue
+        if not any(r.match(p) for p in paths for r in guard["patterns"]):
+            continue
+        entry = by_name.get(guard["package"])
         if entry is None:
-            entry = by_name[package] = {"package": package, "manifest": None, "args": []}
+            entry = by_name[guard["package"]] = {"package": guard["package"], "manifest": None, "args": []}
             packages.append(entry)
-            entry["args"] = ["--test", binary]
-        elif entry["args"] and binary not in entry["args"]:
-            entry["args"] = entry["args"] + ["--test", binary]
+            entry["args"] = ["--test", guard["binary"]]
+        elif entry["args"] and guard["binary"] not in entry["args"]:
+            entry["args"] = entry["args"] + ["--test", guard["binary"]]
     return sorted(packages, key=lambda p: p["package"])
 
 
@@ -513,6 +600,63 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
         args = list(LIB_AND_BIN_ARGS) if name in HEAVY_E2E_PACKAGES else []
         packages.append({"package": name, "manifest": None, "args": args})
     return sorted(packages, key=lambda p: p["package"])
+
+
+# `types` roots in a coverage entry: Rust types the test's responses serialise
+# or hash without the test naming them. The entry is selected when a changed
+# file defines a root type, or defines a type that a root's own definition
+# names (one level: a field's type, an enum variant's payload). The reach is
+# by name alone, found by search on each run; a name defined in several places
+# selects all of them, which only over-selects. A type nested two levels down
+# is not followed: name it as another root.
+TYPE_NAME = re.compile(r"^[A-Z][A-Za-z0-9_]*$")
+TYPE_DEFINITION = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:struct|enum|union|type)[ \t]+([A-Z][A-Za-z0-9_]*)", re.MULTILINE)
+TYPE_IDENTIFIER = re.compile(r"\b[A-Z][A-Za-z0-9_]*\b")
+TYPE_ATTRIBUTE = re.compile(r"#!?\[[^\]]*\]")
+
+
+def definition_body(masked: str, start: int) -> str:
+    """The text of the item defined at `start`: through its closing brace, or
+    its terminating semicolon for a tuple, unit or alias form."""
+    depth = 0
+    for i in range(start, len(masked)):
+        char = masked[i]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return masked[start : i + 1]
+        elif char == ";" and depth == 0:
+            return masked[start : i + 1]
+    return masked[start:]
+
+
+def type_definitions(root: Path) -> dict[str, list[tuple[str, str]]]:
+    """Type name -> [(file, definition text)] over every non-test Rust source under crates/."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for rs in sorted((root / "crates").rglob("*.rs")):
+        relative = rs.relative_to(root)
+        if "target" in relative.parts or "tests" in relative.parts:
+            continue
+        masked = TYPE_ATTRIBUTE.sub("", mask_rust(rs.read_text(errors="replace")))
+        for match in TYPE_DEFINITION.finditer(masked):
+            found.setdefault(match.group(1), []).append((relative.as_posix(), definition_body(masked, match.start())))
+    return found
+
+
+def type_root_files(root: Path, roots: list[str], definitions: dict[str, list[tuple[str, str]]] | None = None) -> set[str]:
+    """The files whose change reaches the root types: where each is defined,
+    and where each type those definitions name is defined."""
+    if definitions is None:
+        definitions = type_definitions(root)
+    files: set[str] = set()
+    for name in roots:
+        for path, body in definitions.get(name, []):
+            files.add(path)
+            for named in TYPE_IDENTIFIER.findall(body):
+                files.update(p for p, _ in definitions.get(named, []))
+    return files
 
 
 # The coverage map of the daemon's end-to-end test binaries. Each
@@ -622,7 +766,7 @@ def e2e_binaries_and_filter(layout: dict[str, str | None], selected: list[str]) 
 
 
 def load_e2e_coverage(root: Path) -> dict[str, dict]:
-    """Read the coverage map as {binary: {"covers": [...], "paths": [...], "authority": bool}}.
+    """Read the coverage map as {binary: {"covers": [...], "paths": [...], "types": [...], "authority": bool}}.
 
     Raises ValueError on any shape fault, so a broken map is an error, never
     an empty selection. The `[authority]` table is read by `load_authority`.
@@ -633,14 +777,17 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
-            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set` and `isolation`, nothing else")
+        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "types", "authority", "bundle_set", "isolation"} or "covers" not in entry:
+            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `types`, `authority`, `bundle_set` and `isolation`, nothing else")
         lists = {}
-        for key in ("covers", "paths"):
+        for key in ("covers", "paths", "types"):
             value = entry.get(key, [])
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
                 raise ValueError(f"[tests.{name}].{key} must be a list of non-empty strings")
             lists[key] = value
+        for root_type in lists["types"]:
+            if not TYPE_NAME.match(root_type):
+                raise ValueError(f"[tests.{name}].types names {root_type!r}, which is not a Rust type name")
         if "authority" in entry and entry["authority"] is not True:
             raise ValueError(f"[tests.{name}].authority must be true when present")
         lists["authority"] = entry.get("authority") is True
@@ -941,8 +1088,9 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
       tests/<name>.rs (shared helpers, fixtures) selects every binary.
     - A changed tests/<name>.rs selects that binary, if it still exists.
     - Any other non-documentation change in a root-workspace package selects
-      the binaries whose `covers` names the package or whose `paths` glob
-      matches the path. A package with such a change that selects nothing is
+      the binaries whose `covers` names the package, whose `paths` glob
+      matches the path, or whose `types` roots the file defines or names (see
+      TYPE_NAME). A package with such a change that selects nothing is
       reported as uncovered.
     """
     top = Path(root).resolve()
@@ -950,6 +1098,9 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
     names = sorted(layout)
     coverage = load_e2e_coverage(top)
     patterns = {name: [glob_regex(g) for g in entry["paths"]] for name, entry in coverage.items()}
+    typed = {name: entry["types"] for name, entry in coverage.items() if entry["types"]}
+    definitions = type_definitions(top) if typed else {}
+    type_files = {name: type_root_files(top, roots, definitions) for name, roots in typed.items()}
     selected: set[str] = set()
     uncovered: set[str] = set()
     for path in paths:
@@ -986,7 +1137,7 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
         hits = {
             name
             for name, entry in coverage.items()
-            if package in entry["covers"] or any(p.match(path) for p in patterns[name])
+            if package in entry["covers"] or any(p.match(path) for p in patterns[name]) or path in type_files.get(name, ())
         }
         if hits:
             selected |= hits
@@ -1066,6 +1217,25 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
             if not matched:
                 faults.append(f"[tests.{name}] path glob {pattern!r} matches no tracked file")
             by_path |= {p for p, d in packages.items() if any(f.startswith(d + "/") for f in matched)}
+    definitions = type_definitions(top)
+    for name, entry in sorted(coverage.items()):
+        for root_type in entry["types"]:
+            if root_type not in definitions:
+                faults.append(f"[tests.{name}] types names {root_type!r}, which no struct, enum, union or type alias in crates/ defines")
+    tracked = set(files)
+    for guard in source_guards(top):
+        if guard["package"] in HEAVY_E2E_PACKAGES:
+            continue
+        for pattern in guard["scope"]:
+            if guard["scope_from"] == "declared" and not any(glob_regex(pattern).match(f) for f in tracked):
+                faults.append(f"{guard['path']}: source-guard-scans glob {pattern!r} matches no tracked file")
+        if guard["scope_from"] == "declared":
+            for literal in guard_literals(top, guard["text"]):
+                if not any(p.match(literal) or p.match(literal + "/x") for p in guard["patterns"]):
+                    faults.append(
+                        f"{guard['path']} names {literal!r} but its source-guard-scans line does not cover it: "
+                        "a guard that reads less than its text names must say what it reads"
+                    )
     try:
         for suite, entry in sorted(load_full_ci(top).items()):
             for pattern in entry["paths"]:
@@ -1409,7 +1579,12 @@ CI_TOKEN_SPLIT = re.compile(r"""[\s"'`=:,;()<>|&\[\]]+|\$\{\{|\}\}""")
 # a label; anywhere else (matrix entries, `with`, `env`) a `name:` is a value.
 CI_LABEL_SIBLINGS = ("steps", "runs-on", "run", "uses")
 # A variable that starts a path: `$VAR/`, `${VAR}/` or `${{ expression }}/`.
-CI_VARIABLE_PREFIX = re.compile(r"(?<![\w/.\-])(?:\$\{\{[^}]*\}\}|\$\{\w+\}|\$\w+)/+")
+# A variable that stands for a directory, then the slash: `$X/`, `${X}/`,
+# `${X:-dflt}/`, `${{ expr }}/`, `$(pwd)/` and `` `pwd`/ ``, each optionally
+# with a closing quote between it and the slash (`"$X"/`).
+CI_VARIABLE_PREFIX = re.compile(
+    r"""(?<![\w/.\-])(?:\$\{\{[^}]*\}\}|\$\{[^}]*\}|\$\(pwd\)|`pwd`|\$\w+)["']?/+"""
+)
 CI_PYTHON_MODULE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][\w.]*)")
 
 
@@ -1517,9 +1692,8 @@ def named_by_ci(path: str, named: list[str]) -> bool:
 
 def guard_files(root: str, paths: list[str]) -> list[str]:
     """The paths the workspace source guards are made of or read besides crates/ Rust."""
-    members = workspace_packages(Path(root).resolve())
-    directories = [f"{members[package]}/tests/" for package, _ in SOURCE_GUARD_TESTS if package in members]
-    return sorted(p for p in paths if p.startswith(tuple(directories)) or p in GUARD_INPUT_FILES)
+    guards = {g["path"] for g in source_guards(Path(root).resolve())}
+    return sorted(p for p in paths if p in guards or p in GUARD_INPUT_FILES)
 
 
 def git_ok(root: str, *args: str) -> bool:
