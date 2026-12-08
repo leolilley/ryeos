@@ -2596,10 +2596,10 @@ class ProductionSpawns(unittest.TestCase):
             "installed_ryeosd_revision (doctor, stale-daemon warning): no state, operator or start lock is held or taken by another task in the fork-to-exec gap",
         ("crates/bin/cli/src/offline_dispatch.rs", "let mut command = std::process::Command::new(captured.handle.path());"):
             "replace_current_process: exec in place, no fork",
-        ("crates/bin/cli/src/offline_dispatch.rs", "let output = std::process::Command::new(&ryeosd)"):
-            "run_standalone_service: its StateLock is taken and dropped before the spawn; nothing is held during it",
-        ("crates/daemon/ryeos-node/src/start.rs", "let child = Command::new(&ryeosd)"):
-            "the ryeosd launch: the start lock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (the start lock and the barrier: X-93)",
+        ("crates/bin/cli/src/offline_dispatch.rs", "let mut command = std::process::Command::new(&ryeosd);"):
+            "run_standalone_service: its StateLock is taken and dropped before the spawn; nothing is held during it (the command is built first only to forward the test unlock)",
+        ("crates/daemon/ryeos-node/src/start.rs", "let mut command = Command::new(&ryeosd);"):
+            "the ryeosd launch: the start lock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (the start lock and the barrier: X-93); the command is built first only to forward the platform unlock, which it passes as one named descriptor",
         ("crates/clients/web/src/bin/web.rs", "Command::new(\"xdg-open\").arg(url).spawn()"):
             "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
         ("crates/clients/web/src/bin/web.rs", "Command::new(\"open\").arg(url).spawn()"):
