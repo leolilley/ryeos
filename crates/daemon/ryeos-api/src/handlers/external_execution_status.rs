@@ -27,6 +27,12 @@ async fn status(
     let mut status =
         ryeos_app::external_execution_status::read(&state.state_store, &state.node_config)
             .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    status.delegable_credential_profiles =
+        ryeos_app::external_execution_status::delegable_credential_profiles(
+            &state.state_store,
+            state.vault.as_ref(),
+        )
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
     status.retained_operator_owners_start_failure =
         ryeos_app::retained_operator_owners::start_listing_failure();
     status.retained_operator_owners =

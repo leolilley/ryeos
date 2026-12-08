@@ -8400,11 +8400,21 @@ pub struct DedicatedSessionRecord {
 /// A `DeliveredSecret` profile is active from creation and is judged at use:
 /// it names the delivered secrets its sessions must receive, and carries no
 /// login, account or home credential of its own.
+///
+/// A `DelegableSecret` profile is a delivered-secret profile whose operator
+/// offers it to principals forwarded from other nodes. Its values are stored
+/// on this node under the profile (see
+/// [`crate::credential_profile_values`]), never on the node that forwards the
+/// launch, and a forwarded principal uses it only with the exact
+/// `ryeos.use.credential_profile.<profile id>` capability. Delegability is
+/// part of the activation, so like the activation it is fixed when the
+/// profile is created and a profile cannot change between the two.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CredentialActivation {
     Ceremony,
     DeliveredSecret { names: Vec<String> },
+    DelegableSecret { names: Vec<String> },
 }
 
 impl CredentialActivation {
@@ -8424,20 +8434,43 @@ impl CredentialActivation {
         Ok(activation)
     }
 
+    /// A delegable activation over the given names, under the same rules as
+    /// [`Self::delivered_secret`].
+    pub fn delegable_secret<I, S>(names: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let names: BTreeSet<String> = names.into_iter().map(Into::into).collect();
+        let activation = Self::DelegableSecret {
+            names: names.into_iter().collect(),
+        };
+        activation.validate()?;
+        Ok(activation)
+    }
+
     /// The names a slot-backed profile requires; `None` for a ceremony profile.
     pub fn slot_names(&self) -> Option<&[String]> {
         match self {
             Self::Ceremony => None,
-            Self::DeliveredSecret { names } => Some(names),
+            Self::DeliveredSecret { names } | Self::DelegableSecret { names } => Some(names),
         }
     }
 
     pub fn is_slot_backed(&self) -> bool {
-        matches!(self, Self::DeliveredSecret { .. })
+        matches!(
+            self,
+            Self::DeliveredSecret { .. } | Self::DelegableSecret { .. }
+        )
+    }
+
+    /// Whether the profile's operator offers it to forwarded principals.
+    pub fn is_delegable(&self) -> bool {
+        matches!(self, Self::DelegableSecret { .. })
     }
 
     pub fn validate(&self) -> Result<()> {
-        let Self::DeliveredSecret { names } = self else {
+        let (Self::DeliveredSecret { names } | Self::DelegableSecret { names }) = self else {
             return Ok(());
         };
         if names.is_empty() || names.len() > ryeos_state::objects::MAX_SESSION_DELIVERED_SECRETS {
@@ -29554,6 +29587,50 @@ mod tests {
                 r#"{"names":["A_KEY"],"kind":"delivered_secret"}"#
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_delegable_profile_is_a_slot_backed_profile_fixed_at_creation() {
+        let (_tmp, db) = fresh_db();
+        assert!(CredentialActivation::delegable_secret(Vec::<String>::new()).is_err());
+        assert!(CredentialActivation::delegable_secret(["lowercase"]).is_err());
+        let delegable = CredentialActivation::delegable_secret(["B_KEY", "A_KEY"]).unwrap();
+        assert!(delegable.is_delegable() && delegable.is_slot_backed());
+        assert_eq!(
+            delegable.slot_names().unwrap(),
+            ["A_KEY".to_owned(), "B_KEY".to_owned()]
+        );
+        assert_eq!(
+            delegable.canonical_json().unwrap(),
+            r#"{"kind":"delegable_secret","names":["A_KEY","B_KEY"]}"#
+        );
+        // Planted control: the same names without the flag are not delegable.
+        let plain = CredentialActivation::delivered_secret(["A_KEY", "B_KEY"]).unwrap();
+        assert!(!plain.is_delegable() && plain.is_slot_backed());
+        assert_ne!(plain, delegable);
+        assert!(!CredentialActivation::Ceremony.is_delegable());
+
+        db.create_credential_profile(NewCredentialProfile {
+            profile_id: "team",
+            owner_principal: "fp:operator",
+            home_id: "home-team",
+            activation: delegable.clone(),
+        })
+        .unwrap();
+        let stored = db.credential_profile("team").unwrap().unwrap();
+        assert_eq!(stored.activation, delegable);
+        assert_eq!(stored.state, "active");
+        // Delegability cannot change under the same profile id.
+        let mismatch = db.create_credential_profile(NewCredentialProfile {
+            profile_id: "team",
+            owner_principal: "fp:operator",
+            home_id: "home-team",
+            activation: plain,
+        });
+        assert!(
+            format!("{:#}", mismatch.unwrap_err())
+                .contains("credential_profile_activation_mismatch")
         );
     }
 

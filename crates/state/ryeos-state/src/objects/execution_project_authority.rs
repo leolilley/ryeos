@@ -277,6 +277,20 @@ pub enum EnvironmentAuthority {
         recipient_scopes: Vec<String>,
         name_authority: EnvironmentNameAuthority,
     },
+    /// One delegable credential profile the executing node holds, sealed to
+    /// the principal it was admitted for. `profile_id` is the slot the launch
+    /// named. `recipient_principal` and `recipient_scopes` are the admitted
+    /// caller and its own canonical (sorted, unique) capability scopes at
+    /// admission; the scopes must hold the exact
+    /// `ryeos.use.credential_profile.<profile_id>` capability. Delivery under
+    /// this authority reads only the profile's own stored values and refuses
+    /// any other principal or profile.
+    CredentialProfile {
+        profile_id: String,
+        recipient_principal: String,
+        recipient_scopes: Vec<String>,
+        name_authority: EnvironmentNameAuthority,
+    },
 }
 
 impl EnvironmentAuthority {
@@ -290,7 +304,10 @@ impl EnvironmentAuthority {
                 ..
             } => *include_operator_vault,
             Self::Vault { namespace, .. } => namespace == "operator",
-            Self::None | Self::Delegated { .. } | Self::ProviderEnvironment { .. } => false,
+            Self::None
+            | Self::Delegated { .. }
+            | Self::ProviderEnvironment { .. }
+            | Self::CredentialProfile { .. } => false,
         }
     }
 
@@ -373,6 +390,37 @@ impl EnvironmentAuthority {
                     recipient_scopes,
                 )?;
                 name_authority.validate()
+            }
+            Self::CredentialProfile {
+                profile_id,
+                recipient_principal,
+                recipient_scopes,
+                name_authority,
+            } => {
+                crate::credential_profile_slot::validate_delegable_profile_id(profile_id)?;
+                validate_trimmed_control_free(
+                    "credential profile recipient principal",
+                    recipient_principal,
+                    false,
+                )?;
+                validate_sorted_capabilities(
+                    "credential profile recipient scope",
+                    recipient_scopes,
+                )?;
+                if !crate::credential_profile_slot::scopes_grant_credential_profile(
+                    recipient_scopes,
+                    profile_id,
+                )? {
+                    anyhow::bail!(
+                        "credential profile authority {profile_id:?} is sealed without its exact capability"
+                    );
+                }
+                match name_authority {
+                    EnvironmentNameAuthority::Exact { .. } => name_authority.validate(),
+                    EnvironmentNameAuthority::DeclaredRequired => anyhow::bail!(
+                        "credential profile authority seals the profile's exact names"
+                    ),
+                }
             }
         }
     }
@@ -1475,6 +1523,62 @@ mod tests {
             name_authority: EnvironmentNameAuthority::DeclaredRequired,
         };
         assert!(overlay.validate(true).is_err());
+    }
+
+    #[test]
+    fn credential_profile_authority_is_sealed_with_its_exact_capability_and_names() {
+        let authority = |profile: &str, scopes: &[&str], names: EnvironmentNameAuthority| {
+            EnvironmentAuthority::CredentialProfile {
+                profile_id: profile.to_owned(),
+                recipient_principal: "fp:a".to_owned(),
+                recipient_scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+                name_authority: names,
+            }
+        };
+        let exact = |names: &[&str]| EnvironmentNameAuthority::Exact {
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let cap = "ryeos.use.credential_profile.team";
+        let sealed = authority("team", &[cap], exact(&["A_KEY"]));
+        sealed.validate(false).unwrap();
+        sealed.validate(true).unwrap();
+        assert!(!sealed.exposes_operator_vault());
+        // Planted controls: each refusal is the only thing wrong.
+        assert!(
+            authority("team", &["*"], exact(&["A_KEY"]))
+                .validate(false)
+                .is_err()
+        );
+        assert!(
+            authority(
+                "team",
+                &["ryeos.use.credential_profile.*"],
+                exact(&["A_KEY"])
+            )
+            .validate(false)
+            .is_err()
+        );
+        assert!(
+            authority("team", &[cap], EnvironmentNameAuthority::DeclaredRequired)
+                .validate(false)
+                .is_err()
+        );
+        assert!(
+            authority("Team", &[cap], exact(&["A_KEY"]))
+                .validate(false)
+                .is_err()
+        );
+        assert!(
+            authority("team", &["z", cap], exact(&["A_KEY"]))
+                .validate(false)
+                .is_err()
+        );
+        let value = serde_json::to_value(&sealed).unwrap();
+        assert_eq!(value["kind"], "credential_profile");
+        assert_eq!(
+            serde_json::from_value::<EnvironmentAuthority>(value).unwrap(),
+            sealed
+        );
     }
 
     use super::*;

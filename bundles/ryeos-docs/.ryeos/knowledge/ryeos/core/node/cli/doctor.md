@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T23:26:25Z:104a688f425d16ba0cb0020c5ca4173488f8983ee4ddf3d280246c6aca32246b:ClFW/bT+HdGJWIGYjhLzUp9MgXcpL2utzRRy2rMDDEemNExDYgyPj+UoFYcQM5pGdxGqfOXcUpHYO45r+fmFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-08T01:00:46Z:666fe943d8f0d0186e704b5ddccb309d84dba6ca55aecb515df2991b36f398a4:hMvspwOEzi9bzdiQdsSuJWjS3pmRaI8aiO+b73sU7S25I+5qbbocwTMmKdsWoTc56O/cXb9883c7Z/BUt4+6Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -346,6 +346,17 @@ Every listed row carries an `attention` and a `fix`:
 | `operator` | nothing on the node releases it without the operator: an unknown provider outcome, a Q start whose cleanup is unproved, a session whose outcome is unknown after a restart, a lock no owner names | fail |
 
 `ryeos external-execution status` prints the same view as JSON.
+
+The `delegable_credential_profiles` row lists the credential profiles this
+node's operator created delegable (`ryeos credential-profile create <id>
+'{"kind":"delegable_secret","names":[...]}' null`): each profile's exact
+capability (`ryeos.use.credential_profile.<id>`), the names it delivers, the
+names with no value stored yet and its spend cap, never a value. A delegable
+profile has no per-profile spend cap today; the row says so, and each
+execution is bounded by its own spend limit. The row fails while a profile has
+a declared name with no stored value (store it with `ryeos credential-profile
+set-value <id> <NAME> <value>`), warns while a profile is not active, and is
+ok when the node offers none.
 
 The bundle state rows read the node-owned homes under
 `.ryeos/state/bundle-state` without writing: `bundle_state_homes` inventories each

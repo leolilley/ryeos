@@ -613,6 +613,9 @@ fn read_authorized_secret_values(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { name_authority, .. }
         | ryeos_state::objects::EnvironmentAuthority::Vault { name_authority, .. }
         | ryeos_state::objects::EnvironmentAuthority::Delegated { name_authority, .. }
+        | ryeos_state::objects::EnvironmentAuthority::CredentialProfile {
+            name_authority, ..
+        }
         | ryeos_state::objects::EnvironmentAuthority::ProviderEnvironment {
             declared_names: _,
             recipient_principal: _,
@@ -847,6 +850,14 @@ fn read_authorized_secret_values(
         } => {
             return Err(VaultReadError::Internal(anyhow!(
                 "delegated environment provider {provider:?} grant {grant_id:?} is not installed"
+            )));
+        }
+        // Delivery from a delegated credential profile's own stored values
+        // is not built yet; nothing admits this authority, and a sealed one
+        // is refused rather than read from any other source.
+        ryeos_state::objects::EnvironmentAuthority::CredentialProfile { profile_id, .. } => {
+            return Err(VaultReadError::AuthorityViolation(format!(
+                "credential profile {profile_id:?} values are not delivered by this node yet"
             )));
         }
         // A name the live startup declaration lacks, or that had no value

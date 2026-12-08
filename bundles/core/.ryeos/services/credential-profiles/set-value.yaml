@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-08T00:58:39Z:4b9791483d5e3c5daa03f7b3bdb8d2535df58fa15468c99547a524be8237891a:YpuVI9vR8GaZ1h2j0nj8W5aj1WYlBiWI8nf9jXweR2Q4J+FOOxi7eKLbPNJ9v1FqUUuSQ1yuwDdbQaok2QjYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: credential-profiles.set-value
+class: operator_only
+issues_authority: false
+required_caps: ["ryeos.execute.service.credential-profiles/set-value"]
+schema:
+  profile_id: string
+  name: string
+  value: string
+description: "Store one value of a delegable credential profile on this node; the value is sealed under the profile, never echoed and never sent to another node"
+# Storing a profile value requires the admitted operator; no principal is served.
+disclosure: {}

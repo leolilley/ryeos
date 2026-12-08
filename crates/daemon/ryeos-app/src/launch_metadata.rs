@@ -819,6 +819,7 @@ impl ResumeContext {
             ryeos_state::objects::EnvironmentAuthority::None
             | ryeos_state::objects::EnvironmentAuthority::Vault { .. }
             | ryeos_state::objects::EnvironmentAuthority::Delegated { .. }
+            | ryeos_state::objects::EnvironmentAuthority::CredentialProfile { .. }
             | ryeos_state::objects::EnvironmentAuthority::ProviderEnvironment {
                 declared_names: _,
                 recipient_principal: _,

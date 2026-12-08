@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:1463b862e7aee80aa6359e3c7f9b892f9a7d5bf071ee73ebc14dbabecdc74897:V+XXtyu4PuvDLk826ZNSNUs4v5+LZX3T3SxsJyokey4rLZUKKVfpddyVsQkqf5xRyDvpNqYrieGX3AdZeF9dCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-08T00:59:04Z:255a3d68ae026247b3467d549742584ff4e95a51400456834408d79434fb96dc:IFMlafmpMH69XHICkPX9WgXm2JfXmxg0cO9FWSnPrlx5huFLA920wnwluH5c6bTJoRlyagjxUtaJHA6Ly6PLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.create
 class: operator_only
@@ -7,7 +7,8 @@ required_caps: ["ryeos.execute.service.credential-profiles/create"]
 schema:
   profile_id: string
   activation: object
-description: "Create one owner-bound node-private credential profile; the required activation fixes how it becomes usable (a login ceremony, or the delivered secrets it names)"
+  spend_cap: json?
+description: "Create one owner-bound node-private credential profile; the required activation fixes how it becomes usable (a login ceremony, the delivered secrets it names, or delegable secrets offered to principals forwarded from other nodes, which must state spend_cap: null)"
 disclosure:
   principal:
     - "/profile_id"

@@ -13,6 +13,15 @@
 //! The `retained_operator_owners` row is OK when empty and WARN otherwise;
 //! each item names its pinning key and both cures, the preferred one first.
 //!
+//! The `delegable_credential_profiles` row lists the profiles this node's
+//! operator offers to principals forwarded from other nodes: each profile's
+//! exact capability, the names it delivers, the names with no stored value
+//! yet, and its spend cap. A delegable profile has no per-profile spend cap
+//! today (each execution is bounded by its own spend limit), and the row says
+//! so. It FAILs while a profile has a declared name with no stored value, WARNs
+//! while a profile is not active, and is OK otherwise (including when the node
+//! has no delegable profile). It never lists a value.
+//!
 //! The capacity row also lists `retained_generations`: runtime snapshot
 //! binding generations a recompose superseded while a qualification
 //! occurrence or bootstrap source made under them is still open, each with
@@ -28,6 +37,11 @@ use serde_json::{Value, json};
 pub(crate) const CAPACITY_ROW: &str = "external_capacity";
 pub(crate) const PROFILES_ROW: &str = "credential_profiles";
 pub(crate) const OPERATOR_OWNERS_ROW: &str = "retained_operator_owners";
+pub(crate) const DELEGABLE_PROFILES_ROW: &str = "delegable_credential_profiles";
+/// What the row states about spend caps, every time: a delegable profile is
+/// created with no cap and nothing is enforced per profile.
+const DELEGABLE_SPEND_CAP_NOTE: &str = "spend_cap null: no per-profile cap; each execution is \
+    bounded by its own spend limit";
 /// What the row lists, stated every time so an empty row never reads as a
 /// statement about owners it does not enumerate.
 const OPERATOR_OWNERS_SCOPE: &str = "listed: dedicated sessions, sealed root requests, \
@@ -46,16 +60,21 @@ fn row(name: &str, status: &str, detail: Value) -> CheckResult {
 
 /// Every row for a node whose daemon was not asked.
 pub(crate) fn not_checked(note: &str, fix: Option<&str>) -> Vec<CheckResult> {
-    [CAPACITY_ROW, PROFILES_ROW, OPERATOR_OWNERS_ROW]
-        .into_iter()
-        .map(|name| {
-            let mut detail = json!({ "state": "not_checked", "note": note });
-            if let Some(fix) = fix {
-                detail["fix"] = json!(fix);
-            }
-            row(name, NA, detail)
-        })
-        .collect()
+    [
+        CAPACITY_ROW,
+        PROFILES_ROW,
+        OPERATOR_OWNERS_ROW,
+        DELEGABLE_PROFILES_ROW,
+    ]
+    .into_iter()
+    .map(|name| {
+        let mut detail = json!({ "state": "not_checked", "note": note });
+        if let Some(fix) = fix {
+            detail["fix"] = json!(fix);
+        }
+        row(name, NA, detail)
+    })
+    .collect()
 }
 
 /// Every row for a running node, asked live.
@@ -71,21 +90,26 @@ pub(crate) async fn checks(app_root: &Path) -> Vec<CheckResult> {
 }
 
 fn unanswered(error: &str) -> Vec<CheckResult> {
-    [CAPACITY_ROW, PROFILES_ROW, OPERATOR_OWNERS_ROW]
-        .into_iter()
-        .map(|name| {
-            row(
-                name,
-                WARN,
-                json!({
-                    "state": "not_checked",
-                    "error": error,
-                    "note": "the running daemon did not answer the external-execution status call",
-                    "fix": "run `ryeos external-execution status` to see the refusal",
-                }),
-            )
-        })
-        .collect()
+    [
+        CAPACITY_ROW,
+        PROFILES_ROW,
+        OPERATOR_OWNERS_ROW,
+        DELEGABLE_PROFILES_ROW,
+    ]
+    .into_iter()
+    .map(|name| {
+        row(
+            name,
+            WARN,
+            json!({
+                "state": "not_checked",
+                "error": error,
+                "note": "the running daemon did not answer the external-execution status call",
+                "fix": "run `ryeos external-execution status` to see the refusal",
+            }),
+        )
+    })
+    .collect()
 }
 
 async fn fetch(app_root: &Path) -> anyhow::Result<ExternalExecutionStatus> {
@@ -113,7 +137,41 @@ fn count(attentions: impl Iterator<Item = Attention>) -> Value {
     json!({ "in_use": in_use, "settling": settling, "operator": operator })
 }
 
-/// The three rows from one status answer.
+/// The row for the node's delegable credential profiles.
+fn delegable_profiles_row(status: &ExternalExecutionStatus) -> CheckResult {
+    let profiles = &status.delegable_credential_profiles;
+    let missing = profiles
+        .iter()
+        .filter(|profile| !profile.missing_names.is_empty())
+        .count();
+    let inactive = profiles
+        .iter()
+        .filter(|profile| profile.state != "active")
+        .count();
+    let state = if missing > 0 {
+        FAIL
+    } else if inactive > 0 {
+        WARN
+    } else {
+        OK
+    };
+    row(
+        DELEGABLE_PROFILES_ROW,
+        state,
+        json!({
+            "count": profiles.len(),
+            "missing_values": missing,
+            "not_active": inactive,
+            "spend_cap": DELEGABLE_SPEND_CAP_NOTE,
+            "profiles": profiles,
+            "fix": (missing > 0).then_some(
+                "store each missing value with `ryeos credential-profile set-value <profile-id> <NAME> <value>`"
+            ),
+        }),
+    )
+}
+
+/// The four rows from one status answer.
 pub(crate) fn rows(status: &ExternalExecutionStatus) -> Vec<CheckResult> {
     let capacity = row(
         CAPACITY_ROW,
@@ -159,7 +217,7 @@ pub(crate) fn rows(status: &ExternalExecutionStatus) -> Vec<CheckResult> {
             "items": status.retained_operator_owners,
         }),
     );
-    vec![capacity, profiles, owners]
+    vec![capacity, profiles, owners, delegable_profiles_row(status)]
 }
 
 #[cfg(test)]
@@ -219,7 +277,12 @@ mod tests {
         let rows = not_checked("the node is not running", Some("ryeos start"));
         assert_eq!(
             rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-            [CAPACITY_ROW, PROFILES_ROW, OPERATOR_OWNERS_ROW]
+            [
+                CAPACITY_ROW,
+                PROFILES_ROW,
+                OPERATOR_OWNERS_ROW,
+                DELEGABLE_PROFILES_ROW
+            ]
         );
         for row in rows {
             assert_eq!(row.status, NA);
@@ -337,6 +400,54 @@ mod tests {
         assert_eq!(rows[2].status, OK);
         assert_eq!(rows[2].detail["scope"], OPERATOR_OWNERS_SCOPE);
         assert!(rows[2].detail["start_listing"].is_null());
+    }
+
+    fn delegable_profile(state: &str, missing: &[&str]) -> Value {
+        json!({
+            "profile_id": "team",
+            "state": state,
+            "credential_generation": 1,
+            "capability": "ryeos.use.credential_profile.team",
+            "names": ["A_KEY", "B_KEY"],
+            "missing_names": missing,
+            "spend_cap": null,
+        })
+    }
+
+    #[test]
+    fn doctor_delegable_row_is_ok_when_the_node_offers_none() {
+        let rows = rows(&status(empty()));
+        assert_eq!(rows[3].name, DELEGABLE_PROFILES_ROW);
+        assert_eq!(rows[3].status, OK);
+        assert_eq!(rows[3].detail["count"], 0);
+        assert_eq!(rows[3].detail["spend_cap"], DELEGABLE_SPEND_CAP_NOTE);
+    }
+
+    #[test]
+    fn doctor_delegable_row_lists_caps_and_judges_values_and_state() {
+        let mut value = empty();
+        value["delegable_credential_profiles"] = json!([delegable_profile("active", &[])]);
+        let ok = rows(&status(value.clone()));
+        assert_eq!(ok[3].status, OK);
+        assert_eq!(
+            ok[3].detail["profiles"][0]["capability"],
+            "ryeos.use.credential_profile.team"
+        );
+        assert!(ok[3].detail["profiles"][0]["spend_cap"].is_null());
+        assert!(ok[3].detail["fix"].is_null());
+        // Planted controls: a missing value fails, a revoked profile warns.
+        value["delegable_credential_profiles"] = json!([delegable_profile("active", &["B_KEY"])]);
+        let failing = rows(&status(value.clone()));
+        assert_eq!(failing[3].status, FAIL);
+        assert_eq!(failing[3].detail["missing_values"], 1);
+        assert!(
+            failing[3].detail["fix"]
+                .as_str()
+                .unwrap()
+                .contains("credential-profile set-value")
+        );
+        value["delegable_credential_profiles"] = json!([delegable_profile("revoked", &[])]);
+        assert_eq!(rows(&status(value))[3].status, WARN);
     }
 
     #[test]

@@ -424,6 +424,16 @@ pub fn resolve_execution_project_authority(
                         name_authority: resolve_name_authority(name_policy),
                     }
                 }
+                // Admission of a delegated credential profile (the profile
+                // exists, is delegable and active, and the principal holds its
+                // exact capability) is not built yet; until it is, no caller
+                // produces this policy and the node refuses it rather than
+                // seal an authority nothing judged.
+                ExecutionEnvironmentPolicy::CredentialProfile { profile_id } => {
+                    anyhow::bail!(
+                        "credential profile {profile_id:?} is not admitted by this node yet"
+                    )
+                }
             })
         };
 

@@ -16,6 +16,7 @@ pub mod bundle_events;
 pub mod bundle_outbox;
 pub mod capability;
 pub mod chain;
+pub mod credential_profile_slot;
 pub mod event_types;
 pub mod external_content;
 pub mod external_execution;

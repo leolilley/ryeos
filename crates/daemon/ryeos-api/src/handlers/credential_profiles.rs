@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use ryeos_state::credential_profile_slot::CredentialProfileRefusal;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -30,9 +31,54 @@ fn require_operator<'a>(
 pub struct CreateRequest {
     profile_id: String,
     /// How the profile becomes usable. Required, and fixed for the profile's
-    /// life: `{"kind":"ceremony"}` or
-    /// `{"kind":"delivered_secret","names":[...]}`.
+    /// life: `{"kind":"ceremony"}`,
+    /// `{"kind":"delivered_secret","names":[...]}` or, for a profile offered
+    /// to principals forwarded from other nodes,
+    /// `{"kind":"delegable_secret","names":[...]}`.
     activation: ryeos_app::runtime_db::CredentialActivation,
+    /// A delegable profile states its spend cap. Only `null` is accepted:
+    /// each execution is bounded by its own spend limit and the node keeps no
+    /// per-profile ledger yet. Absent from every other profile.
+    #[serde(default, deserialize_with = "deserialize_stated")]
+    spend_cap: Option<Option<Value>>,
+}
+
+/// A field whose presence is meaningful: `None` when absent, `Some(None)` when
+/// stated as `null`, `Some(Some(_))` for any other value.
+fn deserialize_stated<'de, D>(deserializer: D) -> Result<Option<Option<Value>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Value>::deserialize(deserializer).map(Some)
+}
+
+/// The rules a delegable profile is created under: its id is a delegable
+/// profile id whose exact capability parses, and its spend cap is stated and
+/// is `null`. A profile that is not delegable states no spend cap.
+fn judge_creation(
+    profile_id: &str,
+    activation: &ryeos_app::runtime_db::CredentialActivation,
+    spend_cap: &Option<Option<Value>>,
+) -> Result<(), CredentialProfileRefusal> {
+    if !activation.is_delegable() {
+        return match spend_cap {
+            None => Ok(()),
+            Some(_) => Err(CredentialProfileRefusal::SlotInvalid {
+                slot: profile_id.to_owned(),
+                reason: "`spend_cap` belongs to delegable profiles only".to_owned(),
+            }),
+        };
+    }
+    ryeos_app::credential_profile_values::delegable_profile_capability(profile_id)?;
+    match spend_cap {
+        Some(None) => Ok(()),
+        None => Err(CredentialProfileRefusal::CapRequired {
+            profile_id: profile_id.to_owned(),
+        }),
+        Some(Some(_)) => Err(CredentialProfileRefusal::CapUnenforced {
+            profile_id: profile_id.to_owned(),
+        }),
+    }
 }
 
 fn profile_home_id(owner: &str, profile_id: &str) -> Result<String> {
@@ -55,8 +101,14 @@ async fn create(
             ryeos_app::runtime_db::CredentialActivation::delivered_secret(names)
                 .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?
         }
+        ryeos_app::runtime_db::CredentialActivation::DelegableSecret { names } => {
+            ryeos_app::runtime_db::CredentialActivation::delegable_secret(names)
+                .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?
+        }
         ceremony @ ryeos_app::runtime_db::CredentialActivation::Ceremony => ceremony,
     };
+    judge_creation(&req.profile_id, &activation, &req.spend_cap)
+        .map_err(|refusal| crate::handler_error::credential_profile_handler_error(&refusal))?;
     let home_id = profile_home_id(&owner, &req.profile_id).map_err(internal)?;
     let _operation_guard =
         ryeos_app::hosted_operation::acquire_credential_profile_operation(&req.profile_id)
@@ -137,6 +189,74 @@ async fn create(
         "credential_generation": created.credential_generation,
         "state": created.state,
         "activation": created.activation,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetValueRequest {
+    profile_id: String,
+    name: String,
+    value: String,
+}
+
+/// Store one value of a delegable profile on this node. The value is sealed
+/// server-side under the profile and never echoed; the answer names what is
+/// stored and what is still missing, never a value.
+async fn set_value(
+    req: SetValueRequest,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value, HandlerError> {
+    let owner = require_operator(&state, &ctx)?.to_owned();
+    let SetValueRequest {
+        profile_id,
+        name,
+        value,
+    } = req;
+    let value = zeroize::Zeroizing::new(value);
+    let _operation_guard =
+        ryeos_app::hosted_operation::acquire_credential_profile_operation(&profile_id)
+            .await
+            .map_err(internal)?;
+    let profile = state
+        .state_store
+        .credential_profile(&profile_id)
+        .map_err(internal)?
+        .ok_or_else(|| {
+            crate::handler_error::credential_profile_handler_error(
+                &CredentialProfileRefusal::Unknown {
+                    profile_id: profile_id.clone(),
+                },
+            )
+        })?;
+    ryeos_app::credential_profile_values::require_value_writer(&profile, &owner)
+        .map_err(|refusal| crate::handler_error::credential_profile_handler_error(&refusal))?;
+    ryeos_app::credential_profile_values::set_value(
+        state.vault.as_ref(),
+        &profile,
+        &name,
+        value.as_str(),
+    )
+    .map_err(|error| {
+        let message = format!("{error:#}");
+        if message.starts_with("credential profile does not declare")
+            || message.starts_with("vault: secret value")
+            || message.starts_with("vault: invalid key")
+        {
+            HandlerError::BadRequest(message)
+        } else {
+            HandlerError::Internal(message)
+        }
+    })?;
+    let missing =
+        ryeos_app::credential_profile_values::missing_names(state.vault.as_ref(), &profile)
+            .map_err(internal)?;
+    Ok(json!({
+        "profile_id": profile.profile_id,
+        "name": name,
+        "stored": true,
+        "missing_names": missing,
     }))
 }
 
@@ -612,6 +732,11 @@ async fn delete(
     };
     ryeos_app::private_artifact_home::remove(&state.config.runtime_state_dir(), &profile.home_id)
         .map_err(internal)?;
+    // A delegable profile's stored values never outlive the profile.
+    if profile.activation.is_delegable() {
+        ryeos_app::credential_profile_values::remove_all(state.vault.as_ref(), &profile.home_id)
+            .map_err(internal)?;
+    }
     state
         .state_store
         .finish_credential_profile_deletion(&req.profile_id, &owner, deleting_generation)
@@ -632,6 +757,19 @@ pub const CREATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         Box::pin(async move {
             let req: CreateRequest = crate::handler_error::parse_request(params)?;
             create(req, ctx, state).await.map_err(Into::into)
+        })
+    },
+};
+
+pub const SET_VALUE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:credential-profiles/set-value",
+    endpoint: "credential-profiles.set-value",
+    availability: ServiceAvailability::DaemonOnly,
+    required_caps: &["ryeos.execute.service.credential-profiles/set-value"],
+    handler: |params, ctx, state| {
+        Box::pin(async move {
+            let req: SetValueRequest = crate::handler_error::parse_request(params)?;
+            set_value(req, ctx, state).await.map_err(Into::into)
         })
     },
 };
@@ -773,6 +911,86 @@ mod tests {
                 .to_string()
                 .starts_with("credential_profile_slot_backed:")
         );
+    }
+
+    #[test]
+    fn a_delegable_profile_states_its_spend_cap_and_only_null_is_accepted() {
+        use ryeos_app::runtime_db::CredentialActivation;
+        let create = |body: Value| serde_json::from_value::<CreateRequest>(body).unwrap();
+        let delegable = |extra: Value| {
+            let mut body = json!({
+                "profile_id":"team",
+                "activation":{"kind":"delegable_secret","names":["A_KEY"]},
+            });
+            if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
+                body.extend(extra);
+            }
+            create(body)
+        };
+        let judge = |request: &CreateRequest| {
+            judge_creation(&request.profile_id, &request.activation, &request.spend_cap)
+        };
+
+        // Explicit null is the one accepted statement.
+        assert_eq!(delegable(json!({"spend_cap":null})).spend_cap, Some(None));
+        judge(&delegable(json!({"spend_cap":null}))).unwrap();
+        // Absent is refused as required, not read as null.
+        let absent = delegable(json!({}));
+        assert_eq!(absent.spend_cap, None);
+        assert_eq!(
+            judge(&absent).unwrap_err().code(),
+            "credential_profile_cap_required"
+        );
+        // A number is refused as unenforced, whatever its size.
+        for cap in [json!(0), json!(5), json!(1.5), json!("5"), json!({"usd":5})] {
+            let refusal = judge(&delegable(json!({"spend_cap":cap}))).unwrap_err();
+            assert_eq!(refusal.code(), "credential_profile_cap_unenforced");
+            assert_eq!(refusal.status(), 400);
+            assert_eq!(refusal.body()["profile_id"], "team");
+        }
+        // The profile id must be a delegable id before the cap is judged.
+        let mut upper = delegable(json!({"spend_cap":null}));
+        upper.profile_id = "Team".to_owned();
+        assert_eq!(
+            judge(&upper).unwrap_err().code(),
+            "credential_profile_slot_invalid"
+        );
+        // Planted control: other profiles state no cap and keep any id.
+        let slot = create(json!({
+            "profile_id":"Not-Delegable:ok",
+            "activation":{"kind":"delivered_secret","names":["A_KEY"]},
+        }));
+        assert!(!slot.activation.is_delegable());
+        judge(&slot).unwrap();
+        let capped = create(json!({
+            "profile_id":"p",
+            "activation":{"kind":"delivered_secret","names":["A_KEY"]},
+            "spend_cap":null,
+        }));
+        assert_eq!(
+            judge(&capped).unwrap_err().code(),
+            "credential_profile_slot_invalid"
+        );
+        assert_eq!(
+            create(json!({"profile_id":"p","activation":{"kind":"ceremony"}})).activation,
+            CredentialActivation::Ceremony
+        );
+    }
+
+    #[test]
+    fn set_value_requests_are_closed() {
+        assert!(
+            serde_json::from_value::<SetValueRequest>(
+                json!({"profile_id":"p","name":"A_KEY","value":"v"})
+            )
+            .is_ok()
+        );
+        for bad in [
+            json!({"profile_id":"p","name":"A_KEY"}),
+            json!({"profile_id":"p","name":"A_KEY","value":"v","extra":1}),
+        ] {
+            assert!(serde_json::from_value::<SetValueRequest>(bad).is_err());
+        }
     }
 
     #[test]

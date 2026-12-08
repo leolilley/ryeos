@@ -314,6 +314,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     credential_profiles::ABANDON_LOGIN_DESCRIPTOR,
     credential_profiles::REVOKE_DESCRIPTOR,
     credential_profiles::DELETE_DESCRIPTOR,
+    credential_profiles::SET_VALUE_DESCRIPTOR,
     dedicated_sessions::STATUS_DESCRIPTOR,
     dedicated_sessions::CANDIDATE_RESULT_DESCRIPTOR,
     dedicated_sessions::CHECKPOINT_DESCRIPTOR,

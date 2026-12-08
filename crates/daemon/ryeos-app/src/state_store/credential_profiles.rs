@@ -220,6 +220,18 @@ impl StateStore {
         g.runtime_db.credential_profile(profile_id)
     }
 
+    /// Every credential profile its operator created delegable, in profile id
+    /// order, whatever its state short of deleted.
+    pub fn delegable_credential_profiles(&self) -> Result<Vec<CredentialProfileRecord>> {
+        Ok(self
+            .lock()?
+            .runtime_db
+            .credential_profile_projections()?
+            .into_iter()
+            .filter(|profile| profile.activation.is_delegable() && profile.state != "deleted")
+            .collect())
+    }
+
     pub fn list_credential_profiles_for_owner(
         &self,
         owner_principal: &str,

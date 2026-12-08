@@ -111,6 +111,53 @@ pub struct CredentialProfileStatus {
     pub fix: String,
 }
 
+/// A credential profile its operator created delegable: one that principals
+/// forwarded from other nodes may use under the exact
+/// `ryeos.use.credential_profile.<profile id>` capability. Names only; no
+/// value is ever listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegableCredentialProfileStatus {
+    pub profile_id: String,
+    pub state: String,
+    pub credential_generation: u64,
+    /// The exact capability that grants the profile.
+    pub capability: String,
+    /// The names the profile delivers.
+    pub names: Vec<String>,
+    /// The declared names with no value stored on this node yet.
+    pub missing_names: Vec<String>,
+    /// The profile's spend cap in nano-units, `None` when it has none. A
+    /// delegable profile has none today: each execution is bounded by its own
+    /// spend limit, and this node keeps no per-profile ledger yet.
+    pub spend_cap: Option<u64>,
+}
+
+/// The delegable profiles on this node with what is stored for each, read from
+/// the profile records and the node's sealed store (names only).
+pub fn delegable_credential_profiles(
+    store: &StateStore,
+    vault: &dyn crate::vault::NodeVault,
+) -> Result<Vec<DelegableCredentialProfileStatus>> {
+    store
+        .delegable_credential_profiles()?
+        .into_iter()
+        .map(|profile| {
+            Ok(DelegableCredentialProfileStatus {
+                capability: crate::credential_profile_values::delegable_profile_capability(
+                    &profile.profile_id,
+                )?,
+                names: profile.activation.slot_names().unwrap_or_default().to_vec(),
+                missing_names: crate::credential_profile_values::missing_names(vault, &profile)?,
+                profile_id: profile.profile_id,
+                state: profile.state,
+                credential_generation: profile.credential_generation,
+                spend_cap: None,
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RetainedGenerationReference {
@@ -144,6 +191,10 @@ pub struct ExternalExecutionStatus {
     pub allocations: Vec<AllocationStatus>,
     pub qualification_local_starts: Vec<QualificationStartStatus>,
     pub credential_profiles: Vec<CredentialProfileStatus>,
+    /// The node's delegable credential profiles. Filled by the status
+    /// service, which reads the sealed store; empty from [`classify`].
+    #[serde(default)]
+    pub delegable_credential_profiles: Vec<DelegableCredentialProfileStatus>,
     pub retained_generations: Vec<RetainedGenerationStatus>,
     /// Installed binding files set aside because they are signed under a
     /// retired schema; each names its fix. They hold no capacity.
@@ -570,6 +621,7 @@ pub fn classify(
         allocations,
         qualification_local_starts: starts,
         credential_profiles,
+        delegable_credential_profiles: Vec::new(),
         retained_generations: retained_generations(&rows.snapshot_references, current_bindings),
         stale_bindings: Vec::new(),
         retained_operator_owners: Vec::new(),

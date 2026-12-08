@@ -148,6 +148,18 @@ Detector: none: this is read when a bundle is staged, installed or published, no
 Operator steps:
 - If you author a bundle, replace each symlinked manifest, item or configuration file with a regular copy of the file (and sign it again if the copy is signed content), and keep each manifest under 1 MiB and every other file under 8 MiB, then stage the bundle again.
 
+## Delegated credential profiles
+
+This is the first half of delegated credential profiles. A node's operator can now create a credential profile delegable (`ryeos credential-profile create <id> '{"kind":"delegable_secret","names":["NAME"]}' null`), store its values on that node (`ryeos credential-profile set-value <id> NAME <value>`), and see it in the `delegable_credential_profiles` row of `ryeos node doctor`. Nothing uses a delegable profile yet: `ryeos remote worker run` still reads the target project's `.env` as before, and a launch that names a delegable profile is refused until the next change. The next change makes START name the profile, requires the exact capability `ryeos.use.credential_profile.<id>` (issued only by the target operator, never satisfied by a wildcard), reads the values from the profile instead of the `.env`, and removes the `.env` path for delegated launches.
+
+A delegable profile id uses only lowercase letters, digits, `_` and `-`, is delegable for its whole life (create it again after deleting it to change that), and must state `spend_cap` as `null`: each execution is bounded by its own spend limit, and a number is refused with `credential_profile_cap_unenforced` until a per-profile ledger exists. A missing `spend_cap` is refused with `credential_profile_cap_required`. Deleting a delegable profile deletes its stored values. The stored values live in the node's sealed store under a namespace hidden from the operator's own secret listing, and are never sent to another node.
+
+No runtime epoch changes: a delegable profile is a new activation kind in the existing activation record, so no stored data changes shape.
+
+Detector: none: nothing is stored differently; existing profiles and stores are read as before.
+Operator steps:
+- None: nothing changes until you create a delegable profile.
+
 ## Cuts
 
 ### clean-cut
@@ -825,13 +837,14 @@ Operator steps:
 
 ### bundle-resign core
 
-The core bundle is re-signed by six changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by seven changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
 - Signing moved fully into the CLI: the `bundle.sign` service and the two tool items `ryeos/core/sign` and `ryeos/core/bundle/sign` are removed from core, so no daemon or tool path signs with the operator key any more. `ryeos sign <ref>` signs project and user items with the key the CLI selects, and `ryeos bundle sign` signs a bundle source tree; both are local CLI handlers (the core command item `bundle-sign` stays and now dispatches to the local `bundle_sign` handler). Anything that called the removed service or tool items (for example `ryeos execute tool:ryeos/core/sign`) should call `ryeos sign` or `ryeos bundle sign` instead. No step for nodes.
 - Item listing (U-6): core gains the read service `service:items/list` (`services/items/list.yaml`, schema `ryeos.read.items.list/v1`) and the core services knowledge item is re-signed to describe it. See `version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA`.
 - Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
+- Delegable credential profiles (first half): core gains the operator-only service `service:credential-profiles/set-value` and the command `ryeos credential-profile set-value`, and the `credential-profiles/create` service and `credential-profile create` command accept a `delegable_secret` activation and a `spend_cap` argument. See "Delegated credential profiles".
 - Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Detector: D3b

@@ -76,6 +76,15 @@ pub enum ExecutionEnvironmentPolicy {
     ProviderEnvironment {
         name_policy: ExecutionEnvironmentNamePolicy,
     },
+    /// One delegable credential profile the executing node holds, named by
+    /// `profile_id` (the launch's slot). The names delivered are the
+    /// profile's own, sealed at admission; the policy states no names. The
+    /// principal the launch acts for needs the exact
+    /// `ryeos.use.credential_profile.<profile_id>` capability, which only the
+    /// executing node's operator issues.
+    CredentialProfile {
+        profile_id: String,
+    },
 }
 
 impl ExecutionEnvironmentPolicy {
@@ -89,7 +98,10 @@ impl ExecutionEnvironmentPolicy {
                 ..
             } => *include_operator_vault,
             Self::Vault { namespace, .. } => namespace == OPERATOR_VAULT_NAMESPACE,
-            Self::None | Self::Delegated { .. } | Self::ProviderEnvironment { .. } => false,
+            Self::None
+            | Self::Delegated { .. }
+            | Self::ProviderEnvironment { .. }
+            | Self::CredentialProfile { .. } => false,
         }
     }
 }
@@ -674,6 +686,10 @@ fn validate_environment_policy(
         ExecutionEnvironmentPolicy::ProviderEnvironment { name_policy } => {
             validate_environment_name_policy(name_policy, &validate_names)
         }
+        ExecutionEnvironmentPolicy::CredentialProfile { profile_id } => {
+            ryeos_state::credential_profile_slot::validate_delegable_profile_id(profile_id)?;
+            Ok(())
+        }
     }
 }
 
@@ -751,6 +767,9 @@ mod tests {
             ExecutionEnvironmentPolicy::ProviderEnvironment {
                 name_policy: declared(),
             },
+            ExecutionEnvironmentPolicy::CredentialProfile {
+                profile_id: "team".to_owned(),
+            },
             ExecutionEnvironmentPolicy::Delegated {
                 provider: "provider".to_owned(),
                 grant_id: "grant".to_owned(),
@@ -764,6 +783,52 @@ mod tests {
                 .environment
                 .exposes_operator_vault()
         );
+    }
+
+    #[test]
+    fn credential_profile_policy_is_project_independent_and_validates_its_slot() {
+        let mut policy = ExecutionPolicy::local_pinned_current_head(
+            ExecutionResponse::Accepted,
+            ryeos_state::project_identity::PushedProject::test_named("demo"),
+        );
+        policy.environment = ExecutionEnvironmentPolicy::CredentialProfile {
+            profile_id: "team-claude".to_owned(),
+        };
+        policy.validate().unwrap();
+        let value = serde_json::to_value(&policy).unwrap();
+        assert_eq!(value["environment"]["kind"], "credential_profile");
+        assert_eq!(value["environment"]["profile_id"], "team-claude");
+        assert_eq!(
+            serde_json::from_value::<ExecutionPolicy>(value.clone()).unwrap(),
+            policy
+        );
+        // The policy states no names: a name policy beside the slot is refused.
+        let mut with_names = value;
+        with_names["environment"]["name_policy"] = serde_json::json!({"kind": "declared_required"});
+        assert!(serde_json::from_value::<ExecutionPolicy>(with_names).is_err());
+        // Planted controls: a slot outside the delegable charset is refused.
+        for bad in ["", "Team", "a:b", "a.b"] {
+            policy.environment = ExecutionEnvironmentPolicy::CredentialProfile {
+                profile_id: bad.to_owned(),
+            };
+            assert!(policy.validate().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_changed_credential_profile_slot_changes_the_policy_digest() {
+        let policy = |profile: &str| {
+            let mut policy = ExecutionPolicy::local_pinned_current_head(
+                ExecutionResponse::Accepted,
+                ryeos_state::project_identity::PushedProject::test_named("demo"),
+            );
+            policy.environment = ExecutionEnvironmentPolicy::CredentialProfile {
+                profile_id: profile.to_owned(),
+            };
+            lillux::canonical_json(&serde_json::to_value(&policy).unwrap()).unwrap()
+        };
+        assert_eq!(policy("team"), policy("team"));
+        assert_ne!(policy("team"), policy("other"));
     }
 
     #[test]

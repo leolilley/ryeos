@@ -27,6 +27,7 @@ pub mod command_hub;
 pub mod command_invocation;
 pub mod command_service;
 pub mod credential_backup;
+pub mod credential_profile_values;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
 pub mod edit_counts;

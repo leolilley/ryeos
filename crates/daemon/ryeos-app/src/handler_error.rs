@@ -166,6 +166,19 @@ pub fn vault_name_handler_error(refusal: &crate::vault::VaultNameRefusal) -> Han
     }
 }
 
+/// The structured response for a refused delegated credential-profile slot or
+/// profile: the stable code, the sentence naming the cure and each fact as its
+/// own field, with the status the refusal states.
+pub fn credential_profile_handler_error(
+    refusal: &ryeos_state::credential_profile_slot::CredentialProfileRefusal,
+) -> HandlerError {
+    HandlerError::Structured {
+        code: refusal.code().to_owned(),
+        status: refusal.status(),
+        body: refusal.body(),
+    }
+}
+
 /// The structured response for a delivery refused because the recipient may
 /// not receive the node's own secrets and its principal has no envelope yet:
 /// 403, the stable code, and the names asked for.

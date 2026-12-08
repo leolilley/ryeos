@@ -207,6 +207,9 @@ handler_fns = ["list", "require_operator"]
 [services."credential-profiles/revoke"]
 handler_fns = ["revoke", "require_operator"]
 
+[services."credential-profiles/set-value"]
+handler_fns = ["set_value", "require_operator"]
+
 [services."endorsements/list"]
 handler_fns = ["list"]
 filter = ["caller_fingerprint("]

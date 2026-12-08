@@ -106,6 +106,14 @@ impl ExecutionPolicyResolution for ExecutionPolicy {
                     "provider environment authority is resolved only by node execution admission"
                 );
             }
+            // The profile's names and the principal's grant are judged only
+            // by node execution admission, which this local resolver does not
+            // perform.
+            ExecutionEnvironmentPolicy::CredentialProfile { .. } => {
+                anyhow::bail!(
+                    "credential profile authority is resolved only by node execution admission"
+                );
+            }
         };
         let child_policy = match child_policy {
             ChildProjectPolicy::Inherit => {
