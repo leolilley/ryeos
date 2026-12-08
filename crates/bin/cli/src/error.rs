@@ -220,6 +220,12 @@ fn transport_heading_and_fix(error: &CliTransportError) -> (&'static str, String
              wrote, readable by you"
                 .to_string(),
         ),
+        CliTransportError::Wallet { .. } => (
+            "WALLET REFUSED",
+            "the code names the wallet's refusal; run `ryeos agent status` to see whether \
+             your wallet agent is running and unlocked"
+                .to_string(),
+        ),
         CliTransportError::ClientKeyUnreadable { .. } => (
             "SIGNING KEY UNREADABLE",
             "point RYEOS_CLIENT_KEY at a readable key file, or unset it to use this node's \

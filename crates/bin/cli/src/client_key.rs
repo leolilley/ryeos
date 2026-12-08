@@ -92,17 +92,27 @@ pub fn operator_fingerprint(app_root: &Path) -> Result<String, CliError> {
     let path = client_signing_key_path(app_root)?;
     let fingerprint = crate::person_key::public_of(&path)
         .map_err(|error| {
-            refusal(format!(
-                "client_key_unreadable: the key {} cannot be read: {error:#}",
-                path.display()
-            ))
+            refusal(
+                format!(
+                    "client_key_unreadable: the key {} cannot be read: {error:#}",
+                    path.display()
+                ),
+                format!(
+                    "check that {} is a key file you hold and can read, or point \
+                     {CLIENT_KEY_ENV} at one",
+                    path.display()
+                ),
+            )
         })?
         .fingerprint;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
-        refusal(format!(
-            "operator_key_required: the node's signer registry cannot be read to check the \
-             signing key: {error}"
-        ))
+        refusal(
+            format!(
+                "operator_key_required: the node's signer registry cannot be read to check the \
+                 signing key: {error}"
+            ),
+            "run `ryeos node doctor` to see why the signer registry cannot be read",
+        )
     })?;
     operator_key_required(&fingerprint, &trust)?;
     Ok(fingerprint)
