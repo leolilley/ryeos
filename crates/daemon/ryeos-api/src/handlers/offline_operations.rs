@@ -129,6 +129,35 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
     }
 }
 
+/// A failed staging of a bundle-set update, as a structured answer: the code is
+/// a field, not text. A sweep in progress is retryable (`503`, `retryable`:
+/// true); any other staging failure is a refusal of this request as it stands.
+fn staging_error(error: anyhow::Error) -> HandlerError {
+    if error
+        .downcast_ref::<crate::maintenance::CasSweepRunning>()
+        .is_some()
+    {
+        return HandlerError::Structured {
+            code: "cas_sweep_running".to_owned(),
+            status: 503,
+            body: json!({
+                "code": "cas_sweep_running",
+                "message": format!("{error:#}"),
+                "retryable": true,
+            }),
+        };
+    }
+    HandlerError::Structured {
+        code: "bundle_set_update_staging_failed".to_owned(),
+        status: 400,
+        body: json!({
+            "code": "bundle_set_update_staging_failed",
+            "message": format!("{error:#}"),
+            "retryable": false,
+        }),
+    }
+}
+
 /// The key fingerprint behind an authenticated principal. Signed-HTTP
 /// principals are `fp:<fingerprint>`; a request names its signer by the bare
 /// fingerprint, so the two are compared in that one form.
@@ -196,9 +225,7 @@ pub async fn submit(
             &request,
         )
         .await
-        .map_err(|error| {
-            HandlerError::BadRequest(format!("bundle_set_update_staging_failed: {error:#}"))
-        })?;
+        .map_err(staging_error)?;
         Some(staged.body.request_digest)
     } else {
         None
@@ -377,5 +404,81 @@ mod tests {
         assert!(serde_json::from_value::<StopWhen>(json!("later")).is_err());
         let read: Result<ReadRequest, _> = serde_json::from_value(json!({ "extra": 1 }));
         assert!(read.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_staging_during_a_sweep_answers_a_retryable_structured_code() {
+        use ryeos_node::offline_operation::bundle_set_update::{
+            BundleSetUpdateArguments, CatalogRollback, ExactCoordinate, OPERATION_ID,
+        };
+        use ryeos_node::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
+
+        let _sweep = crate::maintenance::hold_sweep_for_test();
+        let dir = tempfile::tempdir().unwrap();
+        let operator = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
+        let node = Arc::new(
+            ryeos_node_runtime::identity::NodeIdentity::from_signing_key(
+                lillux::crypto::SigningKey::from_bytes(&[4; 32]),
+            )
+            .unwrap(),
+        );
+        let digest = |byte: char| std::iter::repeat_n(byte, 64).collect::<String>();
+        let arguments = BundleSetUpdateArguments {
+            catalog_remote: "registry".to_owned(),
+            catalog_namespace: "official".to_owned(),
+            coordinate: ExactCoordinate {
+                catalog_publication_attestation_hash: digest('1'),
+                catalog_publication_hash: digest('2'),
+                catalog_snapshot_hash: digest('3'),
+                set_attestation_hash: digest('4'),
+                set_hash: digest('5'),
+            },
+            expected_bundle_set: digest('6'),
+            catalog_rollback: CatalogRollback::Refused,
+        };
+        let request = SignedRequest::sign(
+            RequestBody {
+                schema: REQUEST_SCHEMA.to_owned(),
+                node_fingerprint: digest('c'),
+                signer_fingerprint: lillux::crypto::fingerprint(&operator.verifying_key()),
+                signer_grant_digest: None,
+                signer_origin_site_id: None,
+                operation: OPERATION_ID.to_owned(),
+                arguments: serde_json::to_value(arguments).unwrap(),
+                inputs: Default::default(),
+                expected_result: Default::default(),
+                precondition: Default::default(),
+                issued_at: "2026-12-08T00:00:00Z".to_owned(),
+                not_after: "2026-12-09T00:00:00Z".to_owned(),
+            },
+            &operator,
+        )
+        .unwrap();
+        let error =
+            crate::remote::bundle_set_update::stage_bundle_set_update(dir.path(), node, &request)
+                .await
+                .unwrap_err();
+        match staging_error(error) {
+            HandlerError::Structured { code, status, body } => {
+                assert_eq!(code, "cas_sweep_running");
+                assert_eq!(status, 503);
+                assert_eq!(body["code"], "cas_sweep_running");
+                assert_eq!(body["retryable"], true);
+            }
+            other => panic!("not a structured refusal: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn any_other_staging_failure_is_a_structured_non_retryable_refusal() {
+        match staging_error(anyhow::anyhow!("the remote is not pinned")) {
+            HandlerError::Structured { code, status, body } => {
+                assert_eq!(code, "bundle_set_update_staging_failed");
+                assert_eq!(status, 400);
+                assert_eq!(body["retryable"], false);
+                assert!(body["message"].as_str().unwrap().contains("not pinned"));
+            }
+            other => panic!("not a structured refusal: {other:?}"),
+        }
     }
 }

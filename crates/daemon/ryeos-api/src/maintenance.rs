@@ -1238,6 +1238,15 @@ impl Drop for StagingGuard {
     }
 }
 
+/// A sweep held for a test of what a staging does while one runs.
+#[cfg(test)]
+pub(crate) struct HeldSweep(#[allow(dead_code)] SweepGuard);
+
+#[cfg(test)]
+pub(crate) fn hold_sweep_for_test() -> HeldSweep {
+    HeldSweep(SweepGuard::begin().expect("no staging is in flight"))
+}
+
 /// Held by the sweep from before it reads the staged roots until it ends.
 struct SweepGuard;
 
