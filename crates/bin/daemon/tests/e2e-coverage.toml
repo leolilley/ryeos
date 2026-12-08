@@ -608,6 +608,10 @@ paths = ["crates/daemon/ryeos-api/src/handlers/**", "crates/daemon/ryeos-api/src
 # (principal_vault_unavailable) is covered by vault_name_ceiling_e2e. A
 # member-delegated START (from the member's own registered checkout) is NOT
 # covered: this case proves the operator-delegated form only.
+# The worker's model key and gateway address come from the target project's
+# .env: test scaffolding for the interim contract, to be replaced by a
+# credential-profile slot named in the start (row
+# delegated-worker-credential-slot); the slot is NOT covered here.
 [tests.remote_worker_run_accepted_e2e]
 covers = ["ryeos-api", "ryeos-claude-code-adapter", "ryeos-graph-runtime", "ryeos-node", "ryeos-node-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs", "crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs", "crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/vault.rs", "crates/tools/claude-code-adapter/src/stub.rs"]
