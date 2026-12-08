@@ -27,6 +27,8 @@ fn show_trust_notice(response: &Value) {
         // A notice that cannot be written must not fail the call it rode on.
         let _ = crate::tty::Console::detect(false).warning(&crate::tty::Diagnostic::warning(
             format!("notice: {notice}"),
+            "treat what this node runs as untrusted until its operator moves it off the \
+             development key",
         ));
     }
 }

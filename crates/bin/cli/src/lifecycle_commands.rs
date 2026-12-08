@@ -1483,7 +1483,7 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
                 } else {
                     "replaces"
                 },
-                args.section
+                section
             ))?;
         }
         if let Some(amendment) = &capacity_amendment {
