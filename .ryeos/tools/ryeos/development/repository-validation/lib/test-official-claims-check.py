@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T02:04:38Z:1bfbc1e4487943c0594a919dd45d35628d326cb09334a378fc081a74149256cb:aC8rdL6UtYkpKcRZRdidtxSSaoPpyKgiP+suWyCba3/EPydR9kSIazi3LHbmFRisBg5c45hdVs9NG+XO84PICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T04:31:12Z:741251574d68fd4eb5c06a6527744f969a1715a325241bb92e9dfc7642d71e52:Ad0UA+BIDB91PAf5kyOkPtvvvqMInv5DJ2aLhRDIOJJH+iFwPIT5Q/QFd92vWLl6tL6nHkKZjikTstNVOjEEBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -226,6 +226,17 @@ class Planted(unittest.TestCase):
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text("no envelope here\n")
         self.refused("no signature envelope recognised")
+
+    def test_a_bom_led_official_envelope_is_not_an_envelope(self):
+        # The node's own signature-line parser trims whitespace but not a
+        # leading U+FEFF, so it reads a BOM-led file as unsigned; this check
+        # agrees, and does not require the document for such a file.
+        self.not_required()
+        dev = Ed25519PrivateKey.generate()
+        self.plant_item("core/.ryeos/tools/dev.py", key=dev, fp=hashlib.sha256(raw_public(dev)).hexdigest())
+        item = self.plant_item("core/.ryeos/tools/bom.py", key=self.key, fp=self.fp)
+        item.write_bytes("\ufeff".encode("utf-8") + item.read_bytes())
+        self.assertEqual(self.run_check(), (0, "official publisher claims: not required by this tree"))
 
     def test_the_official_fingerprint_list_missing_is_refused(self):
         self.not_required()

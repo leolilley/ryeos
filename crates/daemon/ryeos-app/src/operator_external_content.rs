@@ -243,14 +243,7 @@ pub(crate) fn validate_consumer_fields(
     match (product_selections, product_owner_principal) {
         (Some(selections), Some(owner)) => {
             product_composition::validate_selection_batch(selections)?;
-            let fingerprint = owner.strip_prefix("fp:").ok_or_else(|| {
-                anyhow::anyhow!("selected binding product_owner_principal is not canonical")
-            })?;
-            if !lillux::valid_hash(fingerprint)
-                || fingerprint.bytes().any(|byte| byte.is_ascii_uppercase())
-            {
-                anyhow::bail!("selected binding product_owner_principal is not canonical");
-            }
+            validate_product_owner_principal(owner)?;
         }
         (Some(_), None) => {
             anyhow::bail!("selected binding requires an exact product_owner_principal")
@@ -605,6 +598,24 @@ fn require_in_place_proof(
     })
 }
 
+/// A selected binding's product owner must be an `fp:` principal with a
+/// canonical (lowercase) key fingerprint.
+fn validate_product_owner_principal(owner: &str) -> anyhow::Result<()> {
+    let fingerprint = owner.strip_prefix("fp:").ok_or_else(|| {
+        anyhow::anyhow!("selected binding product_owner_principal is not canonical")
+    })?;
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        anyhow::bail!("selected binding product_owner_principal is not canonical: {error}");
+    }
+    Ok(())
+}
+
+/// Whether an operator fingerprint is canonical (exactly 64 lowercase hex
+/// digits); a managed-activation caller that fails this is inconsistent.
+fn is_canonical_operator_fingerprint(operator_fingerprint: &str) -> bool {
+    lillux::crypto::Fingerprint::parse(operator_fingerprint).is_ok()
+}
+
 /// Import one already-verified managed-activation component from a node-owned
 /// descriptor-pinned staging directory. The caller must have resolved the
 /// signed activation config and authenticated the configured operator; this
@@ -620,7 +631,7 @@ pub fn import_managed_activation_component(
     use crate::managed_external_content::ManagedComponentStorage;
 
     let admitted_component = activation.component(&component.recipe.id)?;
-    if !lillux::valid_hash(operator_fingerprint)
+    if !is_canonical_operator_fingerprint(operator_fingerprint)
         || admitted_component.recipe != component.recipe
         || admitted_component.expected_manifest_hash != component.expected_manifest_hash
         || admitted_component.capture_bounds != component.capture_bounds
@@ -1044,7 +1055,7 @@ pub async fn bind_managed_activation_component(
     activation: &crate::managed_external_content::ResolvedManagedExternalContentActivation,
     request: BindRequest,
 ) -> anyhow::Result<BindResponse> {
-    if !lillux::valid_hash(&operator_fingerprint)
+    if !is_canonical_operator_fingerprint(&operator_fingerprint)
         || request.consumer_ref.as_deref() != Some(activation.document.consumer_ref.as_str())
         || request.consumer_kind != BindConsumerKind::InstalledBundle
     {
@@ -2302,6 +2313,24 @@ fn open_file_parent<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uppercase_product_owner_principal_is_refused_and_the_lowercase_form_is_accepted() {
+        let error = validate_product_owner_principal(&format!("fp:{}", "AB".repeat(32)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("selected binding product_owner_principal is not canonical: "),
+            "{error}"
+        );
+        validate_product_owner_principal(&format!("fp:{}", "ab".repeat(32))).unwrap();
+    }
+
+    #[test]
+    fn an_uppercase_operator_fingerprint_is_not_canonical_for_managed_activation() {
+        assert!(!is_canonical_operator_fingerprint(&"AB".repeat(32)));
+        assert!(is_canonical_operator_fingerprint(&"ab".repeat(32)));
+    }
 
     #[test]
     fn synchronous_import_roots_completed_manifest_not_each_blob() {

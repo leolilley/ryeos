@@ -14,8 +14,9 @@ use ryeos_engine::parsers::{ParseResultCache, ParserDispatcher, ParserRegistry};
 use ryeos_engine::trust::TrustStore;
 
 use crate::manifest::{
-    BundleManifestSource, derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
-    yaml_signature_envelope,
+    BundleManifestSource, MAX_BUNDLE_ITEM_FILE_BYTES, MAX_BUNDLE_MANIFEST_BYTES,
+    bundle_file_refusal, derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
+    read_bundle_file_bounded, read_bundle_text_bounded, yaml_signature_envelope,
 };
 
 mod structure;
@@ -301,7 +302,7 @@ fn take_signed_file(
     fingerprint: &str,
     held: &mut BTreeSet<String>,
 ) -> Result<()> {
-    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let bytes = read_bundle_file_bounded(path, MAX_BUNDLE_ITEM_FILE_BYTES)?;
     let Ok(content) = String::from_utf8(bytes) else {
         return Ok(());
     };
@@ -526,7 +527,9 @@ fn refuse_retired_manifest_signer(
     app_root: &Path,
     check: ManifestCheck,
 ) -> Result<()> {
-    let Ok(raw) = fs::read_to_string(ai_dir.join("manifest.yaml")) else {
+    let Ok(raw) =
+        read_bundle_text_bounded(&ai_dir.join("manifest.yaml"), MAX_BUNDLE_MANIFEST_BYTES)
+    else {
         return Ok(());
     };
     let envelope = SignatureEnvelope {
@@ -732,10 +735,16 @@ fn preflight_verify_bundle_in_context_inner(
                 continue;
             }
 
-            let content = match fs::read_to_string(&file_path) {
+            let content = match read_bundle_text_bounded(&file_path, MAX_BUNDLE_ITEM_FILE_BYTES) {
                 Ok(c) => c,
                 Err(e) => {
-                    failures.push(format!("{}: read failed: {e}", rel.display()));
+                    // An oversized item is fatal: return the typed refusal so
+                    // its code, path and limit reach the caller as fields
+                    // instead of being flattened into the failure text.
+                    if bundle_file_refusal(&e).is_some() {
+                        return Err(e);
+                    }
+                    failures.push(format!("{}: read failed: {e:#}", rel.display()));
                     continue;
                 }
             };
@@ -1050,8 +1059,7 @@ fn verify_manifest_signature_inner(
         bail!("manifest.yaml must be a regular file, not a symlink or directory");
     }
 
-    let raw = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("read manifest {}", manifest_path.display()))?;
+    let raw = read_bundle_text_bounded(&manifest_path, MAX_BUNDLE_MANIFEST_BYTES)?;
 
     let envelope = SignatureEnvelope {
         prefix: "#".to_string(),
@@ -1074,8 +1082,8 @@ fn verify_manifest_signature_inner(
     }
     let publisher_trust_path = source_path.join("PUBLISHER_TRUST.toml");
     if publisher_trust_path.is_file() {
-        let raw_trust_doc = fs::read_to_string(&publisher_trust_path)
-            .with_context(|| format!("read {}", publisher_trust_path.display()))?;
+        let raw_trust_doc =
+            read_bundle_text_bounded(&publisher_trust_path, MAX_BUNDLE_MANIFEST_BYTES)?;
         let trust_doc = ryeos_engine::trust::PublisherTrustDoc::parse(&raw_trust_doc)
             .map_err(|err| anyhow::anyhow!("invalid {}: {err}", publisher_trust_path.display()))?;
         if trust_doc.fingerprint == sig_header.signer_fingerprint
@@ -1165,8 +1173,8 @@ fn verify_manifest_signature_inner(
         // the manifest materialized from manifest.source.yaml. File mtimes
         // are never consulted (git checkout and copies make them arbitrary),
         // so install preflight and `node doctor` cannot disagree.
-        let source_raw = fs::read_to_string(&source_manifest_path)
-            .with_context(|| format!("read manifest source {}", source_manifest_path.display()))?;
+        let source_raw =
+            read_bundle_text_bounded(&source_manifest_path, MAX_BUNDLE_MANIFEST_BYTES)?;
         let source_body = lillux::signature::strip_signature_lines(&source_raw);
         let source_manifest: BundleManifestSource = serde_yaml::from_str(&source_body)
             .with_context(|| format!("parse manifest source {}", source_manifest_path.display()))?;
@@ -1547,8 +1555,7 @@ fn validate_node_config_item(
         bail!("not a .yaml or .yml node config item");
     }
 
-    let content = fs::read_to_string(file_path)
-        .with_context(|| format!("failed to read {}", file_path.display()))?;
+    let content = read_bundle_text_bounded(file_path, MAX_BUNDLE_ITEM_FILE_BYTES)?;
     let envelope = SignatureEnvelope {
         prefix: "#".into(),
         suffix: None,
@@ -2946,6 +2953,105 @@ allow_loopback_http: true
         assert!(error.to_string().contains("has no regular signed"));
     }
 
+    /// A body of `size` bytes that no YAML or TOML parser accepts, so a parse
+    /// would leave its own error text; the refusals below must carry only the
+    /// byte limit.
+    fn unparseable_body(size: u64) -> Vec<u8> {
+        let mut body = b"not: [valid\n".to_vec();
+        body.resize(usize::try_from(size).unwrap(), b'x');
+        body
+    }
+
+    #[test]
+    fn verify_manifest_refuses_an_oversized_manifest_before_any_parse() {
+        let layout = BundleLayout::new("test-bundle");
+        fs::write(
+            layout.ai_dir.join("manifest.yaml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES + 1),
+        )
+        .unwrap();
+        let ts = layout.trust_store();
+        let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("manifest.yaml"));
+        let msg = format!("{error:#}");
+        assert!(
+            msg.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
+            "{msg}"
+        );
+        assert!(!msg.contains("signature header"), "{msg}");
+        assert!(!msg.contains("did not find expected"), "{msg}");
+    }
+
+    #[test]
+    fn verify_manifest_reads_a_manifest_exactly_at_the_limit() {
+        let layout = BundleLayout::new("test-bundle");
+        fs::write(
+            layout.ai_dir.join("manifest.yaml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES),
+        )
+        .unwrap();
+        let ts = layout.trust_store();
+        let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let msg = format!("{error:#}");
+        assert!(!msg.contains("-byte limit"), "{msg}");
+        assert!(msg.contains("signature header"), "{msg}");
+    }
+
+    #[test]
+    fn verify_manifest_refuses_an_oversized_publisher_trust_document() {
+        let layout = BundleLayout::new("test-bundle");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+        );
+        fs::write(
+            layout.source.join("PUBLISHER_TRUST.toml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES + 1),
+        )
+        .unwrap();
+        let ts = layout.trust_store();
+        let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("PUBLISHER_TRUST.toml"));
+        let msg = format!("{error:#}");
+        assert!(
+            msg.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
+            "{msg}"
+        );
+        assert!(!msg.contains("invalid"), "{msg}");
+    }
+
+    #[test]
+    fn signed_file_scan_refuses_an_oversized_item_file_and_reads_one_at_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let envelope = SignatureEnvelope {
+            prefix: "#".to_string(),
+            suffix: None,
+            after_shebang: false,
+        };
+        let mut held = BTreeSet::new();
+        let at_limit = tmp.path().join("at-limit.yaml");
+        fs::write(&at_limit, unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES)).unwrap();
+        take_signed_file(&at_limit, &envelope, "fingerprint", &mut held).unwrap();
+        let over = tmp.path().join("over.yaml");
+        fs::write(&over, unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES + 1)).unwrap();
+        let error = take_signed_file(&over, &envelope, "fingerprint", &mut held).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
+        assert!(typed.path.ends_with("over.yaml"));
+        let msg = format!("{error:#}");
+        assert!(
+            msg.contains(&format!("{MAX_BUNDLE_ITEM_FILE_BYTES}-byte limit")),
+            "{msg}"
+        );
+        assert!(held.is_empty());
+    }
+
     fn add_real_preflight_fixture(
         layout: &BundleLayout,
         composer: &str,
@@ -2996,6 +3102,35 @@ optional: {}
         );
         assert!(msg.contains("items/demo.yaml"), "item path: {msg}");
         assert!(msg.contains("mode"), "field path: {msg}");
+    }
+
+    #[test]
+    fn preflight_returns_the_typed_refusal_for_an_oversized_item_file() {
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(
+            &layout,
+            IDENTITY_COMPOSER,
+            "root_type: mapping\nrequired: {}\noptional: {}\n",
+            serde_json::json!({}),
+        );
+        fs::write(
+            layout.ai_dir.join("items/demo.yaml"),
+            unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES + 1),
+        )
+        .unwrap();
+
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err();
+
+        let typed = bundle_file_refusal(&err).expect("typed refusal reaches the caller");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
+        assert!(typed.path.ends_with("items/demo.yaml"));
     }
 
     #[test]

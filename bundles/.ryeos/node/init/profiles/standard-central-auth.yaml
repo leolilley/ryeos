@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T22:04:09Z:d859c856c8c2b1230bfa508e160a9d849ee4734951ec135df05955e1c1b3d2a5:lJ5JRfSG3V7i5TvjMYbbBiLppRtalWmZYibg73ynXr18mNtI7NZvivRZCdB8dq5qfMC2HmIUGSS1ipQIaxEBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T14:49:40Z:38dcbffa230912894186978b818f7e53aa0e406cb8758330fadafb9b71874ceb:A75uTKBZsiXQsFxq0gLFqiC3D91Nh+nW8X4Bf3QLchWsNCAoN/qNN1+MYJCH9KpZiKl+nRmoKPvUpuP9A9XDCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -175,7 +175,13 @@ policies:
     item_authored_retention: allow
     minimum_terminal_for: null
   approval_ceiling:
-    schema: 1
+    schema: 2
+    # How long a pending worker approval request stays open, in milliseconds
+    # from the daemon accepting it. Required, with no daemon default: a policy
+    # that omits it is refused (`approval_ttl_undeclared`). 0 is allowed and
+    # means every request expires on acceptance, so approvals are effectively
+    # refused. At most seven days.
+    request_ttl_ms: 900000
     # Which classes of worker approval request an owner may accept on this node.
     # Narrow-only: `allow` still needs the admitted profile to allow it, and
     # `refuse` is final. A class not listed is refused, so no class is accepted
@@ -419,6 +425,37 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # Which key storage satisfies each key role and each named workload. A host
+  # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
+  # secret in the host platform's secret store) and memory_only; a role whose
+  # need the host cannot meet is refused, everything else runs. A node's own
+  # keys accept platform_held; the publisher keys never do.
+  key_custody:
+    schema: 1
+    operator_recovery: any_active_record_key
+    roles:
+      identity:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      vault:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      authoring:
+        - hardware_sealed
+        - operator_unlocked
+        - platform_held
+      publisher:
+        - hardware_sealed
+        - operator_unlocked
+      operator:
+        - hardware_sealed
+        - operator_unlocked
+      official_publisher:
+        - hardware_sealed
+        - operator_unlocked
+    workloads: {}
   # Operator grants of host-direct execution, per exact item. Empty by
   # default, so nothing runs on the host. Changed only by the operator-signed
   # `node.policy-apply` (`ryeos node host-access grant|revoke`).

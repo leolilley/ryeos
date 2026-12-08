@@ -15,6 +15,7 @@ async fn main() {
     let cli = dispatcher::Cli::parse();
     init_tracing(cli.debug);
     let console = tty::Console::detect(dispatcher::forces_plain_output(&cli.rest));
+    let json_requested = dispatcher::json_output_requested(&cli.rest);
 
     match dispatcher::run(cli, &console).await {
         Ok(()) => std::process::exit(0),
@@ -26,6 +27,9 @@ async fn main() {
             let code = e.exit_code();
             if !matches!(e, error::CliError::Reported { .. }) {
                 let _ = console.error(&e.diagnostic());
+                if json_requested {
+                    let _ = tty::write_json(&e.json_error());
+                }
             }
             std::process::exit(code);
         }

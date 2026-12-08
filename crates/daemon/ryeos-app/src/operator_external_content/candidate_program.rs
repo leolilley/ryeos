@@ -100,16 +100,20 @@ impl CandidateProgramRequest {
         }
         if let Some(remote) = &self.remote_testimony {
             remote.acceptance().validate()?;
-            ensure!(
-                remote
-                    .owner_principal
-                    .strip_prefix("fp:")
-                    .is_some_and(lillux::valid_hash),
-                "remote testimony owner must be a fingerprint principal"
-            );
+            validate_remote_testimony_owner(&remote.owner_principal)?;
         }
         Ok(())
     }
+}
+
+/// A remote testimony owner must be an `fp:` principal with a canonical
+/// (lowercase) key fingerprint.
+fn validate_remote_testimony_owner(owner_principal: &str) -> anyhow::Result<()> {
+    let owner = owner_principal.strip_prefix("fp:").unwrap_or_default();
+    if let Err(error) = lillux::crypto::Fingerprint::parse(owner) {
+        bail!("remote testimony owner must be a fingerprint principal: {error}");
+    }
+    Ok(())
 }
 
 /// The emitted document: the program `compose` reads and the matching binding
@@ -387,6 +391,18 @@ mod tests {
 
     fn owner() -> String {
         format!("fp:{}", "9".repeat(64))
+    }
+
+    #[test]
+    fn an_uppercase_remote_testimony_owner_is_refused_and_the_lowercase_form_is_accepted() {
+        let error = validate_remote_testimony_owner(&format!("fp:{}", "AB".repeat(32)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("remote testimony owner must be a fingerprint principal"),
+            "{error}"
+        );
+        validate_remote_testimony_owner(&format!("fp:{}", "ab".repeat(32))).unwrap();
     }
 
     #[test]

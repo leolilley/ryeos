@@ -74,11 +74,17 @@ fn typed(fingerprint: &str) -> String {
     key_id(fingerprint).unwrap_or_else(|_| fingerprint.to_owned())
 }
 
+/// Whether a grant's fingerprint, with or without its `fp:` prefix, is a
+/// canonical key fingerprint (exactly 64 lowercase hex digits).
+fn is_canonical_fingerprint(fingerprint: &str) -> bool {
+    lillux::crypto::Fingerprint::parse(bare(fingerprint)).is_ok()
+}
+
 fn visible(state: &AppState, reach: &Reach, fingerprint: &str) -> bool {
     match reach {
         Reach::Everything => true,
         Reach::Owner(owner) => {
-            lillux::valid_hash(bare(fingerprint))
+            is_canonical_fingerprint(fingerprint)
                 && ryeos_app::project_owner::owner_for(state, fingerprint)
                     .is_ok_and(|resolved| resolved.principal.to_string() == *owner)
         }
@@ -280,3 +286,18 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::is_canonical_fingerprint;
+
+    #[test]
+    fn an_uppercase_fingerprint_is_not_canonical_and_the_lowercase_form_is() {
+        let upper = "AB".repeat(32);
+        let lower = "ab".repeat(32);
+        assert!(!is_canonical_fingerprint(&upper));
+        assert!(!is_canonical_fingerprint(&format!("fp:{upper}")));
+        assert!(is_canonical_fingerprint(&lower));
+        assert!(is_canonical_fingerprint(&format!("fp:{lower}")));
+    }
+}

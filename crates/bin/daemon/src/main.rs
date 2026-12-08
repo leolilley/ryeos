@@ -11238,7 +11238,7 @@ mod node_capability_report_reader_tests {
         let text = error
             .downcast_ref::<NodeRequirementRefused>()
             .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-            .0
+            .message
             .clone();
         assert!(
             text.contains(&format!(
@@ -11260,18 +11260,27 @@ mod node_capability_report_reader_tests {
             && !ryeos_app::node_requirement_admission::is_report_unreadable(error)
     }
 
+    fn refusal_code(error: &anyhow::Error) -> &'static str {
+        error
+            .downcast_ref::<NodeRequirementRefused>()
+            .map(|refused| refused.code.as_str())
+            .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
+    }
+
     #[test]
     fn a_report_that_cannot_stand_is_refused_and_only_unreadable_io_is_retryable() {
         // No report recorded: a refusal, not a transient read failure.
         let empty = tempfile::tempdir().unwrap();
         let error = admit_login(&node_reading(empty.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_absent");
 
         // A report from another policy generation: a refusal.
         let overwritten = tempfile::tempdir().unwrap();
         record_report(overwritten.path(), "sha256:another-daemon-generation");
         let error = admit_login(&node_reading(overwritten.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
 
         // A report whose content no longer matches its digest: a refusal.
         let tampered = tempfile::tempdir().unwrap();
@@ -11283,6 +11292,7 @@ mod node_capability_report_reader_tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let error = admit_login(&node_reading(tampered.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
         assert!(
             format!("{error:#}").contains("digest does not match"),
             "{error:#}"

@@ -512,6 +512,10 @@ covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
+[tests.node_descriptor_e2e]
+covers = ["ryeos-api"]
+paths = ["crates/daemon/ryeos-api/src/published/node.rs", "crates/daemon/ryeos-api/src/remote/descriptor.rs", "crates/daemon/ryeos-api/src/remote/descriptor_fetch.rs", "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs"]
+
 [tests.operator_service_graph_caller_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/operator_authority.rs"]
@@ -593,6 +597,20 @@ paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeo
 [tests.records_read_e2e]
 covers = ["ryeos-core-tools"]
 paths = ["crates/daemon/ryeos-api/src/handlers/**", "crates/daemon/ryeos-api/src/read_envelope/**", "crates/state/ryeos-state/src/locators.rs"]
+
+# Process-scope job only (isolation): a Development, non-hosted node under the
+# Controller placement as the target. Hosted placement (the trusted
+# process-group lane) is not covered. The forwarded principal is pinned as an
+# Operator signer in the target's registry: the test proves the operator's own
+# delegation to its second node, not a member path, and the grant holds no
+# operator or credential-write scope. The non-signer refusal
+# (principal_vault_unavailable) is covered by vault_name_ceiling_e2e. A
+# member-delegated START (from the member's own registered checkout) is NOT
+# covered: this case proves the operator-delegated form only.
+[tests.remote_worker_run_accepted_e2e]
+covers = ["ryeos-api", "ryeos-claude-code-adapter", "ryeos-graph-runtime", "ryeos-node", "ryeos-node-runtime", "ryeos-vault"]
+paths = ["crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/vault.rs"]
+isolation = "process_scope"
 
 [tests.remote_delegation_e2e]
 covers = ["ryeos-api", "ryeos-knowledge-runtime", "ryeos-node", "ryeos-node-runtime"]
@@ -828,6 +846,7 @@ paths = [
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
+    "crates/bin/daemon/tests/remote_worker_run_accepted_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",

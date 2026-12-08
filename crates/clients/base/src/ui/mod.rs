@@ -24,6 +24,7 @@ pub mod dto;
 pub mod effect;
 pub mod event;
 pub mod field;
+pub mod hero;
 pub mod keymap;
 pub mod layout_preferences;
 pub mod local_projection;

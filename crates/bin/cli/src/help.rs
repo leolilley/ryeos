@@ -400,9 +400,11 @@ fn build_top_level_help(
                     .collect::<Vec<_>>(),
             ),
             Err(err) => {
-                warning = Some(crate::tty::Diagnostic::warning(format!(
-                    "installed node config failed verification: {err:#}"
-                )));
+                warning = Some(crate::tty::Diagnostic::warning(
+                    format!("installed node config failed verification: {err:#}"),
+                    "help lists the installed commands instead; run `ryeos node doctor` to see \
+                     what failed",
+                ));
                 None
             }
         }
@@ -1134,7 +1136,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         "node policy-apply" => (
             "ryeos node policy-apply",
             "Validate and atomically install an operator-authored node policy on a stopped node",
-            "ryeos node policy-apply <section> <source.yaml> [--json] [--app-root <DIR>]",
+            "ryeos node policy-apply (<section> <source.yaml> | --accept-shipped <section>...) [--json] [--app-root <DIR>]",
         ),
         "identity" => (
             "ryeos identity",

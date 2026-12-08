@@ -281,6 +281,39 @@ fn is_route_invoker_principal(principal: &str) -> bool {
     })
 }
 
+/// The outcome for a principal whose bare form is not a canonical key
+/// fingerprint (an uppercase fingerprint is not one), or `None` when it is
+/// one and its grant must be judged. A route invoker's principal holds no
+/// grant, so membership has nothing to judge, but a launch sealed for a
+/// member must still act for a key. Any other principal is refused.
+fn judge_principal_naming_no_key(
+    acting_fingerprint: &str,
+    sealed_member_class: Option<&str>,
+) -> Option<Result<Option<MemberLaunch>, MembershipJudgementError>> {
+    let fingerprint = acting_fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(acting_fingerprint);
+    if lillux::crypto::Fingerprint::parse(fingerprint).is_ok() {
+        return None;
+    }
+    if !is_route_invoker_principal(acting_fingerprint) {
+        return Some(Err(MembershipJudgementError::Refused(
+            MembershipRefusal::PrincipalUnrecognised {
+                principal: acting_fingerprint.to_owned(),
+            },
+        )));
+    }
+    Some(match sealed_member_class {
+        None => Ok(None),
+        Some(_) => Err(MembershipJudgementError::Refused(
+            MembershipRefusal::GrantNotLive {
+                reason: "the launch was admitted for a member, and its principal names no key"
+                    .into(),
+            },
+        )),
+    })
+}
+
 /// A member launch the gate admitted: its current class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberLaunch {
@@ -311,20 +344,8 @@ pub fn admit_member_launch(
     // Only a key's fingerprint can name a grant. A route invoker's principal
     // holds no grant, so membership has nothing to judge, but a launch sealed
     // for a member must still act for a key. Any other principal is refused.
-    if !lillux::valid_hash(fingerprint) {
-        if !is_route_invoker_principal(acting_fingerprint) {
-            return Err(MembershipJudgementError::Refused(
-                MembershipRefusal::PrincipalUnrecognised {
-                    principal: acting_fingerprint.to_owned(),
-                },
-            ));
-        }
-        return match sealed_member_class {
-            None => Ok(None),
-            Some(_) => Err(not_live(
-                "the launch was admitted for a member, and its principal names no key".into(),
-            )),
-        };
+    if let Some(outcome) = judge_principal_naming_no_key(acting_fingerprint, sealed_member_class) {
+        return outcome;
     }
     let grant = match ryeos_node_runtime::identity::load_verified_authorized_key(
         fingerprint,
@@ -492,6 +513,21 @@ pub fn admit_member_callback_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uppercase_key_fingerprint_falls_into_the_non_key_branch() {
+        let upper = format!("fp:{}", "AB".repeat(32));
+        match judge_principal_naming_no_key(&upper, None) {
+            Some(Err(MembershipJudgementError::Refused(
+                MembershipRefusal::PrincipalUnrecognised { principal },
+            ))) => assert_eq!(principal, upper),
+            other => panic!("an uppercase fingerprint is not a key: {other:?}"),
+        }
+        assert!(
+            judge_principal_naming_no_key(&format!("fp:{}", "ab".repeat(32)), None).is_none(),
+            "a lowercase fingerprint is a key and its grant is judged"
+        );
+    }
 
     #[test]
     fn a_launch_capability_is_refused_only_on_a_non_enforcing_class() {

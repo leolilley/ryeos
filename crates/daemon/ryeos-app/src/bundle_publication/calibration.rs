@@ -86,7 +86,9 @@ impl AuthorityCalibrationLane {
             .owner_principal
             .strip_prefix("fp:")
             .with_context(|| format!("{label} calibration owner is not a fingerprint principal"))?;
-        validate_calibration_hash(&format!("{label} calibration owner"), fingerprint)?;
+        if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+            bail!("{label} calibration owner must be a lowercase sha256 digest: {error}");
+        }
         validate_calibration_hash(
             &format!("{label} qualification attestation"),
             &self.qualification_attestation_hash,
@@ -121,6 +123,15 @@ pub struct AuthorityCalibrationEvidence {
     pub execution_environment: CalibrationEnvironmentEvidence,
 }
 
+/// The measuring node's signer must be a canonical (lowercase) key
+/// fingerprint.
+fn validate_node_signer_fingerprint(fingerprint: &str) -> anyhow::Result<()> {
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("calibration node signer must be a lowercase sha256 digest: {error}");
+    }
+    Ok(())
+}
+
 impl AuthorityCalibrationEvidence {
     pub fn validate(&self) -> anyhow::Result<()> {
         self.execution_environment.validate()?;
@@ -128,7 +139,7 @@ impl AuthorityCalibrationEvidence {
             bail!("authority calibration evidence schema is not current");
         }
         validate_calibration_hash("calibration source snapshot", &self.source_snapshot_hash)?;
-        validate_calibration_hash("calibration node signer", &self.node_signer_fingerprint)?;
+        validate_node_signer_fingerprint(&self.node_signer_fingerprint)?;
         let image = self
             .substrate_image_digest
             .strip_prefix("sha256:")
@@ -370,6 +381,18 @@ mod tests {
     }
 
     #[test]
+    fn an_uppercase_node_signer_fingerprint_is_refused_and_the_lowercase_form_is_accepted() {
+        let error = validate_node_signer_fingerprint(&"AB".repeat(32))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("calibration node signer must be a lowercase sha256 digest"),
+            "{error}"
+        );
+        validate_node_signer_fingerprint(&"ab".repeat(32)).unwrap();
+    }
+
+    #[test]
     fn environment_use_map_is_exact_and_bounded() {
         let valid = environment();
         valid.validate().unwrap();
@@ -412,6 +435,28 @@ mod tests {
         let mut policy = valid;
         policy.platform.qualification_policy_item_hash = hash('A');
         assert!(policy.validate().is_err());
+    }
+
+    #[test]
+    fn an_uppercase_lane_owner_is_refused_while_the_attestation_digest_check_stays() {
+        let lane = |owner: String, attestation: String| AuthorityCalibrationLane {
+            owner_principal: owner,
+            qualification_attestation_hash: attestation,
+        };
+        lane(format!("fp:{}", hash('c')), hash('b'))
+            .validate("portable")
+            .unwrap();
+        let error = lane(format!("fp:{}", hash('C')), hash('b'))
+            .validate("portable")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("portable calibration owner"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        let error = lane(format!("fp:{}", hash('c')), hash('B'))
+            .validate("portable")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("qualification attestation"), "{error}");
     }
 
     #[test]

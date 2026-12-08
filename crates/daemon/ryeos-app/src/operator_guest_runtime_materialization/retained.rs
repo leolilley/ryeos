@@ -74,16 +74,23 @@ impl MaterializationClaimEvidence {
                 && self.checked_trusted_publishers.len() <= 16,
             "materialization checked publisher set is invalid"
         );
-        let mut previous: Option<&str> = None;
-        for signer in &self.checked_trusted_publishers {
-            ensure!(
-                lillux::valid_hash(signer) && previous.is_none_or(|value| value < signer.as_str()),
-                "materialization checked publishers are not canonical and sorted"
-            );
-            previous = Some(signer);
-        }
-        Ok(())
+        ensure_canonical_sorted_publishers(&self.checked_trusted_publishers)
     }
+}
+
+/// Every checked publisher must be a canonical (lowercase) key fingerprint,
+/// and the set strictly ascending.
+fn ensure_canonical_sorted_publishers(publishers: &[String]) -> Result<()> {
+    let mut previous: Option<&str> = None;
+    for signer in publishers {
+        ensure!(
+            lillux::crypto::Fingerprint::parse(signer).is_ok()
+                && previous.is_none_or(|value| value < signer.as_str()),
+            "materialization checked publishers are not canonical and sorted"
+        );
+        previous = Some(signer);
+    }
+    Ok(())
 }
 
 pub(super) struct VerifiedMaterializationTestimony {
@@ -395,4 +402,21 @@ pub(super) fn load_object_bounded(
         "retained materialization CAS object is not canonical JSON"
     );
     Ok(value)
+}
+
+#[cfg(test)]
+mod checked_publisher_tests {
+    use super::ensure_canonical_sorted_publishers;
+
+    #[test]
+    fn an_uppercase_checked_publisher_is_refused_and_the_lowercase_form_is_accepted() {
+        let error = ensure_canonical_sorted_publishers(&["AB".repeat(32)])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "materialization checked publishers are not canonical and sorted"
+        );
+        ensure_canonical_sorted_publishers(&["ab".repeat(32)]).unwrap();
+    }
 }

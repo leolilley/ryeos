@@ -20,8 +20,11 @@ use ryeos_engine::trust::TrustStore;
 use crate::error::CliError;
 use crate::transport::signing::{CLIENT_KEY_ENV, client_signing_key_path};
 
-fn refusal(detail: String) -> CliError {
-    CliError::Local { detail }
+fn refusal(detail: String, fix: impl Into<String>) -> CliError {
+    CliError::Local {
+        detail,
+        fix: fix.into(),
+    }
 }
 
 /// The operator-key requirement for a key with this fingerprint under this
@@ -30,12 +33,14 @@ pub fn operator_key_required(fingerprint: &str, trust: &TrustStore) -> Result<()
     if ryeos_engine::trust::is_active_operator(fingerprint, trust) {
         return Ok(());
     }
-    Err(refusal(format!(
-        "operator_key_required: this command acts on the node's own files and needs the \
-         node's operator key, but {CLIENT_KEY_ENV} selects key {fingerprint}, which is not an \
-         active operator signer of this node. Run it without {CLIENT_KEY_ENV}, as the \
-         operator"
-    )))
+    Err(refusal(
+        format!(
+            "operator_key_required: this command acts on the node's own files and needs the \
+             node's operator key, but {CLIENT_KEY_ENV} selects key {fingerprint}, which is not \
+             an active operator signer of this node"
+        ),
+        format!("run it without {CLIENT_KEY_ENV}, as the operator"),
+    ))
 }
 
 /// Require that the key this process acts with is the node's active operator
@@ -46,18 +51,26 @@ pub fn require_operator_key(app_root: &Path) -> Result<(), CliError> {
     }
     let path = client_signing_key_path(app_root)?;
     let key = lillux::crypto::load_signing_key(&path).map_err(|error| {
-        refusal(format!(
-            "client_key_unreadable: the key {} selected by {CLIENT_KEY_ENV} cannot be loaded: \
-             {error:#}",
-            path.display()
-        ))
+        refusal(
+            format!(
+                "client_key_unreadable: the key {} selected by {CLIENT_KEY_ENV} cannot be \
+                 loaded: {error:#}",
+                path.display()
+            ),
+            format!(
+                "point {CLIENT_KEY_ENV} at a readable key file, or unset it to act as the operator"
+            ),
+        )
     })?;
     let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
-        refusal(format!(
-            "operator_key_required: the node's signer registry cannot be read to check the \
-             selected key: {error}"
-        ))
+        refusal(
+            format!(
+                "operator_key_required: the node's signer registry cannot be read to check the \
+                 selected key: {error}"
+            ),
+            crate::error::fix::NODE,
+        )
     })?;
     operator_key_required(&fingerprint, &trust)
 }
@@ -82,16 +95,25 @@ fn require_active_operator(
 pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::SigningKey, CliError> {
     let path = client_signing_key_path(app_root)?;
     let key = lillux::crypto::load_signing_key(&path).map_err(|error| {
-        refusal(format!(
-            "client_key_unreadable: the signing key {} cannot be loaded: {error:#}",
-            path.display()
-        ))
+        refusal(
+            format!(
+                "client_key_unreadable: the signing key {} cannot be loaded: {error:#}",
+                path.display()
+            ),
+            format!(
+                "check that the key file is readable, or unset {CLIENT_KEY_ENV} to sign with the \
+                 operator key"
+            ),
+        )
     })?;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
-        refusal(format!(
-            "operator_key_required: the node's signer registry cannot be read to check the \
-             signing key: {error}"
-        ))
+        refusal(
+            format!(
+                "operator_key_required: the node's signer registry cannot be read to check the \
+                 signing key: {error}"
+            ),
+            crate::error::fix::NODE,
+        )
     })?;
     require_active_operator(&key, &trust)?;
     Ok(key)

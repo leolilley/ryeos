@@ -13,6 +13,7 @@ pub mod host_access;
 pub mod hosted;
 pub mod ingest_ignore;
 pub mod isolation;
+pub mod key_custody;
 pub mod known_public_trust;
 pub mod launch_trust;
 pub mod maintenance;
