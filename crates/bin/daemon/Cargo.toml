@@ -248,3 +248,8 @@ path = "tests/bundle_release_bootstrap_e2e.rs"
 [[test]]
 name = "job_memory_limit_e2e"
 path = "tests/job_memory_limit_e2e.rs"
+
+# needs a process-scope enclosure and the claude-code bundle: routed by its coverage entry (isolation) to the process-scope job.
+[[test]]
+name = "remote_worker_run_accepted_e2e"
+path = "tests/remote_worker_run_accepted_e2e.rs"

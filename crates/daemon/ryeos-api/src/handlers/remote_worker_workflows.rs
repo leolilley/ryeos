@@ -680,13 +680,7 @@ async fn drive_operation(
             recovery_family,
         )?;
         let had_launch_contact = progress.target_request_digest.is_some();
-        if progress
-            .workflow_digest
-            .as_deref()
-            .is_some_and(|digest| digest != compiled.digest)
-        {
-            bail!("remote-worker workflow recompilation differs from retained launch contact");
-        }
+        ensure_retained_contact_matches(progress.workflow_digest.as_deref(), &compiled.digest)?;
         progress.workflow_digest = Some(compiled.digest.clone());
         let parameters = compiled.parameters.clone();
         let execution_policy = exact_snapshot_execution_policy(snapshot_hash)?;
@@ -702,13 +696,10 @@ async fn drive_operation(
             "target_product_selections": operation.target_product_selections,
             "target_product_selections_digest": operation.target_product_selections_digest,
         }))?;
-        if progress
-            .target_request_digest
-            .as_deref()
-            .is_some_and(|digest| digest != request_digest)
-        {
-            bail!("remote-worker workflow recompilation differs from retained launch contact");
-        }
+        ensure_retained_contact_matches(
+            progress.target_request_digest.as_deref(),
+            &request_digest,
+        )?;
         progress.target_request_digest = Some(request_digest.clone());
         reconcile_launch_acceptance(
             &state,
@@ -938,6 +929,25 @@ async fn drive_operation(
             Err(typed_remote_http_refusal(error))
         }
     }
+}
+
+/// Stable code of the refusal for a retained workflow whose launch contact
+/// was computed over a different workflow, policy or request than the one the
+/// current source compiles. The cure is to start the workflow again.
+const RETAINED_CONTACT_DIFFERS_CODE: &str = "remote_worker_retained_contact_differs";
+
+/// `Ok` when nothing was retained or the retained digest equals the
+/// recompiled one; otherwise the typed 409 refusal.
+fn ensure_retained_contact_matches(retained: Option<&str>, recompiled: &str) -> Result<()> {
+    if retained.is_some_and(|digest| digest != recompiled) {
+        return Err(anyhow::Error::new(typed_refusal(
+            RETAINED_CONTACT_DIFFERS_CODE,
+            409,
+            "remote-worker workflow recompilation differs from retained launch contact; \
+             cancel this workflow operation and start the workflow again",
+        )));
+    }
+    Ok(())
 }
 
 /// A target node's HTTP refusal (no grant, a missing scope, a rejected
@@ -1531,7 +1541,8 @@ async fn verify_target_launch(
                 .join(".env")
                 .display()
         ),
-        include_operator_vault: true,
+        // START's launch policy does not expose the operator vault.
+        include_operator_vault: false,
         recipient_principal: String::new(),
         recipient_scopes: Vec::new(),
         name_authority: ryeos_state::objects::EnvironmentNameAuthority::DeclaredRequired,
@@ -2931,12 +2942,21 @@ fn completion_pending_response(operation: &Operation, progress: &Progress) -> Va
 }
 
 fn workflow_error_is_retryable(error: &anyhow::Error) -> bool {
-    !error.chain().any(|cause| {
-        cause.downcast_ref::<TargetLaunchTerminal>().is_some()
-            || cause
-                .downcast_ref::<TargetWorkflowTerminalInvalid>()
-                .is_some()
-    })
+    // A retained launch contact over another digest repeats on every retry:
+    // only starting the workflow again cures it. Judged by the structured
+    // code, never by message text.
+    let contact_differs = matches!(
+        crate::handler_error::extract_handler_error(error),
+        Some(crate::handler_error::HandlerError::Structured { code, .. })
+            if code == RETAINED_CONTACT_DIFFERS_CODE
+    );
+    !contact_differs
+        && !error.chain().any(|cause| {
+            cause.downcast_ref::<TargetLaunchTerminal>().is_some()
+                || cause
+                    .downcast_ref::<TargetWorkflowTerminalInvalid>()
+                    .is_some()
+        })
 }
 
 fn bounded_error(value: &str) -> String {
@@ -3011,11 +3031,23 @@ fn exact_snapshot_execution_policy(
     let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { source, .. } =
         &mut policy.project
     else {
-        unreachable!("local pinned-capture constructor is pinned")
+        bail!("the local pinned-capture policy is not pinned");
     };
     *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
         hash: snapshot_hash.to_owned(),
     };
+    // The workflow's worker takes its credential from the target's own
+    // profile, never from the target operator's vault, so the launch does not
+    // ask for operator-vault exposure (which would need the operator-vault
+    // capability from the delegated principal).
+    let ryeos_app::execution_policy::ExecutionEnvironmentPolicy::ProjectOverlay {
+        include_operator_vault,
+        ..
+    } = &mut policy.environment
+    else {
+        bail!("the local pinned-capture policy does not use a project overlay");
+    };
+    *include_operator_vault = false;
     policy.validate()?;
     Ok(policy)
 }
@@ -3130,6 +3162,78 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_retained_contact_over_another_digest_is_a_typed_refusal() {
+        // Nothing retained, or the same digest: accepted.
+        ensure_retained_contact_matches(None, "new").unwrap();
+        ensure_retained_contact_matches(Some("new"), "new").unwrap();
+        // A START retained before a policy change carries the old digest.
+        let refused = ensure_retained_contact_matches(Some("old"), "new").unwrap_err();
+        match crate::handler_error::extract_handler_error(&refused) {
+            Some(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "remote_worker_retained_contact_differs");
+                assert_eq!(status, 409);
+                assert_eq!(body["code"], "remote_worker_retained_contact_differs");
+                assert_eq!(body["retryable"], false);
+            }
+            other => panic!("unexpected extraction: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_retained_contact_mismatch_settles_the_job_as_not_retryable() {
+        let refused = ensure_retained_contact_matches(Some("old"), "new").unwrap_err();
+        assert!(!workflow_error_is_retryable(&refused));
+        // The typed code is still found under added context.
+        assert!(!workflow_error_is_retryable(
+            &refused.context("drive remote-worker workflow")
+        ));
+        // Controls: an ordinary transient failure stays retryable, and a
+        // terminal target launch is still not.
+        assert!(workflow_error_is_retryable(&anyhow::anyhow!(
+            "target launch contact timed out"
+        )));
+        assert!(!workflow_error_is_retryable(&anyhow::Error::new(
+            TargetLaunchTerminal("failed".to_owned())
+        )));
+    }
+
+    #[test]
+    fn start_launch_policy_does_not_expose_the_operator_vault() {
+        let policy = exact_snapshot_execution_policy(&"a".repeat(64)).unwrap();
+        assert!(!policy.environment.exposes_operator_vault());
+        // A plain local pinned capture still exposes it: only START's policy
+        // changes.
+        let plain = ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+            ryeos_app::execution_policy::ExecutionResponse::Accepted,
+        );
+        assert!(plain.environment.exposes_operator_vault());
+        // Nothing else differs from the local pinned capture except the
+        // named snapshot source and the overlay's vault flag.
+        let mut expected = plain.clone();
+        if let ryeos_app::execution_policy::ProjectExecutionPolicy::Pinned { source, .. } =
+            &mut expected.project
+        {
+            *source = ryeos_app::execution_policy::PinnedSource::Snapshot {
+                hash: "a".repeat(64),
+            };
+        }
+        if let ryeos_app::execution_policy::ExecutionEnvironmentPolicy::ProjectOverlay {
+            include_operator_vault,
+            ..
+        } = &mut expected.environment
+        {
+            *include_operator_vault = false;
+        }
+        assert_eq!(
+            serde_json::to_value(&policy).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert_eq!(policy.response, plain.response);
+        assert_eq!(policy.ownership, plain.ownership);
+        assert_eq!(policy.recovery, plain.recovery);
+    }
+
     #[test]
     fn target_http_refusal_becomes_structured_with_status_and_remote_code() {
         let error = anyhow::Error::new(crate::remote::client::RemoteHttpError {

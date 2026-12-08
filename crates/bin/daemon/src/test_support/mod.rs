@@ -1169,6 +1169,29 @@ impl DaemonHarness {
         .await
     }
 
+    /// [`start_fast_development_with`] with an explicit node and operator
+    /// identity, for a second node of a cross-node test that needs the
+    /// Development composition (the hosted coding worker bundles).
+    pub async fn start_fast_development_with_node_and_user_keys<S, F>(
+        node_key: SigningKey,
+        user_key: SigningKey,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::Development,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     async fn start_fast_with_optional_identities<S, F>(
         node_key: Option<SigningKey>,
         user_key: Option<SigningKey>,
