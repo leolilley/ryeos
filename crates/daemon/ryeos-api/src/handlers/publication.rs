@@ -51,6 +51,18 @@ fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
     }
 }
 
+/// The bare key fingerprint of a caller principal, which must be `fp:` and a
+/// canonical (lowercase) fingerprint.
+fn caller_fingerprint(principal: &str) -> HandlerResult<&str> {
+    let fingerprint = principal.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        HandlerError::BadRequest(format!(
+            "the caller is not a fingerprinted principal: {error}"
+        ))
+    })?;
+    Ok(fingerprint)
+}
+
 /// The calling operator's fingerprint, without the `fp:` prefix. The caller
 /// must be an active operator in the signer registry and must be the node's
 /// own operator, not a forwarded request.
@@ -62,13 +74,7 @@ pub(crate) fn operator_caller(ctx: &HandlerContext, state: &AppState) -> Handler
                 .into(),
         ));
     }
-    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
-    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
-        HandlerError::BadRequest(format!(
-            "the caller is not a fingerprinted principal: {error}"
-        ))
-    })?;
-    let fingerprint = fingerprint.to_owned();
+    let fingerprint = caller_fingerprint(&ctx.fingerprint)?.to_owned();
     let is_operator = state
         .engine
         .trust_store
@@ -489,3 +495,24 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_caller_fingerprint_is_refused_and_the_lowercase_form_is_accepted() {
+        let upper = format!("fp:{}", "AB".repeat(32));
+        match caller_fingerprint(&upper) {
+            Err(HandlerError::BadRequest(message)) => {
+                assert!(message.starts_with("the caller is not a fingerprinted principal"))
+            }
+            other => panic!("an uppercase caller fingerprint must be refused: {other:?}"),
+        }
+        let lower = "ab".repeat(32);
+        assert_eq!(
+            caller_fingerprint(&format!("fp:{lower}")).unwrap(),
+            lower.as_str()
+        );
+    }
+}

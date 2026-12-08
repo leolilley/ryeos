@@ -10360,12 +10360,7 @@ fn immutable_base_program_evidence(
                 "trusted candidate-operation contributor has no signer identity".into(),
             )
         })?;
-        if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
-            return Err(HandlerError::BadRequest(format!(
-                "trusted candidate-operation contributor has a non-canonical signer identity: \
-                 {error}"
-            )));
-        }
+        judge_contributor_signer(signer)?;
         signers.insert(signer.to_owned());
     }
     if authority_kind == "installed_bundle"
@@ -12465,6 +12460,34 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+/// A trusted contributor's signer identity must be a canonical (lowercase)
+/// key fingerprint.
+fn judge_contributor_signer(signer: &str) -> Result<(), HandlerError> {
+    if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
+        return Err(HandlerError::BadRequest(format!(
+            "trusted candidate-operation contributor has a non-canonical signer identity: \
+             {error}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod contributor_signer_tests {
+    use super::{HandlerError, judge_contributor_signer};
+
+    #[test]
+    fn an_uppercase_contributor_signer_is_refused_and_the_lowercase_form_is_accepted() {
+        match judge_contributor_signer(&"AB".repeat(32)) {
+            Err(HandlerError::BadRequest(message)) => assert!(message.starts_with(
+                "trusted candidate-operation contributor has a non-canonical signer identity"
+            )),
+            other => panic!("an uppercase signer must be refused: {other:?}"),
+        }
+        assert!(judge_contributor_signer(&"ab".repeat(32)).is_ok());
+    }
+}
 
 #[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]

@@ -123,6 +123,15 @@ pub struct AuthorityCalibrationEvidence {
     pub execution_environment: CalibrationEnvironmentEvidence,
 }
 
+/// The measuring node's signer must be a canonical (lowercase) key
+/// fingerprint.
+fn validate_node_signer_fingerprint(fingerprint: &str) -> anyhow::Result<()> {
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("calibration node signer must be a lowercase sha256 digest: {error}");
+    }
+    Ok(())
+}
+
 impl AuthorityCalibrationEvidence {
     pub fn validate(&self) -> anyhow::Result<()> {
         self.execution_environment.validate()?;
@@ -130,9 +139,7 @@ impl AuthorityCalibrationEvidence {
             bail!("authority calibration evidence schema is not current");
         }
         validate_calibration_hash("calibration source snapshot", &self.source_snapshot_hash)?;
-        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.node_signer_fingerprint) {
-            bail!("calibration node signer must be a lowercase sha256 digest: {error}");
-        }
+        validate_node_signer_fingerprint(&self.node_signer_fingerprint)?;
         let image = self
             .substrate_image_digest
             .strip_prefix("sha256:")
@@ -371,6 +378,18 @@ mod tests {
             static_link_inputs: product,
             terminal_uses,
         }
+    }
+
+    #[test]
+    fn an_uppercase_node_signer_fingerprint_is_refused_and_the_lowercase_form_is_accepted() {
+        let error = validate_node_signer_fingerprint(&"AB".repeat(32))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("calibration node signer must be a lowercase sha256 digest"),
+            "{error}"
+        );
+        validate_node_signer_fingerprint(&"ab".repeat(32)).unwrap();
     }
 
     #[test]
