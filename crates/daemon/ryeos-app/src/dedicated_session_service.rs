@@ -25,7 +25,9 @@ use crate::state_store::{
     DedicatedSessionRecord, NewDedicatedSessionApproval, NewDedicatedSessionCommand,
     NewEventRecord, ObservationBatchReservation,
 };
-use ryeos_node_runtime::node_policy::sections::approval_ceiling::ApprovalCeilingPolicy;
+use ryeos_node_runtime::node_policy::sections::approval_ceiling::{
+    ApprovalCeilingPolicy, ApprovalTtlUndeclared,
+};
 
 /// Readiness for generic workspace capture, under the caller's existing root
 /// operation barrier. Pool absence is not worker death, and a missing journal
@@ -94,7 +96,6 @@ struct WorkerObservationBatch {
 
 const MAX_SESSION_OBSERVATIONS_PER_WORKER_EVENT: usize = 16;
 const MAX_WORKER_EVENTS_PER_RESPONSE: usize = 512;
-const APPROVAL_REQUEST_TTL_MS: i64 = 15 * 60 * 1000;
 
 fn validate_worker_observation_batch_shape(batch: &WorkerObservationBatch) -> Result<u64> {
     if batch.batch_digest.is_empty()
@@ -3254,8 +3255,29 @@ fn validate_approval_request_fact(
     )?
     .checked_mul(1_000)
     .ok_or_else(|| anyhow!("pending approval timestamp exceeds range"))?;
+    approval_expiry_ms(accepted_at_ms, approval_request_ttl_ms(state)?)
+}
+
+/// The lifetime of a pending approval request the node declares in its
+/// `approval_ceiling` policy. There is no fallback: a node policy without the
+/// section is refused with the structured `approval_ttl_undeclared` code.
+fn approval_request_ttl_ms(state: &AppState) -> Result<i64> {
+    state
+        .node_policy
+        .require::<ApprovalCeilingPolicy>()
+        .map(|policy| policy.request_ttl_ms)
+        .map_err(|_| {
+            ApprovalTtlUndeclared::new("the compiled node policy has no approval_ceiling section")
+                .into()
+        })
+}
+
+/// When a request accepted at `accepted_at_ms` expires under a declared
+/// lifetime. A lifetime of zero expires it on acceptance, so it is never
+/// pending.
+fn approval_expiry_ms(accepted_at_ms: i64, ttl_ms: i64) -> Result<i64> {
     accepted_at_ms
-        .checked_add(APPROVAL_REQUEST_TTL_MS)
+        .checked_add(ttl_ms)
         .ok_or_else(|| anyhow!("pending approval expiry exceeds timestamp range"))
 }
 
@@ -7922,7 +7944,44 @@ mod tests {
     use super::*;
 
     fn ceiling(classes: serde_json::Value) -> ApprovalCeilingPolicy {
-        serde_json::from_value(json!({"schema": 1, "classes": classes})).unwrap()
+        serde_json::from_value(json!({
+            "schema": 2,
+            "request_ttl_ms": 900_000,
+            "classes": classes,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_approval_expiry_is_the_declared_lifetime_after_acceptance() {
+        let accepted = 1_700_000_000_000;
+        assert_eq!(
+            approval_expiry_ms(accepted, 900_000).unwrap(),
+            accepted + 900_000
+        );
+        // Changing the declared value changes the computed expiry.
+        assert_eq!(
+            approval_expiry_ms(accepted, 60_000).unwrap(),
+            accepted + 60_000
+        );
+        // Zero is a legal declaration: the request expires on acceptance, and
+        // the pending check (`expires_at_ms <= now`) refuses it from then on.
+        let expiry = approval_expiry_ms(accepted, 0).unwrap();
+        assert_eq!(expiry, accepted);
+        assert!(expiry <= accepted);
+    }
+
+    #[test]
+    fn an_undeclared_lifetime_carries_the_structured_code() {
+        use ryeos_node_runtime::node_policy::sections::approval_ceiling::{
+            APPROVAL_TTL_UNDECLARED, approval_ttl_refusal_code,
+        };
+        let error: anyhow::Error = ApprovalTtlUndeclared::new("absent").into();
+        assert_eq!(
+            approval_ttl_refusal_code(&error),
+            Some(APPROVAL_TTL_UNDECLARED)
+        );
+        assert_eq!(APPROVAL_TTL_UNDECLARED, "approval_ttl_undeclared");
     }
 
     #[test]
