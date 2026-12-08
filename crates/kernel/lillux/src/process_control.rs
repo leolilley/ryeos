@@ -1332,6 +1332,9 @@ impl ExactProcessIdentity {
         let tasks = stat
             .filter(|stat| stat.state == 'Z')
             .map(|_| linux::task_ids_of(self.target_pid));
+        // Read last, after the stat and task reads, so a reap that landed
+        // between the reads above is still seen.
+        let final_thread_group = linux::thread_group_of(self.target_pid);
         classify_after_capture_error(
             self,
             boot.as_deref(),
@@ -1339,9 +1342,245 @@ impl ExactProcessIdentity {
             thread_group,
             stat,
             tasks,
+            final_thread_group,
             error,
         )
     }
+}
+
+/// The errno a procfs read returns when the task exits mid-read.
+pub const PROC_READ_TASK_EXITED_ERRNO: i32 = libc::ESRCH;
+
+/// Read `/proc/<pid>/stat` as text. A task that exits while the file is being
+/// read fails the read with ESRCH; that is reported as `NotFound`, the same
+/// absence an already-gone entry gives.
+pub fn read_proc_pid_stat_to_string(pid: i64) -> std::io::Result<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|error| {
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            std::io::Error::new(std::io::ErrorKind::NotFound, error)
+        } else {
+            error
+        }
+    })
+}
+
+/// Whether a procfs read failed because the process is gone: the entry is
+/// absent (`NotFound`), or the task exited while the file was being read, which
+/// the kernel reports as ESRCH and std does not classify as `NotFound`.
+pub fn io_error_is_process_gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
+/// The stat fields of a group leader that decide whether its group holds
+/// nothing else.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LeaderObservation {
+    pub(crate) state: char,
+    pub(crate) start_time_ticks: u64,
+    pub(crate) process_group: i64,
+    pub(crate) session: i64,
+}
+
+/// One other process seen by the scan: `(pid, process group, session)`.
+#[cfg(target_os = "linux")]
+pub(crate) type ScannedProcess = (u32, i64, i64);
+
+/// The pure decision behind [`group_holds_only_zombie_leader`], over what was
+/// observed. `leader` is `None` when the leader's stat is gone. True only when
+/// the leader is a zombie of the recorded birth leading its own group, has no
+/// other thread, no other process is in its group, and (if it leads a
+/// session) no other process is in its session. A procfs view that hides
+/// processes, an unreadable task list or an unreadable scan is an error, never
+/// a "no": a process the scan cannot see would otherwise count as absent.
+#[cfg(target_os = "linux")]
+pub(crate) fn zombie_leader_only_verdict(
+    leader_pid: u32,
+    recorded_start_time_ticks: u64,
+    procfs_view: Result<(), String>,
+    leader: Option<LeaderObservation>,
+    tasks: Result<Vec<u32>, String>,
+    others: Result<Vec<ScannedProcess>, String>,
+) -> Result<bool, String> {
+    procfs_view?;
+    let Some(leader) = leader else {
+        return Ok(false);
+    };
+    if leader.state != 'Z'
+        || leader.start_time_ticks != recorded_start_time_ticks
+        || leader.process_group != i64::from(leader_pid)
+    {
+        return Ok(false);
+    }
+    if tasks?.iter().any(|id| *id != leader_pid) {
+        return Ok(false);
+    }
+    let others = others?;
+    if others
+        .iter()
+        .any(|(pid, group, _)| *pid != leader_pid && *group == i64::from(leader_pid))
+    {
+        return Ok(false);
+    }
+    if leader.session == i64::from(leader_pid)
+        && others
+            .iter()
+            .any(|(pid, _, session)| *pid != leader_pid && *session == leader.session)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Whether the process group led by `leader_pid` holds nothing but its own
+/// unreaped zombie leader: the leader is a zombie of the recorded birth, has
+/// no other thread, and a scan of every process finds none in its group (nor,
+/// for a session leader, in its session). Reads only world-readable procfs
+/// state and sends no signal. An entry that vanishes during the scan is
+/// skipped; any other unreadable entry is an error, which callers treat as
+/// unproved, and so is a `/proc` mount that hides other processes (see
+/// [`procfs_shows_every_process`]). Only meaningful after a group SIGKILL was
+/// delivered: a process with SIGKILL pending cannot fork, so the scan cannot
+/// miss a new member. A member that left the group by `setpgid` or `setsid`
+/// before the kill is outside this proof; the process scope (the cgroup leaf)
+/// is the containment for that case.
+#[cfg(target_os = "linux")]
+pub fn group_holds_only_zombie_leader(
+    leader_pid: u32,
+    recorded_leader_start_time_ticks: u64,
+) -> Result<bool, String> {
+    let procfs_view = std::fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|error| format!("read /proc/self/mountinfo: {error}"))
+        .and_then(|mountinfo| match proc_mount_super_options(&mountinfo) {
+            Some(options) => procfs_shows_every_process(&options),
+            None => Err("no /proc mount is visible in mountinfo".to_owned()),
+        });
+    procfs_view.clone()?;
+    let leader = match read_leader_observation(leader_pid)? {
+        Some(leader) => leader,
+        None => return Ok(false),
+    };
+    let tasks = match std::fs::read_dir(format!("/proc/{leader_pid}/task")) {
+        Ok(_) => linux::task_ids_of(leader_pid),
+        Err(error) if io_error_is_process_gone(&error) => return Ok(false),
+        Err(error) => Err(format!("read /proc/{leader_pid}/task: {error}")),
+    };
+    let others = scan_other_processes(leader_pid);
+    // The leader must still be the same, unreaped process after the scan.
+    match read_leader_observation(leader_pid)? {
+        Some(after) if after == leader => {}
+        _ => return Ok(false),
+    }
+    zombie_leader_only_verdict(
+        leader_pid,
+        recorded_leader_start_time_ticks,
+        procfs_view,
+        Some(leader),
+        tasks,
+        others,
+    )
+}
+
+/// The super-block options of the topmost procfs mounted at `/proc`, from the
+/// text of `/proc/self/mountinfo`; `None` when there is no such mount.
+#[cfg(target_os = "linux")]
+pub(crate) fn proc_mount_super_options(mountinfo: &str) -> Option<String> {
+    // A later line is mounted over an earlier one at the same point, so the
+    // last matching line is the topmost mount: search from the end.
+    mountinfo.lines().rev().find_map(|line| {
+        let (before, after) = line.split_once(" - ")?;
+        let mount_point = before.split_whitespace().nth(4)?;
+        let mut tail = after.split_whitespace();
+        let fs_type = tail.next()?;
+        let _source = tail.next()?;
+        let options = tail.next().unwrap_or("");
+        (mount_point == "/proc" && fs_type == "proc").then(|| options.to_owned())
+    })
+}
+
+/// Whether a procfs with these super-block options shows every process to this
+/// observer. `hidepid=` with any value but 0/off hides (or makes unreadable)
+/// other users' processes, and `subset=` hides all but the pid entries; a
+/// scan over either view would count a process it cannot see as absent.
+#[cfg(target_os = "linux")]
+pub(crate) fn procfs_shows_every_process(super_options: &str) -> Result<(), String> {
+    for option in super_options.split(',') {
+        if let Some(value) = option.strip_prefix("hidepid=") {
+            if value != "0" && value != "off" {
+                return Err(format!(
+                    "/proc is mounted with hidepid={value}: other processes may be hidden"
+                ));
+            }
+        } else if option.starts_with("subset=") {
+            return Err(format!(
+                "/proc is mounted with {option}: other processes may be hidden"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn parse_scanned_stat(raw: &[u8]) -> Result<(char, i64, i64, u64), String> {
+    let fields = proc_stat_fields_after_comm(raw)?;
+    let state = fields
+        .first()
+        .and_then(|value| value.chars().next())
+        .ok_or("missing stat state")?;
+    let number = |index: usize, name: &str| -> Result<i64, String> {
+        fields
+            .get(index)
+            .ok_or_else(|| format!("missing stat {name}"))?
+            .parse::<i64>()
+            .map_err(|error| format!("stat {name}: {error}"))
+    };
+    let group = number(2, "group")?;
+    let session = number(3, "session")?;
+    let ticks = u64::try_from(number(19, "starttime")?)
+        .map_err(|_| "negative stat starttime".to_owned())?;
+    Ok((state, group, session, ticks))
+}
+
+#[cfg(target_os = "linux")]
+fn read_leader_observation(pid: u32) -> Result<Option<LeaderObservation>, String> {
+    let raw = match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(raw) => raw,
+        Err(error) if io_error_is_process_gone(&error) => return Ok(None),
+        Err(error) => return Err(format!("read /proc/{pid}/stat: {error}")),
+    };
+    let (state, process_group, session, start_time_ticks) = parse_scanned_stat(&raw)?;
+    Ok(Some(LeaderObservation {
+        state,
+        start_time_ticks,
+        process_group,
+        session,
+    }))
+}
+
+#[cfg(target_os = "linux")]
+fn scan_other_processes(leader_pid: u32) -> Result<Vec<ScannedProcess>, String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir("/proc").map_err(|error| format!("read /proc: {error}"))? {
+        let entry = entry.map_err(|error| format!("read /proc entry: {error}"))?;
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == leader_pid {
+            continue;
+        }
+        let raw = match std::fs::read(format!("/proc/{pid}/stat")) {
+            Ok(raw) => raw,
+            Err(error) if io_error_is_process_gone(&error) => continue,
+            Err(error) => return Err(format!("read /proc/{pid}/stat: {error}")),
+        };
+        let (_, group, session, _) = parse_scanned_stat(&raw)?;
+        found.push((pid, group, session));
+    }
+    Ok(found)
 }
 
 /// The lock-proof resolution: only the foreign-namespace indeterminate turns
@@ -1420,6 +1659,14 @@ fn end_gate(
 ///    An unreadable task listing stays fail-closed.
 /// 6. Everything else stays fail-closed: a full match whose probe still
 ///    fails, or an unreadable stat (hidepid, races), is not evidence.
+/// 7. Where rule 5 or 6 would refuse, a final observation of the thread group
+///    taken last (after the stat and task reads) that finds no task at the
+///    coordinate, or a non-leader thread, means ended. A live recorded
+///    process keeps its pid number, so presence at an earlier read and absence
+///    at the last means it ended in between; a reused number shows a different
+///    birth, which rule 4 already counts as ended. Rule 7 never applies before
+///    the gate in rules 1 and 2 and changes no branch that returns `Ok` or a
+///    different error.
 #[cfg(target_os = "linux")]
 pub(crate) fn classify_after_capture_error(
     recorded: &ExactProcessIdentity,
@@ -1428,8 +1675,22 @@ pub(crate) fn classify_after_capture_error(
     thread_group: Option<Result<u32, String>>,
     stat: Option<ObservedStat>,
     tasks: Option<Result<Vec<u32>, String>>,
+    final_thread_group: Option<Result<u32, String>>,
     capture_error: &str,
 ) -> Result<bool, ProcessEndError> {
+    // Rule 7: only consulted where the answer would otherwise be Unclassified.
+    let unclassified = |reason: String| {
+        let gone = match final_thread_group {
+            None => true,
+            Some(Ok(group)) => group != recorded.target_pid,
+            Some(Err(_)) => false,
+        };
+        if gone {
+            Ok(true)
+        } else {
+            Err(ProcessEndError::Unclassified(reason))
+        }
+    };
     if let Some(decided) = end_gate(recorded, current_boot, observer_namespace) {
         return decided;
     }
@@ -1453,23 +1714,23 @@ pub(crate) fn classify_after_capture_error(
                     return Ok(true);
                 }
                 Some(Ok(_)) => {
-                    return Err(ProcessEndError::Unclassified(format!(
+                    return unclassified(format!(
                         "cannot classify exact process incarnation: zombie leader still has running threads: {capture_error}"
-                    )));
+                    ));
                 }
                 Some(Err(reason)) => {
-                    return Err(ProcessEndError::Unclassified(format!(
+                    return unclassified(format!(
                         "cannot classify exact process incarnation: task listing unreadable ({reason}): {capture_error}"
-                    )));
+                    ));
                 }
                 None => {}
             },
             _ => {}
         }
     }
-    Err(ProcessEndError::Unclassified(format!(
+    unclassified(format!(
         "cannot classify exact process incarnation: {capture_error}"
-    )))
+    ))
 }
 
 /// Prepare this controller for the existing exact process-group lifecycle.
@@ -2465,6 +2726,18 @@ mod tests {
             stat: Option<ObservedStat>,
             tasks: Option<Result<Vec<u32>, String>>,
         ) -> Result<bool, ProcessEndError> {
+            let final_group = thread_group.clone();
+            classify_final_in(boot, observer, thread_group, stat, tasks, final_group)
+        }
+
+        fn classify_final_in(
+            boot: Option<&str>,
+            observer: Option<&str>,
+            thread_group: Option<Result<u32, String>>,
+            stat: Option<ObservedStat>,
+            tasks: Option<Result<Vec<u32>, String>>,
+            final_group: Option<Result<u32, String>>,
+        ) -> Result<bool, ProcessEndError> {
             classify_after_capture_error(
                 &recorded(),
                 boot,
@@ -2472,6 +2745,7 @@ mod tests {
                 thread_group,
                 stat,
                 tasks,
+                final_group,
                 EPERM,
             )
         }
@@ -2643,6 +2917,7 @@ mod tests {
                 Some(Ok(7)),
                 stat(100, 9, 'S'),
                 None,
+                Some(Ok(7)),
                 EPERM,
             );
             assert!(result.is_err());
@@ -2706,6 +2981,331 @@ mod tests {
                 stat(100, 7, 'Z'),
                 None,
             ));
+        }
+
+        #[test]
+        fn final_absence_after_unreadable_stat_is_ended() {
+            assert_eq!(
+                classify_final_in(Some("boot-a"), Some(NS), Some(Ok(7)), None, None, None),
+                Ok(true)
+            );
+        }
+
+        #[test]
+        fn final_presence_after_unreadable_stat_stays_unclassified() {
+            let reason = unclassified(classify_final_in(
+                Some("boot-a"),
+                Some(NS),
+                Some(Ok(7)),
+                None,
+                None,
+                Some(Ok(7)),
+            ));
+            assert!(
+                reason.starts_with("cannot classify exact process incarnation: "),
+                "{reason}"
+            );
+        }
+
+        #[test]
+        fn final_absence_after_zombie_with_unreadable_tasks_is_ended() {
+            assert_eq!(
+                classify_final_in(
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Err("gone".into())),
+                    None
+                ),
+                Ok(true)
+            );
+        }
+
+        #[test]
+        fn final_read_error_is_not_absence() {
+            let reason = unclassified(classify_final_in(
+                Some("boot-a"),
+                Some(NS),
+                Some(Ok(7)),
+                None,
+                None,
+                Some(Err("EIO".into())),
+            ));
+            assert!(
+                reason.starts_with("cannot classify exact process incarnation: "),
+                "{reason}"
+            );
+        }
+
+        #[test]
+        fn final_presence_keeps_the_zombie_leader_refusal() {
+            let reason = unclassified(classify_final_in(
+                Some("boot-a"),
+                Some(NS),
+                Some(Ok(7)),
+                stat(100, 7, 'Z'),
+                Some(Ok(vec![7, 9])),
+                Some(Ok(7)),
+            ));
+            assert!(reason.contains("running threads"), "{reason}");
+        }
+
+        #[test]
+        fn final_absence_never_overrides_the_namespace_gate() {
+            assert_eq!(
+                classify_final_in(
+                    Some("boot-a"),
+                    Some(OTHER_NS),
+                    Some(Ok(7)),
+                    None,
+                    None,
+                    None
+                ),
+                Err(ProcessEndError::ForeignPidNamespace {
+                    recorded: NS.into(),
+                    observer: OTHER_NS.into(),
+                })
+            );
+        }
+
+        #[test]
+        fn a_final_absence_changes_only_cases_that_were_unclassified() {
+            let ok_stat = stat(100, 7, 'S');
+            let cases: Vec<(
+                Option<&str>,
+                Option<&str>,
+                Option<Result<u32, String>>,
+                Option<ObservedStat>,
+                Option<Result<Vec<u32>, String>>,
+            )> = vec![
+                (Some("boot-b"), Some(NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-b"), Some(OTHER_NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(OTHER_NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(OTHER_NS), None, None, None),
+                (Some("boot-a"), None, Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(NS), None, None, None),
+                (Some("boot-a"), Some(NS), Some(Ok(3)), None, None),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(101, 7, 'S'),
+                    None,
+                ),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 9, 'S'),
+                    None,
+                ),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'X'),
+                    None,
+                ),
+                (None, Some(NS), Some(Ok(7)), stat(5, 7, 'S'), None),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Ok(vec![7])),
+                ),
+                // Cases that were Unclassified after the gate.
+                (Some("boot-a"), Some(NS), Some(Ok(7)), ok_stat, None),
+                (Some("boot-a"), Some(NS), Some(Ok(7)), None, None),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Ok(vec![7, 9])),
+                ),
+                (
+                    Some("boot-a"),
+                    Some(NS),
+                    Some(Ok(7)),
+                    stat(100, 7, 'Z'),
+                    Some(Err("x".into())),
+                ),
+                (Some("boot-a"), Some(NS), Some(Err("x".into())), None, None),
+            ];
+            for (boot, observer, group, stat_view, tasks) in cases {
+                let before = classify_in(boot, observer, group.clone(), stat_view, tasks.clone());
+                let after = classify_final_in(boot, observer, group, stat_view, tasks, None);
+                match &before {
+                    Err(ProcessEndError::Unclassified(reason))
+                        if reason.starts_with("cannot classify exact process incarnation") =>
+                    {
+                        assert_eq!(after, Ok(true));
+                    }
+                    _ => assert_eq!(after, before),
+                }
+            }
+        }
+
+        fn zombie_leader() -> Option<LeaderObservation> {
+            Some(LeaderObservation {
+                state: 'Z',
+                start_time_ticks: 100,
+                process_group: 7,
+                session: 7,
+            })
+        }
+
+        fn only_zombie(
+            leader: Option<LeaderObservation>,
+            tasks: Result<Vec<u32>, String>,
+            others: Result<Vec<ScannedProcess>, String>,
+        ) -> Result<bool, String> {
+            zombie_leader_only_verdict(7, 100, Ok(()), leader, tasks, others)
+        }
+
+        #[test]
+        fn a_procfs_view_that_hides_processes_is_refused() {
+            for hidden in [
+                "rw,relatime,hidepid=2",
+                "rw,hidepid=invisible",
+                "hidepid=1",
+                "rw,subset=pid",
+            ] {
+                assert!(procfs_shows_every_process(hidden).is_err(), "{hidden}");
+            }
+            for shown in ["rw,relatime", "rw,hidepid=0", "hidepid=off,rw", ""] {
+                assert_eq!(procfs_shows_every_process(shown), Ok(()), "{shown}");
+            }
+        }
+
+        #[test]
+        fn the_proc_mount_options_are_read_from_mountinfo() {
+            let mountinfo = "22 1 0:21 / / rw - ext4 /dev/sda rw\n\
+                 30 22 0:25 / /proc rw,nosuid shared:5 - proc proc rw,hidepid=2\n\
+                 31 22 0:26 / /proc/sys ro - proc proc rw\n";
+            assert_eq!(
+                proc_mount_super_options(mountinfo).as_deref(),
+                Some("rw,hidepid=2")
+            );
+            assert_eq!(
+                proc_mount_super_options("22 1 0:21 / / rw - ext4 /dev/sda rw\n"),
+                None
+            );
+        }
+
+        #[test]
+        fn the_topmost_of_two_proc_mounts_decides() {
+            let mountinfo = "22 1 0:21 / / rw - ext4 /dev/sda rw\n\
+                 30 22 0:25 / /proc rw shared:5 - proc proc rw\n\
+                 40 22 0:27 / /proc rw shared:9 - proc proc rw,hidepid=invisible\n";
+            assert_eq!(
+                proc_mount_super_options(mountinfo).as_deref(),
+                Some("rw,hidepid=invisible")
+            );
+            let reversed = "22 1 0:21 / / rw - ext4 /dev/sda rw\n\
+                 30 22 0:25 / /proc rw shared:5 - proc proc rw,hidepid=2\n\
+                 40 22 0:27 / /proc rw shared:9 - proc proc rw\n";
+            assert_eq!(proc_mount_super_options(reversed).as_deref(), Some("rw"));
+        }
+
+        #[test]
+        fn a_refused_procfs_view_makes_the_verdict_unproved() {
+            let refused = procfs_shows_every_process("hidepid=2");
+            assert!(
+                zombie_leader_only_verdict(
+                    7,
+                    100,
+                    refused,
+                    zombie_leader(),
+                    Ok(vec![7]),
+                    Ok(vec![])
+                )
+                .is_err()
+            );
+        }
+
+        #[test]
+        fn a_zombie_leader_alone_in_its_group_and_session_is_only_member() {
+            assert_eq!(
+                only_zombie(
+                    zombie_leader(),
+                    Ok(vec![7]),
+                    Ok(vec![(1, 1, 1), (50, 50, 1)])
+                ),
+                Ok(true)
+            );
+        }
+
+        #[test]
+        fn a_live_group_member_means_the_group_holds_more() {
+            assert_eq!(
+                only_zombie(zombie_leader(), Ok(vec![7]), Ok(vec![(9, 7, 99)])),
+                Ok(false)
+            );
+        }
+
+        #[test]
+        fn live_leader_threads_mean_the_group_holds_more() {
+            assert_eq!(
+                only_zombie(zombie_leader(), Ok(vec![7, 8]), Ok(vec![])),
+                Ok(false)
+            );
+        }
+
+        #[test]
+        fn a_live_session_member_means_the_group_holds_more() {
+            assert_eq!(
+                only_zombie(zombie_leader(), Ok(vec![7]), Ok(vec![(9, 9, 7)])),
+                Ok(false)
+            );
+            // A leader that does not lead its session says nothing about it.
+            let mut inside = zombie_leader().unwrap();
+            inside.session = 3;
+            assert_eq!(
+                only_zombie(Some(inside), Ok(vec![7]), Ok(vec![(9, 9, 3)])),
+                Ok(true)
+            );
+        }
+
+        #[test]
+        fn a_leader_that_is_not_the_recorded_zombie_is_not_only_member() {
+            let mut reborn = zombie_leader().unwrap();
+            reborn.start_time_ticks = 101;
+            assert_eq!(
+                only_zombie(Some(reborn), Ok(vec![7]), Ok(vec![])),
+                Ok(false)
+            );
+            let mut running = zombie_leader().unwrap();
+            running.state = 'S';
+            assert_eq!(
+                only_zombie(Some(running), Ok(vec![7]), Ok(vec![])),
+                Ok(false)
+            );
+            let mut other_group = zombie_leader().unwrap();
+            other_group.process_group = 9;
+            assert_eq!(
+                only_zombie(Some(other_group), Ok(vec![7]), Ok(vec![])),
+                Ok(false)
+            );
+            assert_eq!(only_zombie(None, Ok(vec![]), Ok(vec![])), Ok(false));
+        }
+
+        #[test]
+        fn an_unreadable_entry_or_task_list_is_unproved() {
+            assert!(only_zombie(zombie_leader(), Ok(vec![7]), Err("denied".into())).is_err());
+            assert!(only_zombie(zombie_leader(), Err("denied".into()), Ok(vec![])).is_err());
+        }
+
+        #[test]
+        fn esrch_and_not_found_both_mean_the_process_is_gone() {
+            let esrch = std::io::Error::from_raw_os_error(PROC_READ_TASK_EXITED_ERRNO);
+            assert!(io_error_is_process_gone(&esrch));
+            let absent = std::io::Error::from(std::io::ErrorKind::NotFound);
+            assert!(io_error_is_process_gone(&absent));
+            let denied = std::io::Error::from_raw_os_error(libc::EACCES);
+            assert!(!io_error_is_process_gone(&denied));
         }
 
         #[test]
@@ -3112,6 +3712,77 @@ mod group_presence_tests {
         );
         unsafe { libc::kill(helper, libc::SIGKILL) };
         reap(helper);
+    }
+
+    /// Fork a group leader that forks a grandchild into its group, then exits
+    /// without being reaped. With `reap_grandchild` the leader kills and reaps
+    /// the grandchild itself first; otherwise the grandchild keeps pausing and
+    /// its pid is returned. Nothing here depends on init reaping anything.
+    fn fork_zombie_leader(reap_grandchild: bool) -> (libc::pid_t, libc::pid_t) {
+        let (reader, writer) = {
+            let mut fds = [0; 2];
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            (fds[0], fds[1])
+        };
+        let leader = unsafe { libc::fork() };
+        assert!(leader >= 0);
+        if leader == 0 {
+            unsafe { libc::setpgid(0, 0) };
+            let child = unsafe { libc::fork() };
+            if child == 0 {
+                loop {
+                    unsafe { libc::pause() };
+                }
+            }
+            if reap_grandchild {
+                let mut status = 0;
+                unsafe {
+                    libc::kill(child, libc::SIGKILL);
+                    libc::waitpid(child, &mut status, 0);
+                }
+            }
+            let bytes = child.to_ne_bytes();
+            unsafe { libc::write(writer, bytes.as_ptr().cast(), bytes.len()) };
+            unsafe { libc::_exit(0) };
+        }
+        unsafe { libc::setpgid(leader, leader) };
+        unsafe { libc::close(writer) };
+        let mut bytes = [0_u8; 4];
+        assert_eq!(
+            unsafe { libc::read(reader, bytes.as_mut_ptr().cast(), 4) },
+            4
+        );
+        unsafe { libc::close(reader) };
+        // The leader exits and is deliberately not reaped here.
+        wait_for_state(leader, leader, 'Z');
+        (leader, libc::pid_t::from_ne_bytes(bytes))
+    }
+
+    #[test]
+    fn a_real_zombie_leader_with_a_live_child_is_not_alone() {
+        let (leader, child) = fork_zombie_leader(false);
+        let ticks = linux::read_process_stat(leader as u32)
+            .expect("leader stat")
+            .start_time_ticks;
+        assert_eq!(
+            group_holds_only_zombie_leader(leader as u32, ticks),
+            Ok(false)
+        );
+        unsafe { libc::kill(child, libc::SIGKILL) };
+        reap(leader);
+    }
+
+    #[test]
+    fn a_real_zombie_leader_whose_child_it_reaped_is_alone() {
+        let (leader, _child) = fork_zombie_leader(true);
+        let ticks = linux::read_process_stat(leader as u32)
+            .expect("leader stat")
+            .start_time_ticks;
+        assert_eq!(
+            group_holds_only_zombie_leader(leader as u32, ticks),
+            Ok(true)
+        );
+        reap(leader);
     }
 
     #[test]
