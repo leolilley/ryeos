@@ -5,16 +5,19 @@
 //! the remote `hosted`, a `full_project` binding for a local project, and the
 //! workflow Config plus a Claude Code driver graph in that project. HOSTED is
 //! the target, a Development node (not the hosted class) holding the
-//! `claude-code` bundle in stub mode: its sealed vault, its names and an
-//! U1-owned credential profile are planted on HOSTED only. U1 is an operator
+//! `claude-code` bundle in stub mode: an U1-owned credential profile is
+//! planted on HOSTED, and its two delivered values sit in the target
+//! project's own `.env` (the start does not expose the operator vault). U1 is an operator
 //! signer in HOSTED's registry (a principal that is not one receives none of
 //! the node's secrets) but its grant on HOSTED is the exact placement list
 //! below: no operator scope, no vault-operator capability and no credential
 //! write. ORIGIN holds no secret, no vault and no credential profile.
 //!
 //! The start is accepted when the target launches the driver graph and the
-//! source verifies the bound launch. Completion, the result and its testimony
-//! are not read back here. Hosted placement (the trusted process-group lane)
+//! source verifies the bound launch. The later tests drive `resume` to the
+//! settled receipt, verify the target's testimony from it and restart the
+//! target. The pull of the result into the delegator's project is not
+//! covered here. Hosted placement (the trusted process-group lane)
 //! is not covered: this node runs the local, process-scope class.
 //!
 //! Runs only in the process-scope job (`RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1`),
@@ -175,37 +178,6 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
 }
 
-/// Replace the node-signed `sealed_vault_names` section so that `recipient`
-/// is the only recipient and writer of both delivered names.
-fn write_sealed_vault_names(state_path: &Path, node: &SigningKey, recipient: &str) -> Result<()> {
-    let list = json!({"principals": [recipient], "capabilities": []});
-    let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
-    let body = serde_yaml::to_string(&json!({
-        "schema": 1,
-        "names": [entry(KEY_NAME), entry(URL_NAME)],
-    }))?;
-    let signed = lillux::signature::sign_content(&body, node, "#", None);
-    std::fs::write(
-        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
-        signed,
-    )?;
-    Ok(())
-}
-
-fn plant_sealed_vault_secrets(state_path: &Path, secrets: &HashMap<String, String>) -> Result<()> {
-    let vault_dir = state_path
-        .join(ryeos_engine::AI_DIR)
-        .join("node")
-        .join("vault");
-    let sk = lillux::vault::VaultSecretKey::generate();
-    lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &sk)?;
-    let pk = sk.public_key();
-    lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &pk)?;
-    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
-    ryeos_app::vault::write_sealed_secrets(&store_path, &pk, secrets)?;
-    Ok(())
-}
-
 /// The shipped default environment with no external content and a literal
 /// executable path, in a synthetic bundle signed by the fixture publisher.
 /// The stub driver never runs the path.
@@ -244,22 +216,17 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
     )
 }
 
-/// Plant on the target, through production's own writers: the sealed vault
-/// holding the two delivered names, a names policy whose only recipient is
-/// U1, an U1-owned credential profile that activates from them, and U1 as an
-/// operator signer of the target's registry.
+/// Plant on the target, through production's own writers: an U1-owned
+/// credential profile that activates from the two delivered names, and U1 as
+/// an operator signer of the target's registry (a principal that is not one
+/// receives none of the node's secrets). The values themselves come from the
+/// target project's own `.env` (see `plant_target_manifest`): the start's
+/// launch does not expose the operator vault, so the admitted environment
+/// authority is the project overlay only.
 fn plant_target(state_path: &Path, fixture: &FastFixture, u1: &SigningKey) -> Result<()> {
     common::require_bundles_prepared(&["core", BUNDLE_NAME])
         .context("the claude-code bundle must be prepared (populated and published) first")?;
-    plant_sealed_vault_secrets(
-        state_path,
-        &HashMap::from([
-            (KEY_NAME.to_owned(), KEY_VALUE.to_owned()),
-            (URL_NAME.to_owned(), URL_VALUE.to_owned()),
-        ]),
-    )?;
     let recipient = format!("fp:{}", fingerprint(u1));
-    write_sealed_vault_names(state_path, &fixture.node, &recipient)?;
     common::pin_signer(
         state_path,
         &u1.verifying_key(),
@@ -584,12 +551,19 @@ async fn remote_worker_start_is_accepted_under_the_narrow_scope_list() -> Result
     Ok(())
 }
 
-/// The target directory names its project the way a checkout does: the
-/// target reads the declared name from it when it answers for the candidate.
+/// The target directory is the project the target runs the workflow in. It
+/// names its project the way a checkout does (the target reads the declared
+/// name from it when it answers for the candidate) and holds the worker's
+/// delivered values in its own `.env`, the project overlay the launch's
+/// environment authority reads. The delegator never holds them.
 fn plant_target_manifest(target_project: &Path) -> Result<()> {
     let ai = target_project.join(".ryeos");
     std::fs::create_dir_all(&ai)?;
     std::fs::write(ai.join("manifest.yaml"), "name: remote-worker-accepted\n")?;
+    std::fs::write(
+        target_project.join(".env"),
+        format!("{KEY_NAME}={KEY_VALUE}\n{URL_NAME}={URL_VALUE}\n"),
+    )?;
     Ok(())
 }
 
@@ -653,18 +627,21 @@ async fn start_accepted(pair: &Pair, project: &Path) -> Result<String> {
 /// Drive `resume` until the target's turn is complete and return the receipt
 /// the delegator settled. A drive that is still waiting answers with
 /// `allowed_next_action: resume`; a settled one with `pull_result`.
-async fn resume_until_complete(pair: &Pair, source_work_id: &str) -> Result<Value> {
+async fn resume_until_complete(pair: &mut Pair, source_work_id: &str) -> Result<Value> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
     loop {
         let (status, text, value) = origin_service(
-            pair,
+            &*pair,
             "service:remote-worker-workflows/resume",
             json!({"source_work_id": source_work_id}),
         )
         .await?;
         if !status.is_success() {
-            dump_target_diagnostics(&pair.hosted, &format!("resume refused: {status} {text}"))
-                .await;
+            dump_target_diagnostics(
+                &mut pair.hosted,
+                &format!("resume refused: {status} {text}"),
+            )
+            .await;
             anyhow::bail!("resume refused: {status} {text}");
         }
         let result = value.get("result").unwrap_or(&value).clone();
@@ -672,8 +649,11 @@ async fn resume_until_complete(pair: &Pair, source_work_id: &str) -> Result<Valu
             return Ok(result);
         }
         if result["state"] == "failed" || std::time::Instant::now() >= deadline {
-            dump_target_diagnostics(&pair.hosted, &format!("resume did not complete: {text}"))
-                .await;
+            dump_target_diagnostics(
+                &mut pair.hosted,
+                &format!("resume did not complete: {text}"),
+            )
+            .await;
             anyhow::bail!("the workflow did not complete (failed or timed out): {text}");
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -715,7 +695,7 @@ fn strip_ansi_escapes(text: &str) -> String {
 /// worker thread, the thread directories on disk and the filtered tail of the
 /// daemon log. It reads through the harness's own operator key on the target,
 /// never through the delegated grant, and prints no environment values.
-async fn dump_target_diagnostics(target: &DaemonHarness, why: &str) {
+async fn dump_target_diagnostics(target: &mut DaemonHarness, why: &str) {
     eprintln!("=== target diagnostics ({why}) ===");
     let threads = match target.list_threads(500).await {
         Ok(threads) => threads,
@@ -789,25 +769,141 @@ async fn dump_target_diagnostics(target: &DaemonHarness, why: &str) {
         "stub turn records: {:?}",
         stub_turn_records(&target.state_path)
     );
+    // The daemon's own records, read straight from its stopped state: the
+    // listing and replay routes above answer only for the caller's own
+    // threads, and a failed worker may leave nothing there.
+    match target.kill_daemon().await {
+        Ok(()) => print_target_state(&target.state_path),
+        Err(error) => eprintln!("could not stop the target to read its state: {error:#}"),
+    }
     let log = strip_ansi_escapes(&target.stderr_so_far());
+    let thread_ids: Vec<String> = std::fs::read_dir(target.state_path.join("threads"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let interesting = |line: &str| {
+        thread_ids.iter().any(|id| line.contains(id.as_str()))
+            || [
+                " WARN ",
+                " ERROR ",
+                "error",
+                "failed",
+                "refus",
+                "denied",
+                "dedicated",
+                "persistent_session",
+                "isolation",
+                "worker",
+                "secret",
+                "credential",
+            ]
+            .iter()
+            .any(|needle| line.contains(needle))
+    };
     let relevant: Vec<&str> = log
         .lines()
-        .filter(|line| {
-            line.contains(" WARN ")
-                || line.contains(" ERROR ")
-                || line.contains("dedicated")
-                || line.contains("persistent_session")
-                || line.contains("isolation")
-                || line.contains("worker")
-        })
+        .filter(|line| interesting(line))
         .filter(|line| !line.contains("contention summary"))
         .collect();
-    let tail = &relevant[relevant.len().saturating_sub(150)..];
+    let tail = &relevant[relevant.len().saturating_sub(400)..];
     eprintln!(
-        "--- target daemon log (filtered, last {}) ---\n{}",
+        "--- target daemon log (filtered, last {} of {}) ---\n{}",
         tail.len(),
+        relevant.len(),
         tail.join("\n")
     );
+}
+
+/// Print every thread the stopped target holds (found by its execution
+/// directories): status, record, events, the dedicated session row of a worker
+/// thread and the small files under its directory. Reads the state store
+/// directly.
+fn print_target_state(state_path: &Path) {
+    let store = match open_daemon_state(state_path) {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("cannot open the stopped target's state store: {error:#}");
+            return;
+        }
+    };
+    let mut ids: Vec<String> = std::fs::read_dir(state_path.join("threads"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    for id in &ids {
+        match store.get_thread(id) {
+            Ok(Some(detail)) => {
+                eprintln!(
+                    "state thread {id}: status {} kind {} item {} chain {} requested_by {:?} upstream {:?} successor {:?}",
+                    detail.status,
+                    detail.kind,
+                    detail.item_ref,
+                    detail.chain_root_id,
+                    detail.requested_by,
+                    detail.upstream_thread_id,
+                    detail.successor_thread_id,
+                );
+                eprintln!(
+                    "  detail: {}",
+                    clip(&serde_json::to_string(&detail).unwrap_or_default(), 6000)
+                );
+                match store.replay_events(
+                    &detail.chain_root_id,
+                    Some(id),
+                    None,
+                    500,
+                    4 * 1024 * 1024,
+                ) {
+                    Ok(page) => {
+                        for event in page.events {
+                            eprintln!(
+                                "  event {} {} {}",
+                                event.thread_seq,
+                                event.event_type,
+                                clip(&event.payload.to_string(), 1500)
+                            );
+                        }
+                    }
+                    Err(error) => eprintln!("  events unreadable: {error:#}"),
+                }
+            }
+            Ok(None) => eprintln!("state thread {id}: not in the store"),
+            Err(error) => eprintln!("state thread {id}: unreadable: {error:#}"),
+        }
+        match store.dedicated_session(id) {
+            Ok(Some(session)) => eprintln!("  dedicated session: {session:?}"),
+            Ok(None) => {}
+            Err(error) => eprintln!("  dedicated session unreadable: {error:#}"),
+        }
+        let mut stack = vec![state_path.join("threads").join(id)];
+        while let Some(directory) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if !path.to_string_lossy().contains("launch-capsule")
+                    && let Ok(text) = std::fs::read_to_string(&path)
+                    && text.len() <= 4096
+                {
+                    eprintln!("  file {}: {}", path.display(), clip(&text, 2000));
+                } else {
+                    eprintln!("  file {} (binary, large or capsule)", path.display());
+                }
+            }
+        }
+    }
 }
 
 /// Read the retained operation back through `status` (the local projection).
@@ -854,8 +950,12 @@ fn verify_testimony(pair: &Pair, receipt: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The turn records the stub adapter left under the target's private homes:
-/// one file per turn it started.
+/// The turn records the stub adapter left anywhere under the target's state
+/// directory: one file per turn it started, in a `stub-turns` directory.
+/// The adapter writes them under its workload home (the credential profile's
+/// private home, `<state>/.ryeos/state/<home root>/claude-code`); the walk
+/// covers the whole state so a record in another root is found and its path
+/// printed rather than mistaken for "no turn".
 fn stub_turn_records(target_state_path: &Path) -> Vec<std::path::PathBuf> {
     fn walk(directory: &Path, depth: usize, found: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(directory) else {
@@ -863,24 +963,25 @@ fn stub_turn_records(target_state_path: &Path) -> Vec<std::path::PathBuf> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                if depth < 6 {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < 10 {
                     walk(&path, depth + 1, found);
                 }
-            } else if path
-                .parent()
-                .and_then(Path::file_name)
-                .is_some_and(|name| name == "stub-turns")
+            } else if kind.is_file()
+                && path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name == "stub-turns")
             {
                 found.push(path);
             }
         }
     }
     let mut found = Vec::new();
-    let homes = ryeos_app::private_artifact_home::root(
-        &target_state_path.join(ryeos_engine::AI_DIR).join("state"),
-    );
-    walk(&homes, 0, &mut found);
+    walk(target_state_path, 0, &mut found);
     found.sort();
     found
 }
@@ -976,9 +1077,9 @@ async fn completed_pair()
     )?;
     let target_project = common::process_scopes::tempdir()?;
     plant_target_manifest(target_project.path())?;
-    let pair = start_pair(project.path(), target_project.path()).await?;
+    let mut pair = start_pair(project.path(), target_project.path()).await?;
     let source_work_id = start_accepted(&pair, project.path()).await?;
-    let receipt = resume_until_complete(&pair, &source_work_id).await?;
+    let receipt = resume_until_complete(&mut pair, &source_work_id).await?;
     Ok(Some((
         pair,
         project,
@@ -990,7 +1091,8 @@ async fn completed_pair()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_worker_run_completes_and_reads_back_with_testimony() -> Result<()> {
-    let Some((pair, _project, _target_project, source_work_id, receipt)) = completed_pair().await?
+    let Some((mut pair, _project, _target_project, source_work_id, receipt)) =
+        completed_pair().await?
     else {
         return Ok(());
     };
@@ -1014,7 +1116,11 @@ async fn remote_worker_run_completes_and_reads_back_with_testimony() -> Result<(
         );
     }
     if let Err(error) = verify_testimony(&pair, &receipt) {
-        dump_target_diagnostics(&pair.hosted, &format!("testimony not verified: {error:#}")).await;
+        dump_target_diagnostics(
+            &mut pair.hosted,
+            &format!("testimony not verified: {error:#}"),
+        )
+        .await;
         return Err(error);
     }
 
@@ -1082,7 +1188,7 @@ async fn remote_worker_run_target_restart_repeats_no_turn_and_charges_nothing() 
     pair.hosted.respawn_with(|_| {}).await?;
     // Re-issue resume and status after the restart: the retained receipt
     // answers and the target is not asked to run anything.
-    let again = resume_until_complete(&pair, &source_work_id).await?;
+    let again = resume_until_complete(&mut pair, &source_work_id).await?;
     assert_eq!(
         again, receipt,
         "resume after a target restart answers the same receipt"

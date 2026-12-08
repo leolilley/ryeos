@@ -140,8 +140,10 @@ struct State {
 
 /// Test support: one record per started turn, so a test can count the turns
 /// this adapter really ran. The record is a file named for the turn under
-/// `stub-turns/` in the worker's home (`RYEOS_WORKLOAD_HOME`), holding the
-/// session id. A process that restarts without starting a turn leaves the
+/// `stub-turns/` in the worker's home, holding the session id. The bridge
+/// gives the adapter the home as the profile's `workload_home_env`
+/// (`CLAUDE_CONFIG_DIR`) and as `HOME`; it never passes its own
+/// `RYEOS_WORKLOAD_HOME` on. A process that restarts without starting a turn leaves the
 /// count alone; a repeated turn adds one. It exists only in a stub-driver
 /// build, never in a shipped adapter.
 fn record_turn_start(home: &Path, turn_id: &str, session_id: &str) -> std::io::Result<()> {
@@ -352,7 +354,9 @@ impl Driver for StubDriver {
                 turn_id: turn_id.clone(),
                 cancel,
             });
-            if let Some(home) = std::env::var_os("RYEOS_WORKLOAD_HOME") {
+            if let Some(home) =
+                std::env::var_os("CLAUDE_CONFIG_DIR").or_else(|| std::env::var_os("HOME"))
+            {
                 // Best effort: a missing record is seen by the test that
                 // counts them, never by the turn.
                 let _ = record_turn_start(Path::new(&home), &turn_id, &session_id);
