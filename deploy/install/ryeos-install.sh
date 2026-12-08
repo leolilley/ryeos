@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a RyeOS release on a Linux x86-64 machine from its published
+# Install a ryeos release on a Linux x86-64 machine from its published
 # archives: the node binaries (`ryeos`, `ryeosd`) and the signed bundles.
 #
 # Usage: ryeos-install.sh --version X.Y.Z [--prefix DIR] [--base-url URL] [--replace]
@@ -20,16 +20,25 @@
 # files are not read. A binary cannot vouch for itself: this script, fetched
 # over TLS from the repository or taken from the AUR package, is your first trust. The bundles carry their own
 # signatures, which `ryeos init` verifies against the publisher key built into
-# the binary. RyeOS supports Linux 6.9 or newer on x86-64 with glibc only.
+# the binary. ryeos supports Linux 6.9 or newer on x86-64 with glibc only.
 
 set -euo pipefail
 export LC_ALL=C
 umask 022
 
+# One line per refusal, as the ryeos CLI prints them: the headline, the
+# cause, then the fix. `fail HEADLINE CAUSE FIX`.
 fail() {
-    printf 'ryeos-install: %s\n' "$*" >&2
+    local glyph="ERROR" dash="-"
+    if [[ -t 2 ]]; then
+        glyph="✗" dash="—"
+        [[ -n "${NO_COLOR:-}" ]] || glyph=$'\e[1;31m✗\e[0m'
+    fi
+    printf '%s %s: %s %s %s\n' "$glyph" "$1" "$2" "$dash" "$3" >&2
     exit 1
 }
+# The archive no longer matches what was published: never install it.
+tampered="nothing was installed; re-run, and if it fails again do not install from this source and report it"
 
 version=""
 prefix="/usr/local"
@@ -46,17 +55,17 @@ while (($#)); do
         --rehearsal) rehearsal=1; shift ;;
         --trust-pubkey) trust_pubkey="${2:-}"; shift 2 ;;
         -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
-        *) fail "unknown argument: $1 (see --help)" ;;
+        *) fail "INSTALL REFUSED" "unknown argument: $1" "run with --help for the options" ;;
     esac
 done
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+)(\.[0-9A-Za-z-]+)*)?$ ]] \
-    || fail "--version must be a release version such as 0.6.0"
-[[ "$prefix" == /* ]] || fail "--prefix must be an absolute path"
+    || fail "INSTALL REFUSED" "--version must be a release version" "pass one such as --version 0.6.0"
+[[ "$prefix" == /* ]] || fail "INSTALL REFUSED" "--prefix must be an absolute path" "pass one such as --prefix /usr/local"
 [[ -n "$base_url" ]] || base_url="https://github.com/leolilley/ryeos/releases/download/v${version}"
 
 # The platform scope, stated before anything is fetched.
-[[ "$(uname -s)" == Linux ]] || fail "RyeOS runs on Linux only (this is $(uname -s)); macOS and Windows are not supported"
-[[ "$(uname -m)" == x86_64 ]] || fail "RyeOS is distributed for x86-64 only (this is $(uname -m)); AArch64 is not yet distributed"
+[[ "$(uname -s)" == Linux ]] || fail "PLATFORM NOT SUPPORTED" "ryeos runs on Linux only (this is $(uname -s)); macOS and Windows are not supported" "install on a Linux x86-64 machine, such as a VM or a cloud host"
+[[ "$(uname -m)" == x86_64 ]] || fail "PLATFORM NOT SUPPORTED" "ryeos is distributed for x86-64 only (this is $(uname -m))" "install on an x86-64 Linux machine; AArch64 builds are not distributed yet"
 # The host floor, checked before anything is fetched, so an older host is told
 # in words and not by the loader. These two numbers are the node's own
 # (crates/kernel/lillux/src/host_floor.rs); the installer's test checks that
@@ -64,34 +73,32 @@ done
 kernel_floor=6.9
 glibc_floor=2.34
 supported="Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void"
+on_supported="install on a supported host (supported: $supported)"
 # below HAVE FLOOR: both "major.minor".
 below() {
     local have_major="${1%%.*}" have_minor="${1#*.}" floor_major="${2%%.*}" floor_minor="${2#*.}"
     ((10#$have_major < 10#$floor_major || (10#$have_major == 10#$floor_major && 10#$have_minor < 10#$floor_minor)))
 }
 kernel_release="$(uname -r)"
-[[ "$kernel_release" =~ ^([0-9]+)\.([0-9]+) ]] || fail "cannot read the kernel release: $kernel_release"
+[[ "$kernel_release" =~ ^([0-9]+)\.([0-9]+) ]] || fail "HOST NOT SUPPORTED" "cannot read the kernel release: $kernel_release" "$on_supported"
 kernel_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
 if below "$kernel_version" "$kernel_floor"; then
-    fail "kernel_feature_missing: this node requires Linux $kernel_floor or newer; this host runs $kernel_release (on Ubuntu 24.04, install the HWE kernel)
-supported: $supported"
+    fail "HOST NOT SUPPORTED" "kernel_feature_missing: this node requires Linux $kernel_floor or newer; this host runs $kernel_release" "on Ubuntu 24.04, install the HWE kernel; otherwise $on_supported"
 fi
 glibc_line="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
 if [[ ! "$glibc_line" =~ ^glibc\ ([0-9]+)\.([0-9]+) ]]; then
-    fail "glibc_missing: this node requires glibc $glibc_floor or newer; this host has no glibc
-supported: $supported"
+    fail "HOST NOT SUPPORTED" "glibc_missing: this node requires glibc $glibc_floor or newer; this host has no glibc" "$on_supported"
 fi
 glibc_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
 if below "$glibc_version" "$glibc_floor"; then
-    fail "glibc_below_floor: this node requires glibc $glibc_floor or newer; this host has $glibc_version
-supported: $supported"
+    fail "HOST NOT SUPPORTED" "glibc_below_floor: this node requires glibc $glibc_floor or newer; this host has $glibc_version" "$on_supported"
 fi
-command -v curl >/dev/null || fail "curl is required"
-command -v sha256sum >/dev/null || fail "sha256sum is required"
-command -v openssl >/dev/null || fail "openssl is required"
-command -v python3 >/dev/null || fail "python3 is required"
-[[ "$rehearsal" -eq 1 || -z "$trust_pubkey" ]] || fail "--trust-pubkey is for --rehearsal only"
-[[ "$rehearsal" -eq 0 || -n "$trust_pubkey" ]] || fail "--rehearsal needs --trust-pubkey"
+command -v curl >/dev/null || fail "MISSING TOOL" "curl is required" "install curl with your package manager, then re-run"
+command -v sha256sum >/dev/null || fail "MISSING TOOL" "sha256sum is required" "install coreutils with your package manager, then re-run"
+command -v openssl >/dev/null || fail "MISSING TOOL" "openssl is required" "install openssl with your package manager, then re-run"
+command -v python3 >/dev/null || fail "MISSING TOOL" "python3 is required" "install python3 with your package manager, then re-run"
+[[ "$rehearsal" -eq 1 || -z "$trust_pubkey" ]] || fail "INSTALL REFUSED" "--trust-pubkey is for --rehearsal only" "drop --trust-pubkey: a release is checked against the official key in this script"
+[[ "$rehearsal" -eq 0 || -n "$trust_pubkey" ]] || fail "INSTALL REFUSED" "--rehearsal needs --trust-pubkey" "pass --trust-pubkey with the rehearsal key's public PEM"
 
 # >>> release-manifest-verify
 # The official publisher key (SPKI) and its fingerprint. A rehearsal manifest
@@ -170,7 +177,7 @@ node_name="ryeos-node-${version}-x86_64-unknown-linux-gnu"
 bundles_name="ryeos-bundles-${version}-x86_64"
 share="$prefix/share/ryeos"
 if [[ -e "$share" && "$replace" -ne 1 ]]; then
-    fail "$share exists; pass --replace to replace it"
+    fail "INSTALL REFUSED" "$share exists" "pass --replace to replace it, or choose another --prefix"
 fi
 
 work="$(mktemp -d)"
@@ -181,17 +188,18 @@ manifest_name="ryeos-release-${version}.manifest.json"
 printf 'ryeos-install: fetching %s\n' "$manifest_name"
 for file in "$manifest_name" "$manifest_name.sig"; do
     curl -fsSL --proto '=https,file' -o "$work/$file" "$base_url/$file" \
-        || fail "could not fetch $base_url/$file"
+        || fail "DOWNLOAD FAILED" "could not fetch $base_url/$file" "check the network and that release $version exists at --base-url, then re-run"
 done
-ryeos_release_manifest_verify "$work/$manifest_name" "$work/$manifest_name.sig" ${trust_pubkey:+"$trust_pubkey"} \
-    || fail "the release manifest did not verify; nothing was installed"
+# The verifier names its refusal code on stderr; it goes into the one line.
+reason="$(ryeos_release_manifest_verify "$work/$manifest_name" "$work/$manifest_name.sig" ${trust_pubkey:+"$trust_pubkey"} 2>&1 >/dev/null)" \
+    || fail "MANIFEST NOT VERIFIED" "the release manifest did not verify: $reason" "$tampered"
 
 for archive in "$node_name.tar.gz" "$bundles_name.tar.gz"; do
     printf 'ryeos-install: fetching %s\n' "$archive"
     curl -fsSL --proto '=https,file' -o "$work/$archive" "$base_url/$archive" \
-        || fail "could not fetch $base_url/$archive"
-    ryeos_release_manifest_archive_digest "$work/$manifest_name" "$archive" "$work/$archive" >/dev/null \
-        || fail "$archive does not match the signed release manifest; nothing was installed"
+        || fail "DOWNLOAD FAILED" "could not fetch $base_url/$archive" "check the network and that release $version exists at --base-url, then re-run"
+    reason="$(ryeos_release_manifest_archive_digest "$work/$manifest_name" "$archive" "$work/$archive" 2>&1 >/dev/null)" \
+        || fail "CHECKSUM FAILED" "$archive does not match the signed release manifest: $reason" "$tampered"
 done
 
 mkdir "$work/node" "$work/bundles"
@@ -199,9 +207,9 @@ tar -xzf "$work/$node_name.tar.gz" -C "$work/node" --no-same-owner
 tar -xzf "$work/$bundles_name.tar.gz" -C "$work/bundles" --no-same-owner
 for binary in ryeos ryeosd; do
     [[ -f "$work/node/$node_name/bin/$binary" && ! -L "$work/node/$node_name/bin/$binary" ]] \
-        || fail "the node archive has no bin/$binary"
+        || fail "ARCHIVE INVALID" "the node archive has no bin/$binary" "$tampered"
 done
-[[ -d "$work/bundles/$bundles_name/.ryeos" ]] || fail "the bundles archive has no .ryeos tree"
+[[ -d "$work/bundles/$bundles_name/.ryeos" ]] || fail "ARCHIVE INVALID" "the bundles archive has no .ryeos tree" "$tampered"
 
 install -d -m 0755 "$prefix/bin" "$prefix/share"
 install -m 0755 "$work/node/$node_name/bin/ryeos" "$prefix/bin/ryeos"
@@ -215,7 +223,7 @@ if [[ -e "$share" ]]; then
 fi
 mv "$staged" "$share"
 
-printf 'ryeos-install: installed RyeOS %s: %s/bin/ryeos, %s/bin/ryeosd, bundles in %s\n' \
+printf 'ryeos-install: installed ryeos %s: %s/bin/ryeos, %s/bin/ryeosd, bundles in %s\n' \
     "$version" "$prefix" "$prefix" "$share"
 printf 'ryeos-install: next, initialise a node:\n'
 printf '  %s/bin/ryeos init --non-interactive --source %s --node-profile standard --host-class local\n' \
