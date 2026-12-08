@@ -1271,6 +1271,547 @@ impl Drop for SweepGuard {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::Mutex;
+
+    #[test]
+    fn quiesce_timeout_is_reasonable() {
+        // Verify the default timeout is reasonable for production use
+        assert!(DEFAULT_QUIESCE_TIMEOUT >= Duration::from_secs(10));
+        assert!(DEFAULT_QUIESCE_TIMEOUT <= Duration::from_secs(120));
+    }
+
+    #[test]
+    fn quiesce_gives_up_before_a_publisher_request_can_finish() {
+        // A release step holds its write permit for up to one publisher
+        // request. GC's quiesce must time out first, so GC loses its pass
+        // instead of sweeping between a publisher write and its record.
+        assert!(
+            DEFAULT_QUIESCE_TIMEOUT
+                < ryeos_app::bundle_publication::producer::PUBLISHER_REQUEST_TIMEOUT
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_release_permit_times_out_the_gc_quiesce() {
+        // The same race at a short scale: a step holding its permit across a
+        // slow publisher request makes the quiesce fail, never wait it out.
+        let barrier = ryeos_app::write_barrier::WriteBarrier::new();
+        let permit = barrier
+            .acquire_with_timeout(ryeos_app::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
+            .unwrap();
+        let error = barrier
+            .quiesce(Duration::from_millis(200))
+            .await
+            .expect_err("a held step permit must keep GC from quiescing");
+        assert!(format!("{error:#}").to_lowercase().contains("tim"));
+        drop(permit);
+        // The aborted quiesce restored normal admission.
+        assert!(barrier.try_acquire().is_ok());
+    }
+
+    struct FakeReleaser {
+        unreleased: RefCell<BTreeSet<String>>,
+        /// Releases each owner refuses before it succeeds (`u32::MAX` never).
+        refusals: RefCell<BTreeMap<String, u32>>,
+        released: RefCell<Vec<String>>,
+        listing_fails: bool,
+        /// Owners whose release fails for a reason that is not "not yet".
+        hard_failures: BTreeSet<String>,
+        /// Refuse with the counterpart wording instead of the head wording.
+        counterpart_wording: bool,
+    }
+
+    impl FakeReleaser {
+        fn new(owners: &[(&str, u32)]) -> Self {
+            Self {
+                unreleased: RefCell::new(owners.iter().map(|o| o.0.to_string()).collect()),
+                refusals: RefCell::new(owners.iter().map(|o| (o.0.to_string(), o.1)).collect()),
+                released: RefCell::new(Vec::new()),
+                listing_fails: false,
+                hard_failures: BTreeSet::new(),
+                counterpart_wording: false,
+            }
+        }
+    }
+
+    impl ChainReleaser for FakeReleaser {
+        fn unreleased(&self) -> Result<Vec<String>> {
+            anyhow::ensure!(!self.listing_fails, "fence listing unavailable");
+            Ok(self.unreleased.borrow().iter().cloned().collect())
+        }
+
+        fn release(&self, owner: &str) -> Result<()> {
+            anyhow::ensure!(
+                !self.hard_failures.contains(owner),
+                "retired chain manifest is corrupt"
+            );
+            let mut refusals = self.refusals.borrow_mut();
+            let remaining = refusals.get_mut(owner).unwrap();
+            if *remaining > 0 {
+                if *remaining != u32::MAX {
+                    *remaining -= 1;
+                }
+                if self.counterpart_wording {
+                    anyhow::bail!("cannot release {owner:?}: counterpart \"T-peer\" is not fenced");
+                }
+                anyhow::bail!(
+                    "cannot release {owner:?}: its head or pending transition still exists"
+                );
+            }
+            self.unreleased.borrow_mut().remove(owner);
+            self.released.borrow_mut().push(owner.to_string());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn release_pass_releases_every_unreleased_chain() {
+        let releaser = FakeReleaser::new(&[("T-a", 0), ("T-b", 0)]);
+        let report = run_release_pass(&releaser).unwrap();
+        assert_eq!(
+            report,
+            ReleaseReport {
+                released: 2,
+                deferred: Vec::new()
+            }
+        );
+        assert_eq!(*releaser.released.borrow(), ["T-a", "T-b"]);
+    }
+
+    #[test]
+    fn release_pass_retries_a_refused_chain_once_in_the_same_run() {
+        let releaser = FakeReleaser::new(&[("T-a", 1), ("T-b", 0)]);
+        let report = run_release_pass(&releaser).unwrap();
+        assert_eq!(report.released, 2);
+        assert!(report.deferred.is_empty());
+        assert_eq!(*releaser.released.borrow(), ["T-b", "T-a"]);
+    }
+
+    #[test]
+    fn release_pass_defers_a_chain_that_keeps_refusing_and_releases_the_rest() {
+        let releaser = FakeReleaser::new(&[("T-a", u32::MAX), ("T-b", 0)]);
+        let report = run_release_pass(&releaser).unwrap();
+        assert_eq!(report.released, 1);
+        assert_eq!(report.deferred, ["T-a"]);
+        assert!(releaser.unreleased.borrow().contains("T-a"));
+    }
+
+    #[test]
+    fn release_pass_defers_a_counterpart_not_yet_fenced() {
+        let mut releaser = FakeReleaser::new(&[("T-a", u32::MAX)]);
+        releaser.counterpart_wording = true;
+        let report = run_release_pass(&releaser).unwrap();
+        assert_eq!(report.deferred, ["T-a"]);
+    }
+
+    #[test]
+    fn release_pass_propagates_an_error_that_is_not_a_documented_not_yet_case() {
+        let mut releaser = FakeReleaser::new(&[("T-a", 0), ("T-b", 0)]);
+        releaser.hard_failures.insert("T-a".to_string());
+        let error = run_release_pass(&releaser).unwrap_err();
+        assert!(format!("{error:#}").contains("manifest is corrupt"));
+        assert!(releaser.released.borrow().is_empty());
+    }
+
+    #[test]
+    fn release_classification_matches_only_the_two_documented_messages() {
+        let not_yet = |m: &str| release_not_yet_possible(&anyhow::anyhow!("{m}"));
+        assert!(not_yet(
+            "cannot release \"T-a\": its head or pending transition still exists"
+        ));
+        assert!(not_yet(
+            "cannot release \"T-a\": counterpart \"T-b\" is not fenced"
+        ));
+        assert!(!not_yet("chain \"T-a\" has no retirement fence to release"));
+        assert!(!not_yet("retired chain manifest is corrupt"));
+    }
+
+    #[test]
+    fn release_pass_with_nothing_unreleased_does_nothing() {
+        let report = run_release_pass(&FakeReleaser::new(&[])).unwrap();
+        assert_eq!(report, ReleaseReport::default());
+    }
+
+    #[test]
+    fn release_pass_fails_when_the_fences_cannot_be_listed() {
+        let mut releaser = FakeReleaser::new(&[("T-a", 0)]);
+        releaser.listing_fails = true;
+        assert!(run_release_pass(&releaser).is_err());
+    }
+
+    struct FakeSeats {
+        /// (id, last_seen_ms, claimed), sorted by id.
+        rows: RefCell<Vec<(String, i64, bool)>>,
+    }
+
+    impl FakeSeats {
+        fn new(rows: &[(&str, i64, bool)]) -> Self {
+            let mut rows: Vec<_> = rows.iter().map(|r| (r.0.to_string(), r.1, r.2)).collect();
+            rows.sort();
+            Self {
+                rows: RefCell::new(rows),
+            }
+        }
+
+        fn claimed_ids(&self) -> Vec<String> {
+            self.rows
+                .borrow()
+                .iter()
+                .filter(|r| r.2)
+                .map(|r| r.0.clone())
+                .collect()
+        }
+    }
+
+    impl SeatLeases for FakeSeats {
+        fn max_id(&self) -> Result<Option<String>> {
+            Ok(self.rows.borrow().last().map(|r| r.0.clone()))
+        }
+
+        fn expired_slice(
+            &self,
+            cutoff_ms: i64,
+            after_id: Option<&str>,
+            cycle_max_id: &str,
+        ) -> Result<SeatLeaseMaintenancePage> {
+            let rows: Vec<_> = self
+                .rows
+                .borrow()
+                .iter()
+                .filter(|r| {
+                    after_id.is_none_or(|a| r.0.as_str() > a) && r.0.as_str() <= cycle_max_id
+                })
+                .take(SEAT_LEASE_SLICE)
+                .cloned()
+                .collect();
+            Ok(SeatLeaseMaintenancePage {
+                exhausted: rows.len() < SEAT_LEASE_SLICE,
+                last_examined_id: rows.last().map(|r| r.0.clone()),
+                eligible_ids: rows
+                    .into_iter()
+                    .filter(|r| r.2 || r.1 < cutoff_ms)
+                    .map(|r| r.0)
+                    .collect(),
+            })
+        }
+
+        fn claim(&self, thread_id: &str, cutoff_ms: i64) -> Result<bool> {
+            let mut rows = self.rows.borrow_mut();
+            let Some(row) = rows.iter_mut().find(|r| r.0 == thread_id) else {
+                return Ok(false);
+            };
+            if row.2 || row.1 < cutoff_ms {
+                row.2 = true;
+                return Ok(true);
+            }
+            Ok(false)
+        }
+
+        fn claimed_slice(&self, after_id: Option<&str>, cycle_max_id: &str) -> Result<Vec<String>> {
+            Ok(self
+                .rows
+                .borrow()
+                .iter()
+                .filter(|r| {
+                    r.2 && after_id.is_none_or(|a| r.0.as_str() > a) && r.0.as_str() <= cycle_max_id
+                })
+                .take(SEAT_LEASE_SLICE)
+                .map(|r| r.0.clone())
+                .collect())
+        }
+    }
+
+    #[test]
+    fn seat_claiming_pages_past_one_slice_and_claims_only_expired_rows() {
+        let ids: Vec<String> = (0..150).map(|n| format!("T-{n:04}")).collect();
+        // Even rows are stale, odd rows are fresh.
+        let rows: Vec<(&str, i64, bool)> = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| (id.as_str(), if n % 2 == 0 { 10 } else { 1_000 }, false))
+            .collect();
+        let seats = FakeSeats::new(&rows);
+        let claimed = claim_expired_seats(&seats, 500).unwrap();
+        assert_eq!(claimed.len(), 75);
+        assert_eq!(claimed, seats.claimed_ids());
+        assert!(
+            claimed
+                .iter()
+                .all(|id| { id.trim_start_matches("T-").parse::<usize>().unwrap() % 2 == 0 })
+        );
+    }
+
+    #[test]
+    fn seat_claiming_includes_leases_claimed_by_an_earlier_run() {
+        let seats = FakeSeats::new(&[("T-a", 1_000, true), ("T-b", 1_000, false)]);
+        assert_eq!(claim_expired_seats(&seats, 500).unwrap(), ["T-a"]);
+    }
+
+    #[test]
+    fn seat_claiming_with_no_leases_claims_nothing() {
+        assert!(
+            claim_expired_seats(&FakeSeats::new(&[]), 500)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn claimed_collection_pages_past_one_slice_and_skips_unclaimed_rows() {
+        let ids: Vec<String> = (0..130).map(|n| format!("T-{n:04}")).collect();
+        let rows: Vec<(&str, i64, bool)> = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| (id.as_str(), 10, n != 7))
+            .collect();
+        let claimed = collect_claimed_seats(&FakeSeats::new(&rows)).unwrap();
+        assert_eq!(claimed.len(), 129);
+        assert!(!claimed.contains(&"T-0007".to_string()));
+    }
+
+    fn no_validation_hooks(
+        qualified: Arc<Mutex<Vec<String>>>,
+        settled: Arc<Mutex<Vec<String>>>,
+    ) -> InstalledRetention {
+        InstalledRetention {
+            qualify: Arc::new(move |root| {
+                qualified.lock().unwrap().push(root.to_string());
+                Ok(None)
+            }),
+            settle_claimed_seats: Arc::new(move |_, _, claimed| {
+                settled.lock().unwrap().extend(claimed.iter().cloned());
+                Ok(claimed.len())
+            }),
+        }
+    }
+
+    async fn exclusion_for(
+        state: &AppState,
+        mode: ryeos_app::retention_exclusion::ExclusionMode,
+    ) -> RetentionExclusion<'static> {
+        state.seal_thread_pin_sources().unwrap();
+        state
+            .acquire_retention_gate(mode)
+            .await
+            .unwrap()
+            .acquire_sealed_pins()
+            .await
+            .unwrap()
+    }
+
+    fn phase_params(
+        dry_run: bool,
+        retire_history: bool,
+        seats: bool,
+    ) -> RetentionPhaseParams<'static> {
+        RetentionPhaseParams {
+            now: "2030-01-01T00:00:00Z",
+            dry_run,
+            retire_history,
+            seat_cutoff_ms: seats.then_some(500),
+        }
+    }
+
+    #[tokio::test]
+    async fn retention_phase_runs_replay_fenced_ordinary_recovery_then_seats_in_order() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let hooks = no_validation_hooks(Default::default(), Default::default());
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Exclusive,
+        )
+        .await;
+        let report = run_retention_phase(
+            &state,
+            &exclusion,
+            Some(&hooks),
+            &phase_params(false, true, true),
+        )
+        .unwrap();
+        assert_eq!(
+            report.steps,
+            [
+                RetentionStep::Replay,
+                RetentionStep::FencedRetirement,
+                RetentionStep::OrdinaryRetirement,
+                RetentionStep::RecoverPending,
+                RetentionStep::SeatReaping,
+            ]
+        );
+        drop(exclusion);
+    }
+
+    #[tokio::test]
+    async fn retention_phase_without_a_composition_refuses_fenced_retirement_and_never_qualifies() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Exclusive,
+        )
+        .await;
+        let report =
+            run_retention_phase(&state, &exclusion, None, &phase_params(false, true, false))
+                .unwrap();
+        assert_eq!(report.refused_fenced_chains, 0);
+        assert_eq!(
+            report.steps,
+            [
+                RetentionStep::Replay,
+                RetentionStep::FencedRetirementRefused,
+                RetentionStep::OrdinaryRetirement,
+                RetentionStep::RecoverPending,
+            ]
+        );
+        drop(exclusion);
+    }
+
+    #[tokio::test]
+    async fn retention_phase_dry_run_neither_replays_nor_reaps() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let hooks = no_validation_hooks(Default::default(), Default::default());
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Exclusive,
+        )
+        .await;
+        let report = run_retention_phase(
+            &state,
+            &exclusion,
+            Some(&hooks),
+            &phase_params(true, true, true),
+        )
+        .unwrap();
+        assert_eq!(
+            report.steps,
+            [
+                RetentionStep::FencedRetirement,
+                RetentionStep::OrdinaryRetirement,
+                RetentionStep::RecoverPending,
+            ]
+        );
+        drop(exclusion);
+    }
+
+    #[tokio::test]
+    async fn retention_phase_without_history_retirement_still_replays_and_recovers() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Exclusive,
+        )
+        .await;
+        let report =
+            run_retention_phase(&state, &exclusion, None, &phase_params(false, false, false))
+                .unwrap();
+        assert_eq!(
+            report.steps,
+            [RetentionStep::Replay, RetentionStep::RecoverPending]
+        );
+        drop(exclusion);
+    }
+
+    #[tokio::test]
+    async fn retention_phase_refuses_a_shared_exclusion() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Shared,
+        )
+        .await;
+        assert!(
+            run_retention_phase(&state, &exclusion, None, &phase_params(false, true, true))
+                .is_err()
+        );
+        assert!(
+            recover_retention(&state, &exclusion, None, "2030-01-01T00:00:00Z", |_| Ok(0)).is_err()
+        );
+        drop(exclusion);
+    }
+
+    #[tokio::test]
+    async fn claimed_seats_go_to_the_installed_settler_and_an_empty_set_does_not() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let settled = Arc::new(Mutex::new(Vec::new()));
+        let hooks = no_validation_hooks(Default::default(), settled.clone());
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Exclusive,
+        )
+        .await;
+        let claimed = vec!["T-a".to_string(), "T-b".to_string()];
+        assert_eq!(
+            settle_claimed_seats(&state, &exclusion, Some(&hooks), &claimed).unwrap(),
+            2
+        );
+        assert_eq!(*settled.lock().unwrap(), claimed);
+        assert_eq!(
+            settle_claimed_seats(&state, &exclusion, Some(&hooks), &[]).unwrap(),
+            0
+        );
+        assert_eq!(settled.lock().unwrap().len(), 2);
+        drop(exclusion);
+    }
+
+    #[tokio::test]
+    async fn startup_recovery_replays_then_recovers_and_settles_nothing_without_a_composition() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let exclusion = exclusion_for(
+            &state,
+            ryeos_app::retention_exclusion::ExclusionMode::Exclusive,
+        )
+        .await;
+        let report = recover_retention(&state, &exclusion, None, "2030-01-01T00:00:00Z", |ids| {
+            exclusion.count_thread_pins(ids)
+        })
+        .unwrap();
+        assert_eq!(report, StartupRetentionRecovery::default());
+        drop(exclusion);
+    }
+
+    #[test]
+    fn a_composition_without_event_contracts_is_refused_before_anything_installs() {
+        fn accept(_: &ryeos_state::objects::ThreadEvent) -> Result<()> {
+            Ok(())
+        }
+        let error = install_retention_composition(Some(RetentionComposition {
+            event_contracts: Vec::new(),
+            evidence_validator: accept,
+            qualify: Arc::new(|_| Ok(None)),
+            settle_claimed_seats: Arc::new(|_, _, _| Ok(0)),
+        }))
+        .unwrap_err();
+        assert!(error.to_string().contains("event contracts"));
+        assert!(
+            ryeos_app::object_contracts::retained_evidence_validator().is_err(),
+            "a refused composition installs no validator"
+        );
+        assert!(installed_retention().is_none());
+    }
+
+    #[test]
+    fn retention_composition_installs_once_and_a_plain_root_installs_no_hooks() {
+        install_retention_composition(None).unwrap();
+        assert!(installed_retention().is_none());
+        assert!(
+            ryeos_app::object_contracts::retained_evidence_validator().is_err(),
+            "a plain root installs no validator"
+        );
+        assert!(install_retention_composition(None).is_err());
+    }
+}
+
+#[cfg(test)]
 mod staging_guard_tests {
     use super::*;
 
