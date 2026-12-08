@@ -85,7 +85,7 @@ async fn start_puller(
     registry_node: String,
     publisher: VerifyingKey,
 ) -> (DaemonHarness, FastFixture) {
-    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+    DaemonHarness::start_fast_core_only_with_node_and_user_keys_and_plant(
         puller_node_key(),
         SigningKey::from_bytes(&[0x5c; 32]),
         move |app_root, _, fixture| {

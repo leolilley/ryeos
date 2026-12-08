@@ -1238,6 +1238,27 @@ impl DaemonHarness {
         .await
     }
 
+    /// A Core-only node with its own node and operator keys and a `plant`
+    /// step that runs before the initialization is sealed, for a test that
+    /// needs a second node holding nothing beyond Core.
+    pub async fn start_fast_core_only_with_node_and_user_keys_and_plant<S>(
+        node_key: SigningKey,
+        user_key: SigningKey,
+        plant: S,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::CoreOnly,
+            plant,
+            |_| {},
+        )
+        .await
+    }
+
     /// A node initialized with the shipped Core-knowledge profile and its own node
     /// and operator keys: the smallest shipped selection that provides the
     /// `knowledge` kind, for a test that needs a second node that does not
