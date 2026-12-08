@@ -10360,11 +10360,11 @@ fn immutable_base_program_evidence(
                 "trusted candidate-operation contributor has no signer identity".into(),
             )
         })?;
-        if !lillux::valid_hash(signer) {
-            return Err(HandlerError::BadRequest(
-                "trusted candidate-operation contributor has a non-canonical signer identity"
-                    .into(),
-            ));
+        if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
+            return Err(HandlerError::BadRequest(format!(
+                "trusted candidate-operation contributor has a non-canonical signer identity: \
+                 {error}"
+            )));
         }
         signers.insert(signer.to_owned());
     }

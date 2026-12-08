@@ -379,9 +379,9 @@ async fn session_local_invocation_publishes_to_session_bus() {
         matches!(
             ryeos_app::handler_error::extract_handler_error(&refused),
             Some(ryeos_app::handler_error::HandlerError::Structured { code, status: 403, .. })
-                if code == "local_operator_required"
+                if code == "local_operator_required" || code == "service_refused"
         ),
-        "expected local_operator_required, got: {refused:#}"
+        "expected the operator-only refusal, got: {refused:#}"
     );
     // The refusal comes before any effect: nothing was registered.
     let registered = test_state::non_operator_registered_roots(&state).await;

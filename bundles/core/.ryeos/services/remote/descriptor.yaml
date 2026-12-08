@@ -1,15 +1,20 @@
-# ryeos:signed:2026-12-07T08:20:02Z:d3cdba4e7bd3131dafcd3639441b0b4e367b8dda1ec1ba6ecf412158fc403cc7:U5rKhHEJpxK/sepHUZX1RZ2Ii+ZXDgIqO8MgabSIwmZHj3MN/jJ5UZ24Ck+r7sXp42DNbaxsBYxJbmo4ju5VCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-08T01:26:44Z:c5baead558a04e5e043fb76a1cacdf3e098801fff95ee493e9b37e325e5c70d5:hpsFAbP2bN87W4rn7HlrAMglKlR7izEDDLgWyzaliXqxU5Z9waJo5Ogd0QnRnYhVdbNT5vb9VL4+Ufg+2DDGBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.descriptor
 class: operator_only
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/descriptor"]
 schema:
-  name: string
+  name: string?
   url: string?
   capabilities: string[]?
   admission_mode: string?
   provider_name: string?
-description: "Export this node's signed remote descriptor; read-only, signed by the node key inside the daemon"
+  serves: string[]?
+  issue: boolean?
+  fetch_url: string?
+  expect_fingerprint: string?
+  allow_internal: boolean?
+description: "Export this node's signed remote descriptor; with issue keep it as the one the keyless node route serves, or with fetch_url fetch and verify another node's issued descriptor against an expected fingerprint (keeps nothing, pins nothing); signed by the node key inside the daemon"
 # Served only to the admitted operator (the service's descriptor requires it before the request is read).
 disclosure: {}

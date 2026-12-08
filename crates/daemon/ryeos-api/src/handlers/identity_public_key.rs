@@ -34,7 +34,8 @@ pub async fn handle(_req: Request, state: Arc<AppState>) -> Result<Value> {
         "version": state.daemon_build.version,
     });
     if let Some(ref vfp) = state.vault_fingerprint {
-        resp["vault_fingerprint"] = Value::String(vfp.clone());
+        resp["vault_fingerprint"] =
+            Value::String(crate::remote::descriptor::tagged_vault_fingerprint(vfp));
     }
     Ok(resp)
 }

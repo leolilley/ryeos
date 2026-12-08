@@ -91,6 +91,9 @@ pub struct ViewBinding {
     /// every non-sections widget.
     #[serde(default)]
     pub sections: Vec<SectionBinding>,
+    /// The `hero` widget's authored block; absent for every other widget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero: Option<super::hero::HeroSpec>,
     #[serde(default)]
     pub refresh: Value,
     /// Shared renderer-neutral field controls. The complete mapping composes
@@ -1070,7 +1073,7 @@ pub struct TableHierarchyRow {
 /// `tail_first` flips a pathed value so the leaf leads and the namespace
 /// trails — the readable half survives right-truncation. Unknown or
 /// inapplicable presentations pass the cell through untouched.
-fn present_cell(
+pub(crate) fn present_cell(
     cell: &str,
     present: Option<&str>,
     now_ms: u64,
@@ -2226,6 +2229,10 @@ pub fn refresh_keys_error(binding: &ViewBinding) -> Option<String> {
 /// the one daemon path.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AffordanceInvoke {
+    /// Move to the next (or previous) view set of the active set's sequence.
+    Step {
+        forward: bool,
+    },
     OpenSavedViewSet {
         template: Value,
     },
@@ -2304,6 +2311,13 @@ pub fn resolve_affordance_invoke(
                 // Presence selects the closed composition-operation grammar.
                 // Malformed operations must not fall through to facet writes.
                 let operation = operation.as_str()?;
+                // A step names no value: it moves within the active set's
+                // sequence, in the Surface's list order.
+                match operation {
+                    "step_forward" => return Some(AffordanceInvoke::Step { forward: true }),
+                    "step_back" => return Some(AffordanceInvoke::Step { forward: false }),
+                    _ => {}
+                }
                 let template = invoke.get("value")?;
                 if has_unresolved_placeholder(template, payload) {
                     return None;
@@ -3773,11 +3787,6 @@ mod tests {
         // view reads a UI service that fans out through the node's locality service, so the
         // lane carries that capability although no view names the service directly.
         sources.insert("ryeos.execute.service.node/locality/groups".to_owned());
-        // projects/add declares the live-write capability in its signed
-        // required_caps, so a lane that binds it lists that capability too.
-        if actions.contains("ryeos.execute.service.projects/add") {
-            actions.insert("ryeos.write.project.live".to_owned());
-        }
         for (lane, expected) in [("sources", sources), ("affordances", actions)] {
             let declared: std::collections::BTreeSet<String> = node["capabilities"][lane]
                 .as_array()

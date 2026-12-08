@@ -1,21 +1,14 @@
-# ryeos:signed:2026-12-06T08:57:48Z:934c0ca92a74f1e829d3092445b0564746dfc036661ed02e8569345bfb238f7a:5xkDKXyoLTdNHUI8OuejK2TZ0hDDnXsci6g1n1vM9aOOVrlwduq+l5JwnVdagLPEGKARPaYQrXWClKWpqBfeBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-07T01:31:13Z:68ba1505e9eac12253b3555d9b2a0c47da59b922f69789d42b9ed542a592f787:9ez9mr/D5Ik6Z0fY7j7GCCkvIud5Mz0+kc9OYKy52q0nI+BmO0KHvZdQ8hVQ0RjcQUl0nB2O90p8z3ETyI4WCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
-required_caps: ["ryeos.execute.service.projects/add", "ryeos.write.project.live"]
+required_caps: ["ryeos.execute.service.projects/add"]
 name: projects/add
 version: "1.0.0"
 description: Add or update a canonical local project root in the project registry.
 endpoint: ui.projects.add
-class: owner_filtered
+class: operator_only
 issues_authority: false
 availability: daemon_only
 disclosure:
-  principal:
-    - "/created"
-    - "/project/local_id"
-    - "/project/added_at"
-    - "/project/exists"
-    - "/project/current"
-    - "/project/registered"
   free_text:
     - "/project/root"
     - "/project/name"
