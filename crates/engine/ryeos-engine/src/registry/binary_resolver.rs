@@ -845,8 +845,8 @@ pub fn resolve_bundle_binary_ref(
 
 /// [`resolve_bundle_binary_ref`] for signers from the node trust store: the
 /// manifest ref and the ItemSource sidecar signers are looked up there, and
-/// each must stand (not revoked; a retired signer only for content the node
-/// held when it retired the key).
+/// each must stand (not revoked; a retired signer still stands for an
+/// installed bundle's ref and sidecar, which holdings do not list).
 pub fn resolve_bundle_binary_ref_trusted(
     binary_ref: &str,
     bundle_root: &Path,
@@ -2096,9 +2096,6 @@ fn verify_item_source_sidecar_bytes(
             reason: "signature verification failed".to_string(),
         });
     }
-    signers
-        .judge_retained_holding(&header.signer_fingerprint, &header.content_hash)
-        .map_err(EngineError::Trust)?;
 
     let canonical_item_source = lillux::cas::canonical_json(item_source).map_err(|error| {
         EngineError::BinSidecarInvalid {
@@ -2430,21 +2427,13 @@ mod tests {
         assert_eq!(trust_code(error), "trust_signer_revoked");
     }
 
+    /// An installed bundle's sidecar stays verifiable after its signer is
+    /// retired: holdings list bundle files, never the sidecar.
     #[test]
-    fn live_sidecar_refuses_retired_signer_content_the_node_did_not_hold() {
+    fn live_sidecar_keeps_a_retired_signer_whose_holdings_do_not_name_it() {
         let key = SigningKey::from_bytes(&[43; 32]);
         let (item_source, signed, _) = signed_sidecar_fixture(&key);
         let store = registry_store(&key, crate::trust::SignerStatus::Retired, &["f".repeat(64)]);
-        let error =
-            sidecar_verdict(&item_source, &signed, SignerSource::TrustStore(&store)).unwrap_err();
-        assert_eq!(trust_code(error), "trust_signer_retired_unheld");
-    }
-
-    #[test]
-    fn live_sidecar_verifies_retired_signer_content_the_node_held() {
-        let key = SigningKey::from_bytes(&[44; 32]);
-        let (item_source, signed, content_hash) = signed_sidecar_fixture(&key);
-        let store = registry_store(&key, crate::trust::SignerStatus::Retired, &[content_hash]);
         sidecar_verdict(&item_source, &signed, SignerSource::TrustStore(&store)).unwrap();
     }
 

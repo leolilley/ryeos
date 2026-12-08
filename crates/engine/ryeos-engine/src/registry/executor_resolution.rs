@@ -76,9 +76,10 @@ pub enum ExecutorResolutionError {
     /// The manifest-ref signer is not trusted by the node.
     ManifestSignerUntrusted { fingerprint: String },
     /// The manifest-ref signer is in the trust store, and its signature
-    /// verifies, but its standing refuses the ref: the key is revoked, or it
-    /// is retired and the node did not hold this content when it retired it.
-    /// `refusal` is the trust store's own typed verdict.
+    /// verifies, but its standing refuses the ref: the registry revoked the
+    /// key, or a pinned principal record revoked it without vouching this
+    /// content, or records conflict over it. `refusal` is the trust store's
+    /// own typed verdict.
     ManifestSignerRefused { refusal: TrustError },
     /// A CAS object's canonical bytes do not match the hash in its parent.
     CasObjectHashMismatch {
@@ -109,10 +110,13 @@ impl ExecutorResolutionError {
 /// the signer's standing is judged on top of the signature.
 ///
 /// A third-party signer from the node trust store is judged for standing: a
-/// revoked key verifies nothing, and a retired key verifies only content the
-/// node held when it retired it. A caller that holds the key itself (its own
-/// signing key, or a historical verifier it already attested) supplies the
-/// key directly and no standing is judged.
+/// revoked key verifies nothing. A retired key still verifies a manifest ref
+/// or sidecar of an installed bundle: a retirement's holdings list the
+/// bundle files the key signed, not these, and new content signed by a
+/// retired key cannot reach the node, because a new registration refuses a
+/// retired signer. A caller that holds the key itself (its own signing key,
+/// or a historical verifier it already attested) supplies the key directly
+/// and no standing is judged.
 #[derive(Clone, Copy)]
 pub enum SignerSource<'a> {
     /// A key supplied by the caller; no standing judgement.
@@ -146,20 +150,6 @@ impl SignerSource<'_> {
         store
             .signer_standing(fingerprint, content_digest)
             .map_err(TrustError::from)
-    }
-
-    /// Refuse a retired signer's content the node did not hold when it
-    /// retired the key. Call once the content hash and signature verify.
-    /// A key-supplied source always passes.
-    pub fn judge_retained_holding(
-        &self,
-        fingerprint: &str,
-        content_digest: &str,
-    ) -> Result<(), TrustError> {
-        let Self::TrustStore(store) = self else {
-            return Ok(());
-        };
-        store.refuse_retired_unheld(fingerprint, content_digest, "")
     }
 }
 
@@ -244,7 +234,7 @@ pub fn verify_signed_executor_manifest_ref(
 
 /// [`verify_signed_executor_manifest_ref`] for a third-party signer from the
 /// node trust store: the key is looked up there and its standing is judged
-/// (revoked, principal-revoked, retired without holding the content).
+/// (registry-revoked, principal-revoked, owner-record conflict).
 pub fn verify_signed_executor_manifest_ref_trusted(
     signed_ref: &str,
     trust_store: &TrustStore,
@@ -388,10 +378,6 @@ pub fn verify_signed_manifest_ref_from(
             detail: "content hash or Ed25519 signature verification failed".to_string(),
         });
     }
-
-    signers
-        .judge_retained_holding(&header.signer_fingerprint, &header.content_hash)
-        .map_err(|refusal| ExecutorResolutionError::ManifestSignerRefused { refusal })?;
 
     Ok(VerifiedExecutorManifestRef {
         manifest_hash: manifest_hash.to_string(),
@@ -758,12 +744,6 @@ mod tests {
         }
     }
 
-    fn header_content_hash(signed: &str) -> String {
-        lillux::signature::parse_signature_line(signed.lines().next().unwrap(), "#", None)
-            .unwrap()
-            .content_hash
-    }
-
     #[test]
     fn trusted_form_verifies_an_active_signer() {
         let key = SigningKey::from_bytes(&[31; 32]);
@@ -795,27 +775,15 @@ mod tests {
         assert_eq!(error.code(), Some("trust_signer_revoked"));
     }
 
+    /// An installed bundle's manifest ref stays verifiable after its signer
+    /// is retired: holdings list bundle files, never the ref, so a retired
+    /// signer is not refused for a ref its holdings do not name.
     #[test]
-    fn trusted_form_refuses_retired_signer_content_the_node_did_not_hold() {
+    fn trusted_form_keeps_a_retired_signer_whose_holdings_do_not_name_the_ref() {
         let key = SigningKey::from_bytes(&[33; 32]);
-        let signed = sign_manifest_ref(&"ab".repeat(32), &key);
-        let store = registry_store(&key, crate::trust::SignerStatus::Retired, &["f".repeat(64)]);
-        let error =
-            verify_signed_executor_manifest_ref_trusted(&signed, &store, TrustClass::TrustedBundle)
-                .unwrap_err();
-        assert_eq!(error.code(), Some("trust_signer_retired_unheld"));
-    }
-
-    #[test]
-    fn trusted_form_verifies_retired_signer_content_the_node_held() {
-        let key = SigningKey::from_bytes(&[34; 32]);
         let hash = "ab".repeat(32);
         let signed = sign_manifest_ref(&hash, &key);
-        let store = registry_store(
-            &key,
-            crate::trust::SignerStatus::Retired,
-            &[header_content_hash(&signed)],
-        );
+        let store = registry_store(&key, crate::trust::SignerStatus::Retired, &["f".repeat(64)]);
         let verified =
             verify_signed_executor_manifest_ref_trusted(&signed, &store, TrustClass::TrustedBundle)
                 .unwrap();
