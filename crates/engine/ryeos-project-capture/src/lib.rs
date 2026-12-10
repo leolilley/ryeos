@@ -451,7 +451,7 @@ pub fn ingest_project_tree_with_operational_exclusions(
     policy: &ProjectSnapshotPolicy,
     operational_exclusions: &[String],
 ) -> Result<ProjectTree> {
-    ingest_project_tree_inner(
+    ingest_project_tree_inner_tree(
         authority,
         guard,
         project_root,
@@ -472,7 +472,7 @@ pub fn ingest_project_tree_ai_only(
     policy: &ProjectSnapshotPolicy,
     include: &ryeos_state::project_sync::SyncInclude,
 ) -> Result<ProjectTree> {
-    ingest_project_tree_inner(
+    ingest_project_tree_inner_tree(
         authority,
         guard,
         project_root,
@@ -481,6 +481,88 @@ pub fn ingest_project_tree_ai_only(
         None,
         Some(include),
     )
+}
+
+/// Why a path under `.ryeos` was left out of an AI-only capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOutReason {
+    /// Credential material that never ships.
+    NeverDeploySecret,
+    /// Node runtime state that never ships.
+    NodeOwned,
+    /// Another snapshot floor (transaction artifacts).
+    SnapshotFloor,
+    /// Matched the ingest-ignore policy.
+    Ignored,
+    /// Excluded by the caller's operational exclusions.
+    OperationalExclusion,
+    /// Not inside any `sync_include` entry of the node's table.
+    NotInSyncInclude,
+}
+
+impl LeftOutReason {
+    /// The stable code a result reports.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NeverDeploySecret => "never_deploy_secret",
+            Self::NodeOwned => "node_owned",
+            Self::SnapshotFloor => "snapshot_floor",
+            Self::Ignored => "ignored",
+            Self::OperationalExclusion => "operational_exclusion",
+            Self::NotInSyncInclude => "not_in_sync_include",
+        }
+    }
+}
+
+/// One `.ryeos` path (or directory) an AI-only capture did not ship.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOutPath {
+    pub path: String,
+    pub reason: LeftOutReason,
+}
+
+/// The captured tree and every `.ryeos` path the capture left out.
+pub struct AiOnlyCapture {
+    pub tree: ProjectTree,
+    pub left_out: Vec<LeftOutPath>,
+}
+
+/// [`ingest_project_tree_ai_only`] that also reports each `.ryeos` path it
+/// left out, by path and reason. What is captured is the same.
+pub fn ingest_project_tree_ai_only_reporting(
+    authority: &ryeos_state::PinnedStateAuthority,
+    guard: &ryeos_state::CasMutationGuard,
+    project_root: &lillux::PinnedDirectory,
+    policy: &ProjectSnapshotPolicy,
+    include: &ryeos_state::project_sync::SyncInclude,
+) -> Result<AiOnlyCapture> {
+    let (tree, left_out) = ingest_project_tree_inner(
+        authority,
+        guard,
+        project_root,
+        policy,
+        &[],
+        None,
+        Some(include),
+    )?;
+    Ok(AiOnlyCapture { tree, left_out })
+}
+
+fn is_ryeos_path(rel: &str) -> bool {
+    rel == ".ryeos" || rel.starts_with(".ryeos/")
+}
+
+/// The reason a floor-excluded `.ryeos` path never ships.
+fn floor_reason(rel: &str) -> LeftOutReason {
+    match ryeos_state::project_sync::classify_floor_path(rel) {
+        Some(ryeos_state::project_sync::ProjectAiPathClass::NeverDeploySecret { .. }) => {
+            LeftOutReason::NeverDeploySecret
+        }
+        Some(ryeos_state::project_sync::ProjectAiPathClass::NodeOwned { .. }) => {
+            LeftOutReason::NodeOwned
+        }
+        _ => LeftOutReason::SnapshotFloor,
+    }
 }
 
 /// Byte and monotonic-time bounds for a captured candidate. Checks include
@@ -509,7 +591,7 @@ pub fn ingest_project_tree_bounded(
     policy: &ProjectSnapshotPolicy,
     budget: ProjectCaptureBudget,
 ) -> Result<ProjectTree> {
-    ingest_project_tree_inner(
+    ingest_project_tree_inner_tree(
         authority,
         guard,
         project_root,
@@ -528,7 +610,7 @@ pub fn ingest_project_tree_bounded_with_exclusions(
     operational_exclusions: &[String],
     budget: ProjectCaptureBudget,
 ) -> Result<ProjectTree> {
-    ingest_project_tree_inner(
+    ingest_project_tree_inner_tree(
         authority,
         guard,
         project_root,
@@ -539,7 +621,7 @@ pub fn ingest_project_tree_bounded_with_exclusions(
     )
 }
 
-fn ingest_project_tree_inner(
+fn ingest_project_tree_inner_tree(
     authority: &ryeos_state::PinnedStateAuthority,
     guard: &ryeos_state::CasMutationGuard,
     project_root: &lillux::PinnedDirectory,
@@ -548,6 +630,27 @@ fn ingest_project_tree_inner(
     budget: Option<ProjectCaptureBudget>,
     include: Option<&ryeos_state::project_sync::SyncInclude>,
 ) -> Result<ProjectTree> {
+    ingest_project_tree_inner(
+        authority,
+        guard,
+        project_root,
+        policy,
+        operational_exclusions,
+        budget,
+        include,
+    )
+    .map(|(tree, _)| tree)
+}
+
+fn ingest_project_tree_inner(
+    authority: &ryeos_state::PinnedStateAuthority,
+    guard: &ryeos_state::CasMutationGuard,
+    project_root: &lillux::PinnedDirectory,
+    policy: &ProjectSnapshotPolicy,
+    operational_exclusions: &[String],
+    budget: Option<ProjectCaptureBudget>,
+    include: Option<&ryeos_state::project_sync::SyncInclude>,
+) -> Result<(ProjectTree, Vec<LeftOutPath>)> {
     if let Some(budget) = budget {
         budget.check()?;
     }
@@ -563,6 +666,7 @@ fn ingest_project_tree_inner(
     let matcher = policy.matcher()?;
     let cas = authority.cas_store()?;
     let mut files = std::collections::BTreeMap::new();
+    let mut left_out: Vec<LeftOutPath> = Vec::new();
     let mut descriptor_bytes = 0_u64;
     let mut content_bytes = 0_u64;
     project_root.visit_regular_files_bounded(
@@ -575,23 +679,39 @@ fn ingest_project_tree_inner(
                 budget.check()?;
             }
             let rel = canonical_relative_path(relative)?;
-            if is_operationally_excluded(&rel, operational_exclusions)
-                || ryeos_state::project_sync::is_project_snapshot_floor_excluded(&rel)
-                || matcher.is_ignored(&rel)
-            {
+            let reason = if is_operationally_excluded(&rel, operational_exclusions) {
+                Some(LeftOutReason::OperationalExclusion)
+            } else if ryeos_state::project_sync::is_project_snapshot_floor_excluded(&rel) {
+                Some(floor_reason(&rel))
+            } else if matcher.is_ignored(&rel) {
+                Some(LeftOutReason::Ignored)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                if include.is_some() && is_ryeos_path(&rel) {
+                    left_out.push(LeftOutPath { path: rel, reason });
+                }
                 return Ok(true);
             }
             if let Some(include) = include
                 && policy.sync_scope == ryeos_state::project_sync::ProjectSyncScope::AiOnly
             {
-                return Ok(!matches!(
+                let skipped = !matches!(
                     ryeos_state::project_sync::classify_project_ai_path(
                         &rel,
                         Some(&matcher),
                         include
                     ),
                     ryeos_state::project_sync::ProjectAiPathClass::Deployable(_)
-                ));
+                );
+                if skipped && is_ryeos_path(&rel) {
+                    left_out.push(LeftOutPath {
+                        path: rel,
+                        reason: LeftOutReason::NotInSyncInclude,
+                    });
+                }
+                return Ok(skipped);
             }
             let _ = is_directory;
             Ok(false)
@@ -672,7 +792,8 @@ fn ingest_project_tree_inner(
     if let Some(budget) = budget {
         budget.check()?;
     }
-    Ok(tree)
+    left_out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((tree, left_out))
 }
 
 pub fn validate_operational_exclusions(exclusions: &[String]) -> Result<()> {
@@ -1110,3 +1231,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod left_out_tests;
