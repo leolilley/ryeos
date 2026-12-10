@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T18:54:01Z:b22554405cae61de1069e7125895321c40d59314f1e58c1e93a946809697ecca:G5crBr/DFU9MntSucCrwXKn+XXZnQJU/jMni6m/QKeb0qXKQNJhrDUZxRJY4g+FG1d9X66l+tb3e3RGwKOBWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T10:41:56Z:c8aeecf7499c876eac8ca3353ac7ea6dbfca7ae575b5f3612f56e1a61c29510a:L74vo0NGsozrVSwcpb7eh0ze4Ik8HMkNENA3+L24E/6mIclLKSjTYoMasTJqZuUyE5G2dpILcn0FDMsIpsAuCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # What pre-review.py looks for. Data, read by the helper; the helper names no
 # plan ids itself.
 #
@@ -47,5 +47,3 @@ guard_features:
   ryeosd: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
 guard_exclude_suffix: _e2e
 guard_exclude_suffix_runs_in: the merge gate (daemon e2e binaries)
-# The operator check whose new callers need the callers guard's entry.
-operator_check_call: 'require_admitted_operator('

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T06:14:09Z:b6df4fd8b855e527f1cb3eeca25c7a46bceb87af9e51723968d486fdf63e8c18:9IwY15nI34CIPBufuDtTNnnLzdq2ulFgqH0Rd08pBR3zWtKjzMiSavqIvbM+ooRdFPViH3+9ZeE1lL82ebW+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T10:43:57Z:6dc6cae06f9222188cd32d67dc82884eab1c378d2f6bf11de43c34a546d63993:2hSgg8sZohNYNBRlrYdCeG706a4GjiPfLJBxEnksTichWVj/fiEjEgc0T/aXZ7jTf2wrXMY5GCmLtdgwAiQIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -37,7 +37,6 @@ seconds:
   ryeos-api::external_execution_status: 6.1
   ryeos-api::hosted_command_terminal_replay: 86.1
   ryeos-api::items_effective: 15.8
-  ryeos-api::keyless_services: 11.6
   ryeos-api::launch_wrong_method_redaction: 5.1
   ryeos-api::ledger_file_modes: 0.0
   ryeos-api::local_grant_reconciliation: 15.2
@@ -205,9 +204,6 @@ seconds:
   ryeos-ui::collection_kind_schema: 0.1
   ryeos-ui::live_path_sites_guard: 32.8
   ryeos-ui::live_project_path: 19.0
-  ryeos-ui::member_class_guards: 0.2
-  ryeos-ui::member_home_guard: 0.1
-  ryeos-ui::operator_authority_callers_guard: 6.0
   ryeos-ui::project_identity_sites_guard: 8.2
   ryeos-ui::resume_readmission: 21.3
   ryeos-ui::service_document_parity: 0.2
