@@ -4017,13 +4017,21 @@ jobs:
           done
           exit "$failed"
 
+  planted-red:
+    name: Planted red
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - run: exit 1
+
   # The one check a merge into next waits on. A merge_gates dispatch on the staging tip runs the jobs its
   # classification selects; this job fails when any of them failed or was cancelled, or when a job that every
   # gate runs did not succeed, so the check keeps one name whatever the classifier selected. `land` in
   # tools/merge-one.sh reads this job's conclusion on the exact sha.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, browser-smoke, rust-2024-audit]
+    needs: [planted-red, reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
