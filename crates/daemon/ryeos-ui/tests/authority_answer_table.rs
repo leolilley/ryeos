@@ -72,7 +72,7 @@ const SHAPES: [(&str, &str); 10] = [
     ),
     (
         "g08_class",
-        "a grant admitted into a planted membership class whose ceiling lists every capability under test, shape g02",
+        "a grant admitted into a planted membership class whose ceiling lists every capability under test a class may hold (no launch capability), shape g02",
     ),
     (
         "g09_lapsed",
@@ -446,6 +446,9 @@ async fn live_rows(services: &[Service]) -> Vec<Row> {
         .iter()
         .flat_map(|service| service.required_caps.iter().flatten())
         .map(String::as_str)
+        .filter(|cap| {
+            !ryeos_node_runtime::node_policy::sections::membership::names_launch_capability(cap)
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -622,6 +625,44 @@ async fn every_shipped_service_answers_as_the_table_records() {
         "the live answers differ from {TABLE} ({} problems):\n{}",
         problems.len(),
         problems.join("\n")
+    );
+}
+
+/// A service name served by two bundles would be one registry entry with the
+/// second bundle's item silently in place of the first.
+#[test]
+fn no_two_bundles_serve_one_service_name() {
+    let mut seen = BTreeMap::new();
+    let mut twice = Vec::new();
+    let mut bundles: Vec<_> = std::fs::read_dir(repo().join("bundles"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    bundles.sort();
+    for bundle in bundles {
+        let root = bundle.join(".ryeos/services");
+        let mut files = Vec::new();
+        collect(&root, &mut files);
+        for file in files {
+            let id = file
+                .strip_prefix(&root)
+                .unwrap()
+                .with_extension("")
+                .to_string_lossy()
+                .into_owned();
+            if let Some(first) = seen.insert(id.clone(), bundle.clone()) {
+                twice.push(format!(
+                    "{id}: {} and {}",
+                    first.display(),
+                    bundle.display()
+                ));
+            }
+        }
+    }
+    assert!(
+        twice.is_empty(),
+        "service names served by two bundles: {twice:#?}"
     );
 }
 
