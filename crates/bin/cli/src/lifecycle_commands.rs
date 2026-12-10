@@ -387,6 +387,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "meta",
     },
     LocalCommandDescriptor {
+        tokens: &["bundle", "seal"],
+        summary: "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document; reads no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["project", "register"],
         summary: "Register a live checkout under its project name on a stopped node",
         category: "maintenance",
@@ -690,6 +695,10 @@ pub async fn try_dispatch(
         }
         ("bundle", Some("resign")) => {
             crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("bundle", Some("seal")) => {
+            crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("project", Some(verb @ ("register" | "unregister"))) => {
