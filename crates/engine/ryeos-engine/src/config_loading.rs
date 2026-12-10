@@ -284,6 +284,48 @@ pub fn load_and_verify_config_file(
     load_and_verify_config_file_with_hash(path, ctx).map(|(value, _)| value)
 }
 
+/// A trusted-layer load that failed, with the layer file it failed on.
+#[derive(Debug)]
+pub struct TrustedLayerError {
+    pub path: PathBuf,
+    pub error: EngineError,
+}
+
+/// Merge the config `relative_path` (under a root's `config/`) across the
+/// bundle and node roots only, deepest root last, each layer loaded through
+/// the trusted loader. A project root is never read. `None` when no such root
+/// holds the file; a layer that exists but is unsigned, tampered or signed by a
+/// key the node does not trust stops the load and names its file.
+pub fn load_trusted_node_over_bundle_layers(
+    relative_path: &str,
+    ctx: &ConfigLoadContext<'_>,
+) -> Result<Option<Value>, TrustedLayerError> {
+    let mut merged: Option<Value> = None;
+    for root in ctx
+        .roots
+        .ordered
+        .iter()
+        .rev()
+        .filter(|root| matches!(root.space, ItemSpace::Bundle | ItemSpace::Node))
+    {
+        let candidate = root.ai_root.join("config").join(relative_path);
+        if !candidate.exists() {
+            continue;
+        }
+        let layer = load_and_verify_trusted_config_file(&candidate, ctx).map_err(|error| {
+            TrustedLayerError {
+                path: candidate.clone(),
+                error,
+            }
+        })?;
+        merged = Some(match merged {
+            Some(base) => deep_merge(base, layer),
+            None => layer,
+        });
+    }
+    Ok(merged)
+}
+
 /// Load one config contributor only when its signature is valid under the
 /// node trust store.
 ///
