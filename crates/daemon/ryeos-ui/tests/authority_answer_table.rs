@@ -818,11 +818,13 @@ fn a_planted_service_with_no_row_is_named() {
             kind: "service".to_owned(),
             id: "a/b".to_owned(),
             gap: "none".to_owned(),
+            params: None,
             today: BTreeMap::new(),
             after: BTreeMap::new(),
             differs: false,
             why: String::new(),
             changes_with: String::new(),
+            not_reached: String::new(),
         }],
     };
     let planted = ["a/b".to_owned(), "planted/service".to_owned()];
