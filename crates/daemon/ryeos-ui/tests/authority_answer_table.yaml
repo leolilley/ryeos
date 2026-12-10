@@ -1271,18 +1271,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-14
 - kind: service
   id: bundle/verify
   gap: none
@@ -1299,18 +1299,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-14
 - kind: service
   id: commands/dispatch
   gap: gap-list
@@ -1803,18 +1803,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:origin_site_required
-    g02_exact: refuse:operator_key_required
+    g02_exact: refuse:origin_site_required
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: refuse:origin_site_required
+    g05_second_key: refuse:origin_site_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: refuse:origin_site_required
+    g08_class: refuse:origin_site_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/activate
   gap: none
@@ -1859,18 +1859,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/bind
   gap: none
@@ -1971,18 +1971,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/bootstrap-runtime-source-termination
   gap: none
@@ -1999,18 +1999,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/capture-product
   gap: none
@@ -2027,18 +2027,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2083,18 +2083,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/create-runtime-snapshot-qualification
   gap: none
@@ -2111,18 +2111,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/derive-consumer-qualification-context
   gap: none
@@ -2167,18 +2167,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:qualification_testimony_hash_invalid
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:qualification_testimony_hash_invalid
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:qualification_testimony_hash_invalid
+    g05_second_key: stopped:qualification_testimony_hash_invalid
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:qualification_testimony_hash_invalid
+    g08_class: stopped:qualification_testimony_hash_invalid
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/import
   gap: none
@@ -2279,18 +2279,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/observe-runtime-snapshot-qualification
   gap: none
@@ -2307,18 +2307,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/observe-runtime-snapshot-readiness
   gap: none
@@ -2335,18 +2335,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/produce-runtime-snapshot
   gap: none
@@ -2391,18 +2391,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/product-accept
   gap: none
@@ -2419,18 +2419,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:origin_site_required
-    g02_exact: refuse:operator_key_required
+    g02_exact: refuse:origin_site_required
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: refuse:origin_site_required
+    g05_second_key: refuse:origin_site_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: refuse:origin_site_required
+    g08_class: refuse:origin_site_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/product-offer
   gap: none
@@ -2447,18 +2447,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:origin_site_required
-    g02_exact: refuse:operator_key_required
+    g02_exact: refuse:origin_site_required
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: refuse:origin_site_required
+    g05_second_key: refuse:origin_site_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: refuse:origin_site_required
+    g08_class: refuse:origin_site_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/push-product
   gap: none
@@ -2475,18 +2475,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:product_push_hashes_invalid
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:product_push_hashes_invalid
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:product_push_hashes_invalid
+    g05_second_key: stopped:product_push_hashes_invalid
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:product_push_hashes_invalid
+    g08_class: stopped:product_push_hashes_invalid
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/qualify-content
   gap: gap-list
@@ -2587,18 +2587,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:product_receipt_hashes_invalid
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:product_receipt_hashes_invalid
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:product_receipt_hashes_invalid
+    g05_second_key: stopped:product_receipt_hashes_invalid
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:product_receipt_hashes_invalid
+    g08_class: stopped:product_receipt_hashes_invalid
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/release
   gap: none
@@ -2615,18 +2615,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/run-product-qualification-worker
   gap: gap-list
@@ -2671,18 +2671,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/runtime-snapshot-qualification
   gap: none
@@ -2699,18 +2699,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/runtime-snapshot-qualification-termination
   gap: none
@@ -2727,18 +2727,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/scrub
   gap: none
@@ -2755,18 +2755,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:local_operator_required
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/stranded
   gap: none
@@ -2783,18 +2783,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:local_operator_required
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/terminate-bootstrap-runtime-source
   gap: none
@@ -2811,18 +2811,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/terminate-runtime-snapshot-qualification
   gap: none
@@ -2839,18 +2839,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/unregister
   gap: none
@@ -2867,18 +2867,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-content/verify-runtime-snapshot-qualification
   gap: none
@@ -2895,18 +2895,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-execution/admit-candidate-program
   gap: none
@@ -2951,18 +2951,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-execution/channel-attach
   gap: empty-caps
@@ -3063,18 +3063,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:status_409
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:status_409
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:status_409
+    g05_second_key: stopped:status_409
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:status_409
+    g08_class: stopped:status_409
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-15
 - kind: service
   id: external-execution/status
   gap: none
@@ -3259,18 +3259,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-11a
 - kind: service
   id: identity/authorize-key
   gap: none
@@ -3679,18 +3679,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-13
 - kind: service
   id: model-providers/validate
   gap: none
@@ -3903,18 +3903,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-13
 - kind: service
   id: node/machine/list
   gap: none
@@ -3959,18 +3959,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:not_found
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:not_found
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-13
 - kind: service
   id: node/status
   gap: empty-caps+gap-list
@@ -4099,18 +4099,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:objects_get_request_empty
-    g02_exact: refuse:operator_required
+    g02_exact: stopped:objects_get_request_empty
     g03_none: refuse:status_403
-    g04_other: refuse:operator_required
-    g05_second_key: refuse:operator_required
+    g04_other: stopped:objects_get_request_empty
+    g05_second_key: stopped:objects_get_request_empty
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_required
-    g08_class: refuse:operator_required
+    g07_remote_node: stopped:objects_get_request_empty
+    g08_class: stopped:objects_get_request_empty
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-10
 - kind: service
   id: objects/has
   gap: none
@@ -4379,18 +4379,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-10
 - kind: service
   id: project/status
   gap: none
@@ -4995,18 +4995,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/bundle-install
   gap: gap-list
@@ -5051,18 +5051,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:remote_name_required
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:remote_name_required
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:remote_name_required
+    g05_second_key: stopped:remote_name_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:remote_name_required
+    g08_class: stopped:remote_name_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/delegate
   gap: none
@@ -5163,18 +5163,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/doctor
   gap: none
@@ -5191,18 +5191,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:operator_key_required
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/execute
   gap: none
@@ -5415,18 +5415,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:status_403
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/project-status
   gap: gap-list
@@ -5443,18 +5443,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:remote_not_found
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:remote_not_found
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:remote_not_found
+    g05_second_key: stopped:remote_not_found
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:remote_not_found
+    g08_class: stopped:remote_not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/pull
   gap: none
@@ -5471,18 +5471,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/pull-worker-result
   gap: none
@@ -5695,18 +5695,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:remote_not_found
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:remote_not_found
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:remote_not_found
+    g05_second_key: stopped:remote_not_found
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:remote_not_found
+    g08_class: stopped:remote_not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: remote/thread-status
   gap: none
@@ -6171,18 +6171,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:operator_key_required
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: sync/jobs/list
   gap: none
@@ -6199,18 +6199,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:operator_key_required
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-12a
 - kind: service
   id: system/ingest-ignore
   gap: empty-caps
@@ -6451,18 +6451,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:not_found
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-9
 - kind: service
   id: threads/get
   gap: empty-caps
@@ -6927,18 +6927,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:trust_signer_unknown
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:trust_signer_unknown
     g03_none: refuse:status_403
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
+    g04_other: stopped:trust_signer_unknown
+    g05_second_key: stopped:trust_signer_unknown
     g06_remote_principal: refuse:status_401
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g07_remote_node: stopped:trust_signer_unknown
+    g08_class: stopped:trust_signer_unknown
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  changes_with: AR-11a
 - kind: service
   id: ui/invocations/dispatch
   gap: empty-caps
