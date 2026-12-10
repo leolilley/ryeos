@@ -3048,7 +3048,6 @@ jobs:
           done
 
       - name: Native probe - guest relay loopback (unprivileged namespaces)
-        env:
         run: |
           build_json="$RUNNER_TEMP/build-rehearsal-host.jsonl"
           cargo test -p ryeos-external-execution --locked --test guest_start_rehearsal_native --no-run --message-format=json > "$build_json"
