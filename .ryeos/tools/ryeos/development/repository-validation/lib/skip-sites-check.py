@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-10T22:26:48Z:8a31f46b56d0fb1ba23f7579ef1c6e4fc2e5fc8689633bb5fa51dcdadbb0c5c9:LDQPXGoQbeq9CHJSLsYcfB3QnorLTgDrx5LlmJ7+HVMhas0mIAHRGbA65cuE0s/PeCObo8LZvjSTQmiOkT1VDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T23:19:53Z:0b8aa69e57226b1d416259c1f3fc652ee4cbc0ebe850cce7a4ff22a5f1d24650:D1S/AzyDMBc87mJnTtxayoStBXIRRkJ1p21iHMJuGynjTLnRsEyWVhaWZdNMk1Ir4Oq3j/S+YLvHUX8zwRR3AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI validation helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -8,8 +8,10 @@
 # skip and returns, which the test harness reports as a pass. skip-sites.yaml
 # holds the rule that recognises a site and one entry per file that has any,
 # each classified:
-#   required     some CI job sets the named variable to 1 and fails on a skip line,
-#                so the site cannot pass as a proof where the proof is required;
+#   required     some CI step sets the named variable to 1 (and, where the entry says
+#                `same_step_has`, that same step holds the text that fails on a printed
+#                skip, as `run-probe` does), so the site cannot pass as a proof where
+#                the proof is required;
 #   never_proof  a pass through this site proves nothing, and `why` says so.
 # The guard fails on: a site in a file no entry names; an entry whose count is
 # not what the file holds; an entry with no site left in its file; a `required`
@@ -45,7 +47,7 @@ def found_sites(root, pattern, roots):
             rel = path.relative_to(root).as_posix()
             if rel.startswith("vendor/") or "/target/" in rel:
                 continue
-            n = sum(1 for line in path.read_text(errors="replace").splitlines() if pattern.search(line))
+            n = len(pattern.findall(path.read_text(errors="replace")))  # whole text: the string may start on a later line than the macro
             if n:
                 found[rel] = n
     return found
@@ -75,8 +77,13 @@ def check(root, data_path=DATA):
             var = str(site.get("variable", "")).strip()
             if not var:
                 problems.append(f"{f}: a required site names the variable a CI job sets")
-            elif not re.search(rf"\b{re.escape(var)}\b\s*[:=]\s*[\"']?1\b", workflows):
-                problems.append(f"{f}: required, but no workflow sets {var} to 1")
+            else:
+                blocks = [b for b in re.split(r"\n(?=\s*- name:)", workflows) if re.search(rf"\b{re.escape(var)}\b\s*[:=]\s*[\"']?1\b", b)]
+                if not blocks:
+                    problems.append(f"{f}: required, but no workflow sets {var} to 1")
+                needle = str(site.get("same_step_has", "")).strip()
+                if blocks and needle and not any(needle in b for b in blocks):
+                    problems.append(f"{f}: the step that sets {var} does not contain {needle!r}, so a printed skip could pass")
     if not re.search(r"grep -qi 'skipped'|reported skip|skipped.*fail|fail.*skipped", workflows, re.I):
         problems.append("no workflow step fails on a printed skip line")
     for f, n in found.items():
@@ -104,14 +111,18 @@ def self_test():
         return td, r, d
 
     skip = 'fn t() {\n    eprintln!("probe skipped: not here");\n    return;\n}\n'
+    multi = 'fn t() {\n    eprintln!(\n        "skipping t: not here"\n    );\n    return;\n}\n'
     good = [{"file": "crates/a/tests/t.rs", "count": 1, "class": "required", "variable": "PROBE_VAR"}]
     cases = [
         ("a classified tree passes", {"crates/a/tests/t.rs": skip}, good, base_flow, False, ""),
         ("a new unclassified skip is refused", {"crates/a/tests/t.rs": skip, "crates/b/tests/u.rs": skip}, good, base_flow, True, "in no entry"),
+        ("a skip printed over several lines is found", {"crates/a/tests/t.rs": skip, "crates/b/tests/u.rs": multi}, good, base_flow, True, "crates/b/tests/u.rs: 1 skip site"),
         ("a second site in a listed file is refused", {"crates/a/tests/t.rs": skip + skip}, good, base_flow, True, "holds 2"),
         ("an entry with no site left is refused", {"crates/a/tests/t.rs": "fn t() {}\n"}, good, base_flow, True, "delete the entry"),
         ("a required site whose variable no job sets is refused", {"crates/a/tests/t.rs": skip}, good, "run: grep -qi 'skipped' log\n", True, "no workflow sets PROBE_VAR"),
         ("no step that fails on a skip is refused", {"crates/a/tests/t.rs": skip}, good, "env:\n  PROBE_VAR: \"1\"\n", True, "fails on a printed skip"),
+        ("a variable set in one step and the skip check in another is refused", {"crates/a/tests/t.rs": skip}, [{"file": "crates/a/tests/t.rs", "count": 1, "class": "required", "variable": "PROBE_VAR", "same_step_has": "run-probe"}], "- name: a\n  env:\n    PROBE_VAR: \"1\"\n- name: b\n  run: run-probe x; grep -qi 'skipped' log\n", True, "does not contain"),
+        ("the same step holding both passes", {"crates/a/tests/t.rs": skip}, [{"file": "crates/a/tests/t.rs", "count": 1, "class": "required", "variable": "PROBE_VAR", "same_step_has": "run-probe"}], "- name: a\n  env:\n    PROBE_VAR: \"1\"\n  run: run-probe x; grep -qi 'skipped' log\n", False, ""),
         ("a never_proof site without a reason is refused", {"crates/a/tests/t.rs": skip}, [{"file": "crates/a/tests/t.rs", "count": 1, "class": "never_proof"}], base_flow, True, "must say why"),
         ("a never_proof site with a reason passes", {"crates/a/tests/t.rs": skip}, [{"file": "crates/a/tests/t.rs", "count": 1, "class": "never_proof", "why": "a Linux-only fixture"}], base_flow, False, ""),
     ]
