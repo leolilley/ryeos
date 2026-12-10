@@ -1,0 +1,61 @@
+# ryeos:signed:2026-12-10T22:26:48Z:e010eb890942110e2dd876fcd06d4a637595422f24cf29f02d45ba2a553abab5:q6IpCDeyRU5WfT0QIFiK/qCEJyZRsZKcUayZBxXi+t/6c9DPhkP6dmvSyY+SzINmLAI1+FPxTAOJS4EADcw5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Data read by skip-sites-check.py: the rule that recognises a skip-as-pass
+# site, and one entry per Rust file that has any. The rule was written from the
+# sites that exist today (a line that prints "skipped" or "skipping" and lets
+# the test return, which the harness reports as a pass); the checker names no
+# site itself.
+#
+# class: required     a CI job sets `variable` to 1 and fails on a printed skip line
+# class: never_proof  a pass through the site proves nothing; `why` says what it
+#                     does and does not show
+rule:
+  pattern: '^\s*(?:e?print(?:ln)?!)\s*\(\s*"[^"]*\bskipp(?:ed|ing)\b'
+  roots: [crates, tests]
+sites:
+  - {file: crates/bin/daemon/src/test_support/process_scopes.rs, count: 1, class: required, variable: RYEOS_TEST_REQUIRE_PROCESS_SCOPES}
+  - {file: crates/bin/daemon/tests/capacity_rollover_e2e.rs, count: 1, class: required, variable: RYEOS_LONG_E2E}
+  - {file: crates/engine/ryeos-executor/src/execution/persistent_session/guest_relay_loopback_tests.rs, count: 1, class: required, variable: RYEOS_GUEST_RELAY_LOOPBACK}
+  - {file: crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs, count: 2, class: required, variable: RYEOS_GUEST_OCCURRENCE_NATIVE}
+  - {file: crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs, count: 2, class: required, variable: RYEOS_GUEST_START_REHEARSAL}
+  - {file: crates/kernel/lillux/tests/private_source_owner.rs, count: 1, class: required, variable: LILLUX_PRIVATE_SOURCE_NATIVE}
+  - {file: crates/kernel/lillux/tests/root_overlay_native.rs, count: 3, class: required, variable: LILLUX_ROOT_OVERLAY_NATIVE}
+  - file: crates/kernel/lillux/src/process_control/pid_namespace.rs
+    count: 1
+    class: never_proof
+    why: an #[ignore] test that prints a skip and passes when a host refuses unprivileged namespaces; the process-scope native job counts it among its exact passes, so on a refusing host the count is met without the proof. The job's host probe (`unshare -Ur --pid --fork --mount-proc --cgroup`) fails first on such a host, and that probe is what holds the proof.
+  - file: crates/kernel/lillux/tests/environment_capture.rs
+    count: 1
+    class: never_proof
+    why: the print is on the non-Linux branch of main; on Linux main runs the fixture, so a Linux pass is a real run and a non-Linux pass is not claimed as one.
+  - file: crates/kernel/lillux/tests/invocation_startup.rs
+    count: 1
+    class: never_proof
+    why: the print is on the non-Linux branch of main; on Linux main runs the fixture, so a Linux pass is a real run and a non-Linux pass is not claimed as one.
+  - file: crates/kernel/lillux/tests/process_non_dumpable.rs
+    count: 1
+    class: never_proof
+    why: the test returns when run as root, because root may inspect any process; the hosted runner's own user is not root (`id` printed in the prerequisites step of run 48654342346), where the test asserts, and a root pass is not claimed as a proof.
+  - file: crates/state/ryeos-state/src/project_discovery.rs
+    count: 1
+    class: never_proof
+    why: the test returns when a project marker sits above the temporary directory, which makes discovery find that marker; on a clean host it asserts. A pass on a host with a marker proves nothing about discovery.
+  - file: crates/support/ryeos-tracing/tests/file_sink_survives_restart.rs
+    count: 1
+    class: never_proof
+    why: the test returns when the first daemon wrote no trace, so a pass can mean the daemon never started; the restart behaviour is not proven by a pass here unless the printed skip line is absent from its log.
+  - file: crates/tools/core-tools/tests/bundle_resign_new_key.rs
+    count: 1
+    class: never_proof
+    why: the test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the test asserts, and a pass without it proves nothing.
+  - file: crates/tools/core-tools/tests/bundle_sign_selected_key.rs
+    count: 1
+    class: never_proof
+    why: the test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the test asserts, and a pass without it proves nothing.
+  - file: crates/tools/core-tools/tests/publish_declarative.rs
+    count: 5
+    class: never_proof
+    why: each test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the tests assert, and a pass without it proves nothing.
+  - file: crates/tools/core-tools/tests/publish_idempotency.rs
+    count: 2
+    class: never_proof
+    why: each test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the tests assert, and a pass without it proves nothing.
