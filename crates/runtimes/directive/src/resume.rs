@@ -819,7 +819,7 @@ async fn count_machine_edges(callback: &CallbackClient, path: &[String]) -> Resu
             .await?;
         let operator_input = page.events.iter().any(|event| {
             event.event_type == "cognition_in"
-                && event.payload.get("origin").and_then(Value::as_str) == Some("operator")
+                && event.payload.get("origin").and_then(Value::as_str) == Some("input")
         });
         if !machine_edge(operator_input) {
             break;
@@ -3000,7 +3000,7 @@ mod tests {
 
     /// A recorded operator input.
     fn input(text: &str) -> Value {
-        json!({"origin": "operator", "parts": text_parts(text)})
+        json!({"origin": "input", "parts": text_parts(text)})
     }
 
     /// A completed text-only turn.
@@ -5763,7 +5763,7 @@ mod tests {
         }
         for turn in 1..=20 {
             if turn == 10 {
-                let follow_up = crate::launch_records::operator_follow_up_input("follow-up");
+                let follow_up = crate::launch_records::follow_up_input("follow-up");
                 path.push(folded(follow_up.message(), follow_up.pinned));
             } else {
                 path.push(folded(ProviderMessage::user(format!("u{turn}")), false));

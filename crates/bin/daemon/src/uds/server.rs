@@ -1915,14 +1915,14 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         );
     }
 
-    // A steer is a `cognition_in` with origin `operator` and one text part.
+    // A steer is a `cognition_in` with origin `input` and one text part.
     // The intent is a delivery concern, not part of the braid. Indexed
     // (durable) so resume folds it in order.
     let encoded: Result<Vec<ryeos_app::state_store::NewEventRecord>> = pending
         .iter()
         .map(|input| {
             let operator_input =
-                ryeos_runtime::cognition::CognitionInput::text("operator", input.content.clone());
+                ryeos_runtime::cognition::CognitionInput::text("input", input.content.clone());
             operator_input.validate()?;
             Ok(ryeos_app::state_store::NewEventRecord {
                 event_type: "cognition_in".to_string(),
@@ -3009,7 +3009,7 @@ mod tests {
             .into_iter()
             .filter(|event| event.event_type == "cognition_in")
             .map(|event| {
-                assert_eq!(event.payload["origin"], "operator");
+                assert_eq!(event.payload["origin"], "input");
                 event.payload["parts"][0]["text"]
                     .as_str()
                     .expect("cognition_in text part")

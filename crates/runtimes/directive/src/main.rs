@@ -95,7 +95,7 @@ fn compile_stimulus(
 /// template did not reference directly.
 ///
 /// Callers invoke this only on fresh launches. An operator follow-up injects
-/// the operator's input instead (see [`operator_follow_up_stimulus`]), and a
+/// the operator's input instead (see [`follow_up_stimulus`]), and a
 /// suppressed machine continuation must not call it: its unused prompt is
 /// deliberately neither compiled nor rendered.
 fn render_stimulus(
@@ -112,7 +112,7 @@ fn render_stimulus(
 /// authored against its launch inputs and is already in the folded chain:
 /// rendering it again against the follow-up inputs would repeat the opening
 /// turn, and would refuse every template that names a launch input.
-fn operator_follow_up_stimulus(inputs: &serde_json::Value) -> Result<String> {
+fn follow_up_stimulus(inputs: &serde_json::Value) -> Result<String> {
     if let Some(fields) = inputs.as_object()
         && fields.len() == 1
         && let Some(serde_json::Value::String(input)) = fields.get("input")
@@ -681,10 +681,8 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         // re-injecting them would double the opening stimulus.
         let mut inputs = Vec::new();
         if !same_thread_resume && !envelope.request.suppress_stimulus {
-            let rendered_prompt = operator_follow_up_stimulus(&envelope.request.inputs)?;
-            inputs.push(launch_records::operator_follow_up_input(
-                rendered_prompt.as_str(),
-            ));
+            let rendered_prompt = follow_up_stimulus(&envelope.request.inputs)?;
+            inputs.push(launch_records::follow_up_input(rendered_prompt.as_str()));
         }
         if frame_to_record.is_some() || !inputs.is_empty() {
             let key = match (&frame_to_record, inputs.is_empty()) {
@@ -804,13 +802,13 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
 
 #[cfg(test)]
 mod tests {
-    use super::{operator_follow_up_stimulus, render_stimulus, render_stimulus_with_limits};
+    use super::{follow_up_stimulus, render_stimulus, render_stimulus_with_limits};
     use serde_json::json;
 
     #[test]
-    fn operator_follow_up_stimulus_is_the_operator_input_not_the_opening_template() {
+    fn follow_up_stimulus_is_the_operator_input_not_the_opening_template() {
         assert_eq!(
-            operator_follow_up_stimulus(&json!({"input": "continue"})).expect("follow-up input"),
+            follow_up_stimulus(&json!({"input": "continue"})).expect("follow-up input"),
             "continue"
         );
         for refused in [
@@ -819,7 +817,7 @@ mod tests {
             json!({"input": "x", "name": "World"}),
             json!("continue"),
         ] {
-            assert!(operator_follow_up_stimulus(&refused).is_err(), "{refused}");
+            assert!(follow_up_stimulus(&refused).is_err(), "{refused}");
         }
     }
 
