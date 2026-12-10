@@ -533,6 +533,19 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_handoff_reports_a_platform_failure_with_the_daemons_code() {
+        let failure = ryeos_runtime::graph_result::GraphFailure::platform(
+            "executor_identity_changed".to_string(),
+            "the executable changed".to_string(),
+            false,
+        );
+        let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
+        let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.code, "executor_identity_changed");
+        assert_eq!(parsed.origin, ryeos_runtime::FailureOrigin::Platform);
+    }
+
+    #[test]
     fn a_fail_node_failure_that_does_not_fit_the_contract_is_withheld_not_a_panic() {
         let failure = ryeos_runtime::graph_result::GraphFailure::author(
             "goal_not_met".to_string(),

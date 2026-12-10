@@ -1860,7 +1860,7 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
     );
     // The follow node ends the graph with a typed failure: the daemon's own
     // code, marked as the platform's, read from the field and never from text.
-    let failure = &result["result"]["failure"];
+    let failure = &result["result"];
     anyhow::ensure!(
         failure["origin"] == json!("platform"),
         "the refusal must be a platform failure: {body:#}"

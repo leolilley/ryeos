@@ -491,11 +491,7 @@ pub(in crate::walker) fn handoff_failure(error: &anyhow::Error) -> GraphFailure 
             message,
             retryable,
         }) => {
-            let fits = !code.is_empty()
-                && code.len() <= 64
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit());
+            let fits = ryeos_runtime::RuntimeFailure::code_fits(code);
             if fits {
                 GraphFailure::platform(code.clone(), message.clone(), *retryable)
             } else {
