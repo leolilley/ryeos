@@ -803,10 +803,10 @@ impl CompactionBasis {
 }
 
 /// Consecutive machine continuation edges that end at the path's last thread,
-/// newest first. An edge into a thread that began with an operator input (a
+/// newest first. An edge into a thread that holds an input sent after launch (a
 /// follow-up) is not one, and ends the count: the daemon exempts those edges
 /// from the chain depth limit, and so does this. A live steer inside a thread
-/// also carries the operator origin, so it can only make the count shorter.
+/// also carries the `input` origin, so it can only make the count shorter.
 async fn count_machine_edges(callback: &CallbackClient, path: &[String]) -> Result<u32> {
     let mut count = 0u32;
     for thread_id in path.iter().skip(1).rev() {
@@ -817,11 +817,11 @@ async fn count_machine_edges(callback: &CallbackClient, path: &[String]) -> Resu
                 &mut RuntimeReplayBudget::default(),
             )
             .await?;
-        let operator_input = page.events.iter().any(|event| {
+        let has_input = page.events.iter().any(|event| {
             event.event_type == "cognition_in"
                 && event.payload.get("origin").and_then(Value::as_str) == Some("input")
         });
-        if !machine_edge(operator_input) {
+        if !machine_edge(has_input) {
             break;
         }
         count = count.saturating_add(1);
@@ -830,9 +830,9 @@ async fn count_machine_edges(callback: &CallbackClient, path: &[String]) -> Resu
 }
 
 /// Whether the edge into a thread is a machine continuation, given whether the
-/// thread opened with an operator input.
-fn machine_edge(operator_input: bool) -> bool {
-    !operator_input
+/// thread holds an input sent after launch.
+fn machine_edge(has_input: bool) -> bool {
+    !has_input
 }
 
 /// What the whole path has stored of tool images: how many were admitted and
@@ -2998,7 +2998,7 @@ mod tests {
         json!([{"type": "text", "text": text}])
     }
 
-    /// A recorded operator input.
+    /// A recorded input sent after launch.
     fn input(text: &str) -> Value {
         json!({"origin": "input", "parts": text_parts(text)})
     }
@@ -3073,6 +3073,25 @@ mod tests {
     fn make_callback(events: Vec<ReplayedEventRecord>) -> CallbackClient {
         let inner: Arc<dyn RuntimeCallbackAPI> = Arc::new(MockCallback { events });
         CallbackClient::from_inner(inner, "T-test", "/tmp/test", "tat-test")
+    }
+
+    fn cognition_in(origin: &str) -> ReplayedEventRecord {
+        ReplayedEventRecord {
+            chain_seq: 0,
+            event_type: "cognition_in".to_string(),
+            payload: json!({"origin": origin, "parts": text_parts("x")}),
+        }
+    }
+
+    /// Every thread of the path answers with the same events here, so a path
+    /// of three threads has two edges to count.
+    #[tokio::test]
+    async fn an_input_origin_ends_the_machine_edge_count_and_a_launch_origin_does_not() {
+        let path = ["T1".to_string(), "T2".to_string(), "T3".to_string()];
+        let launched = make_callback(vec![cognition_in("launch")]);
+        assert_eq!(count_machine_edges(&launched, &path).await.unwrap(), 2);
+        let followed = make_callback(vec![cognition_in("launch"), cognition_in("input")]);
+        assert_eq!(count_machine_edges(&followed, &path).await.unwrap(), 0);
     }
 
     fn usage_event(completed_turns: u32, last_settled_turn_seq: u64) -> ReplayedEventRecord {

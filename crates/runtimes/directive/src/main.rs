@@ -94,8 +94,8 @@ fn compile_stimulus(
 /// Render the stimulus that opens a run, then append inputs the authored
 /// template did not reference directly.
 ///
-/// Callers invoke this only on fresh launches. An operator follow-up injects
-/// the operator's input instead (see [`follow_up_stimulus`]), and a
+/// Callers invoke this only on fresh launches. A follow-up injects
+/// its input instead (see [`follow_up_stimulus`]), and a
 /// suppressed machine continuation must not call it: its unused prompt is
 /// deliberately neither compiled nor rendered.
 fn render_stimulus(
@@ -107,7 +107,7 @@ fn render_stimulus(
     render_stimulus_with_limits(prompt_template, inputs, scheduled_fire, &evaluation_limits)
 }
 
-/// The stimulus of an operator follow-up is the operator's input, carried by
+/// The stimulus of a follow-up is its input, carried by
 /// `threads.input` as `{"input": <text>}`. The directive's opening template was
 /// authored against its launch inputs and is already in the folded chain:
 /// rendering it again against the follow-up inputs would repeat the opening
@@ -119,7 +119,7 @@ fn follow_up_stimulus(inputs: &serde_json::Value) -> Result<String> {
     {
         return Ok(input.clone());
     }
-    anyhow::bail!("operator follow-up inputs must be exactly {{\"input\": <string>}}")
+    anyhow::bail!("follow-up inputs must be exactly {{\"input\": <string>}}")
 }
 
 fn render_stimulus_with_limits(
@@ -470,8 +470,8 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         );
     }
 
-    // The opening stimulus is rendered only on a fresh launch; an operator
-    // follow-up injects the operator's input instead. A MACHINE continuation suppresses it
+    // The opening stimulus is rendered only on a fresh launch; a
+    // follow-up injects its input instead. A MACHINE continuation suppresses it
     // entirely and never renders — a changed/broken prompt template must not be
     // able to abort a cut-off task that asks for nothing new.
     // A daemon native-resume respawns this exact thread. Its original launch
@@ -625,7 +625,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
 
     let mut runner_inst = if let Some(mut resume_state) = resume_state {
         // The edge into this thread: a machine continuation extends the
-        // chain's machine depth, an operator follow-up starts it again.
+        // chain's machine depth, a follow-up starts it again.
         if !same_thread_resume {
             resume_state.chain_depth = if envelope.request.suppress_stimulus {
                 resume_state.chain_depth.saturating_add(1)
@@ -806,7 +806,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn follow_up_stimulus_is_the_operator_input_not_the_opening_template() {
+    fn follow_up_stimulus_is_the_input_not_the_opening_template() {
         assert_eq!(
             follow_up_stimulus(&json!({"input": "continue"})).expect("follow-up input"),
             "continue"

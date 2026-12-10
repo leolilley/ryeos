@@ -1921,13 +1921,13 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
     let encoded: Result<Vec<ryeos_app::state_store::NewEventRecord>> = pending
         .iter()
         .map(|input| {
-            let operator_input =
+            let live_input =
                 ryeos_runtime::cognition::CognitionInput::text("input", input.content.clone());
-            operator_input.validate()?;
+            live_input.validate()?;
             Ok(ryeos_app::state_store::NewEventRecord {
                 event_type: "cognition_in".to_string(),
                 storage_class: "indexed".to_string(),
-                payload: ryeos_runtime::cognition::to_payload(&operator_input)?,
+                payload: ryeos_runtime::cognition::to_payload(&live_input)?,
             })
         })
         .collect();
@@ -1935,7 +1935,7 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         Ok(events) => events,
         Err(error) => {
             state.live_input.restore_front(thread_id, pending);
-            return Err(error.context("failed to encode operator input as cognition_in"));
+            return Err(error.context("failed to encode a live input as cognition_in"));
         }
     };
 
@@ -3000,7 +3000,7 @@ mod tests {
         state.threads.mark_running(thread_id).unwrap();
     }
 
-    /// The text of every recorded input, checking each is an operator input.
+    /// The text of every recorded input, checking each was sent after launch.
     fn cognition_inputs(state: &AppState, thread_id: &str) -> Vec<String> {
         state
             .state_store
@@ -3016,6 +3016,67 @@ mod tests {
                     .to_string()
             })
             .collect()
+    }
+
+    /// A thread opened by its launch input and then sent one input while
+    /// running records `launch` and then `input`, in that order.
+    #[test]
+    fn a_launch_input_then_a_live_input_record_launch_then_input() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        let thread_id = "T-launch-then-input";
+        create_running_test_thread(&state, thread_id);
+        let launch = ryeos_runtime::cognition::CognitionInput::text("launch", "opening task");
+        state
+            .threads
+            .append_thread_events(
+                thread_id,
+                thread_id,
+                &[ryeos_app::state_store::NewEventRecord {
+                    event_type: "cognition_in".to_string(),
+                    storage_class: "indexed".to_string(),
+                    payload: ryeos_runtime::cognition::to_payload(&launch).unwrap(),
+                }],
+            )
+            .unwrap()
+            .expect("launch input persisted while running");
+        assert!(matches!(
+            state.live_input.enqueue(
+                thread_id,
+                ryeos_state::objects::LiveInput::new(
+                    "later input",
+                    ryeos_state::objects::LiveInputIntent::Steer,
+                ),
+            ),
+            ryeos_app::live_input_queue::EnqueueOutcome::Accepted { pending: 1 }
+        ));
+        handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+
+        let mut recorded: Vec<(i64, String, String)> = state
+            .state_store
+            .latest_thread_events(thread_id, 32)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.event_type == "cognition_in")
+            .map(|event| {
+                (
+                    event.chain_seq,
+                    event.payload["origin"].as_str().unwrap().to_string(),
+                    event.payload["parts"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                )
+            })
+            .collect();
+        recorded.sort();
+        let origins: Vec<(&str, &str)> = recorded
+            .iter()
+            .map(|(_, origin, text)| (origin.as_str(), text.as_str()))
+            .collect();
+        assert_eq!(
+            origins,
+            vec![("launch", "opening task"), ("input", "later input")]
+        );
     }
 
     #[test]
