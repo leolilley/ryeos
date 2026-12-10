@@ -2034,6 +2034,7 @@ mod tests {
                 "kind",
                 "subject",
                 "subject_public",
+                "custody",
                 "signer",
                 "signer_public",
             ])
