@@ -11,37 +11,37 @@ crates/bin/daemon/tests/stub_probes_e2e.rs	9	measurement	unclassified	unaccounte
 crates/daemon/ryeos-app/src/launch_stage_timings.rs	1	operator-run Phase 0 instrumentation overhead gate	unclassified	unaccounted
 crates/daemon/ryeos-app/src/scoped_producer_authority.rs	1	requires native local socket authority	unclassified	unaccounted
 crates/daemon/ryeos-bundle/src/preflight.rs	1	requires populated source-local core bundle	unclassified	unaccounted
-crates/daemon/ryeos-ui/tests/ui_hardening.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
-crates/daemon/ryeos-ui/tests/ui_invocations_dispatch.rs	3	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
-crates/daemon/ryeos-ui/tests/ui_project_authority.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
-crates/daemon/ryeos-ui/tests/ui_projects_seat.rs	1	requires populated handler binaries, current signed project-open affordance and development publisher key	unclassified	unaccounted
-crates/daemon/ryeos-ui/tests/ui_seat_read_policy.rs	9	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
+crates/daemon/ryeos-ui/tests/ui_hardening.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:1
+crates/daemon/ryeos-ui/tests/ui_invocations_dispatch.rs	3	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:3
+crates/daemon/ryeos-ui/tests/ui_project_authority.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:1
+crates/daemon/ryeos-ui/tests/ui_projects_seat.rs	1	requires populated handler binaries, current signed project-open affordance and development publisher key	needs a built binary	job:ui-ignored-tests:1
+crates/daemon/ryeos-ui/tests/ui_seat_read_policy.rs	9	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:9
 crates/host-adapters/render-sandbox-adapter/src/snapshot_production/live_render.rs	1	creates billable Render sandboxes; needs RYEOS_LIVE_RENDER_* environment	unclassified	unaccounted
-crates/kernel/lillux/src/exec/descriptor_transfer.rs	1	requires native loopback socket binding	unclassified	unaccounted
-crates/kernel/lillux/src/local_ipc.rs	2	native Linux SO_PEERPIDFD qualification; sandboxed kernels may deny the socket option	unclassified	unaccounted
-crates/kernel/lillux/src/local_ipc.rs	1	native Unix-socket shutdown qualification; tool sandboxes may deny shutdown	unclassified	unaccounted
-crates/kernel/lillux/src/loopback.rs	6	requires loopback socket binding on the host	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/cgroup.rs	1	requires an explicit disposable cgroup-v2 parent with memory and pids controllers delegated	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/cgroup.rs	1	requires explicit disposable cgroup delegation and controller placement; never run against a node scope	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/pid_namespace.rs	1	native Linux namespace qualification; uses host util-linux only as a test fixture	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/scope.rs	1	installed administrator qualification: requires root; never grants live project files	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/scope.rs	3	native Linux namespace qualification; uses host util-linux only as a test fixture	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/scope.rs	1	requires administrator credential transition in a disposable child process	unclassified	unaccounted
-crates/kernel/lillux/src/process_control/scope.rs	6	requires explicitly delegated disposable host scope; no node or installed-state mutation	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	executes the test harness in real Linux namespaces	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	native namespace component control; explicitly opt in on a supported host	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	qualifies kernel mount locks in disposable nested user/mount namespaces	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	requires actual native namespaces and pidfd; capability refusal is not a pass	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	requires explicit allocation of the supported Linux private-source namespace floor	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and host-alias mutation	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	2	requires real native sandbox namespaces and pidfd support	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and pidfd support; capability refusal is not a pass	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	2	requires the supported Linux user/mount/network namespace floor	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox.rs	1	requires the supported unprivileged nested namespace floor	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires detached Overlayfs clone support and fresh Linux user/mount namespaces; run alone	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires exact descriptor transfer and detached Overlayfs cloning across sibling user namespaces; run alone	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires native sandbox kernel facilities; run alone to exercise the actual production inspector	unclassified	unaccounted
-crates/kernel/lillux/src/sandbox/imp/fixed_parents.rs	2	requires the supported Linux user/mount/network namespace floor	unclassified	unaccounted
+crates/kernel/lillux/src/exec/descriptor_transfer.rs	1	requires native loopback socket binding	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/local_ipc.rs	2	native Linux SO_PEERPIDFD qualification; sandboxed kernels may deny the socket option	needs isolation or a host	job:process-scope-native:2
+crates/kernel/lillux/src/local_ipc.rs	1	native Unix-socket shutdown qualification; tool sandboxes may deny shutdown	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/loopback.rs	6	requires loopback socket binding on the host	needs isolation or a host	job:process-scope-native:6
+crates/kernel/lillux/src/process_control/cgroup.rs	1	requires an explicit disposable cgroup-v2 parent with memory and pids controllers delegated	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/process_control/cgroup.rs	1	requires explicit disposable cgroup delegation and controller placement; never run against a node scope	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/process_control/pid_namespace.rs	1	native Linux namespace qualification; uses host util-linux only as a test fixture	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/process_control/scope.rs	1	installed administrator qualification: requires root; never grants live project files	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/process_control/scope.rs	3	native Linux namespace qualification; uses host util-linux only as a test fixture	needs isolation or a host	job:process-scope-native:3
+crates/kernel/lillux/src/process_control/scope.rs	1	requires administrator credential transition in a disposable child process	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/process_control/scope.rs	6	requires explicitly delegated disposable host scope; no node or installed-state mutation	needs isolation or a host	job:process-scope-native:6
+crates/kernel/lillux/src/sandbox.rs	1	executes the test harness in real Linux namespaces	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	1	native namespace component control; explicitly opt in on a supported host	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	1	qualifies kernel mount locks in disposable nested user/mount namespaces	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	1	requires actual native namespaces and pidfd; capability refusal is not a pass	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	1	requires explicit allocation of the supported Linux private-source namespace floor	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and host-alias mutation	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	2	requires real native sandbox namespaces and pidfd support	needs isolation or a host	job:process-scope-native:2
+crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and pidfd support; capability refusal is not a pass	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	2	requires the supported Linux user/mount/network namespace floor	needs isolation or a host	job:process-scope-native:2
+crates/kernel/lillux/src/sandbox.rs	1	requires the supported unprivileged nested namespace floor	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires detached Overlayfs clone support and fresh Linux user/mount namespaces; run alone	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires exact descriptor transfer and detached Overlayfs cloning across sibling user namespaces; run alone	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires native sandbox kernel facilities; run alone to exercise the actual production inspector	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox/imp/fixed_parents.rs	2	requires the supported Linux user/mount/network namespace floor	needs isolation or a host	job:process-scope-native:2
 crates/tools/codex-runtime-verifier/src/consumer_checker_host.rs	1	actual retained producer-Python resources and Linux namespaces required; source-only control	unclassified	unaccounted
 crates/tools/codex-runtime-verifier/src/consumer_checker_host.rs	1	real-runtime refusal controls; UNRUN, not checker-code qualification	unclassified	unaccounted
 crates/tools/codex-runtime-verifier/src/scripted_peer.rs	5	requires local loopback socket authority	unclassified	unaccounted
