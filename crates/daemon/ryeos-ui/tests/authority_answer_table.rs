@@ -390,7 +390,21 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> Strin
         .or_else(|| body.pointer("/error/code"))
         .and_then(Value::as_str)
         .map(str::to_owned)
+        .or_else(|| {
+            body.get("error")
+                .and_then(Value::as_str)
+                .and_then(leading_code)
+        })
         .unwrap_or_else(|| format!("status_{}", status.as_u16()));
+    // A handler's own refusal carries its rule after `refused: `; the cell
+    // names that rule too, so two handler checks with one code stay apart.
+    let code = match body.to_string().split_once("refused: ") {
+        Some((_, reason)) if code == "service_refused" => match leading_code(reason) {
+            Some(rule) => format!("{code}/{rule}"),
+            None => code,
+        },
+        _ => code,
+    };
     if status.is_success() {
         "admit".to_owned()
     } else if status.as_u16() == 401 || status.as_u16() == 403 {
@@ -398,6 +412,17 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> Strin
     } else {
         format!("stopped:{code}")
     }
+}
+
+/// The code a refusal's text leads with (`unauthorized: ...` gives
+/// `unauthorized`), when it leads with a lowercase snake-case word.
+fn leading_code(text: &str) -> Option<String> {
+    let word = text.split([':', ' ']).next()?;
+    (!word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+    .then(|| word.to_owned())
 }
 
 /// The shipped `/execute` route, compiled as the node compiles it.
