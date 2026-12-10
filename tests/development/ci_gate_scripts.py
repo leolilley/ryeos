@@ -3038,5 +3038,40 @@ class SkipLiveBundlesNeverInCI(unittest.TestCase):
         self.assertTrue(any("found 0" in p for p in problems), problems)
 
 
+class MergeGateJob(unittest.TestCase):
+    """ci.yml's `Merge gate` job aggregates every other job, so a job added later cannot leave the gate."""
+
+    CI = TOP / ".github/workflows/ci.yml"
+
+    @staticmethod
+    def job_ids(text: str) -> list[str]:
+        return re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M)
+
+    @staticmethod
+    def gate_needs(text: str) -> set[str]:
+        block = text[text.index("\n  merge-gate:\n"):]
+        match = re.search(r"^    needs: \[([^\]]*)\]", block, re.M)
+        return {n.strip() for n in match.group(1).split(",")} if match else set()
+
+    def test_every_job_is_in_the_gates_needs(self):
+        text = self.CI.read_text()
+        missing = [j for j in self.job_ids(text) if j != "merge-gate" and j not in self.gate_needs(text)]
+        self.assertEqual(missing, [], f"jobs missing from the Merge gate job's needs: {missing}")
+
+    def test_a_job_added_without_the_gate_is_refused(self):
+        text = self.CI.read_text()
+        text = text.replace("\n  merge-gate:\n", "\n  planted-job:\n    runs-on: ubuntu-latest\n\n  merge-gate:\n", 1)
+        missing = [j for j in self.job_ids(text) if j != "merge-gate" and j not in self.gate_needs(text)]
+        self.assertEqual(missing, ["planted-job"])
+
+    def test_the_gate_fails_on_failed_cancelled_or_unrun_required_jobs(self):
+        text = self.CI.read_text()
+        block = text[text.index("\n  merge-gate:\n"):]
+        self.assertIn('.result != "failure" and .result != "cancelled"', block)
+        self.assertIn('.[$j].result == "success"', block)
+        self.assertIn("inputs.merge_gates", block)
+        self.assertIn("name: Merge gate", block)
+
+
 if __name__ == "__main__":
     unittest.main()
