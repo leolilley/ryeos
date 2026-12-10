@@ -2803,6 +2803,22 @@ jobs:
           unshare -Ur --pid --fork --mount-proc --cgroup true
           echo "pid/mount/cgroup namespaces ok"
 
+      - name: Probe the guest probes' prerequisites
+        shell: bash
+        run: |
+          # Facts only: the guest relay loopback, start rehearsal and wire probes need a
+          # non-root caller with newuidmap/newgidmap and a subuid/subgid range above 0,
+          # and root for the installed owner product.
+          echo "== id";                         id
+          echo "== newuidmap / newgidmap";      command -v newuidmap newgidmap || echo "missing"
+          ls -l /usr/bin/newuidmap /usr/bin/newgidmap 2>&1 || true
+          echo "== subuid / subgid for $(id -un)"
+          grep -E "^($(id -un)|$(id -u)):" /etc/subuid /etc/subgid || echo "no range for this account"
+          echo "== all ranges";                 cat /etc/subuid /etc/subgid
+          echo "== passwordless sudo";          sudo -n id
+          echo "== /ryeos";                     ls -ld /ryeos /ryeos/guest-runtime 2>&1 || true
+          echo "GUEST-PROBE-PREREQS-PRINTED"
+
       - name: Probe and build the delegated cgroup subtree
         shell: bash
         run: |
