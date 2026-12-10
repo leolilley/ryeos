@@ -3065,10 +3065,11 @@ jobs:
           # The five synthetic cases run the real owner, supervisor and launcher. The node cases need an installed
           # node and return at once without one, and the isolation-readiness case reports a finding that needs
           # populated bundles, so those three are not part of this proof. Exactly five must pass.
+          # --nocapture: a passing case's printed skip line is otherwise swallowed by the harness and run-probe cannot see it.
           log="$RUNNER_TEMP/guest-relay-loopback.log"
           prefix=execution::persistent_session::guest_relay_loopback_tests
           "$RUNNER_TEMP/run-probe" guest_relay_loopback \
-            bash -c "cargo test -p ryeos-executor --locked --lib -- --test-threads=1 --exact \
+            bash -c "cargo test -p ryeos-executor --locked --lib -- --test-threads=1 --nocapture --exact \
               $prefix::synthetic_loopback_reaches_ready_and_the_candidate_launch \
               $prefix::a_corrupted_attach_response_stops_at_the_attach_response \
               $prefix::a_controller_clock_within_the_skew_tolerance_still_attaches \
