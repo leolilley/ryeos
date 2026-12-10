@@ -1,0 +1,69 @@
+file	count	reason	group	disposition
+crates/bin/daemon/tests/capacity_rollover_e2e.rs	1	runs 21 real service windows, about 14 minutes; set RYEOS_LONG_E2E=1 and run with --ignored	unclassified	unaccounted
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	build synthetic adapter bins and set RYEOS_TEST_SYNTHETIC_BIN_DIR	unclassified	unaccounted
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires a host-backed disposable harness plus exact Codex/producer/verifier binaries; current fast fixture refuses scope preflight	unclassified	unaccounted
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires an explicitly prepared disposable supervised node, pinned final installed image and exact signed fixture	unclassified	unaccounted
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires current daemon/synthetic binaries and native guest isolation prerequisites	unclassified	unaccounted
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires current populated signed core/standard daemon test artifacts	unclassified	unaccounted
+crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires exact predownloaded Codex, static producer artifact/hash and current populated bundles	unclassified	unaccounted
+crates/bin/daemon/tests/leased_session_startup_e2e.rs	9	needs the built synthetic adapter binaries; see the module doc	unclassified	unaccounted
+crates/bin/daemon/tests/stub_probes_e2e.rs	1		unclassified	unaccounted
+crates/bin/daemon/tests/stub_probes_e2e.rs	9	measurement	unclassified	unaccounted
+crates/daemon/ryeos-app/src/launch_stage_timings.rs	1	operator-run Phase 0 instrumentation overhead gate	unclassified	unaccounted
+crates/daemon/ryeos-app/src/scoped_producer_authority.rs	1	requires native local socket authority	unclassified	unaccounted
+crates/daemon/ryeos-bundle/src/preflight.rs	1	requires populated source-local core bundle	unclassified	unaccounted
+crates/daemon/ryeos-ui/tests/ui_hardening.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
+crates/daemon/ryeos-ui/tests/ui_invocations_dispatch.rs	3	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
+crates/daemon/ryeos-ui/tests/ui_project_authority.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
+crates/daemon/ryeos-ui/tests/ui_projects_seat.rs	1	requires populated handler binaries, current signed project-open affordance and development publisher key	unclassified	unaccounted
+crates/daemon/ryeos-ui/tests/ui_seat_read_policy.rs	9	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
+crates/host-adapters/render-sandbox-adapter/src/snapshot_production/live_render.rs	1		unclassified	unaccounted
+crates/host-adapters/render-sandbox-adapter/src/snapshot_production/live_render.rs	1	creates billable Render sandboxes; needs RYEOS_LIVE_RENDER_* environment	unclassified	unaccounted
+crates/kernel/lillux/src/exec/descriptor_transfer.rs	1	requires native loopback socket binding	unclassified	unaccounted
+crates/kernel/lillux/src/local_ipc.rs	2	native Linux SO_PEERPIDFD qualification; sandboxed kernels may deny the socket option	unclassified	unaccounted
+crates/kernel/lillux/src/local_ipc.rs	1	native Unix-socket shutdown qualification; tool sandboxes may deny shutdown	unclassified	unaccounted
+crates/kernel/lillux/src/loopback.rs	6	requires loopback socket binding on the host	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/cgroup.rs	1	requires an explicit disposable cgroup-v2 parent with memory and pids controllers delegated	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/cgroup.rs	1	requires explicit disposable cgroup delegation and controller placement; never run against a node scope	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/pid_namespace.rs	1	native Linux namespace qualification; uses host util-linux only as a test fixture	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/scope.rs	1	installed administrator qualification: requires root; never grants live project files	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/scope.rs	3	native Linux namespace qualification; uses host util-linux only as a test fixture	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/scope.rs	1	requires administrator credential transition in a disposable child process	unclassified	unaccounted
+crates/kernel/lillux/src/process_control/scope.rs	6	requires explicitly delegated disposable host scope; no node or installed-state mutation	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	executes the test harness in real Linux namespaces	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	native namespace component control; explicitly opt in on a supported host	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	qualifies kernel mount locks in disposable nested user/mount namespaces	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	requires actual native namespaces and pidfd; capability refusal is not a pass	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	requires explicit allocation of the supported Linux private-source namespace floor	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and host-alias mutation	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	2	requires real native sandbox namespaces and pidfd support	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and pidfd support; capability refusal is not a pass	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	2	requires the supported Linux user/mount/network namespace floor	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox.rs	1	requires the supported unprivileged nested namespace floor	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires detached Overlayfs clone support and fresh Linux user/mount namespaces; run alone	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires exact descriptor transfer and detached Overlayfs cloning across sibling user namespaces; run alone	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox/imp/detached_overlay.rs	1	requires native sandbox kernel facilities; run alone to exercise the actual production inspector	unclassified	unaccounted
+crates/kernel/lillux/src/sandbox/imp/fixed_parents.rs	2	requires the supported Linux user/mount/network namespace floor	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/consumer_checker_host.rs	1	actual retained producer-Python resources and Linux namespaces required; source-only control	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/consumer_checker_host.rs	1	real-runtime refusal controls; UNRUN, not checker-code qualification	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/scripted_peer.rs	5	requires local loopback socket authority	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/scripted_peer.rs	4	requires native Unix socket authority	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/scripted_relay.rs	3	requires native loopback and Unix socket authority	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/scripted_relay.rs	1	requires native loopback authority	unclassified	unaccounted
+crates/tools/codex-runtime-verifier/src/scripted_relay.rs	2	requires native loopback socket authority	unclassified	unaccounted
+crates/tools/external-candidate-connector/tests/connector.rs	1	native Unix-socket connector qualification; exercises the real 30-second ACK deadline	unclassified	unaccounted
+crates/tools/external-candidate-connector/tests/connector.rs	9	native Unix-socket connector qualification; tool sandboxes may deny bind	unclassified	unaccounted
+crates/tools/external-candidate-supervisor/src/lib.rs	1	subprocess-only proxy isolation probe	unclassified	unaccounted
+crates/tools/external-guest-restoration-verifier/tests/cli_profiles.rs	1	local artifact acceptance requires Linux user/mount/PID namespaces, bwrap and GNU timeout	unclassified	unaccounted
+crates/tools/structured-session/src/workload_client_broker.rs	1	requires unprivileged Linux PID/mount namespaces; no sudo or installed node	unclassified	unaccounted
+tests/e2e/external-execution/support/public_enrollment_flow.rs	1	requires current signed core/standard daemon artifacts and native Linux x86_64 execution	unclassified	unaccounted
+tests/e2e/external-execution/support/public_native_evaluation_flow.rs	1	requires current signed daemon/workflow-bundle fixture and four explicit native ELF input paths; public capture/import/bind only	unclassified	unaccounted
+tests/e2e/external-execution/support/public_native_mechanism_flow.rs	1	requires current daemon and explicit native mechanism probe/loader/libc/libgcc/libm inputs; mechanism-only observation	unclassified	unaccounted
+tests/e2e/external-execution/support/public_verifier_input_flow.rs	1	requires current daemon/standard artifacts and explicit RYEOS_TEST_RUNTIME_INPUT_PROBE; trusted input observation only	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/protocol.rs	1	requires explicit RYEOS_TEST_PINNED_CODEX matching the authored activation digest; no model turn	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/protocol.rs	1	requires explicit RYEOS_TEST_PINNED_CODEX; credential-free scripted model turn	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/direct_guest.rs	1	exact pinned Codex/tools and native namespace support; no model or app-server	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/direct_guest.rs	1	exact pinned Codex/tools; changed signed recipe must refuse before native contact	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/mod.rs	1	exact pinned Codex + closed tool inputs + native namespace support; no paid model contact	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/transport_failures.rs	1	exact pinned Codex + closed tool inputs + native namespace support; no model contact	unclassified	unaccounted
+tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/transport_failures.rs	1	exact pinned Codex + native namespaces; exercises the real 90-second output deadline	unclassified	unaccounted
