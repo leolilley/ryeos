@@ -934,13 +934,24 @@ metadata:
         let node_root = tempdir("node");
         let node_ai = node_root.join(".ryeos");
         fs::create_dir_all(&node_ai).unwrap();
-        rig.roots.ordered.push(ResolutionRoot {
-            space: crate::contracts::ItemSpace::Node,
-            identity: crate::contracts::ItemSourceRoot::Node,
-            label: "node".into(),
-            ai_root: node_ai.clone(),
-            content_root: Some(node_root),
-        });
+        // Highest priority first, as `launch_config_roots` orders them: the
+        // node's own root sits ahead of the installed bundles.
+        let at = rig
+            .roots
+            .ordered
+            .iter()
+            .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
+            .unwrap();
+        rig.roots.ordered.insert(
+            at,
+            ResolutionRoot {
+                space: crate::contracts::ItemSpace::Node,
+                identity: crate::contracts::ItemSourceRoot::Node,
+                label: "node".into(),
+                ai_root: node_ai.clone(),
+                content_root: Some(node_root),
+            },
+        );
         (rig, node_ai)
     }
 
