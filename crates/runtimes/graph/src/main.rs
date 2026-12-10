@@ -519,10 +519,10 @@ mod tests {
 
     #[test]
     fn a_fail_node_reports_an_author_failure_the_follow_code_can_read() {
-        let failure = ryeos_runtime::graph_result::GraphFailure {
-            code: "depth_limit_exceeded".to_string(),
-            message: "the goal was not met".to_string(),
-        };
+        let failure = ryeos_runtime::graph_result::GraphFailure::author(
+            "depth_limit_exceeded".to_string(),
+            "the goal was not met".to_string(),
+        );
         let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
         let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
         assert!(parsed.validate().is_ok());
@@ -534,10 +534,10 @@ mod tests {
 
     #[test]
     fn a_fail_node_failure_that_does_not_fit_the_contract_is_withheld_not_a_panic() {
-        let failure = ryeos_runtime::graph_result::GraphFailure {
-            code: "goal_not_met".to_string(),
-            message: "x".to_string(),
-        };
+        let failure = ryeos_runtime::graph_result::GraphFailure::author(
+            "goal_not_met".to_string(),
+            "x".to_string(),
+        );
         assert!(graph_failure_value(&failure, "not-a-thread-id").is_none());
     }
 
