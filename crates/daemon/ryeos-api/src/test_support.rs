@@ -497,3 +497,46 @@ pub fn add_operator_role_signer(
         lillux::signature::compute_fingerprint(&key.verifying_key())
     )
 }
+
+/// The `ryeos-request-v1` headers a caller holding `key` sends with one
+/// request to the node whose principal id is `audience`, signed now with a
+/// fresh nonce, exactly as a client signs them.
+pub fn signed_request_headers(
+    key: &lillux::crypto::SigningKey,
+    audience: &str,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_secs()
+        .to_string();
+    let nonce = format!("{:032x}", rand::random::<u128>());
+    let content_hash = crate::auth::request_content_hash(
+        method,
+        &ryeos_request_signing::canonical_path_and_query(path_and_query),
+        &lillux::cas::sha256_hex(body),
+        &timestamp,
+        &nonce,
+        audience,
+    );
+    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
+    vec![
+        (
+            "x-ryeos-key-id".to_owned(),
+            format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&key.verifying_key())
+            ),
+        ),
+        ("x-ryeos-timestamp".to_owned(), timestamp),
+        ("x-ryeos-nonce".to_owned(), nonce),
+        (
+            "x-ryeos-signature".to_owned(),
+            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        ),
+    ]
+}

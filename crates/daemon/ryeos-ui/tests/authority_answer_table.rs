@@ -1,0 +1,679 @@
+//! The authority answer table: what the node answers today for every shipped
+//! service, called once per planted grant shape through the real `/execute`
+//! route (request signature, grant load, the service's capability check and
+//! the handler's own checks), recorded in `authority_answer_table.yaml`.
+//!
+//! The test compares each live answer with the row's `today` cell. A family
+//! row that changes an answer edits its table rows in the same branch: it
+//! moves the `after` cell into `today` and clears `changes_with`, so the test
+//! always compares with `today`, and an `after` cell whose `changes_with` is
+//! set is an open target.
+//!
+//! When the live answers differ from the file, the test prints the whole
+//! file as it would be, between two marker lines, and fails. Hand-written
+//! `after`, `why` and `changes_with` cells are carried over by service id.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{Method, Request};
+use lillux::crypto::SigningKey;
+use ryeos_api::api_state::ApiState;
+use ryeos_api::routes::dispatcher::route_dispatcher;
+use ryeos_api::routes::response_modes::ResponseModeRegistry;
+use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
+use ryeos_app::state::AppState;
+use ryeos_engine::route_raw::RawRouteSpec;
+use ryeos_node_runtime::identity::{
+    AuthorizedBy, AuthorizedKeySubject, GrantExpiry, GrantTerms, WildcardPolicy,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const TABLE: &str = "tests/authority_answer_table.yaml";
+const BEGIN: &str = "----- BEGIN authority_answer_table.yaml -----";
+const END: &str = "----- END authority_answer_table.yaml -----";
+/// How long one call may take before it is recorded as `stopped:timeout`.
+const CALL_LIMIT: Duration = Duration::from_secs(5);
+const ORIGIN_SITE: &str = "site:answer-table-origin";
+const PLANTED_CLASS: &str = "answer-table-class";
+
+/// The ten planted grant shapes, by cell key, with what each is. They are
+/// this test's fixtures, not policy.
+const SHAPES: [(&str, &str); 10] = [
+    (
+        "g01_full",
+        "the bootstrap full grant: scopes [\"*\"], local client, the node's operator key",
+    ),
+    (
+        "g02_exact",
+        "a local-client grant whose only scopes are the capabilities the service requires",
+    ),
+    ("g03_none", "a local-client grant with no scopes"),
+    (
+        "g04_other",
+        "a second identity's local-client grant of shape g02",
+    ),
+    (
+        "g05_second_key",
+        "a second key of the operator's owner (added to its principal record), shape g02",
+    ),
+    (
+        "g06_remote_principal",
+        "a remote-principal grant with a configured origin site, shape g02, signed directly",
+    ),
+    (
+        "g07_remote_node",
+        "a remote-node grant with a configured origin site, shape g02",
+    ),
+    (
+        "g08_class",
+        "a grant admitted into a planted membership class whose ceiling lists every capability under test, shape g02",
+    ),
+    (
+        "g09_lapsed",
+        "a local-client grant of shape g02 whose expiry has passed",
+    ),
+    ("g10_no_key", "an unsigned request"),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Row {
+    kind: String,
+    id: String,
+    /// none | empty-caps | no-caps | gap-list (several joined by `+`).
+    gap: String,
+    today: BTreeMap<String, String>,
+    after: BTreeMap<String, String>,
+    differs: bool,
+    #[serde(default)]
+    why: String,
+    #[serde(default)]
+    changes_with: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Table {
+    rows: Vec<Row>,
+}
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "yaml") {
+            out.push(path);
+        }
+    }
+}
+
+fn yaml(path: &Path) -> Value {
+    serde_yaml::from_str(&std::fs::read_to_string(path).unwrap())
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// One shipped service item.
+struct Service {
+    id: String,
+    /// `None` when the item has no `required_caps` line.
+    required_caps: Option<Vec<String>>,
+    schema: Value,
+}
+
+/// Every service item under `bundles/*/.ryeos/services/`, sorted by id.
+fn services() -> Vec<Service> {
+    let mut found = Vec::new();
+    let mut bundles: Vec<_> = std::fs::read_dir(repo().join("bundles"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    bundles.sort();
+    for bundle in bundles {
+        let root = bundle.join(".ryeos/services");
+        let mut files = Vec::new();
+        collect(&root, &mut files);
+        for file in files {
+            let id = file
+                .strip_prefix(&root)
+                .unwrap()
+                .with_extension("")
+                .to_string_lossy()
+                .into_owned();
+            let body = yaml(&file);
+            let required_caps = body.get("required_caps").map(|caps| {
+                caps.as_array()
+                    .unwrap_or_else(|| panic!("{id}: required_caps is not a list"))
+                    .iter()
+                    .map(|cap| cap.as_str().expect("a capability string").to_owned())
+                    .collect()
+            });
+            found.push(Service {
+                id,
+                required_caps,
+                schema: body.get("schema").cloned().unwrap_or(Value::Null),
+            });
+        }
+    }
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found
+}
+
+/// The services `service-class-gaps.yaml` names.
+fn gap_list() -> BTreeSet<String> {
+    let gaps = yaml(&repo().join("bundles/core/.ryeos/config/ryeos/core/service-class-gaps.yaml"));
+    gaps.get("gaps")
+        .and_then(Value::as_array)
+        .expect("the gap file lists gaps")
+        .iter()
+        .map(|gap| {
+            gap.get("service")
+                .and_then(Value::as_str)
+                .expect("a gap names its service")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn gap_of(service: &Service, listed: &BTreeSet<String>) -> String {
+    let mut gaps = Vec::new();
+    match &service.required_caps {
+        None => gaps.push("no-caps"),
+        Some(caps) if caps.is_empty() => gaps.push("empty-caps"),
+        Some(_) => {}
+    }
+    if listed.contains(&service.id) {
+        gaps.push("gap-list");
+    }
+    if gaps.is_empty() {
+        "none".to_owned()
+    } else {
+        gaps.join("+")
+    }
+}
+
+/// Placeholder parameters built from the item's own `schema`: every required
+/// field gets a value of its declared type; optional fields are left out.
+fn placeholder_params(schema: &Value) -> Value {
+    let mut params = serde_json::Map::new();
+    if let Some(fields) = schema.as_object() {
+        for (name, kind) in fields {
+            let Some(kind) = kind.as_str() else {
+                params.insert(name.clone(), json!({}));
+                continue;
+            };
+            if kind.ends_with('?') {
+                continue;
+            }
+            let value = match kind.split('|').next().unwrap_or(kind) {
+                "string" => json!("answer-table"),
+                "integer" | "number" => json!(1),
+                "boolean" => json!(false),
+                "array" | "string[]" | "object[]" => json!([]),
+                _ => json!({}),
+            };
+            params.insert(name.clone(), value);
+        }
+    }
+    Value::Object(params)
+}
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn fingerprint(key: &SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.verifying_key())
+}
+
+fn public_b64(key: &SigningKey) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+}
+
+fn terms(expires_at: GrantExpiry) -> GrantTerms {
+    GrantTerms {
+        expires_at,
+        authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+    }
+}
+
+/// The keys of the planted shapes. The operator key is the node's own
+/// fixture operator.
+struct Keys {
+    operator: SigningKey,
+    exact: SigningKey,
+    none: SigningKey,
+    other: SigningKey,
+    second: SigningKey,
+    remote_principal: SigningKey,
+    remote_node: SigningKey,
+    class: SigningKey,
+    lapsed: SigningKey,
+}
+
+fn remove_grant(state: &AppState, key: &SigningKey) {
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", fingerprint(key)));
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove {}: {error}", path.display()),
+    }
+}
+
+fn local_grant(state: &AppState, key: &SigningKey, scopes: &[String], expiry: GrantExpiry) {
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint(key),
+        &public_b64(key),
+        scopes,
+        "answer-table",
+        "answer-table",
+        "2026-01-01T00:00:00Z",
+        &terms(expiry),
+        state.identity.signing_key(),
+        WildcardPolicy::AllowBootstrap,
+    )
+    .expect("write a local-client grant");
+}
+
+fn remote_grant(
+    state: &AppState,
+    key: &SigningKey,
+    scopes: &[String],
+    subject: AuthorizedKeySubject<'_>,
+) {
+    remove_grant(state, key);
+    ryeos_node_runtime::identity::create_authorized_key_toml_for_subject(
+        &state.config.authorized_keys_dir,
+        &fingerprint(key),
+        &public_b64(key),
+        scopes,
+        "answer-table",
+        "answer-table",
+        "2026-01-01T00:00:00Z",
+        &terms(GrantExpiry::At(4_102_444_800)),
+        state.identity.signing_key(),
+        subject,
+    )
+    .expect("write a remote grant");
+}
+
+/// Write every planted grant for one service's capabilities.
+fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
+    let far = || GrantExpiry::At(4_102_444_800);
+    local_grant(state, &keys.operator, &["*".to_owned()], GrantExpiry::Never);
+    local_grant(state, &keys.exact, caps, far());
+    local_grant(state, &keys.none, &[], far());
+    local_grant(state, &keys.other, caps, far());
+    local_grant(state, &keys.second, caps, far());
+    remote_grant(
+        state,
+        &keys.remote_principal,
+        caps,
+        AuthorizedKeySubject::RemotePrincipal {
+            origin_site_id: ORIGIN_SITE,
+        },
+    );
+    remote_grant(
+        state,
+        &keys.remote_node,
+        caps,
+        AuthorizedKeySubject::RemoteNode {
+            origin_site_id: ORIGIN_SITE,
+        },
+    );
+    remove_grant(state, &keys.class);
+    let scopes: Vec<&str> = caps.iter().map(String::as_str).collect();
+    ryeos_api::test_support::admit_key_into_class(state, &keys.class, PLANTED_CLASS, &scopes);
+    local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
+}
+
+fn execute_body(service: &Service) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "item_ref": format!("service:{}", service.id),
+        "ref_bindings": {},
+        "parameters": placeholder_params(&service.schema),
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    }))
+    .unwrap()
+}
+
+/// One call through the real route, as the cell text: `admit` for a 2xx
+/// answer, `refuse:<code>` for a 401 or 403, `stopped:<code>` for any other
+/// answer (past the request's authentication, refused later), and
+/// `stopped:timeout` when no answer came within [`CALL_LIMIT`].
+async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> String {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri("/execute")
+        .header("content-type", "application/json");
+    if let Some(key) = signer {
+        let audience = api.app.identity.principal_id();
+        for (name, value) in ryeos_api::test_support::signed_request_headers(
+            key, &audience, "POST", "/execute", body,
+        ) {
+            builder = builder.header(name, value);
+        }
+    }
+    let request = builder.body(Body::from(body.to_vec())).unwrap();
+    let response =
+        match tokio::time::timeout(CALL_LIMIT, route_dispatcher(State(api.clone()), request)).await
+        {
+            Ok(response) => response,
+            Err(_) => return "stopped:timeout".to_owned(),
+        };
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
+        .await
+        .unwrap_or_default();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let code = body
+        .get("code")
+        .or_else(|| body.pointer("/error/code"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("status_{}", status.as_u16()));
+    if status.is_success() {
+        "admit".to_owned()
+    } else if status.as_u16() == 401 || status.as_u16() == 403 {
+        format!("refuse:{code}")
+    } else {
+        format!("stopped:{code}")
+    }
+}
+
+/// The shipped `/execute` route, compiled as the node compiles it.
+fn execute_route(state: &AppState) -> ryeos_api::routes::RouteTable {
+    let path = repo().join("bundles/core/.ryeos/node/routes/execute.yaml");
+    let mut raw: RawRouteSpec = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    raw.source_file = path;
+    let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
+    ryeos_api::routes::build_route_table(&[raw], &modes)
+        .unwrap_or_else(|errors| panic!("compile the execute route: {errors:?}"))
+}
+
+fn api_state(state: AppState) -> ApiState {
+    let table = execute_route(&state);
+    let (mut composition, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
+    composition.arm_from_app_generation(&state).unwrap();
+    let publication = composition.publication(Arc::new(state)).unwrap();
+    ApiState {
+        app: publication.app().clone(),
+        route_table: Arc::new(table),
+        publication: Some(publication),
+        webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
+    }
+}
+
+/// The live answers for every shipped service, one row each.
+async fn live_rows(services: &[Service]) -> Vec<Row> {
+    let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles();
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("the fixture operator");
+    let keys = Keys {
+        operator: operator.signing_key().clone(),
+        exact: key(0xa2),
+        none: key(0xa3),
+        other: key(0xa4),
+        second: key(0xa5),
+        remote_principal: key(0xa6),
+        remote_node: key(0xa7),
+        class: key(0xa8),
+        lapsed: key(0xa9),
+    };
+    let every_cap: Vec<&str> = services
+        .iter()
+        .flat_map(|service| service.required_caps.iter().flatten())
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    ryeos_api::test_support::set_membership_classes(&mut state, &[(PLANTED_CLASS, &every_cap)]);
+    ryeos_api::test_support::add_key_to_operator_record(&mut state, &keys.second);
+    let api = api_state(state);
+    let listed = gap_list();
+
+    let mut rows = Vec::new();
+    for service in services {
+        let caps = service.required_caps.clone().unwrap_or_default();
+        plant_grants(&api.app, &keys, &caps);
+        let body = execute_body(service);
+        let signers: [Option<&SigningKey>; 10] = [
+            Some(&keys.operator),
+            Some(&keys.exact),
+            Some(&keys.none),
+            Some(&keys.other),
+            Some(&keys.second),
+            Some(&keys.remote_principal),
+            Some(&keys.remote_node),
+            Some(&keys.class),
+            Some(&keys.lapsed),
+            None,
+        ];
+        let mut today = BTreeMap::new();
+        for ((shape, _), signer) in SHAPES.iter().zip(signers) {
+            today.insert((*shape).to_owned(), call(&api, signer, &body).await);
+        }
+        rows.push(Row {
+            kind: "service".to_owned(),
+            id: service.id.clone(),
+            gap: gap_of(service, &listed),
+            after: today.clone(),
+            today,
+            differs: false,
+            why: String::new(),
+            changes_with: String::new(),
+        });
+    }
+    rows
+}
+
+fn header() -> String {
+    let mut text = String::from(
+        "# The authority answer table: today's answer of every shipped service for\n\
+         # each planted grant shape, through the real /execute route. Written by\n\
+         # crates/daemon/ryeos-ui/tests/authority_answer_table.rs; `after`, `why`\n\
+         # and `changes_with` are hand-written.\n\
+         #\n\
+         # Cells: admit (2xx); refuse:<code> (401 or 403); stopped:<code> (any\n\
+         # other answer, past authentication); stopped:timeout.\n\
+         #\n\
+         # A family row that changes an answer moves the row's `after` cells into\n\
+         # `today` and clears `changes_with` in the same branch, so the test always\n\
+         # compares with `today`; an `after` cell whose `changes_with` is set is an\n\
+         # open target.\n\
+         #\n\
+         # Grant shapes (test fixtures, not policy):\n",
+    );
+    for (shape, about) in SHAPES {
+        text.push_str(&format!("#   {shape}: {about}\n"));
+    }
+    text
+}
+
+fn render(table: &Table) -> String {
+    format!("{}{}", header(), serde_yaml::to_string(table).unwrap())
+}
+
+fn read_table() -> Option<Table> {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(TABLE)).ok()?;
+    serde_yaml::from_str(&text).ok()
+}
+
+/// Carry the hand-written cells of the checked-in rows over to the live rows.
+fn carry_hand_cells(live: &mut [Row], checked_in: Option<&Table>) {
+    let Some(checked_in) = checked_in else {
+        return;
+    };
+    let by_id: BTreeMap<(&str, &str), &Row> = checked_in
+        .rows
+        .iter()
+        .map(|row| ((row.kind.as_str(), row.id.as_str()), row))
+        .collect();
+    for row in live {
+        if let Some(old) = by_id.get(&(row.kind.as_str(), row.id.as_str())) {
+            row.after = old.after.clone();
+            row.why = old.why.clone();
+            row.changes_with = old.changes_with.clone();
+            row.differs = row.after != row.today;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_shipped_service_answers_as_the_table_records() {
+    ryeos_engine::skip_without_live_bundles!();
+    let services = services();
+    let mut live = live_rows(&services).await;
+    let checked_in = read_table();
+    carry_hand_cells(&mut live, checked_in.as_ref());
+    let expected = Table { rows: live };
+
+    // A shipped service with no row, or a row with no shipped service.
+    let mut problems = Vec::new();
+    if let Some(table) = &checked_in {
+        let have: BTreeSet<&str> = table.rows.iter().map(|row| row.id.as_str()).collect();
+        for service in &services {
+            if !have.contains(service.id.as_str()) {
+                problems.push(format!("no row for shipped service {}", service.id));
+            }
+        }
+        for row in &table.rows {
+            if !services.iter().any(|service| service.id == row.id) {
+                problems.push(format!("row {} names no shipped service", row.id));
+            }
+            if row.gap == "none" && row.differs && row.changes_with.is_empty() {
+                problems.push(format!(
+                    "row {}: an after cell differs but names no row",
+                    row.id
+                ));
+            }
+        }
+        if table.rows.len() != services.len() {
+            problems.push(format!(
+                "the table has {} rows; {} service items are shipped",
+                table.rows.len(),
+                services.len()
+            ));
+        }
+    } else {
+        problems.push(format!("{TABLE} is missing or does not parse"));
+    }
+    // Every gap is marked: empty or absent capabilities, and the gap list.
+    for row in &expected.rows {
+        let service = services.iter().find(|s| s.id == row.id).unwrap();
+        let wanted = gap_of(service, &gap_list());
+        if let Some(table) = &checked_in
+            && let Some(old) = table.rows.iter().find(|old| old.id == row.id)
+            && old.gap != wanted
+        {
+            problems.push(format!(
+                "row {}: gap is `{}`, the item shows `{wanted}`",
+                row.id, old.gap
+            ));
+        }
+    }
+
+    let rendered = render(&expected);
+    let differs_from_file = checked_in.as_ref() != Some(&expected);
+    if differs_from_file {
+        println!("{BEGIN}\n{rendered}{END}");
+        if let Some(table) = &checked_in {
+            for row in &expected.rows {
+                if let Some(old) = table.rows.iter().find(|old| old.id == row.id)
+                    && old.today != row.today
+                {
+                    for (shape, cell) in &row.today {
+                        if old.today.get(shape) != Some(cell) {
+                            problems.push(format!(
+                                "{} {shape}: recorded {:?}, live {cell}",
+                                row.id,
+                                old.today.get(shape)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty() && !differs_from_file,
+        "the live answers differ from {TABLE} ({} problems):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+/// The named services a hand trace had not audited each hold a row by name.
+#[test]
+fn the_named_services_each_hold_a_row() {
+    let table = read_table().expect("the table parses");
+    let ids: BTreeSet<&str> = table.rows.iter().map(|row| row.id.as_str()).collect();
+    let mut named = vec![
+        "commands/dispatch",
+        "commands/submit",
+        "threads/input",
+        "events/chain_replay",
+        "revisions/get",
+        "worker-executions/resolve-approval",
+        "projects/list",
+        "bundle-release/bootstrap",
+    ];
+    let ui: Vec<String> = services()
+        .into_iter()
+        .map(|service| service.id)
+        .filter(|id| id.starts_with("ui/"))
+        .collect();
+    assert!(!ui.is_empty(), "no ui services found");
+    named.extend(ui.iter().map(String::as_str));
+    let missing: Vec<&str> = named.into_iter().filter(|id| !ids.contains(id)).collect();
+    assert!(
+        missing.is_empty(),
+        "named services without a row: {missing:?}"
+    );
+}
+
+/// The row-count rule fails naming a planted item with no row.
+#[test]
+fn a_planted_service_with_no_row_is_named() {
+    let table = Table {
+        rows: vec![Row {
+            kind: "service".to_owned(),
+            id: "a/b".to_owned(),
+            gap: "none".to_owned(),
+            today: BTreeMap::new(),
+            after: BTreeMap::new(),
+            differs: false,
+            why: String::new(),
+            changes_with: String::new(),
+        }],
+    };
+    let planted = ["a/b".to_owned(), "planted/service".to_owned()];
+    let have: BTreeSet<&str> = table.rows.iter().map(|row| row.id.as_str()).collect();
+    let missing: Vec<&String> = planted
+        .iter()
+        .filter(|id| !have.contains(id.as_str()))
+        .collect();
+    assert_eq!(missing, vec!["planted/service"]);
+}
