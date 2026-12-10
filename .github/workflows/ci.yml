@@ -3071,6 +3071,41 @@ jobs:
               $prefix::an_early_supervisor_exit_reaches_the_start_failure_through_the_owner_report 2>&1 | tee '$log'; exit \${PIPESTATUS[0]}"
           grep -q 'test result: ok. 5 passed; 0 failed' "$log" || { echo "FAIL: guest relay loopback did not pass exactly five cases" >&2; exit 1; }
 
+      - name: Native probe - guest start rehearsal (unprivileged namespaces)
+        env:
+          RYEOS_GUEST_START_REHEARSAL: "1"
+          RYEOS_GUEST_START_REHEARSAL_BIN_DIR: ${{ github.workspace }}/target/x86_64-unknown-linux-gnu/release
+        run: |
+          log="$RUNNER_TEMP/guest-start-rehearsal.log"
+          "$RUNNER_TEMP/run-probe" guest_start_rehearsal \
+            bash -c "cargo test -p ryeos-external-execution --locked --test guest_start_rehearsal_native 2>&1 | tee '$log'; exit \${PIPESTATUS[0]}"
+          grep -q 'AttachPublished\|attach_published' "$log" || { echo "FAIL: the rehearsal did not print an attach request published" >&2; exit 1; }
+
+      - name: Native probe - guest wire (root, installed owner product)
+        env:
+          RYEOS_GUEST_WIRE_NATIVE: "1"
+        run: |
+          # Install the owner product exactly as the probe measures it: bin/<owner> (0755) and the canonical owner profile (0644).
+          owner="$PWD/target/x86_64-unknown-linux-gnu/release/ryeos-external-guest-occurrence-owner"
+          sudo -n install -d -m 0750 -o root -g root /ryeos /ryeos/guest-runtime
+          sudo -n install -d -m 0755 -o root -g root /ryeos/guest-runtime/bin
+          sudo -n install -m 0755 -o root -g root "$owner" /ryeos/guest-runtime/bin/ryeos-external-guest-occurrence-owner
+          printf '%s' '{"account":{"gid":65534,"implementation":"unix","uid":65534},"owner_timeout_seconds":600,"private_source_max_bytes":1073741824,"private_source_max_inodes":4096,"schema":2}' \
+            | sudo -n tee /ryeos/guest-runtime/guest-owner-profile.json > /dev/null
+          sudo -n chmod 0644 /ryeos/guest-runtime/guest-owner-profile.json
+          build_json="$RUNNER_TEMP/build-guest-wire.jsonl"
+          cargo test -p ryeos-guest-wire-verifier --locked --features native-probe --test native --no-run --message-format=json > "$build_json"
+          bin="$(jq -r 'select(.profile.test == true and .target.name == "native" and .executable != null) | .executable' "$build_json")"
+          [[ "$(printf '%s\n' "$bin" | wc -l)" == 1 && -x "$bin" ]] || { echo "FAIL: expected exactly one guest wire probe executable, got: $bin" >&2; exit 1; }
+          log="$RUNNER_TEMP/guest-wire.log"
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" \
+            RYEOS_GUEST_WIRE_NATIVE=1 \
+            "RYEOS_GUEST_WIRE_SUPERVISOR=$PWD/target/x86_64-unknown-linux-gnu/release/ryeos-external-candidate-supervisor" \
+            "RYEOS_GUEST_WIRE_LAUNCHER=$PWD/target/x86_64-unknown-linux-gnu/release/ryeos-external-candidate-launcher" \
+            "$RUNNER_TEMP/run-probe" guest_wire "$bin" 2>&1 | tee "$log"
+          [[ "${PIPESTATUS[0]}" == 0 ]] || exit 1
+          grep -q 'guest wire probe: evidence verified' "$log" || { echo "FAIL: guest wire printed no verified-evidence line" >&2; exit 1; }
+
 
   process-scope-e2e:
     name: Process-scope e2e (real isolation) ${{ matrix.shard }}/${{ strategy.job-total }}
