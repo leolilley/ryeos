@@ -2937,6 +2937,10 @@ jobs:
             process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit \
             process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit
 
+      - name: Group 5 - sandbox namespaces (unprivileged user, mount and network namespaces)
+        run: |
+          "$RUNNER_TEMP/run-ignored" 17 sandbox::
+
       - name: Group 4 - root
         run: |
           # The credential-transition test re-executes the test binary as
