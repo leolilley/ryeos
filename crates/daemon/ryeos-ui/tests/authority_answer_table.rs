@@ -41,6 +41,12 @@ const END: &str = "----- END authority_answer_table.yaml -----";
 const CALL_LIMIT: Duration = Duration::from_secs(5);
 const ORIGIN_SITE: &str = "site:answer-table-origin";
 const PLANTED_CLASS: &str = "answer-table-class";
+/// Threads of the node's operator that a row's `params` may name; the second
+/// is for the row that cancels a thread.
+const PLANTED_THREADS: [&str; 2] = [
+    "T-00000000-0000-4000-8000-0000000000a1",
+    "T-00000000-0000-4000-8000-0000000000a2",
+];
 
 /// The ten planted grant shapes, by cell key, with what each is. They are
 /// this test's fixtures, not policy.
@@ -353,10 +359,87 @@ fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
     local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
 }
 
-fn execute_body(service: &Service, params: Option<&Value>) -> Vec<u8> {
-    let parameters = params
-        .cloned()
-        .unwrap_or_else(|| placeholder_params(&service.schema));
+/// A `params` string naming a value the node decides: `$operator` (the
+/// operator's principal id) or `$ui_binding_contract_revision`.
+fn substitute(value: &mut Value, operator: &str) {
+    match value {
+        Value::String(text) if text == "$operator" => *text = operator.to_owned(),
+        Value::String(text) if text == "$ui_binding_contract_revision" => {
+            *text = ryeos_ui::UI_BINDING_CONTRACT_REVISION.to_owned()
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| substitute(item, operator)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| substitute(field, operator)),
+        _ => {}
+    }
+}
+
+/// A directive thread of `owner`, recorded through the state store's test
+/// path (no runtime behind it).
+fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
+    use ryeos_state::objects::{
+        CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
+        CapturedThreadHistoryPolicy, EnvironmentAuthority, ExecutionProjectAuthority,
+        PinnedProjectRealization, PinnedTerminalPublication, ThreadHistoryRetention,
+    };
+    let hash = "a".repeat(64);
+    let base = "b".repeat(64);
+    let project_authority = ExecutionProjectAuthority::pinned(
+        "d".repeat(64),
+        None,
+        base.clone(),
+        PinnedProjectRealization::Cow {
+            terminal_publication: PinnedTerminalPublication::RetainResult,
+        },
+        EnvironmentAuthority::None,
+        Vec::new(),
+    )
+    .unwrap();
+    state
+        .state_store
+        .create_thread_for_test(&ryeos_app::state_store::NewThreadRecord {
+            thread_id: thread_id.to_owned(),
+            chain_root_id: thread_id.to_owned(),
+            kind: "directive".to_owned(),
+            item_ref: "directive:answer-table/item".to_owned(),
+            executor_ref: "native:answer-table".to_owned(),
+            backend_kind: None,
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:answer-table".to_owned(),
+            origin_site_id: "site:answer-table".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(owner.to_owned()),
+            project_root: None,
+            project_authority,
+            base_project_snapshot_hash: Some(base),
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: Some(CapturedThreadHistoryPolicy {
+                retention: ThreadHistoryRetention::Durable,
+                canonical_item_ref: "directive:answer-table/item".to_owned(),
+                item_content_hash: hash.clone(),
+                item_signer_fingerprint: Some(hash.clone()),
+                item_trust_class: CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: hash,
+                resolved_from: CapturedPolicyProvenance::NodeDefault {
+                    node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }),
+            owner: None,
+        })
+        .unwrap();
+}
+
+fn execute_body(service: &Service, params: Option<&Value>, operator: &str) -> Vec<u8> {
+    let parameters = match params {
+        Some(params) => {
+            let mut params = params.clone();
+            substitute(&mut params, operator);
+            params
+        }
+        None => placeholder_params(&service.schema),
+    };
     serde_json::to_vec(&json!({
         "item_ref": format!("service:{}", service.id),
         "ref_bindings": {},
@@ -521,6 +604,10 @@ async fn live_rows(
         .collect();
     ryeos_api::test_support::set_membership_classes(&mut state, &[(PLANTED_CLASS, &every_cap)]);
     ryeos_api::test_support::add_key_to_operator_record(&mut state, &keys.second);
+    let operator_id = operator.principal_id();
+    for thread in PLANTED_THREADS {
+        plant_thread(&state, thread, &operator_id);
+    }
     let api = api_state(state);
     let listed = gap_list();
 
@@ -531,7 +618,7 @@ async fn live_rows(
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
-        let body = execute_body(service, params.as_ref());
+        let body = execute_body(service, params.as_ref(), &operator_id);
         let signers: [Option<&SigningKey>; 10] = [
             Some(&keys.operator),
             Some(&keys.exact),

@@ -26,6 +26,8 @@ rows:
 - kind: service
   id: admission/attestations-for-subject
   gap: gap-list
+  params:
+    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:invalid_admission_subject_hash
     g02_exact: stopped:invalid_admission_subject_hash
@@ -82,6 +84,9 @@ rows:
 - kind: service
   id: admission/status
   gap: gap-list
+  params:
+    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    policy: answer-table
   today:
     g01_full: stopped:invalid_admission_subject_hash
     g02_exact: stopped:invalid_admission_subject_hash
@@ -110,6 +115,9 @@ rows:
 - kind: service
   id: admission/submit
   gap: gap-list
+  params:
+    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    policy: answer-table
   today:
     g01_full: stopped:invalid_admission_subject_hash
     g02_exact: stopped:invalid_admission_subject_hash
@@ -1006,6 +1014,8 @@ rows:
 - kind: service
   id: bundle/export
   gap: gap-list
+  params:
+    bundle_name: core
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -1314,6 +1324,10 @@ rows:
 - kind: service
   id: commands/dispatch
   gap: gap-list
+  params:
+    tokens:
+    - answer-table
+    ref_bindings: {}
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -1398,6 +1412,9 @@ rows:
 - kind: service
   id: commands/submit
   gap: none
+  params:
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
+    command_type: cancel
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -1510,6 +1527,10 @@ rows:
 - kind: service
   id: credential-profiles/create
   gap: gap-list
+  params:
+    profile_id: answer-table
+    activation:
+      kind: ceremony
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -1818,6 +1839,9 @@ rows:
 - kind: service
   id: external-content/activate
   gap: none
+  params:
+    activation_ref: answer-table
+    mode: online
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -1874,6 +1898,12 @@ rows:
 - kind: service
   id: external-content/bind
   gap: none
+  params:
+    staging_id: answer-table
+    request_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    consumer_ref: answer-table
+    consumer_kind: installed_bundle
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -1902,6 +1932,9 @@ rows:
 - kind: service
   id: external-content/bindings
   gap: none
+  params:
+    consumer_ref: answer-table
+    consumer_kind: installed_bundle
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -1930,6 +1963,14 @@ rows:
 - kind: service
   id: external-content/bootstrap-runtime-source
   gap: none
+  params:
+    binding_id: answer-table
+    source:
+      kind: bundle_materialization
+      materialization_binding_id: answer-table
+      coordinate_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    maximum_lifetime_seconds: 60
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2042,6 +2083,11 @@ rows:
 - kind: service
   id: external-content/compose-product
   gap: none
+  params:
+    consumer_ref: answer-table
+    project_context: null
+    selections: []
+    maximum_bytes: 1
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2182,6 +2228,10 @@ rows:
 - kind: service
   id: external-content/import
   gap: none
+  params:
+    source: filesystem
+    maximum_bytes: 1
+    path: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2210,6 +2260,10 @@ rows:
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
+  params:
+    launch_id: L-00000000000000000000000000000000
+    activation_ref: answer-table
+    declaration_id: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2350,6 +2404,14 @@ rows:
 - kind: service
   id: external-content/produce-runtime-snapshot
   gap: none
+  params:
+    binding_id: answer-table
+    source:
+      kind: bundle_materialization
+      materialization_binding_id: answer-table
+      coordinate_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      bootstrap_operation_id: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2546,6 +2608,9 @@ rows:
 - kind: service
   id: external-content/rebind
   gap: none
+  params:
+    prior_binding_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    project_snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:internal
     g02_exact: stopped:service_failed
@@ -3022,6 +3087,8 @@ rows:
 - kind: service
   id: external-execution/provider-inventory
   gap: none
+  params:
+    binding: answer-table/answer-table
   today:
     g01_full: stopped:internal
     g02_exact: stopped:service_failed
@@ -3134,6 +3201,14 @@ rows:
 - kind: service
   id: federation/follow-terminal-deliver
   gap: none
+  params:
+    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    reservation_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    terminal_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    child_chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    target_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    parent_site_id: site:answer-table
+    target_site_id: site:answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3162,6 +3237,10 @@ rows:
 - kind: service
   id: federation/heads/list
   gap: none
+  params:
+    prefix: ''
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    limit: 10
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3274,6 +3353,10 @@ rows:
 - kind: service
   id: identity/authorize-key
   gap: none
+  params:
+    public_key: ed25519:ERERERERERERERERERERERERERERERERERERERERERE=
+    label: answer-table
+    scopes: []
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3330,6 +3413,10 @@ rows:
 - kind: service
   id: identity/mint-admission-token
   gap: none
+  params:
+    scopes: ''
+    class: local_client
+    membership_class: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3386,6 +3473,8 @@ rows:
 - kind: service
   id: identity/renew-key
   gap: none
+  params:
+    fingerprint: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3414,6 +3503,9 @@ rows:
 - kind: service
   id: identity/revoke-delegation
   gap: none
+  params:
+    delegator: answer-table
+    delegation_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3442,6 +3534,9 @@ rows:
 - kind: service
   id: identity/revoke-key
   gap: none
+  params:
+    fingerprint: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    reason: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3610,6 +3705,8 @@ rows:
 - kind: service
   id: launch/cancel
   gap: none
+  params:
+    launch_id: L-00000000000000000000000000000000
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -3722,6 +3819,8 @@ rows:
 - kind: service
   id: models/options
   gap: none
+  params:
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:model_options_target_required
     g02_exact: stopped:model_options_target_required
@@ -4002,6 +4101,11 @@ rows:
 - kind: service
   id: objects/closure/describe
   gap: none
+  params:
+    root: &id001
+      kind: thread_result
+      thread_id: T-00000000-0000-4000-8000-0000000000a1
+    roots: []
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4030,6 +4134,9 @@ rows:
 - kind: service
   id: objects/closure/get
   gap: none
+  params:
+    root: *id001
+    roots: []
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4058,6 +4165,8 @@ rows:
 - kind: service
   id: objects/get
   gap: none
+  params:
+    root: *id001
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4114,6 +4223,10 @@ rows:
 - kind: service
   id: objects/has
   gap: none
+  params:
+    root: *id001
+    object_hashes: []
+    blob_hashes: []
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4142,6 +4255,10 @@ rows:
 - kind: service
   id: objects/put
   gap: none
+  params:
+    project: &id002
+      kind: named
+      name: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4170,6 +4287,13 @@ rows:
 - kind: service
   id: objects/stage-chunk
   gap: gap-list
+  params:
+    staging_id: answer-table
+    namespace: blob
+    hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    total_size: 1
+    offset: 0
+    data: AA==
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4310,6 +4434,11 @@ rows:
 - kind: service
   id: project/apply-snapshot
   gap: none
+  params:
+    project_path: answer-table
+    project_name: answer-table
+    snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    expected_deployed_hash: null
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -5486,6 +5615,9 @@ rows:
 - kind: service
   id: remote/pull-worker-result
   gap: none
+  params:
+    project: answer-table
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:chain_root_invalid
     g02_exact: stopped:chain_root_invalid
@@ -5542,6 +5674,11 @@ rows:
 - kind: service
   id: remote/reconcile-project-head
   gap: none
+  params:
+    project: answer-table
+    expected_local_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    expected_remote_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    winner: local
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -6242,6 +6379,11 @@ rows:
 - kind: service
   id: system/push-head
   gap: none
+  params:
+    staging_id: answer-table
+    project: *id002
+    snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    expected_previous_hash: null
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -6354,6 +6496,8 @@ rows:
 - kind: service
   id: threads/cancel
   gap: none
+  params:
+    thread_id: T-00000000-0000-4000-8000-0000000000a2
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -6494,6 +6638,11 @@ rows:
 - kind: service
   id: threads/input
   gap: none
+  params:
+    input: answer-table
+    target:
+      kind: thread
+      thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -6634,6 +6783,10 @@ rows:
 - kind: service
   id: threads/set_facet
   gap: none
+  params:
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
+    key: answer-table
+    value: answer-table
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -6774,6 +6927,9 @@ rows:
 - kind: service
   id: threads/usage/window
   gap: none
+  params:
+    window: today
+    scope: node
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -6998,6 +7154,9 @@ rows:
 - kind: service
   id: ui/launch/mint
   gap: gap-list
+  params:
+    ui_binding_contract_revision: $ui_binding_contract_revision
+    root_ref: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -8538,6 +8697,8 @@ rows:
 - kind: service
   id: ui/sessions/revoke
   gap: gap-list
+  params:
+    session_id: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -8706,6 +8867,8 @@ rows:
 - kind: service
   id: worker-executions/candidate-result
   gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9014,6 +9177,11 @@ rows:
 - kind: service
   id: worker-executions/start-candidate-evaluation
   gap: gap-list
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    candidate_snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    candidate_validation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    evaluator_item_ref: directive:answer-table/evaluator
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9098,6 +9266,9 @@ rows:
 - kind: service
   id: worker-executions/terminate
   gap: gap-list
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    reason: cancelled
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9182,6 +9353,12 @@ rows:
 - kind: service
   id: worker-placements/adopt
   gap: none
+  params:
+    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    target_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    placement_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    writer_grant_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9210,6 +9387,24 @@ rows:
 - kind: service
   id: worker-placements/preflight
   gap: none
+  params:
+    preflight_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    owner_principal: $operator
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    origin_site_id: site:answer-table
+    source_site_id: site:answer-table
+    target_site_id: site:answer-table
+    source_placement_thread_id: T-00000000-0000-4000-8000-0000000000a1
+    successor_placement_thread_id: T-00000000-0000-4000-8000-0000000000a1
+    source_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    source_last_event_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    source_launch_capsule_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    target_project_path: answer-table
+    project_route_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    target_credential_profile_id: answer-table
+    upstream_session_id: answer-table
+    credential_subject_contract_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    credential_subject_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9238,6 +9433,18 @@ rows:
 - kind: service
   id: worker-placements/prepare
   gap: none
+  params:
+    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    preflight_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    preflight_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    source_site_id: site:answer-table
+    target_site_id: site:answer-table
+    source_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    transfer_manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    target_project_path: answer-table
+    project_route_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    target_credential_profile_id: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
