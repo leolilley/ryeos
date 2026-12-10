@@ -87,6 +87,10 @@ struct Row {
     id: String,
     /// none | empty-caps | no-caps | gap-list (several joined by `+`).
     gap: String,
+    /// Hand-written input for the call, in place of the schema placeholders,
+    /// so the handler gets past its input to its own checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    params: Option<Value>,
     today: BTreeMap<String, String>,
     after: BTreeMap<String, String>,
     differs: bool,
@@ -94,6 +98,11 @@ struct Row {
     why: String,
     #[serde(default)]
     changes_with: String,
+    /// Hand-written, for a service no shape gets past its input or lookup:
+    /// which hand check it holds there and the gate whose own probe carries
+    /// that answer, or that it holds none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    not_reached: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,11 +353,14 @@ fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
     local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
 }
 
-fn execute_body(service: &Service) -> Vec<u8> {
+fn execute_body(service: &Service, params: Option<&Value>) -> Vec<u8> {
+    let parameters = params
+        .cloned()
+        .unwrap_or_else(|| placeholder_params(&service.schema));
     serde_json::to_vec(&json!({
         "item_ref": format!("service:{}", service.id),
         "ref_bindings": {},
-        "parameters": placeholder_params(&service.schema),
+        "parameters": parameters,
         "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
             ryeos_app::execution_policy::ExecutionResponse::Wait,
         ),
@@ -359,8 +371,9 @@ fn execute_body(service: &Service) -> Vec<u8> {
 /// One call through the real route, as the cell text: `admit` for a 2xx
 /// answer, `refuse:<code>` for a 401 or 403, `stopped:<code>` for any other
 /// answer (past the request's authentication, refused later), and
-/// `stopped:timeout` when no answer came within [`CALL_LIMIT`].
-async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> String {
+/// `stopped:timeout` when no answer came within [`CALL_LIMIT`]. The second
+/// value is the start of the answer's body, for reading a stopped call.
+async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> (String, String) {
     let mut builder = Request::builder()
         .method(Method::POST)
         .uri("/execute")
@@ -378,7 +391,7 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> Strin
         match tokio::time::timeout(CALL_LIMIT, route_dispatcher(State(api.clone()), request)).await
         {
             Ok(response) => response,
-            Err(_) => return "stopped:timeout".to_owned(),
+            Err(_) => return ("stopped:timeout".to_owned(), String::new()),
         };
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
@@ -405,13 +418,37 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> Strin
         },
         _ => code,
     };
-    if status.is_success() {
+    let detail: String = body.to_string().chars().take(DETAIL_CHARS).collect();
+    let cell = if status.is_success() {
         "admit".to_owned()
     } else if status.as_u16() == 401 || status.as_u16() == 403 {
         format!("refuse:{code}")
     } else {
         format!("stopped:{code}")
-    }
+    };
+    (cell, detail)
+}
+
+/// How much of a stopped answer's body the failure output shows.
+const DETAIL_CHARS: usize = 400;
+
+/// The shapes whose grant holds the service's capabilities and passes
+/// authentication: a service none of them gets past input is not reached.
+const REACHING: [&str; 6] = [
+    "g01_full",
+    "g02_exact",
+    "g04_other",
+    "g05_second_key",
+    "g07_remote_node",
+    "g08_class",
+];
+
+fn not_reached(row: &Row) -> bool {
+    REACHING.iter().all(|shape| {
+        row.today
+            .get(*shape)
+            .is_some_and(|cell| cell.starts_with("stopped:"))
+    })
 }
 
 /// The code a refusal's text leads with (`unauthorized: ...` gives
@@ -452,7 +489,11 @@ fn api_state(state: AppState) -> ApiState {
 }
 
 /// The live answers for every shipped service, one row each.
-async fn live_rows(services: &[Service]) -> Vec<Row> {
+async fn live_rows(
+    services: &[Service],
+    checked_in: Option<&Table>,
+    details: &mut BTreeMap<String, String>,
+) -> Vec<Row> {
     let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -487,7 +528,10 @@ async fn live_rows(services: &[Service]) -> Vec<Row> {
     for service in services {
         let caps = service.required_caps.clone().unwrap_or_default();
         plant_grants(&api.app, &keys, &caps);
-        let body = execute_body(service);
+        let params = checked_in
+            .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
+            .and_then(|row| row.params.clone());
+        let body = execute_body(service, params.as_ref());
         let signers: [Option<&SigningKey>; 10] = [
             Some(&keys.operator),
             Some(&keys.exact),
@@ -502,17 +546,23 @@ async fn live_rows(services: &[Service]) -> Vec<Row> {
         ];
         let mut today = BTreeMap::new();
         for ((shape, _), signer) in SHAPES.iter().zip(signers) {
-            today.insert((*shape).to_owned(), call(&api, signer, &body).await);
+            let (cell, detail) = call(&api, signer, &body).await;
+            if *shape == "g01_full" {
+                details.insert(service.id.clone(), detail);
+            }
+            today.insert((*shape).to_owned(), cell);
         }
         rows.push(Row {
             kind: "service".to_owned(),
             id: service.id.clone(),
             gap: gap_of(service, &listed),
+            params,
             after: today.clone(),
             today,
             differs: false,
             why: String::new(),
             changes_with: String::new(),
+            not_reached: String::new(),
         });
     }
     rows
@@ -532,6 +582,12 @@ fn header() -> String {
          # `today` and clears `changes_with` in the same branch, so the test always\n\
          # compares with `today`; an `after` cell whose `changes_with` is set is an\n\
          # open target.\n\
+         #\n\
+         # `params` (hand-written) is a row's input in place of the schema's\n\
+         # placeholders. `not_reached` (hand-written) is set exactly when no\n\
+         # shape holding the capabilities gets past the service's input or\n\
+         # lookup: it names the hand check there and the gate probe that\n\
+         # carries its answer, or says there is none.\n\
          #\n\
          # Grant shapes (test fixtures, not policy):\n",
     );
@@ -565,6 +621,7 @@ fn carry_hand_cells(live: &mut [Row], checked_in: Option<&Table>) {
             row.after = old.after.clone();
             row.why = old.why.clone();
             row.changes_with = old.changes_with.clone();
+            row.not_reached = old.not_reached.clone();
             row.differs = row.after != row.today;
         }
     }
@@ -574,8 +631,9 @@ fn carry_hand_cells(live: &mut [Row], checked_in: Option<&Table>) {
 async fn every_shipped_service_answers_as_the_table_records() {
     ryeos_engine::skip_without_live_bundles!();
     let services = services();
-    let mut live = live_rows(&services).await;
     let checked_in = read_table();
+    let mut details = BTreeMap::new();
+    let mut live = live_rows(&services, checked_in.as_ref(), &mut details).await;
     carry_hand_cells(&mut live, checked_in.as_ref());
     let expected = Table { rows: live };
 
@@ -623,6 +681,37 @@ async fn every_shipped_service_answers_as_the_table_records() {
             ));
         }
     }
+
+    // A service whose input or lookup stops every shape is not an answer:
+    // its row says which hand check it holds there and which gate probe
+    // carries it.
+    let mut unreached = Vec::new();
+    for row in &expected.rows {
+        let installed = row
+            .today
+            .get("g01_full")
+            .is_some_and(|cell| cell != "stopped:service_not_installed");
+        if installed && not_reached(row) {
+            unreached.push(row.id.clone());
+            if row.not_reached.is_empty() {
+                problems.push(format!(
+                    "row {}: no shape gets past its input ({}) and `not_reached` is empty",
+                    row.id,
+                    details.get(&row.id).map(String::as_str).unwrap_or("")
+                ));
+            }
+        } else if !row.not_reached.is_empty() {
+            problems.push(format!(
+                "row {}: `not_reached` is set but a shape gets past its input",
+                row.id
+            ));
+        }
+    }
+    println!(
+        "{} installed services are not reached by any shape: {}",
+        unreached.len(),
+        unreached.join(", ")
+    );
 
     let rendered = render(&expected);
     let differs_from_file = checked_in.as_ref() != Some(&expected);
