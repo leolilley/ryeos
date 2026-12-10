@@ -1,8 +1,6 @@
 use std::env;
-use std::fs;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -36,6 +34,10 @@ struct FetchParams {
     max_output_chars: Option<usize>,
     #[serde(default)]
     block_private_networks: Option<bool>,
+    /// The fetch config the node verified and attached before launch. The
+    /// tool reads no file for it; absent means blocking stays on.
+    #[serde(default)]
+    resolved_config: Option<FetchConfig>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -81,9 +83,19 @@ pub fn execute_json(raw: &str) -> anyhow::Result<FetchEnvelope> {
     execute(params)
 }
 
-fn execute(params: FetchParams) -> anyhow::Result<FetchEnvelope> {
+/// A call may lift private-network blocking only when the verified config
+/// allows it; otherwise blocking stays on whatever the call asks.
+fn blocks_private_networks(config: &FetchConfig, requested: Option<bool>) -> bool {
+    if config.allow_private_networks {
+        requested.unwrap_or(true)
+    } else {
+        true
+    }
+}
+
+fn execute(mut params: FetchParams) -> anyhow::Result<FetchEnvelope> {
     let initial_url = parse_http_url(&params.url)?;
-    let config = read_fetch_config()?;
+    let config = params.resolved_config.take().unwrap_or_default();
     let timeout_secs = params
         .timeout_secs
         .unwrap_or(DEFAULT_TIMEOUT_SECS)
@@ -97,11 +109,7 @@ fn execute(params: FetchParams) -> anyhow::Result<FetchEnvelope> {
         .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS)
         .clamp(1_000, MAX_MAX_OUTPUT_CHARS);
     let format = params.format.unwrap_or_default();
-    let block_private_networks = if config.allow_private_networks {
-        params.block_private_networks.unwrap_or(true)
-    } else {
-        true
-    };
+    let block_private_networks = blocks_private_networks(&config, params.block_private_networks);
     let response = fetch_url(
         initial_url.clone(),
         Duration::from_secs(timeout_secs),
@@ -266,7 +274,7 @@ fn check_not_proxied(url: &Url, env: &dyn Fn(&str) -> Option<String>) -> anyhow:
     match ryeos_http_egress::proxy_for(url, env) {
         Some(proxy) => Err(Refusal::new(
             "fetch_proxy_unchecked",
-            format!("fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. To fetch through a proxy, the operator sets `allow_private_networks: true` in `$RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml` and the tool call passes `block_private_networks: false`",
+            format!("fetch_proxy_unchecked: a proxy ({proxy}) would carry the request to {}, so the address check cannot bind the connection; the fetch was refused and nothing was sent. To fetch through a proxy, the node's owner sets `allow_private_networks: true` in a node-space `config/web/fetch.yaml` signed by a key the node trusts, and the tool call passes `block_private_networks: false`",
             url.host_str().unwrap_or("the target")
             ),
         )
@@ -365,30 +373,6 @@ fn embedded_v4(high: u16, low: u16) -> Ipv4Addr {
     let [a, b] = high.to_be_bytes();
     let [c, d] = low.to_be_bytes();
     Ipv4Addr::new(a, b, c, d)
-}
-
-fn read_fetch_config() -> anyhow::Result<FetchConfig> {
-    let Some(path) = fetch_config_path()? else {
-        return Ok(FetchConfig::default());
-    };
-    if !path.exists() {
-        return Ok(FetchConfig::default());
-    }
-    serde_yaml::from_str(&fs::read_to_string(&path)?)
-        .with_context(|| format!("parse config {}", path.display()))
-}
-
-fn fetch_config_path() -> anyhow::Result<Option<PathBuf>> {
-    let Some(app_root) = env::var_os("RYEOS_APP_ROOT") else {
-        return Ok(None);
-    };
-    let app_root = PathBuf::from(app_root);
-    if !app_root.is_absolute() {
-        anyhow::bail!("RYEOS_APP_ROOT must be an absolute path");
-    }
-    Ok(Some(
-        app_root.join(Path::new(".ryeos/config/web/fetch.yaml")),
-    ))
 }
 
 /// Extract a `charset` label from a raw `Content-Type` header value, if present.
@@ -531,6 +515,41 @@ fn truncate_chars(value: &str, max_chars: usize) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn params(json: &str) -> FetchParams {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn blocking_stays_on_without_a_verified_config() {
+        let p = params(r#"{"url":"http://10.0.0.1/","block_private_networks":false}"#);
+        assert!(p.resolved_config.is_none());
+        let config = p.resolved_config.unwrap_or_default();
+        assert!(blocks_private_networks(&config, Some(false)));
+    }
+
+    #[test]
+    fn a_verified_allowance_lets_one_call_lift_blocking() {
+        let p = params(
+            r#"{"url":"http://10.0.0.1/","block_private_networks":false,"resolved_config":{"allow_private_networks":true}}"#,
+        );
+        let config = p.resolved_config.unwrap();
+        assert!(!blocks_private_networks(&config, p.block_private_networks));
+        assert!(blocks_private_networks(&config, None));
+        assert!(blocks_private_networks(&config, Some(true)));
+    }
+
+    #[test]
+    fn an_app_root_file_has_no_effect_on_the_decision() {
+        let dir = std::env::temp_dir().join(format!("fetch-no-file-{}", std::process::id()));
+        let cfg = dir.join(".ryeos/config/web");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(cfg.join("fetch.yaml"), "allow_private_networks: true\n").unwrap();
+        let p = params(r#"{"url":"http://10.0.0.1/","block_private_networks":false}"#);
+        let config = p.resolved_config.unwrap_or_default();
+        assert!(blocks_private_networks(&config, p.block_private_networks));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn rejects_non_http_urls() {
         assert!(parse_http_url("file:///tmp/x").is_err());
