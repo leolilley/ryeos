@@ -3057,8 +3057,19 @@ jobs:
           [[ "$(printf '%s\n' "$host" | wc -l)" == 1 && -x "$host" ]] || { echo "FAIL: expected exactly one rehearsal host executable, got: $host" >&2; exit 1; }
           export RYEOS_GUEST_RELAY_LOOPBACK_HOST="$host"
           export RYEOS_GUEST_RELAY_LOOPBACK_BIN_DIR="$PWD/target/x86_64-unknown-linux-gnu/release"
+          # The five synthetic cases run the real owner, supervisor and launcher. The node cases need an installed
+          # node and return at once without one, and the isolation-readiness case reports a finding that needs
+          # populated bundles, so those three are not part of this proof. Exactly five must pass.
+          log="$RUNNER_TEMP/guest-relay-loopback.log"
+          prefix=execution::persistent_session::guest_relay_loopback_tests
           "$RUNNER_TEMP/run-probe" guest_relay_loopback \
-            cargo test -p ryeos-executor --locked --lib guest_relay_loopback_tests -- --test-threads=1
+            bash -c "cargo test -p ryeos-executor --locked --lib -- --test-threads=1 --exact \
+              $prefix::synthetic_loopback_reaches_ready_and_the_candidate_launch \
+              $prefix::a_corrupted_attach_response_stops_at_the_attach_response \
+              $prefix::a_controller_clock_within_the_skew_tolerance_still_attaches \
+              $prefix::a_controller_clock_far_outside_the_skew_tolerance_is_refused_by_name \
+              $prefix::an_early_supervisor_exit_reaches_the_start_failure_through_the_owner_report 2>&1 | tee '$log'; exit \${PIPESTATUS[0]}"
+          grep -q 'test result: ok. 5 passed; 0 failed' "$log" || { echo "FAIL: guest relay loopback did not pass exactly five cases" >&2; exit 1; }
 
 
   process-scope-e2e:
