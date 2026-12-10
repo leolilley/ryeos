@@ -17,7 +17,7 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parents[2]
 TABLE = Path(__file__).with_name("ignored-tests.tsv")
 HEADER = "file\tcount\treason\tgroup\tdisposition"
-ATTR = re.compile(r'#\[(?:cfg_attr\([^\]]*?,\s*)?ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?[^\]]*\]')
+ATTR = re.compile(r'(?m)^[ \t]*#\[(?:cfg_attr\([^\]]*?,\s*)?ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?[^\]]*\]')
 SCOPES = ("crates", "tests")
 
 
@@ -31,7 +31,7 @@ def scan():
     found = OrderedDict()
     for f in tracked_rust_files():
         text = (TOP / f).read_text(errors="replace")
-        for m in ATTR.finditer(text):
+        for m in ATTR.finditer(text):  # an attribute line only: a doc comment that mentions #[ignore] is not one
             reason = m.group(1) if m.group(1) is not None else ""
             found[(f, reason)] = found.get((f, reason), 0) + 1
     return found

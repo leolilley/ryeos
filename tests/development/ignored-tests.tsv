@@ -7,7 +7,6 @@ crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires current daemo
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires current populated signed core/standard daemon test artifacts	unclassified	unaccounted
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires exact predownloaded Codex, static producer artifact/hash and current populated bundles	unclassified	unaccounted
 crates/bin/daemon/tests/leased_session_startup_e2e.rs	9	needs the built synthetic adapter binaries; see the module doc	unclassified	unaccounted
-crates/bin/daemon/tests/stub_probes_e2e.rs	1		unclassified	unaccounted
 crates/bin/daemon/tests/stub_probes_e2e.rs	9	measurement	unclassified	unaccounted
 crates/daemon/ryeos-app/src/launch_stage_timings.rs	1	operator-run Phase 0 instrumentation overhead gate	unclassified	unaccounted
 crates/daemon/ryeos-app/src/scoped_producer_authority.rs	1	requires native local socket authority	unclassified	unaccounted
@@ -17,7 +16,6 @@ crates/daemon/ryeos-ui/tests/ui_invocations_dispatch.rs	3	requires populated han
 crates/daemon/ryeos-ui/tests/ui_project_authority.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
 crates/daemon/ryeos-ui/tests/ui_projects_seat.rs	1	requires populated handler binaries, current signed project-open affordance and development publisher key	unclassified	unaccounted
 crates/daemon/ryeos-ui/tests/ui_seat_read_policy.rs	9	requires populated handler binaries via scripts/populate-bundles.sh	unclassified	unaccounted
-crates/host-adapters/render-sandbox-adapter/src/snapshot_production/live_render.rs	1		unclassified	unaccounted
 crates/host-adapters/render-sandbox-adapter/src/snapshot_production/live_render.rs	1	creates billable Render sandboxes; needs RYEOS_LIVE_RENDER_* environment	unclassified	unaccounted
 crates/kernel/lillux/src/exec/descriptor_transfer.rs	1	requires native loopback socket binding	unclassified	unaccounted
 crates/kernel/lillux/src/local_ipc.rs	2	native Linux SO_PEERPIDFD qualification; sandboxed kernels may deny the socket option	unclassified	unaccounted
