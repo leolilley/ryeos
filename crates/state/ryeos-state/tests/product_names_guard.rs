@@ -9,6 +9,9 @@
 //! - no shared crate depends on a product crate through a normal or build
 //!   dependency, except at pinned edges that name the work that removes them.
 //!
+//! The word list also holds the name of the first acceptance application's
+//! harness, `ple`, matched as a whole token so ordinary words do not trip it.
+//!
 //! "Shared" is structural. A crate is a product crate when its package name
 //! holds a product word. Host-adapter crates (`crates/host-adapters/`) run a
 //! named workload on purpose and are out of both guards, as are the workspace
@@ -23,7 +26,29 @@ use std::process::Command;
 #[path = "../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 
-const PRODUCT_WORDS: [&str; 4] = ["codex", "claude", "anthropic", "openai"];
+const PRODUCT_WORDS: [&str; 5] = ["codex", "claude", "anthropic", "openai", "ple"];
+
+/// Words short enough to sit inside ordinary words ("example", "simple") count
+/// only as a whole token: both neighbours must be something other than an
+/// ASCII letter or digit. Longer words count anywhere, as before.
+const WHOLE_TOKEN_WORDS: [&str; 1] = ["ple"];
+
+/// How many times `word` occurs in `lower_text` under its match rule.
+fn occurrences(lower_text: &str, word: &str) -> usize {
+    if !WHOLE_TOKEN_WORDS.contains(&word) {
+        return lower_text.matches(word).count();
+    }
+    let bytes = lower_text.as_bytes();
+    lower_text
+        .match_indices(word)
+        .filter(|(start, _)| {
+            let before = start.checked_sub(1).map(|i| bytes[i]);
+            let after = bytes.get(start + word.len()).copied();
+            !before.is_some_and(|b| b.is_ascii_alphanumeric())
+                && !after.is_some_and(|b| b.is_ascii_alphanumeric())
+        })
+        .count()
+}
 
 const HOST_ADAPTERS: &str = "crates/host-adapters/";
 
@@ -253,7 +278,7 @@ fn observed_names(root: &Path) -> BTreeMap<(String, &'static str), usize> {
         };
         let production = rust_source_text::production_text(&path, &text).to_ascii_lowercase();
         for word in PRODUCT_WORDS {
-            let count = production.matches(word).count();
+            let count = occurrences(&production, word);
             if count > 0 {
                 found.insert((path.clone(), word), count);
             }
@@ -455,6 +480,40 @@ mod planted {
         assert!(
             name_violations(&observed(&[("crates/a/src/lib.rs", "claude", 2)]), &pins).is_empty()
         );
+    }
+
+    #[test]
+    fn a_short_word_counts_as_a_whole_token_only() {
+        for text in ["the ple harness", "ple_gateway", "// PLE.", "(ple)", "ple"] {
+            assert_eq!(occurrences(&text.to_ascii_lowercase(), "ple"), 1, "{text}");
+        }
+        for text in [
+            "example",
+            "simple",
+            "plenty",
+            "tuple2",
+            "ripple_effect",
+            "sample",
+        ] {
+            assert_eq!(occurrences(&text.to_ascii_lowercase(), "ple"), 0, "{text}");
+        }
+        assert_eq!(occurrences("noclaudehere", "claude"), 1);
+    }
+
+    #[test]
+    fn the_harness_name_is_a_product_word_and_an_unpinned_one_is_a_violation() {
+        assert!(PRODUCT_WORDS.contains(&"ple"));
+        let violations = name_violations(&observed(&[("crates/a/src/lib.rs", "ple", 1)]), &[]);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains("unpinned"));
+    }
+
+    #[test]
+    fn a_stale_pin_for_the_harness_name_fails() {
+        let pins = [pin("crates/a/src/lib.rs", "ple", 1)];
+        let violations = name_violations(&observed(&[]), &pins);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains("no longer occurs"));
     }
 
     #[test]
