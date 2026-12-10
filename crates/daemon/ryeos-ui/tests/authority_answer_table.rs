@@ -415,9 +415,10 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> Strin
 }
 
 /// The code a refusal's text leads with (`unauthorized: ...` gives
-/// `unauthorized`), when it leads with a lowercase snake-case word.
+/// `unauthorized`): a lowercase snake-case word followed at once by `:`.
+/// Prose that does not lead with a code gives none.
 fn leading_code(text: &str) -> Option<String> {
-    let word = text.split([':', ' ']).next()?;
+    let (word, _) = text.split_once(':')?;
     (!word.is_empty()
         && word
             .chars()
