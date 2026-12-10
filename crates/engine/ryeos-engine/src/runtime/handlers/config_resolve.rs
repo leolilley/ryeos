@@ -58,6 +58,13 @@ pub enum ConfigResolveSpec {
         bundle_name: String,
         config_path: String,
     },
+    /// The installed bundles' Config `config_path` (under `config/`),
+    /// overridden only by a node-space file, every layer verified against the
+    /// node trust store. A project file is never read. An unsigned, tampered
+    /// or untrusted layer refuses the launch with `config_untrusted`.
+    TrustedNodeOverBundle {
+        config_path: String,
+    },
 }
 
 pub struct ConfigResolveHandler;
@@ -154,6 +161,31 @@ impl RuntimeHandler for ConfigResolveHandler {
                         "signer_fingerprint": verified.signer_fingerprint,
                     }
                 })
+            }
+            ConfigResolveSpec::TrustedNodeOverBundle { config_path } => {
+                if ctx.current_index != 0 {
+                    return Err(EngineError::InvalidRuntimeConfig {
+                        path: intermediate.source_path.display().to_string(),
+                        reason: "trusted node-over-bundle Config must belong to the root Tool"
+                            .into(),
+                    });
+                }
+                let load_ctx = ConfigLoadContext {
+                    roots: ctx.roots,
+                    parsers: ctx.parsers,
+                    kinds: ctx.kinds,
+                    trust_store: ctx.node_trust_store,
+                    project_authority: None,
+                };
+                crate::config_loading::load_trusted_node_over_bundle_layers(config_path, &load_ctx)
+                    .map_err(|failed| EngineError::ConfigUntrusted {
+                        path: failed.path.display().to_string(),
+                        reason: failed.error.to_string(),
+                    })?
+                    .ok_or_else(|| EngineError::InvalidRuntimeConfig {
+                        path: config_path.clone(),
+                        reason: "no installed bundle or node root holds this Config".into(),
+                    })?
             }
             ConfigResolveSpec::Multi { specs } => {
                 let mut map = Map::new();
@@ -891,5 +923,167 @@ metadata:
 
         let params = run_handler(&rig, chain, 0, block, json!({})).unwrap();
         assert_eq!(params["resolved_config"]["k"], json!("v"));
+    }
+
+    // ── trusted_node_over_bundle ─────────────────────────────────────────
+
+    /// The rig plus a node root at its own directory, holding the node's own
+    /// config. Returns the rig and the node `.ryeos` path.
+    fn rig_with_node_root() -> (TestRig, PathBuf) {
+        let mut rig = build_rig();
+        let node_root = tempdir("node");
+        let node_ai = node_root.join(".ryeos");
+        fs::create_dir_all(&node_ai).unwrap();
+        rig.roots.ordered.push(ResolutionRoot {
+            space: crate::contracts::ItemSpace::Node,
+            identity: crate::contracts::ItemSourceRoot::Node,
+            label: "node".into(),
+            ai_root: node_ai.clone(),
+            content_root: Some(node_root),
+        });
+        (rig, node_ai)
+    }
+
+    fn trusted_block() -> Value {
+        json!({ "type": "trusted_node_over_bundle", "config_path": "web/fetch.yaml" })
+    }
+
+    fn run_trusted(rig: &TestRig) -> Result<Value, EngineError> {
+        let chain = vec![fake_intermediate("fetch", json!({}))];
+        run_handler(rig, chain, 0, trusted_block(), json!({}))
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_gives_the_bundle_default_when_no_node_file_exists() {
+        crate::skip_without_live_bundles!();
+        let (rig, _node) = rig_with_node_root();
+        write_signed_config(
+            &rig.system_ai,
+            "web/fetch.yaml",
+            "allow_private_networks: false\n",
+        );
+        let params = run_trusted(&rig).unwrap();
+        assert_eq!(
+            params["resolved_config"]["allow_private_networks"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_takes_a_trusted_node_override() {
+        crate::skip_without_live_bundles!();
+        let (rig, node) = rig_with_node_root();
+        write_signed_config(
+            &rig.system_ai,
+            "web/fetch.yaml",
+            "allow_private_networks: false\n",
+        );
+        write_signed_config(&node, "web/fetch.yaml", "allow_private_networks: true\n");
+        let params = run_trusted(&rig).unwrap();
+        assert_eq!(
+            params["resolved_config"]["allow_private_networks"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_never_reads_a_project_file() {
+        crate::skip_without_live_bundles!();
+        let (rig, _node) = rig_with_node_root();
+        write_signed_config(
+            &rig.system_ai,
+            "web/fetch.yaml",
+            "allow_private_networks: false\n",
+        );
+        write_signed_config(
+            &rig.project_ai,
+            "web/fetch.yaml",
+            "allow_private_networks: true\n",
+        );
+        let params = run_trusted(&rig).unwrap();
+        assert_eq!(
+            params["resolved_config"]["allow_private_networks"],
+            json!(false)
+        );
+        let unsigned = rig.project_ai.join("config/web/fetch.yaml");
+        fs::write(&unsigned, "allow_private_networks: true\n").unwrap();
+        let params = run_trusted(&rig).unwrap();
+        assert_eq!(
+            params["resolved_config"]["allow_private_networks"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_refuses_an_unsigned_node_file_and_names_it() {
+        crate::skip_without_live_bundles!();
+        let (rig, node) = rig_with_node_root();
+        write_signed_config(
+            &rig.system_ai,
+            "web/fetch.yaml",
+            "allow_private_networks: false\n",
+        );
+        let file = node.join("config/web/fetch.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "allow_private_networks: true\n").unwrap();
+        let err = run_trusted(&rig).unwrap_err();
+        match err {
+            EngineError::ConfigUntrusted { path, .. } => {
+                assert!(path.ends_with("config/web/fetch.yaml"), "{path}");
+                assert!(path.contains(".ryeos"), "{path}");
+            }
+            other => panic!("expected ConfigUntrusted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_refuses_a_tampered_node_file() {
+        crate::skip_without_live_bundles!();
+        let (rig, node) = rig_with_node_root();
+        write_signed_config(
+            &rig.system_ai,
+            "web/fetch.yaml",
+            "allow_private_networks: false\n",
+        );
+        let file = write_signed_config(&node, "web/fetch.yaml", "allow_private_networks: false\n");
+        let mut text = fs::read_to_string(&file).unwrap();
+        text.push_str("allow_private_networks: true\n");
+        fs::write(&file, text).unwrap();
+        assert!(matches!(
+            run_trusted(&rig).unwrap_err(),
+            EngineError::ConfigUntrusted { .. }
+        ));
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_with_no_layer_anywhere_is_refused_not_defaulted() {
+        crate::skip_without_live_bundles!();
+        let (rig, _node) = rig_with_node_root();
+        assert!(matches!(
+            run_trusted(&rig).unwrap_err(),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+    }
+
+    #[test]
+    fn trusted_node_over_bundle_refuses_unknown_fields_and_a_non_root_element() {
+        crate::skip_without_live_bundles!();
+        let (rig, _node) = rig_with_node_root();
+        let chain = vec![fake_intermediate("fetch", json!({}))];
+        let block = json!({
+            "type": "trusted_node_over_bundle", "config_path": "web/fetch.yaml", "extra": 1
+        });
+        assert!(matches!(
+            run_handler(&rig, chain, 0, block, json!({})).unwrap_err(),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        let chain = vec![
+            fake_intermediate("fetch", json!({})),
+            fake_intermediate("runtime", json!({})),
+        ];
+        assert!(matches!(
+            run_handler(&rig, chain, 1, trusted_block(), json!({})).unwrap_err(),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
     }
 }

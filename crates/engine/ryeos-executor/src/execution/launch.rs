@@ -328,6 +328,15 @@ impl From<ryeos_engine::error::EngineError> for BuildAndLaunchError {
                 details: Box::new(std::collections::BTreeMap::new()),
             }));
         }
+        if let ryeos_engine::error::EngineError::ConfigUntrusted { path, reason } = &error {
+            return Self::LaunchPreparation(Box::new(DispatchError::LaunchPreparationFailed {
+                code: "config_untrusted".to_owned(),
+                message: format!("config `{path}` is not trusted: {reason}"),
+                classification: "configuration".to_owned(),
+                binding: None,
+                details: Box::new(std::collections::BTreeMap::new()),
+            }));
+        }
         Self::Internal(anyhow::anyhow!(error))
     }
 }
@@ -16749,5 +16758,26 @@ mod member_gate_tests {
             Err(other) => panic!("not a launch-preparation refusal: {other}"),
             Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
         }
+    }
+}
+
+#[cfg(test)]
+mod config_untrusted_tests {
+    use super::*;
+
+    #[test]
+    fn an_untrusted_config_layer_is_a_coded_configuration_refusal_naming_the_file() {
+        let error = BuildAndLaunchError::from(ryeos_engine::error::EngineError::ConfigUntrusted {
+            path: "/node/.ryeos/config/web/fetch.yaml".to_owned(),
+            reason: "signature missing".to_owned(),
+        })
+        .into_dispatch_error("tool:rye/web/fetch");
+        assert_eq!(error.code(), "config_untrusted");
+        assert!(
+            error
+                .to_string()
+                .contains("/node/.ryeos/config/web/fetch.yaml"),
+            "{error}"
+        );
     }
 }
