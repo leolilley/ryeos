@@ -34,6 +34,8 @@ use lillux::crypto::{Signature, Signer as _, SigningKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
+use super::KeyCustody;
+
 /// Schema tag of the signed event body.
 pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v2";
 /// Domain separator of the event digest.
@@ -118,6 +120,13 @@ pub enum PrincipalRecordRefusal {
         "principal_record_event_kind_unknown: event {seq} has a kind this release does not know"
     )]
     EventKindUnknown { seq: u64 },
+    #[error("principal_record_custody_missing: add_key event {seq} states no custody")]
+    CustodyMissing { seq: u64 },
+    #[error(
+        "principal_record_custody_unknown: add_key event {seq} states a custody this release \
+         does not know"
+    )]
+    CustodyUnknown { seq: u64 },
     #[error("principal_record_malformed: {0}")]
     Malformed(String),
     #[error("principal_record_too_large: {0}")]
@@ -145,6 +154,8 @@ impl PrincipalRecordRefusal {
             Self::KeyNotAdmitted { refusal, .. } => refusal.code(),
             Self::SchemaRetired { .. } => "principal_record_schema_retired",
             Self::EventKindUnknown { .. } => "principal_record_event_kind_unknown",
+            Self::CustodyMissing { .. } => "principal_record_custody_missing",
+            Self::CustodyUnknown { .. } => "principal_record_custody_unknown",
             Self::Malformed(_) => "principal_record_malformed",
             Self::TooLarge(_) => "principal_record_too_large",
         }
@@ -170,8 +181,9 @@ pub enum PrincipalEventKind {
 }
 
 /// The signed body of one event. Fields serialize in this order with no
-/// whitespace; `subject_public` is omitted when absent and `vouched` is
-/// omitted when empty, and that serialization is what the digest covers.
+/// whitespace; `subject_public` and `custody` are omitted when absent and
+/// `vouched` is omitted when empty, and that serialization is what the digest
+/// covers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrincipalEventBody {
@@ -190,6 +202,10 @@ pub struct PrincipalEventBody {
     /// `add_key`, forbidden otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_public: Option<String>,
+    /// Where the private half of `subject` is held; required for `add_key`,
+    /// forbidden otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody: Option<KeyCustody>,
     /// Tagged `sha256:<hex>` statement digests, sorted and unique. Allowed on `revoke_key`,
     /// required non-empty on `vouch`, forbidden otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -265,10 +281,20 @@ impl PrincipalEventBody {
                 if !self.vouched.is_empty() {
                     return malformed("add_key takes no vouched list");
                 }
+                match self.custody {
+                    None => return Err(PrincipalRecordRefusal::CustodyMissing { seq: self.seq }),
+                    Some(KeyCustody::Unknown) => {
+                        return Err(PrincipalRecordRefusal::CustodyUnknown { seq: self.seq });
+                    }
+                    Some(_) => {}
+                }
             }
             PrincipalEventKind::RetireKey => {
                 if self.subject_public.is_some() {
                     return malformed("retire_key takes no subject_public");
+                }
+                if self.custody.is_some() {
+                    return malformed("retire_key takes no custody");
                 }
                 if !self.vouched.is_empty() {
                     return malformed("retire_key takes no vouched list");
@@ -278,10 +304,16 @@ impl PrincipalEventBody {
                 if self.subject_public.is_some() {
                     return malformed("revoke_key takes no subject_public");
                 }
+                if self.custody.is_some() {
+                    return malformed("revoke_key takes no custody");
+                }
             }
             PrincipalEventKind::Vouch => {
                 if self.subject_public.is_some() {
                     return malformed("vouch takes no subject_public");
+                }
+                if self.custody.is_some() {
+                    return malformed("vouch takes no custody");
                 }
                 if self.vouched.is_empty() {
                     return malformed("vouch needs a non-empty vouched list");
@@ -922,6 +954,7 @@ pub fn principal_record_vouching_for_tests(
             kind: *kind,
             subject: fingerprint(subject),
             subject_public: (*kind == PrincipalEventKind::AddKey).then(|| public(subject)),
+            custody: (*kind == PrincipalEventKind::AddKey).then_some(KeyCustody::File),
             vouched: if *kind == PrincipalEventKind::Vouch {
                 vouched.clone()
             } else {
@@ -1058,6 +1091,7 @@ mod tests {
                 kind,
                 subject: fp(subject),
                 subject_public: (kind == PrincipalEventKind::AddKey).then(|| public(subject)),
+                custody: (kind == PrincipalEventKind::AddKey).then_some(KeyCustody::File),
                 vouched,
                 signer: fp(signer),
                 signer_public: public(signer),
@@ -1110,7 +1144,8 @@ mod tests {
     #[test]
     fn event_digest_golden_vector() {
         // Serialization is `{"schema":...,"principal":...,"seq":...,"previous":...,
-        // "kind":...,"subject":...,"subject_public":...,"signer":...,"signer_public":...}`
+        // "kind":...,"subject":...,"subject_public":...,"custody":...,"signer":...,
+        // "signer_public":...}`
         // with no whitespace; `vouched` is empty and therefore omitted.
         let body = PrincipalEventBody {
             schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
@@ -1120,13 +1155,14 @@ mod tests {
             kind: PrincipalEventKind::AddKey,
             subject: format!("fp:{}", "33".repeat(32)),
             subject_public: Some("ed25519:c3ViamVjdA==".to_owned()),
+            custody: Some(KeyCustody::File),
             vouched: Vec::new(),
             signer: format!("fp:{}", "44".repeat(32)),
             signer_public: "ed25519:c2lnbmVy".to_owned(),
         };
         assert_eq!(
             body.digest().unwrap(),
-            "sha256:50c7bd9edc7b7cd2028bb1a69d6ae064a5c519f067beb28648709c72f1befb41"
+            "sha256:0496392516a4cbd460f9fdd2ae1517e9d5125e96584c34bc18136de3fac0753d"
         );
     }
 
@@ -1239,6 +1275,67 @@ mod tests {
         let refusal = fx.record().verify().unwrap_err();
         assert_eq!(refusal, PrincipalRecordRefusal::Fork { seq: 1 });
         assert_eq!(refusal.code(), "principal_record_fork");
+    }
+
+    #[test]
+    fn an_add_key_custody_round_trips_and_is_covered_by_the_digest() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.custody = Some(KeyCustody::HardwareStore);
+        let file_digest = {
+            let mut file = body.clone();
+            file.custody = Some(KeyCustody::File);
+            file.digest().unwrap()
+        };
+        assert_ne!(body.digest().unwrap(), file_digest);
+        fx.push_body(body, &fx.root.clone(), &a);
+        let text = serde_json::to_string(&fx.events[0]).unwrap();
+        assert!(text.contains(r#""custody":"hardware_store""#), "{text}");
+        let back: SignedPrincipalEvent = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, fx.events[0]);
+        assert_eq!(back.body.custody, Some(KeyCustody::HardwareStore));
+        fx.verified();
+
+        // The custody changed after signing does not verify.
+        fx.events[0].body.custody = Some(KeyCustody::File);
+        assert_eq!(code(&fx.record()), "principal_record_bad_signature");
+    }
+
+    #[test]
+    fn an_add_key_without_custody_or_with_an_unknown_one_is_refused_typed() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.custody = None;
+        fx.push_body(body, &fx.root.clone(), &a);
+        let refusal = fx.record().verify().unwrap_err();
+        assert_eq!(refusal, PrincipalRecordRefusal::CustodyMissing { seq: 1 });
+        assert_eq!(refusal.code(), "principal_record_custody_missing");
+
+        let unknown: KeyCustody = serde_json::from_str(r#""smart_card""#).unwrap();
+        assert_eq!(unknown, KeyCustody::Unknown);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.custody = Some(unknown);
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "principal_record_custody_unknown");
+    }
+
+    #[test]
+    fn only_add_key_takes_a_custody() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        let mut body = fx.body(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &a,
+            Vec::new(),
+        );
+        body.custody = Some(KeyCustody::File);
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "principal_record_malformed");
     }
 
     #[test]
