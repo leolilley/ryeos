@@ -32,7 +32,7 @@ composed_value_contract:
   required: {}
 ";
 
-const MANIFEST: &str = "name: testbundle\nversion: '1.0'\nprovides_kinds:\n  - testkind\nrequires_kinds: []\nuses_kinds: []\n";
+const MANIFEST: &str = "name: testbundle\nversion: '1.0'\nprovides_kinds:\n  - testkind\nrequires_kinds:\n  - config\n  - parser\nuses_kinds: []\n";
 
 fn sign(harness: &StandaloneHarness, content: &str) -> String {
     lillux::signature::sign_content_at(
