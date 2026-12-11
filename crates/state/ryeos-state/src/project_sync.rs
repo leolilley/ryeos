@@ -423,7 +423,7 @@ impl SyncInclude {
         Self::new(entries)
     }
 
-    /// The 18 rows the core bundle's manifest composes to, for tests that need
+    /// The 17 rows the core bundle's manifest composes to, for tests that need
     /// a populated table without composing one from bundles.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests() -> Self {
@@ -1450,7 +1450,7 @@ mod tests {
             .collect();
         assert_eq!(actual, expected, "the table is ordered by root");
         assert!(table.entries().iter().all(|e| e.materialize_to_project));
-        assert_eq!(table.materialized().count(), 18);
+        assert_eq!(table.materialized().count(), 17);
     }
 
     fn refusal(entries: Vec<SyncIncludeEntry>) -> String {
