@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T14:54:47Z:4a35733d3e394dc5e76fff989b99f6cbd5b3e61ed64331ee2a38d412e6f811dd:eQ90OL/nx0vxxSDSNCgHzk6HNqKu3l1wcLInefWN7rI47E/H6O7IxFr1ObU0IarudZcUdQXiAZ0ue3B5mXiCDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T15:51:18Z:26fbb5f1fac5cea8d2f197c58a6638ac0201bfcded2238764903fe1e8fa067f8:0Ihao87ckEXzIHUbBMIh9m2Thy1qx6ScwCLqhRO68D6o0T5UfXM2xbxSau2RaYVnZBxmfDpE3/DDrrlhA6DODg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -81,7 +81,7 @@ none_scope="ryeos.execute.service.answer-table/none"
 # together they reach every shape at least twice.
 rows=(node/locality identity/grants/list vault/list threads/usage/summary remote/doctor
     sync/jobs/list external-content/stranded remote/delegation-list endorsements/list
-    sync/jobs/inspect node/machine/list offline-operations/facts ui/sessions/list
+    publication/list node/machine/list offline-operations/facts ui/sessions/list
     external-execution/status health/status identity/public_key items/list threads/list
     projects/list trust/list)
 gate_rows=(remote/doctor sync/jobs/list external-content/stranded)
