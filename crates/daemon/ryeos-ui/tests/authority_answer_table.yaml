@@ -11,6 +11,12 @@
 # compares with `today`; an `after` cell whose `changes_with` is set is an
 # open target.
 #
+# `params` (hand-written) is a row's input in place of the schema's
+# placeholders. `not_reached` (hand-written) is set exactly when no
+# shape holding the capabilities gets past the service's input or
+# lookup: it names the hand check there and the gate probe that
+# carries its answer, or says there is none.
+#
 # Grant shapes (test fixtures, not policy):
 #   g01_full: the bootstrap full grant: scopes ["*"], local client, the node's operator key
 #   g02_exact: a local-client grant whose only scopes are the capabilities the service requires
@@ -29,14 +35,14 @@ rows:
   params:
     subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
-    g01_full: stopped:invalid_admission_subject_hash
-    g02_exact: stopped:invalid_admission_subject_hash
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: stopped:invalid_admission_subject_hash
-    g05_second_key: stopped:invalid_admission_subject_hash
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:invalid_admission_subject_hash
-    g08_class: stopped:invalid_admission_subject_hash
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -50,7 +56,7 @@ rows:
     g08_class: stopped:invalid_admission_subject_hash
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -85,17 +91,17 @@ rows:
   id: admission/status
   gap: gap-list
   params:
-    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     policy: answer-table
+    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
-    g01_full: stopped:invalid_admission_subject_hash
-    g02_exact: stopped:invalid_admission_subject_hash
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: stopped:invalid_admission_subject_hash
-    g05_second_key: stopped:invalid_admission_subject_hash
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:invalid_admission_subject_hash
-    g08_class: stopped:invalid_admission_subject_hash
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -109,24 +115,24 @@ rows:
     g08_class: stopped:invalid_admission_subject_hash
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: admission/submit
   gap: gap-list
   params:
-    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     policy: local-node-v2
+    subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
-    g01_full: stopped:invalid_admission_subject_hash
-    g02_exact: stopped:invalid_admission_subject_hash
+    g01_full: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:status_403
-    g04_other: stopped:invalid_admission_subject_hash
-    g05_second_key: stopped:invalid_admission_subject_hash
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:invalid_admission_subject_hash
-    g08_class: stopped:invalid_admission_subject_hash
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -140,7 +146,7 @@ rows:
     g08_class: stopped:invalid_admission_subject_hash
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -1041,6 +1047,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no hand check in the handler (bundle_export.rs); the bundle lookup stops every call
 - kind: service
   id: bundle/install
   gap: none
@@ -1327,9 +1334,9 @@ rows:
   id: commands/dispatch
   gap: gap-list
   params:
+    ref_bindings: {}
     tokens:
     - answer-table
-    ref_bindings: {}
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -1355,6 +1362,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the handler checks only that the request is verified before it resolves the tokens against the node's commands; the command it dispatches then meets the generic gate of the item it names; no hand check of its own
 - kind: service
   id: commands/get
   gap: none
@@ -1383,6 +1391,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: HandlerContext::require_owner on the command's thread, after the command lookup; no command is planted, so the lookup stops every call; the owner check's own gate probe carries it
 - kind: service
   id: commands/list
   gap: empty-caps
@@ -1415,10 +1424,10 @@ rows:
   id: commands/submit
   gap: none
   params:
-    thread_id: T-00000000-0000-4000-8000-0000000000a1
     command_type: cancel
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:not_found
+    g01_full: stopped:internal
     g02_exact: stopped:not_found
     g03_none: refuse:status_403
     g04_other: stopped:not_found
@@ -1439,7 +1448,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -1470,6 +1479,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no hand check in the handler (commands_wait.rs); the command lookup stops every call
 - kind: service
   id: credential-profiles/abandon-login
   gap: none
@@ -1530,18 +1540,18 @@ rows:
   id: credential-profiles/create
   gap: gap-list
   params:
-    profile_id: answer-table
     activation:
       kind: ceremony
+    profile_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -1555,7 +1565,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -1845,14 +1855,14 @@ rows:
     activation_ref: answer-table
     mode: online
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:operator_key_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:operator_key_required
+    g05_second_key: refuse:operator_key_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:operator_rejects_remote_node
+    g08_class: refuse:operator_key_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -1866,7 +1876,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -1901,20 +1911,20 @@ rows:
   id: external-content/bind
   gap: none
   params:
-    staging_id: answer-table
-    request_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    consumer_ref: directive:answer-table/item
     consumer_kind: installed_bundle
+    consumer_ref: directive:answer-table/item
+    manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    request_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    staging_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:local_operator_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:local_operator_required
+    g05_second_key: refuse:local_operator_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:local_operator_required
+    g08_class: refuse:local_operator_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -1928,24 +1938,24 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: external-content/bindings
   gap: none
   params:
-    consumer_ref: directive:answer-table/item
     consumer_kind: installed_bundle
+    consumer_ref: directive:answer-table/item
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:local_operator_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:local_operator_required
+    g05_second_key: refuse:local_operator_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:local_operator_required
+    g08_class: refuse:local_operator_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -1959,7 +1969,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -1967,21 +1977,21 @@ rows:
   gap: none
   params:
     binding_id: answer-table
+    maximum_lifetime_seconds: 60
     source:
+      attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      coordinate_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       kind: bundle_materialization
       materialization_binding_id: answer-table
-      coordinate_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    maximum_lifetime_seconds: 60
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:operator_key_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:operator_key_required
+    g05_second_key: refuse:operator_key_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:operator_rejects_remote_node
+    g08_class: refuse:operator_key_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -1995,7 +2005,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -2087,18 +2097,18 @@ rows:
   gap: none
   params:
     consumer_ref: answer-table
+    maximum_bytes: 1
     project_context: null
     selections: []
-    maximum_bytes: 1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -2112,7 +2122,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -2199,6 +2209,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/export-qualification-testimony
   gap: none
@@ -2231,10 +2242,10 @@ rows:
   id: external-content/import
   gap: none
   params:
-    source: filesystem
     maximum_bytes: 1
     path: answer-table
     root: answer-table
+    source: filesystem
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2260,13 +2271,14 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's operator_external_content) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
   params:
-    launch_id: L-00000000000000000000000000000000
     activation_ref: directive:answer-table/item
     declaration_id: answer-table
+    launch_id: L-00000000000000000000000000000000
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2292,6 +2304,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/launch-product-qualification
   gap: none
@@ -2320,6 +2333,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/observe-bootstrap-runtime-source
   gap: none
@@ -2410,20 +2424,20 @@ rows:
   params:
     binding_id: answer-table
     source:
-      kind: bundle_materialization
-      materialization_binding_id: answer-table
-      coordinate_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       bootstrap_operation_id: answer-table
+      coordinate_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      kind: bundle_materialization
+      materialization_binding_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:operator_key_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:operator_key_required
+    g05_second_key: refuse:operator_key_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:operator_rejects_remote_node
+    g08_class: refuse:operator_key_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -2437,7 +2451,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -2580,6 +2594,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/qualify-product
   gap: none
@@ -2608,6 +2623,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/rebind
   gap: none
@@ -2723,6 +2739,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/runtime-snapshot
   gap: none
@@ -3003,6 +3020,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's operator_external_content::candidate_program) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-execution/admit-product-program
   gap: none
@@ -3094,13 +3112,13 @@ rows:
     binding: answer-table/answer-table
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:service_failed
+    g02_exact: refuse:operator_key_required
     g03_none: refuse:status_403
-    g04_other: stopped:service_failed
-    g05_second_key: stopped:service_failed
+    g04_other: refuse:operator_key_required
+    g05_second_key: refuse:operator_key_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:service_failed
-    g08_class: stopped:service_failed
+    g07_remote_node: refuse:operator_rejects_remote_node
+    g08_class: refuse:operator_key_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3114,7 +3132,7 @@ rows:
     g08_class: stopped:service_failed
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -3205,13 +3223,13 @@ rows:
   id: federation/follow-terminal-deliver
   gap: none
   params:
-    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    reservation_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    terminal_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     child_chain_root_id: T-00000000-0000-4000-8000-0000000000a1
-    target_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     parent_site_id: site:answer-table
+    reservation_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    target_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     target_site_id: site:answer-table
+    terminal_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3237,22 +3255,23 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the request must cross two configured sites, which the test node does not have, so the input check stops every call; the handler's own site checks (federated_follow.rs, three Forbidden refusals) run after it and are carried by their gate probe
 - kind: service
   id: federation/heads/list
   gap: none
   params:
-    prefix: ''
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
     limit: 10
+    prefix: ''
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3266,7 +3285,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -3357,19 +3376,19 @@ rows:
   id: identity/authorize-key
   gap: none
   params:
-    public_key: ed25519:ERERERERERERERERERERERERERERERERERERERERERE=
     label: answer-table
+    public_key: ed25519:ERERERERERERERERERERERERERERERERERERERERERE=
     scopes:
     - ryeos.execute.service.threads/list
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3383,7 +3402,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -3418,18 +3437,18 @@ rows:
   id: identity/mint-admission-token
   gap: none
   params:
-    scopes: ''
     class: local_client
     membership_class: answer-table
+    scopes: ''
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:membership_class_unknown
+    g02_exact: refuse:local_operator_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:local_operator_required
+    g05_second_key: refuse:local_operator_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:local_operator_required
+    g08_class: refuse:local_operator_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3443,7 +3462,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -3480,14 +3499,14 @@ rows:
   params:
     fingerprint: $exact_grant
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: refuse:status_403
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:status_403
+    g05_second_key: refuse:status_403
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:status_403
+    g08_class: refuse:status_403
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3501,24 +3520,24 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: identity/revoke-delegation
   gap: none
   params:
-    delegator: answer-table
     delegation_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    delegator: answer-table
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3532,7 +3551,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -3542,14 +3561,14 @@ rows:
     fingerprint: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     reason: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:status_404
+    g02_exact: refuse:status_403
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:status_403
+    g05_second_key: refuse:status_403
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:status_403
+    g08_class: refuse:status_403
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3563,7 +3582,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -3736,6 +3755,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'the hand check is inside the lookup: a launch planning row is found only under the caller''s own fingerprint; none is planted, so every call answers not_found; carried by the launch-planning owner probe'
 - kind: service
   id: launch/status
   gap: empty-caps
@@ -3826,14 +3846,14 @@ rows:
   params:
     thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:model_options_target_required
-    g02_exact: stopped:model_options_target_required
+    g01_full: stopped:thread_has_no_model_binding
+    g02_exact: stopped:not_found
     g03_none: refuse:status_403
-    g04_other: stopped:model_options_target_required
-    g05_second_key: stopped:model_options_target_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:model_options_target_required
-    g08_class: stopped:model_options_target_required
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -3847,7 +3867,7 @@ rows:
     g08_class: stopped:model_options_target_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -4106,19 +4126,19 @@ rows:
   id: objects/closure/describe
   gap: none
   params:
-    root: &id001
+    root:
       kind: thread_result
       thread_id: T-00000000-0000-4000-8000-0000000000a1
     roots: []
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:object_not_in_scope
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:object_not_in_scope
+    g05_second_key: refuse:object_not_in_scope
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:object_not_in_scope
+    g08_class: refuse:object_not_in_scope
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4132,24 +4152,26 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: objects/closure/get
   gap: none
   params:
-    root: *id001
+    root:
+      kind: thread_result
+      thread_id: T-00000000-0000-4000-8000-0000000000a1
     roots: []
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:object_not_in_scope
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:object_not_in_scope
+    g05_second_key: refuse:object_not_in_scope
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:object_not_in_scope
+    g08_class: refuse:object_not_in_scope
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4163,23 +4185,25 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: objects/get
   gap: none
   params:
-    root: *id001
+    root:
+      kind: thread_result
+      thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:objects_get_request_empty
+    g02_exact: refuse:object_not_in_scope
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:object_not_in_scope
+    g05_second_key: refuse:object_not_in_scope
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:object_not_in_scope
+    g08_class: refuse:object_not_in_scope
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4193,7 +4217,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -4228,18 +4252,20 @@ rows:
   id: objects/has
   gap: none
   params:
-    root: *id001
-    object_hashes: []
     blob_hashes: []
+    object_hashes: []
+    root:
+      kind: thread_result
+      thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: refuse:object_not_in_scope
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:object_not_in_scope
+    g05_second_key: refuse:object_not_in_scope
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:object_not_in_scope
+    g08_class: refuse:object_not_in_scope
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4253,25 +4279,25 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: objects/put
   gap: none
   params:
-    project: &id002
+    project:
       kind: named
       name: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4285,28 +4311,28 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
   id: objects/stage-chunk
   gap: gap-list
   params:
-    staging_id: answer-table
-    namespace: blob
-    hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    total_size: 1
-    offset: 0
     data: AA==
+    hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    namespace: blob
+    offset: 0
+    staging_id: answer-table
+    total_size: 1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:operator_key_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:operator_key_required
+    g05_second_key: refuse:operator_key_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:operator_rejects_remote_node
+    g08_class: refuse:operator_key_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4320,7 +4346,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -4407,6 +4433,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a signed offline-operation request this table does not build; its signer is checked by the offline-operations ledger, and operator_authority::require_local_configured_operator runs only for a stop; both are carried by their gate probes
 - kind: service
   id: project/apply-published
   gap: none
@@ -4439,19 +4466,19 @@ rows:
   id: project/apply-snapshot
   gap: none
   params:
-    project_path: answer-table
-    project_name: answer-table
-    snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     expected_deployed_hash: null
+    project_name: answer-table
+    project_path: answer-table
+    snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: refuse:live_project_not_registered_to_caller
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:live_project_not_registered_to_caller
+    g05_second_key: refuse:live_project_not_registered_to_caller
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:live_project_not_registered_to_caller
+    g08_class: refuse:live_project_not_registered_to_caller
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4465,7 +4492,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -4834,6 +4861,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'the input is a signed publication record this table does not build; the handler''s own check (publication.rs operator_caller: no forwarded request, the node''s own operator) runs after the parse and is carried by its gate probe'
 - kind: service
   id: publication/retire
   gap: none
@@ -4866,17 +4894,17 @@ rows:
   id: records/get
   gap: gap-list
   params:
-    record_kind: capability_report
     include_unverified: true
+    record_kind: capability_report
   today:
     g01_full: stopped:not_found
-    g02_exact: stopped:not_found
+    g02_exact: refuse:records_unverified_requires_capability
     g03_none: refuse:status_403
-    g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g04_other: refuse:records_unverified_requires_capability
+    g05_second_key: refuse:records_unverified_requires_capability
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g07_remote_node: refuse:records_unverified_requires_capability
+    g08_class: refuse:records_unverified_requires_capability
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4890,7 +4918,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -4927,14 +4955,14 @@ rows:
   params:
     record_kind: capability_report
   today:
-    g01_full: stopped:not_found
-    g02_exact: stopped:not_found
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:status_403
-    g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g04_other: admit
+    g05_second_key: admit
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -4948,7 +4976,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -5632,17 +5660,17 @@ rows:
   id: remote/pull-worker-result
   gap: none
   params:
-    project: answer-table
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    project: answer-table
   today:
-    g01_full: stopped:chain_root_invalid
-    g02_exact: stopped:chain_root_invalid
+    g01_full: stopped:project_path_not_absolute
+    g02_exact: stopped:project_path_not_absolute
     g03_none: refuse:status_403
-    g04_other: stopped:chain_root_invalid
-    g05_second_key: stopped:chain_root_invalid
+    g04_other: stopped:project_path_not_absolute
+    g05_second_key: stopped:project_path_not_absolute
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:chain_root_invalid
-    g08_class: stopped:chain_root_invalid
+    g07_remote_node: refuse:remote_delegation_not_transitive
+    g08_class: stopped:project_path_not_absolute
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -5656,7 +5684,7 @@ rows:
     g08_class: stopped:chain_root_invalid
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -5691,19 +5719,19 @@ rows:
   id: remote/reconcile-project-head
   gap: none
   params:
-    project: answer-table
     expected_local_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     expected_remote_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    project: answer-table
     winner: local
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:project_path_not_absolute
+    g02_exact: refuse:local_operator_required
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:local_operator_required
+    g05_second_key: refuse:local_operator_required
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:local_operator_required
+    g08_class: refuse:local_operator_required
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -5717,7 +5745,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -6398,19 +6426,21 @@ rows:
   id: system/push-head
   gap: none
   params:
-    staging_id: answer-table
-    project: *id002
-    snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     expected_previous_hash: null
+    project:
+      kind: named
+      name: answer-table
+    snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    staging_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -6424,7 +6454,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -6517,7 +6547,7 @@ rows:
   params:
     thread_id: T-00000000-0000-4000-8000-0000000000a2
   today:
-    g01_full: stopped:not_found
+    g01_full: admit
     g02_exact: stopped:not_found
     g03_none: refuse:status_403
     g04_other: stopped:not_found
@@ -6538,7 +6568,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -6662,14 +6692,14 @@ rows:
       kind: thread
       thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: stopped:not_found
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -6683,7 +6713,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -6802,11 +6832,11 @@ rows:
   id: threads/set_facet
   gap: none
   params:
-    thread_id: T-00000000-0000-4000-8000-0000000000a1
     key: answer-table
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
     value: answer-table
   today:
-    g01_full: stopped:not_found
+    g01_full: stopped:internal
     g02_exact: stopped:not_found
     g03_none: refuse:status_403
     g04_other: stopped:not_found
@@ -6827,7 +6857,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -6946,17 +6976,17 @@ rows:
   id: threads/usage/window
   gap: none
   params:
-    window: today
     scope: node
+    window: today
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: admit
+    g02_exact: refuse:node_scope_requires_operator
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:node_scope_requires_operator
+    g05_second_key: refuse:node_scope_requires_operator
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:node_scope_requires_operator
+    g08_class: refuse:node_scope_requires_operator
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -6970,7 +7000,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7029,6 +7059,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: HandlerContext::require_owner on the parent thread, after the event lookup; the input names recorded events, which the planted threads do not have, so the parse stops every call; the owner check's own gate probe carries it
 - kind: service
   id: trace/inspect
   gap: empty-caps
@@ -7173,17 +7204,17 @@ rows:
   id: ui/launch/mint
   gap: gap-list
   params:
-    ui_binding_contract_revision: $ui_binding_contract_revision
     root_ref: answer-table
+    ui_binding_contract_revision: $ui_binding_contract_revision
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -7197,7 +7228,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8684,6 +8715,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a Surface selection and placement this table does not build; the handler needs a compiled UI session (seat_auth::require_compiled_ui_session), which no planted shape holds, and that check's gate probe carries it
 - kind: service
   id: ui/sessions/list
   gap: none
@@ -8718,14 +8750,14 @@ rows:
   params:
     session_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:not_found
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -8739,7 +8771,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8912,6 +8944,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator and require_owner on the session (dedicated_sessions.rs)) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: worker-executions/checkpoint
   gap: gap-list
@@ -9196,9 +9229,9 @@ rows:
   id: worker-executions/start-candidate-evaluation
   gap: gap-list
   params:
-    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
     candidate_snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     candidate_validation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
     evaluator_item_ref: directive:answer-table/evaluator
   today:
     g01_full: stopped:method_invalid_arg
@@ -9225,6 +9258,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator and require_owner on the session (dedicated_sessions.rs)) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: worker-executions/start-candidate-integration
   gap: none
@@ -9288,14 +9322,14 @@ rows:
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
     reason: cancelled
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:not_found
+    g02_exact: refuse:service_refused
     g03_none: refuse:status_403
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:service_refused
+    g05_second_key: refuse:service_refused
     g06_remote_principal: refuse:status_401
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g07_remote_node: refuse:service_refused
+    g08_class: refuse:service_refused
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
   after:
@@ -9309,7 +9343,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:status_401
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -9368,14 +9402,15 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the request must be an exact cross-site placement between two configured sites, which the test node does not have, so the input check stops every call; the handler's own check, require_authenticated_source_node (worker_placements.rs), runs after it and is carried by its gate probe
 - kind: service
   id: worker-placements/adopt
   gap: none
   params:
-    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
-    target_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     placement_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    target_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     writer_grant_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
@@ -9402,27 +9437,28 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the request must be an exact cross-site placement between two configured sites, which the test node does not have, so the input check stops every call; the handler's own check, require_authenticated_source_node (worker_placements.rs), runs after it and is carried by its gate probe
 - kind: service
   id: worker-placements/preflight
   gap: none
   params:
-    preflight_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    owner_principal: $operator
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    credential_subject_contract_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    credential_subject_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     origin_site_id: site:answer-table
-    source_site_id: site:answer-table
-    target_site_id: site:answer-table
-    source_placement_thread_id: T-00000000-0000-4000-8000-0000000000a1
-    successor_placement_thread_id: T-00000000-0000-4000-8000-0000000000a1
+    owner_principal: $operator
+    preflight_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    project_route_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     source_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     source_last_event_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     source_launch_capsule_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    target_project_path: answer-table
-    project_route_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    source_placement_thread_id: T-00000000-0000-4000-8000-0000000000a1
+    source_site_id: site:answer-table
+    successor_placement_thread_id: T-00000000-0000-4000-8000-0000000000a1
     target_credential_profile_id: answer-table
+    target_project_path: answer-table
+    target_site_id: site:answer-table
     upstream_session_id: answer-table
-    credential_subject_contract_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    credential_subject_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9448,21 +9484,22 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the request must be an exact cross-site placement between two configured sites, which the test node does not have, so the input check stops every call; the handler's own check, require_authenticated_source_node (worker_placements.rs), runs after it and is carried by its gate probe
 - kind: service
   id: worker-placements/prepare
   gap: none
   params:
-    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    preflight_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    preflight_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
-    source_site_id: site:answer-table
-    target_site_id: site:answer-table
-    source_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    transfer_manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    target_project_path: answer-table
+    operation_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    preflight_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    preflight_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     project_route_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    source_chain_head_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    source_site_id: site:answer-table
     target_credential_profile_id: answer-table
+    target_project_path: answer-table
+    target_site_id: site:answer-table
+    transfer_manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -9488,3 +9525,4 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the request must be an exact cross-site placement between two configured sites, which the test node does not have, so the input check stops every call; the handler's own check, require_authenticated_source_node (worker_placements.rs), runs after it and is carried by its gate probe

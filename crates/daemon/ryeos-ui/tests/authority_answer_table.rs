@@ -497,12 +497,13 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> (Stri
         })
         .unwrap_or_else(|| format!("status_{}", status.as_u16()));
     // A handler's own refusal carries its rule after `refused: `; the cell
-    // names that rule too, so two handler checks with one code stay apart.
+    // names that rule too (its code, or its words as a slug), so two handler
+    // checks with one code stay apart.
     let code = match body.to_string().split_once("refused: ") {
-        Some((_, reason)) if code == "service_refused" => match leading_code(reason) {
-            Some(rule) => format!("{code}/{rule}"),
-            None => code,
-        },
+        Some((_, reason)) if code == "service_refused" => {
+            let rule = leading_code(reason).unwrap_or_else(|| slug(reason));
+            format!("{code}/{rule}")
+        }
         _ => code,
     };
     let detail: String = body.to_string().chars().take(DETAIL_CHARS).collect();
@@ -539,6 +540,30 @@ fn not_reached(row: &Row) -> bool {
         && cells
             .iter()
             .all(|cell| cell.is_some_and(|cell| cell.starts_with("stopped:")))
+}
+
+/// A refusal's words as a cell: lowercase letters and digits joined by `_`,
+/// up to the first quote or 60 characters.
+fn slug(reason: &str) -> String {
+    let words: Vec<String> = reason
+        .split('"')
+        .next()
+        .unwrap_or_default()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut out = String::new();
+    for word in words {
+        if out.len() + word.len() + 1 > 60 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('_');
+        }
+        out.push_str(&word);
+    }
+    out
 }
 
 /// The code a refusal's text leads with (`unauthorized: ...` gives
