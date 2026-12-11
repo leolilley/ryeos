@@ -548,7 +548,7 @@ mod tests {
                         .encode(fixture.state.identity.verifying_key().as_bytes())
                 ),
                 site_id: "site:fixture-peer".into(),
-                vault_fingerprint: "fixture-vault".into(),
+                vault_fingerprint: "sha256:fixture-vault".into(),
                 ingest_ignore: Some(ryeos_app::ignore::IgnoreConfig {
                     patterns: Vec::new(),
                 }),

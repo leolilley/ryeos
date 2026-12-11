@@ -149,7 +149,8 @@ pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
     /// `principal record`, `calibration platform evidence`,
     /// `accounting ledger`, `provider config tariff`,
-    /// `provider config charge cap`, `key link` or `registry pin`.
+    /// `provider config charge cap`, `key link`, `registry pin`
+    /// or `remote pin`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2319,8 +2320,9 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
 /// the calibration platform evidence (4), the accounting ledger's header (5),
 /// the operator-authored provider configs' tariff and charge-cap documents
-/// (6), the files left in the removed key links directory (7) and the
-/// registry pin records' node fingerprints (8).
+/// (6), the files left in the removed key links directory (7), the
+/// registry pin records' node fingerprints (8) and the stored remote pins'
+/// vault fingerprints (10).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
@@ -2328,6 +2330,7 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
     found.extend(detect_provider_config_spend_schemas(app_root)?);
     found.extend(detect_retired_key_links(app_root)?);
     found.extend(detect_registry_pin_fingerprints(app_root)?);
+    found.extend(remote_pins::detect_remote_pins(app_root)?);
     Ok(found)
 }
 
@@ -3820,6 +3823,8 @@ pub async fn run_node_upgrade_command(
     }
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
+
+mod remote_pins;
 
 #[cfg(test)]
 mod tests {
