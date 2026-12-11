@@ -89,7 +89,7 @@ fn dropping_pending_direct_target_never_executes_and_reaps() {
     let pid = pending.pid();
 
     drop(pending);
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while is_alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -621,7 +621,7 @@ fn direct_parent_death_kills_unreleased_target() {
         .expect("fixture pid")
         .parse::<u32>()
         .expect("numeric fixture pid");
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while is_alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }

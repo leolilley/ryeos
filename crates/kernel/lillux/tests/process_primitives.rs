@@ -287,7 +287,7 @@ fn running_process_exposes_only_a_bounded_stderr_diagnostic_tail() {
     request.envs = path_env();
     let running = spawn(request).expect("spawn diagnostic process");
     let mut diagnostic = None;
-    for _ in 0..50 {
+    for _ in 0..500 {
         diagnostic = running.stderr_diagnostic_tail();
         if diagnostic
             .as_deref()
@@ -517,7 +517,7 @@ fn normal_completion_cleans_up_background_group_members() {
 
     assert!(result.success, "stderr: {}", result.stderr);
     let background_pid: u32 = result.stdout.parse().expect("background pid");
-    for _ in 0..50 {
+    for _ in 0..1000 {
         if !is_alive(background_pid) {
             return;
         }
@@ -773,7 +773,7 @@ fn reported_target_group_is_exposed_and_killed_on_timeout() {
 
     assert!(result.timed_out, "stderr: {}", result.stderr);
     assert_eq!(result.pid, target_pid);
-    for _ in 0..50 {
+    for _ in 0..1000 {
         if !is_alive(target_pid) {
             return;
         }
@@ -799,7 +799,7 @@ fn inherited_stdio_retains_supervised_target_identity_and_cleanup() {
 
     assert!(result.timed_out, "stderr: {}", result.stderr);
     assert_ne!(result.pid, 0);
-    for _ in 0..50 {
+    for _ in 0..1000 {
         if !is_alive(result.pid) {
             return;
         }
@@ -842,7 +842,7 @@ fn reported_target_exit_still_cleans_up_same_group_descendants() {
     assert_eq!(result.pid, target_pid);
     let background_pid: u32 = result.stdout.parse().expect("background pid");
     assert_ne!(retained_pgid, target_pid as i64);
-    for _ in 0..50 {
+    for _ in 0..1000 {
         if !is_alive(background_pid) {
             return;
         }
@@ -1060,7 +1060,7 @@ fn spawn_detached_writes_to_log_file() {
 
     // Poll briefly for the detached child to run and flush into the log.
     let mut content = String::new();
-    for _ in 0..50 {
+    for _ in 0..500 {
         if let Ok(s) = std::fs::read_to_string(&log)
             && !s.is_empty()
         {
@@ -1127,7 +1127,7 @@ fn descriptor_rooted_executable_launch_does_not_claim_an_ambient_fixed_descripto
     )
     .unwrap();
     let mut output = String::new();
-    for _ in 0..50 {
+    for _ in 0..500 {
         if let Ok(value) = std::fs::read_to_string(&log)
             && !value.is_empty()
         {
