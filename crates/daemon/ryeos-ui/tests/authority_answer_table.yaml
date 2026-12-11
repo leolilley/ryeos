@@ -216,9 +216,10 @@ rows:
 - kind: service
   id: bundle-catalog/publish
   gap: none
+  not_reached: no caller check in bundle_catalog.rs past the generic capability gate (its answer shows in g02 and g03); the standard profile's bundle_publication policy authorizes no catalog namespace, so every call stops `catalog namespace ... is not authorized`, an answer an owner could act on, typed `internal` (a product defect)
   params:
-    catalog_namespace: answer-table
     candidate_publication_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    catalog_namespace: answer-table
     upload_session_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:internal
@@ -306,9 +307,10 @@ rows:
 - kind: service
   id: bundle-catalog/stage-local
   gap: none
+  not_reached: no caller check in bundle_catalog.rs past the generic capability gate (its answer shows in g02 and g03); the standard profile's bundle_publication policy authorizes no catalog namespace, so every call stops `catalog namespace ... is not authorized`, an answer an owner could act on, typed `internal` (a product defect)
   params:
-    catalog_namespace: answer-table
     candidate_publication_attestation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    catalog_namespace: answer-table
   today:
     g01_full: stopped:internal
     g02_exact: stopped:service_failed
@@ -1761,25 +1763,25 @@ rows:
   params:
     endorsement: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
-    g01_full: stopped:endorsement_malformed
-    g02_exact: stopped:endorsement_malformed
+    g01_full: refuse:endorsement_endorser_not_operator
+    g02_exact: refuse:endorsement_endorser_not_operator
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:endorsement_malformed
-    g05_second_key: stopped:endorsement_malformed
+    g04_other: refuse:endorsement_endorser_not_operator
+    g05_second_key: refuse:endorsement_endorser_not_operator
     g06_remote_principal: refuse:service_refused/the_service_refused_the_request
     g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: stopped:endorsement_malformed
+    g08_class: refuse:endorsement_endorser_not_operator
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:endorsement_malformed
-    g02_exact: stopped:endorsement_malformed
+    g01_full: refuse:endorsement_endorser_not_operator
+    g02_exact: refuse:endorsement_endorser_not_operator
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:endorsement_malformed
-    g05_second_key: stopped:endorsement_malformed
-    g06_remote_principal: stopped:endorsement_malformed
-    g07_remote_node: stopped:endorsement_malformed
-    g08_class: stopped:endorsement_malformed
+    g04_other: refuse:endorsement_endorser_not_operator
+    g05_second_key: refuse:endorsement_endorser_not_operator
+    g06_remote_principal: refuse:endorsement_endorser_not_operator
+    g07_remote_node: refuse:endorsement_endorser_not_operator
+    g08_class: refuse:endorsement_endorser_not_operator
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
@@ -3724,28 +3726,28 @@ rows:
   id: items/revised
   gap: none
   params:
-    project_path: /answer-table/project
     endorsement: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    project_path: /answer-table/project
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: refuse:live_project_not_registered_to_caller
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:live_project_not_registered_to_caller
+    g05_second_key: refuse:live_project_not_registered_to_caller
     g06_remote_principal: refuse:service_refused/the_service_refused_the_request
     g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: stopped:method_invalid_arg
+    g08_class: refuse:live_project_not_registered_to_caller
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: refuse:live_project_not_registered_to_caller
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: refuse:live_project_not_registered_to_caller
+    g05_second_key: refuse:live_project_not_registered_to_caller
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g08_class: refuse:live_project_not_registered_to_caller
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
@@ -5689,29 +5691,30 @@ rows:
 - kind: service
   id: remote/pull-worker-result
   gap: none
+  not_reached: the handler's own caller check (the caller's delegation, remote::client::delegator_fingerprint, whose refusal shows in g06 and g07) runs first; the delegated client and require_retained_delegation run after the route is resolved, which needs the project on disk and a configured remote the test node does not have, so every call stops `cannot canonicalize project`, an answer an owner could act on, typed `internal` (a product defect)
   params:
-    project: /answer-table/project
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    project: /answer-table/project
   today:
-    g01_full: stopped:project_path_not_absolute
-    g02_exact: stopped:project_path_not_absolute
+    g01_full: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:project_path_not_absolute
-    g05_second_key: stopped:project_path_not_absolute
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
     g06_remote_principal: refuse:remote_delegation_not_transitive
     g07_remote_node: refuse:remote_delegation_not_transitive
-    g08_class: stopped:project_path_not_absolute
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:project_path_not_absolute
-    g02_exact: stopped:project_path_not_absolute
+    g01_full: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:project_path_not_absolute
-    g05_second_key: stopped:project_path_not_absolute
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
     g06_remote_principal: refuse:remote_delegation_not_transitive
     g07_remote_node: refuse:remote_delegation_not_transitive
-    g08_class: stopped:project_path_not_absolute
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
