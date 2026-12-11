@@ -425,7 +425,7 @@ async fn each_chain_event_keeps_only_what_the_entry_names() {
         &state,
         "T-own",
         "cognition_in",
-        json!({"origin": "operator", "parts": [{"type": "text", "text": "private prompt"}]}),
+        json!({"origin": "input", "parts": [{"type": "text", "text": "private prompt"}]}),
     );
     append(
         &state,
