@@ -95,13 +95,13 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     assert_eq!(grant.gate_scopes().len(), 2);
     assert!(
         grant
-            .scopes
+            .gate_scopes()
             .iter()
             .any(|scope| scope == "ryeos.execute.service.health/status")
     );
     assert!(
         grant
-            .scopes
+            .gate_scopes()
             .iter()
             .any(|scope| scope == "ryeos.execute.tool.project/check")
     );
