@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-11T23:08:57Z:e93373f68bf4e73227ac3fc86116d1f100b3d267e4f546ea232f40f05919b4e0:KJvT/4bCkfSXV7gVCJIXKINs3c96WLxTo6zsTMfoWMAF7pxuAu/QzgBuSO9xyoXOAunamXWCWCrkvrKRVP8ADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, inference, checkpoint, generation-state-capsule, tinygrad, search, sealed]
 version: "0.4.0"
