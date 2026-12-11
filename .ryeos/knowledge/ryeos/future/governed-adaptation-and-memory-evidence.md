@@ -1,4 +1,3 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:b4d2cfb1bb110ab7826a87a5bb38f5bbdb1c9f5569b6c8a6251b3b48dbe4abb0:1tJx7RKw2mYNCz1hFSXSKtLEaayjhftGHD39SfWcyBPsSYgUWqbymCuTekl2/6K9ecfwQioC695ScbAhp9+nAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/future
 name: governed-adaptation-and-memory-evidence

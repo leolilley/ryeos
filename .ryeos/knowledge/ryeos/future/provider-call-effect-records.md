@@ -1,4 +1,3 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:b9c3d310c0251e0cfc9c8277909523110bf4cc68a7ef81aa6c2fac203787420b:bwotsw+HJAfETd/0sLzHbHT/XPa0WBC/m2ez14AQu9Fd53aN/dt1E1mx7VGlNqbEYXDImvdwE3AUuyRx9FJ4BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, replay, provider, directive, evidence, certification]
 version: "0.4.0"

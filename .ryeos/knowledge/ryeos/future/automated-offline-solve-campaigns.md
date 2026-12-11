@@ -1,4 +1,3 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:266cd7eafe80724ad7b37cc1397b113134c4a6dde66b109756518b7aef95be1e:6Cez6/Gn3W0W+NDP/Flcq65aoSx0u0g3tg4Ygi/SY1RkzNptYfYnEGlEv0Nq4I6/6g3OCGMY40J85GrOVf8CCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: automated-offline-solve-campaigns
