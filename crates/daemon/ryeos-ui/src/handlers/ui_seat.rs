@@ -32,6 +32,8 @@ use crate::state::get_ui_state;
 mod append_ack;
 mod authenticated_history;
 mod composition;
+#[cfg(all(test, feature = "test-support"))]
+mod gate_probe_tests;
 pub(crate) mod initialization;
 pub(crate) mod paired_read;
 mod transfer_ingress;

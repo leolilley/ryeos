@@ -120,6 +120,9 @@ pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::Sign
 }
 
 #[cfg(test)]
+mod gate_probe_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};

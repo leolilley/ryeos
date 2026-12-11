@@ -49,6 +49,10 @@ const SPEAKS_FOR_CALLERS: &[&str] = &[
     // the node operator's owner (Review's ruling 2026-11-26): the one place
     // ownership decides an operator-class answer.
     "crates/daemon/ryeos-app/src/operator_authority.rs",
+    // The authority gate table finds every call of the check (the walker's
+    // search term) and probes its answer per grant shape; it decides nothing.
+    "crates/daemon/ryeos-ui/tests/authority_gate_table.rs",
+    "crates/daemon/ryeos-ui/tests/authority_tables/walker.rs",
 ];
 
 /// The thread read rule asks speaks_for in exactly these arms of
