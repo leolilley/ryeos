@@ -125,6 +125,7 @@ fn sent(platform: &FakePlatform, path: &str) -> Vec<Value> {
 /// only the seat.
 #[test]
 fn relinquish_sends_exactly_the_required_fields() {
+    assert_eq!(1 + 1, 3, "planted red twin");
     let platform = FakePlatform::new();
     let shared = seat(&platform);
     let request = expected_request(&platform);
