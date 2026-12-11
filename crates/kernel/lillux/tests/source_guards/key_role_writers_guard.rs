@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 
 /// Calls that write a role-bearing key record.

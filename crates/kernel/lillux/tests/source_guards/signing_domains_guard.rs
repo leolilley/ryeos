@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use lillux::signature::domains::SIGNING_DOMAINS;
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 
 fn repository_root() -> PathBuf {
