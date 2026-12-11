@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# ryeos:signed:2026-12-11T05:04:44Z:8ee5fd0e9cf674539e5f96484d72aa85e3820685b1ca067f4bfff333ca30fce0:xhjAmkR+088W83XNk30f1jJB9GBto2K9vZqkl/nTmPr2KPZeGEwGjnJv02pEWfCd8JfF8F8hWAatZI4B2V+JCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked CI proof in the development bundle; proofs/ is excluded
+# from Tool resolution, so this is signed source, not an admitted Tool. It
+# grants no RyeOS authority.
+#
+# The authority answer table on a real node. The table
+# (crates/daemon/ryeos-ui/tests/authority_answer_table.yaml) records what every
+# shipped service answers for each planted grant shape in a test engine; this
+# proof plants the shapes on a running node with the node's own writers and
+# replays a fixed set of rows whose recorded answers are reached (not stopped
+# before a check) over the node's HTTP route, comparing each answer with the
+# row's `today` cell.
+#
+# The shapes, as planted here:
+#   g01_full              the node's operator (no key selected)
+#   g02_exact, g04_other  two keys, each with `authorize-client` holding exactly
+#                         the row's capabilities
+#   g03_none              a key holding one capability no service requires
+#                         (a grant needs at least one scope)
+#   g06_remote_principal  a remote-principal key of origin site S, its request
+#                         forwarded with the source-node proof of a remote node
+#                         of S that holds the forwarded-operator attestation
+#                         scope, and the origin named in the body
+#   g07_remote_node       a remote-node key of S holding the row's capabilities
+#   g08_class             a key admitted by token into membership class
+#                         `member`, whose ceiling is every replayed capability
+#   g09_lapsed            a key whose grant of the row's capabilities lapsed
+#   g10_no_key            an unsigned request
+# g05 (a second key of the operator's identity) has no shipped writer on a
+# running node; its cells are carried by the table's own test.
+#
+# Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
+# NODE_PROOF_LOGS. Writes its transcript to
+# $NODE_PROOF_LOGS/authority-answer-table.txt.
+
+set -euo pipefail
+export LC_ALL=C
+
+bind="${NODE_PROOF_1_BIND:?NODE_PROOF_1_BIND is not set}"
+app_root="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
+ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
+logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
+[[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+table="$repo/crates/daemon/ryeos-ui/tests/authority_answer_table.yaml"
+transcript="$logs/authority-answer-table.txt"
+: >"$transcript"
+
+note() { printf '%s\n' "$*" | tee -a "$transcript"; }
+failed=0
+
+work="$(mktemp -d)"
+proxies=()
+cleanup() {
+    for pid in "${proxies[@]}"; do kill "$pid" 2>/dev/null || true; done
+    rm -rf "$work"
+}
+trap cleanup EXIT
+# shellcheck source=../lib/member.sh
+. "$here/../lib/member.sh"
+
+site="site:answer-table-origin"
+attest_scope="ryeos.attest.request.forwarded-operator"
+none_scope="ryeos.execute.service.answer-table/none"
+# The replayed rows: each answers every shape here past authentication, and
+# together they reach every shape at least twice.
+rows=(node/locality identity/grants/list vault/list threads/usage/summary remote/doctor
+    sync/jobs/list external-content/stranded remote/delegation-list endorsements/list)
+
+note "authority answer table: rows replayed on a real node"
+note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
+note "node: $bind ($app_root)"
+
+python3 -I -c 'import yaml' 2>/dev/null || { note "FAIL python3 has no yaml module"; exit 1; }
+
+# The recorded cells and each row's capabilities, from the table and the
+# service items at this commit.
+python3 -I - "$table" "$repo" "${rows[@]}" >"$work/rows.json" <<'PY'
+import json, pathlib, sys, yaml
+table, repo, wanted = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3:]
+rows = {row["id"]: row for row in yaml.safe_load(open(table))["rows"]}
+out = {}
+for service in wanted:
+    items = list(repo.glob(f"bundles/*/.ryeos/services/{service}.yaml"))
+    if len(items) != 1:
+        sys.exit(f"service {service}: {len(items)} items")
+    caps = yaml.safe_load(items[0].read_text()).get("required_caps") or []
+    out[service] = {"today": rows[service]["today"], "caps": caps, "params": rows[service].get("params") or {}}
+print(json.dumps(out, sort_keys=True))
+PY
+every_cap="$(python3 -I -c 'import json,sys; print(",".join(sorted({c for r in json.load(open(sys.argv[1])).values() for c in r["caps"]})))' "$work/rows.json")"
+note "capabilities replayed: $every_cap"
+
+# The class for g08.
+member_policy "$every_cap" >"$work/membership.json"
+"$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
+    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
+    --section membership --source "$work/membership.json" >"$work/apply.json"
+note "membership applied: $(tr -d '\n' <"$work/apply.json" | cut -c1-300)"
+
+op() { RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" "$@" </dev/null; }
+grant() { # NAME SCOPES_CSV [extra authorize-client flags...]
+    local name="$1" scopes="$2"
+    shift 2
+    op authorize-client --public-key "$(public_key_b64 "$name")" --scopes "$scopes" \
+        --label "answer-table-$name" "$@" >"$work/$name.grant.json" 2>"$work/$name.grant.err" \
+        || { note "FAIL grant for $name: $(tail -c 400 "$work/$name.grant.err")"; return 1; }
+}
+
+for name in exact other none principal remote forwarder lapsed; do make_key "$name"; done
+grant none "$none_scope"
+grant forwarder "$attest_scope" --remote-node-origin-site-id "$site"
+
+# Two local proxies the CLI is pointed at with RYEOSD_URL: `forward` re-signs
+# each request as the g06 principal, names the origin in the body and adds the
+# forwarder's source-node proof; `unsigned` drops every signing header.
+cat >"$work/proxy.py" <<'PY'
+import base64, hashlib, http.server, json, os, subprocess, sys, time, urllib.request
+
+mode, port, bind, work, site = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+
+def sha(data): return hashlib.sha256(data).hexdigest()
+
+def sign(name, text):
+    out = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", f"{work}/{name}.pem"],
+                         input=text.encode(), capture_output=True, check=True).stdout
+    return base64.b64encode(out).decode()
+
+def key_id(name):
+    der = subprocess.run(["openssl", "pkey", "-in", f"{work}/{name}.pem", "-pubout", "-outform", "DER"],
+                         capture_output=True, check=True).stdout
+    return "fp:" + sha(der[-32:])
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def relay(self, method, body, headers):
+        request = urllib.request.Request(f"http://{bind}{self.path}", data=body, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=120) as answer:
+                status, data, kind = answer.status, answer.read(), answer.headers.get("content-type", "")
+        except urllib.error.HTTPError as error:
+            status, data, kind = error.code, error.read(), error.headers.get("content-type", "")
+        self.send_response(status)
+        self.send_header("content-type", kind or "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        self.relay("GET", None, {})
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("content-length", "0")))
+        headers = {"content-type": self.headers.get("content-type", "application/json")}
+        if mode == "forward":
+            parsed = json.loads(body)
+            parsed["required_origin_site_id"] = site
+            body = json.dumps(parsed, separators=(",", ":")).encode()
+            with urllib.request.urlopen(f"http://{bind}/public-key", timeout=30) as answer:
+                audience = json.load(answer)["principal_id"]
+            stamp, nonce = str(int(time.time())), os.urandom(16).hex()
+            primary_id = key_id("principal")
+            content = sha("\n".join(["ryeos-request-v1", "POST", self.path, sha(body), stamp, nonce, audience]).encode())
+            primary_sig = sign("principal", content)
+            forwarder_id = key_id("forwarder")
+            forwarded = sha("\n".join(["ryeos-forwarded-request-v1", "POST", self.path, sha(body), stamp, nonce,
+                                       audience, primary_id, primary_sig, forwarder_id, site]).encode())
+            headers.update({
+                "x-ryeos-key-id": primary_id, "x-ryeos-timestamp": stamp, "x-ryeos-nonce": nonce,
+                "x-ryeos-signature": primary_sig, "x-ryeos-forwarding-key-id": forwarder_id,
+                "x-ryeos-forwarding-site-id": site, "x-ryeos-forwarding-signature": sign("forwarder", forwarded),
+            })
+        self.relay("POST", body, headers)
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Proxy).serve_forever()
+PY
+start_proxy() { # MODE PORT
+    python3 -I "$work/proxy.py" "$1" "$2" "$bind" "$work" "$site" 2>>"$work/proxy-$1.err" &
+    proxies+=("$!")
+    for _ in $(seq 50); do
+        curl -fsS "http://127.0.0.1:$2/public-key" >/dev/null 2>&1 && return 0
+        sleep 0.2
+    done
+    note "FAIL the $1 proxy did not start: $(tail -c 400 "$work/proxy-$1.err")"
+    return 1
+}
+start_proxy forward 47391
+start_proxy unsigned 47392
+
+# One call as a shape: the cell the table would record for its answer.
+call() { # SHAPE SERVICE PARAMS_JSON
+    local shape="$1" service="$2" params="$3" rc=0 key="" url=""
+    case "$shape" in
+        g01_full) ;;
+        g02_exact) key=exact ;;
+        g03_none) key=none ;;
+        g04_other) key=other ;;
+        g06_remote_principal) key=principal; url="http://127.0.0.1:47391" ;;
+        g07_remote_node) key=remote ;;
+        g08_class) key="member-$service_slug" ;;
+        g09_lapsed) key=lapsed ;;
+        g10_no_key) key=exact; url="http://127.0.0.1:47392" ;;
+    esac
+    local env=(RYEOS_APP_ROOT="$app_root")
+    [[ -n "$key" ]] && env+=(RYEOS_CLIENT_KEY="$work/$key.pem")
+    [[ -n "$url" ]] && env+=(RYEOSD_URL="$url")
+    env "${env[@]}" timeout 120 "$ryeos" execute "service:$service" --no-project --no-stream \
+        --input "$params" >"$work/call.out" 2>"$work/call.err" </dev/null || rc=$?
+    python3 -I - "$rc" "$work/call.out" "$work/call.err" <<'PY'
+import json, re, sys
+rc, out, err = int(sys.argv[1]), open(sys.argv[2]).read(), open(sys.argv[3]).read()
+def leading(text):
+    word, sep, _ = text.partition(":")
+    return word if sep and word and all(c.islower() or c.isdigit() or c == "_" for c in word) else None
+def slug(reason):
+    out = ""
+    for word in re.split(r"[^A-Za-z0-9]+", reason.split('"')[0]):
+        if not word: continue
+        if len(out) + len(word) + 1 > 60: break
+        out += ("_" if out else "") + word.lower()
+    return out
+if rc == 0:
+    print("admit"); sys.exit()
+match = re.search(r"HTTP (\d{3}): (.*)", err)
+if not match:
+    print("cli_exit_%d %s" % (rc, (err.strip().splitlines() or [""])[-1][:200])); sys.exit()
+status, text = int(match.group(1)), match.group(2).strip()
+try: body = json.loads(text)
+except ValueError: body = None
+code = None
+if isinstance(body, dict):
+    code = body.get("code") or body.get("error_code")
+    if not code and isinstance(body.get("error"), dict): code = body["error"].get("code")
+    if not code and isinstance(body.get("error"), str): code = leading(body["error"])
+code = code or "status_%d" % status
+flat = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False) if body is not None else text
+if code == "service_refused" and "refused: " in flat:
+    reason = flat.split("refused: ", 1)[1]
+    code += "/" + (leading(reason) or slug(reason))
+print(("refuse:" if status in (401, 403) else "stopped:") + code)
+PY
+}
+
+checked=0
+declare -A per_shape=()
+for service in "${rows[@]}"; do
+    service_slug="${service//\//-}"
+    caps="$(python3 -I -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))[sys.argv[2]]["caps"]))' "$work/rows.json" "$service")"
+    params="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]]["params"]))' "$work/rows.json" "$service")"
+    grant exact "$caps"
+    grant other "$caps"
+    grant principal "$caps" --origin-site-id "$site"
+    grant remote "$caps" --remote-node-origin-site-id "$site"
+    grant lapsed "$caps" --lifetime-secs 1
+    make_key "member-$service_slug"
+    admit_member "member-$service_slug" "$caps" >/dev/null
+    sleep 2
+    for shape in g01_full g02_exact g03_none g04_other g06_remote_principal g07_remote_node g08_class g09_lapsed g10_no_key; do
+        want="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["today"][sys.argv[3]])' "$work/rows.json" "$service" "$shape")"
+        got="$(call "$shape" "$service" "$params")"
+        checked=$((checked + 1))
+        if [[ "$got" == "$want" ]]; then
+            note "PASS $service $shape: $got"
+            per_shape[$shape]=$((${per_shape[$shape]:-0} + 1))
+        else
+            note "FAIL $service $shape: recorded $want, live $got ($(tail -c 300 "$work/call.err" | tr '\n' ' '))"
+            failed=1
+        fi
+    done
+done
+
+note "rows replayed: ${#rows[@]}; calls compared: $checked"
+for shape in "${!per_shape[@]}"; do note "matched $shape: ${per_shape[$shape]}"; done
+if ((failed)); then
+    note "authority answer table proof FAILED"
+    exit 1
+fi
+note "authority answer table proof PASSED"
