@@ -273,14 +273,13 @@ fn with_the_key_gone_a_changed_byte_fails_and_no_other_key_vouches_for_the_seed(
     let (other_trust, other_fingerprint) = trust_for(&second.trust_out, &second.dev);
     let first_fingerprint = trust_for(&fixture.trust_out, &fixture.dev).1;
     assert_ne!(first_fingerprint, other_fingerprint);
-    let (_, bad) = verify_tree(&fixture.source, &other_trust);
-    assert!(bad >= 1);
+    let held = signers(&fixture.source);
     assert!(
-        signers(&fixture.source)
-            .iter()
-            .all(|signer| *signer == first_fingerprint),
-        "every signed file names the first seal's key, never the second's"
+        held.iter().all(|signer| *signer == first_fingerprint),
+        "every signed file names the first seal's key, never the second's: {held:?} vs {first_fingerprint}"
     );
+    let (good, bad) = verify_tree(&fixture.source, &other_trust);
+    assert!(bad >= 1, "good {good}, bad {bad}, signers {held:?}");
 }
 
 #[test]
