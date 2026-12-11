@@ -78,6 +78,28 @@ pub fn unsupported_adapter() -> AdapterHandler {
     })
 }
 
+/// The schemes an `OpenUrl` effect may hand a browser.
+pub const EXTERNAL_URL_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
+
+/// Whether `url` may be opened as an external address: an absolute URL whose
+/// scheme is in [`EXTERNAL_URL_SCHEMES`]. Any whitespace or control character
+/// refuses it outright, because a browser strips or skips those before it
+/// reads the scheme (`java\tscript:` is `javascript:` to a browser). A
+/// relative address names no scheme and is refused too.
+pub fn require_external_url(url: &str) -> Result<(), RuntimeError> {
+    let refused = || RuntimeError::ExternalUrlRefused;
+    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err(refused());
+    }
+    let (scheme, _) = url.split_once(':').ok_or_else(refused)?;
+    let scheme = scheme.to_ascii_lowercase();
+    if EXTERNAL_URL_SCHEMES.contains(&scheme.as_str()) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
 /// Everything an effect needs to run.
 pub struct EffectEnv<P: Platform> {
     pub shared: Rc<SeatShared<P>>,
@@ -138,7 +160,7 @@ pub fn failure_result(effect: &RyeosEffect, error: &RuntimeError) -> RyeosEffect
         };
         RyeosUiError::outcome_unknown(code, error.to_string())
     } else {
-        RyeosUiError::definite("platform_effect_failed", error.to_string())
+        RyeosUiError::definite(error.effect_error_code(), error.to_string())
     };
     RyeosEffectResult {
         id: effect.id,
@@ -480,6 +502,52 @@ async fn deliver_as_finished<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_external_url_is_opened_only_for_http_https_or_mailto() {
+        for url in [
+            "https://example.org/a?b#c",
+            "http://example.org/",
+            "HTTPS://example.org/",
+            "mailto:someone@example.org",
+        ] {
+            assert_eq!(require_external_url(url), Ok(()), "{url}");
+        }
+        for url in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "java\tscript:alert(1)",
+            " javascript:alert(1)",
+            "\u{0}javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "data:text/html;base64,PHA+",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
+            "blob:https://example.org/1",
+            "https\n://example.org/",
+            "/ui/relative",
+            "example.org",
+            "",
+        ] {
+            assert_eq!(
+                require_external_url(url),
+                Err(RuntimeError::ExternalUrlRefused),
+                "{url:?}"
+            );
+        }
+        let effect = RyeosEffect {
+            id: 1,
+            kind: RyeosEffectKind::OpenUrl {
+                url: "javascript:alert(1)".into(),
+            },
+        };
+        let result = failure_result(&effect, &RuntimeError::ExternalUrlRefused);
+        assert!(!result.ok);
+        assert_eq!(
+            result.error.expect("a refusal carries its error").code,
+            "external_url_refused"
+        );
+    }
 
     #[test]
     fn envelope_unwrapping_prefers_the_innermost_result() {
