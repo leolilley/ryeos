@@ -3836,7 +3836,9 @@ jobs:
     name: Installed browser client smoke
     # On request, and on every push to next whose range touched a UI path. It
     # runs after the merge (merges never wait for it); back-to-back UI merges
-    # run one smoke, on the newest push.
+    # run one smoke, on the newest push. It is not part of the branch merge
+    # gate: a browser run is slower and flakier than the gate's other jobs.
+    # Its runtime budget is the job's `timeout-minutes` below (75).
     needs: [reuse]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
