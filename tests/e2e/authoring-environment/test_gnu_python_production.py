@@ -64,8 +64,7 @@ class GnuPythonProductionTests(unittest.TestCase):
                 "mode": "first_match",
             },
         })
-        self.assertEqual(tool["config_schema"]["properties"]["profile"], {
-            "type": "string", "enum": ["fixed_absolute_v1", "private_origin_v1"]})
+        self.assertEqual(tool["config_schema"]["properties"], {})
         declarations = {entry["id"]: entry for entry in tool["external_content"]}
         archive = declarations["gnu-python-archives"]
         self.assertEqual(archive["digest"], contract()["archives"]["manifest"]["digest"])
@@ -75,11 +74,6 @@ class GnuPythonProductionTests(unittest.TestCase):
     def test_exact_authored_contract_produces_only_after_exact_input_check(self):
         value = contract()
         self.assertEqual(value["schema"], "ryeos.gnu_python_production_inputs.v3")
-        self.assertEqual(value["private_profile"], {
-            "id": "private_origin_v1",
-            "runtime_root": "/ryeos/realizations/python-gnu-private/python",
-            "runpath_policy": "member-relative-origin-v1",
-        })
         self.assertIs(validate_contract(value), value)
         with mock.patch(
             "gnu_python_production._check_archive_tree",
@@ -94,18 +88,11 @@ class GnuPythonProductionTests(unittest.TestCase):
         expected = hashlib.sha256(production.canonical_json(value)).hexdigest()
         self.assertEqual(production._config_digest(value), expected)
         changed = copy.deepcopy(value)
-        changed["private_profile"]["runtime_root"] += "-changed"
+        changed["runtime"]["runtime_root"] += "-changed"
         self.assertNotEqual(production._config_digest(value),
                             production._config_digest(changed))
-        for field, replacement in (
-            ("id", "other_profile"),
-            ("runtime_root", "/tmp/python"),
-            ("runpath_policy", "fixed"),
-        ):
-            changed = copy.deepcopy(value)
-            changed["private_profile"][field] = replacement
-            with self.assertRaisesRegex(ValueError, "private GNU Python profile"):
-                validate_contract(changed)
+        with self.assertRaisesRegex(ValueError, "runtime metadata differs"):
+            validate_contract(changed)
 
     def test_single_config_resolve_body_is_consumed_without_a_path_map(self):
         value = contract()
@@ -125,25 +112,6 @@ class GnuPythonProductionTests(unittest.TestCase):
                            side_effect=lambda _project, supplied: validate_contract(supplied)):
             stdin.buffer = io.BytesIO(nested)
             with self.assertRaises(ValueError):
-                run_production()
-
-    def test_private_profile_is_a_closed_tool_parameter(self):
-        request = json.dumps({"resolved_config": contract(),
-                              "profile": "private_origin_v1"}).encode()
-        with mock.patch.object(sys, "argv", ["produce-gnu-python", "--project-path", "/tmp"]), \
-                mock.patch.object(sys, "stdin") as stdin, \
-                mock.patch("gnu_python_production.produce",
-                           return_value={"output_path": production.PRIVATE_OUTPUT.as_posix()}) as run, \
-                mock.patch.object(sys, "stdout", new=io.StringIO()):
-            stdin.buffer = io.BytesIO(request)
-            run_production()
-        run.assert_called_once_with(Path("/tmp"), contract(), "private_origin_v1")
-
-        request = json.dumps({"resolved_config": contract(), "profile": "invented"}).encode()
-        with mock.patch.object(sys, "argv", ["produce-gnu-python", "--project-path", "/tmp"]), \
-                mock.patch.object(sys, "stdin") as stdin:
-            stdin.buffer = io.BytesIO(request)
-            with self.assertRaisesRegex(ValueError, "unsupported GNU Python output profile"):
                 run_production()
 
     def test_qualification_requirement_is_source_contract_not_proof(self):
