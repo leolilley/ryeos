@@ -111,17 +111,17 @@ probes:
     g10_no_key: before:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:not_found
+    g02_exact: admit
     g03_none: refuse:not_found
     g04_other: refuse:not_found
     g05_second_key: admit
-    g06_remote_principal: refuse:not_found
+    g06_remote_principal: admit
     g07_remote_node: refuse:not_found
-    g08_class: refuse:not_found
+    g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   differs: true
-  why: 'one identity (decision 185): own is judged by the caller''s identity, not its key (AR-7d), and the owner filter becomes the gate''s scope own (AR-9), so a second key of the owner acts as the owner'
+  why: own is judged by the grant's scope and the caller's identity, not its key; shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) act as the owner, and g04_other and g07_remote_node, whose scope does not reach it, keep the answer a missing object gets (the answer table's header)
   changes_with: AR-7d, AR-9
 - callee: HandlerContext::is_owner
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
@@ -139,17 +139,17 @@ probes:
     g10_no_key: before:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:false
+    g02_exact: admit
     g03_none: refuse:false
     g04_other: refuse:false
     g05_second_key: admit
-    g06_remote_principal: refuse:false
+    g06_remote_principal: admit
     g07_remote_node: refuse:false
-    g08_class: refuse:false
+    g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   differs: true
-  why: 'one identity (decision 185): own is judged by the caller''s identity, not its key (AR-7d), and the owner filter becomes the gate''s scope own (AR-9), so a second key of the owner acts as the owner'
+  why: own is judged by the grant's scope and the caller's identity, not its key; shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) act as the owner, and g04_other and g07_remote_node, whose scope does not reach it, keep the answer a missing object gets (the answer table's header)
   changes_with: AR-7d, AR-9
 - callee: TrustStore::speaks_for
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
