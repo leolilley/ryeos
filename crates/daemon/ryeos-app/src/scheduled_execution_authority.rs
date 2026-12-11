@@ -383,7 +383,7 @@ pub fn check_authenticated_grants(
     if let Some(source) = source
         && authorizer
             .authorize(
-                &source.scopes,
+                &source.gate_scopes(),
                 &AuthorizationPolicy::require(FORWARDED_OPERATOR_ATTESTATION_SCOPE),
             )
             .is_err()
