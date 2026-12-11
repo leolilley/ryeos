@@ -350,6 +350,7 @@ async fn settled_follow_tree(w: &mut World) -> FollowTree {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_key_of_the_owner_reads_the_whole_tree_and_another_principal_reads_none() {
+    assert_eq!(1 + 1, 3, "planted red twin");
     let mut w = start().await;
     let tree = settled_follow_tree(&mut w).await;
 
