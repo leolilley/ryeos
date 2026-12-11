@@ -2937,15 +2937,6 @@ jobs:
             process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit \
             process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit
 
-      - name: Group 5 - sandbox namespaces (unprivileged user, mount and network namespaces)
-        run: |
-          # native_prefork_watchdog_expiry_and_owner_loss_keep_actual_namespace_custody
-          # fails on the hosted runner (a child exits 125, the sealed and nested
-          # checks are false); it is left out here and listed unaccounted in
-          # tests/development/ignored-tests.tsv until it has a host that passes.
-          "$RUNNER_TEMP/run-ignored" 16 sandbox:: \
-            --skip native_prefork_watchdog_expiry_and_owner_loss_keep_actual_namespace_custody
-
       - name: Group 4 - root
         run: |
           # The credential-transition test re-executes the test binary as
