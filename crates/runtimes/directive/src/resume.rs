@@ -5373,7 +5373,9 @@ mod tests {
             empty_correction(1, 1),
             reasoning_only(2, "stop"),
         ];
-        assert_eq!(texts_of(&open), vec!["Do task", "answer or call"]);
+        // The newest empty reply is still awaiting its own correction, so it
+        // is in the fold (it has no text).
+        assert_eq!(texts_of(&open), vec!["Do task", "answer or call", ""]);
     }
 
     #[test]
