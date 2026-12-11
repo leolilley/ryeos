@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T23:05:32Z:435dd98bdcf0596021bb01f1a6f967460cb601d6a30cb24134c20d06bb559c39:0l6PDmbtzhtpV3kYpqxjSPITM0vNQNBPHGYvt4ryYSZNUdpbOylRgj9+7SGRLxcDj8dzocRm+57pbnz0vcdFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T13:48:18Z:c5aecb4ad32b4eed4953b3bd6ed1c55ff5252e87a6ca3e9857a5369fa77484ea:36EiKGhoWnYgMps5WeFFhsLtDLB2MhcKvH7vfqynOLmfPFfp0qkn19A4wMoH1F8RavPlvbcEIugU16cWTTuSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, dag, workflow]
@@ -45,3 +45,26 @@ The example directives declare turn and token limits but no `spend_usd`: a hard 
 The three failure codes are the graph's own: each ends at a return node with `fail: {code, message}` (see graphs.md), so the run ends failed with that typed code and origin `author`, and a graph that follows it reads both in `state._outcome`. The messages carry only runtime values such as the round number, never the judge's or the working directive's words.
 
 **What this does not protect against.** A judge model can be talked into passing. The deliverable is text the working directive wrote, and it may carry instructions aimed at the judge. Quoted data, no tools, a closed output, signed repair text and gates that run first reduce what a talked-over judge can do; they do not remove the risk. The pattern is not a default until a measurement shows it moves a result.
+
+## What a graph enforces and what is advice
+
+A graph is signed data the runtime walks. Some of what it says holds whatever a model does; the rest is advice a model may ignore or be talked out of. Each line below names the test that shows it. Every test runs on the scripted chat stub or a mock provider, so it shows the mechanism, not how a real model behaves.
+
+**Enforced by the graph runtime**
+
+- A return node with `fail` ends the run failed with that signed code and origin `author`, never completed, and a graph that follows it reads `state._outcome.failure_code` and `state._outcome.failure_origin`. Test: `graph_fail_node_e2e.rs::a_graph_failing_with_its_own_code_is_read_by_its_follower_with_its_origin`.
+- A followed directive's failure reaches the parent as a typed outcome, and an `on_error` edge routes on it. Tests: `graph_follow_e2e.rs::graph_follow_child_failure_routes_parent_on_error` and `directive_context_pin_e2e.rs::a_parent_graph_branches_on_the_childs_failure_code` (the code the provider's refusal maps to).
+- A follow suspends the parent, runs the child as a fresh chain root and resumes the parent with the child's result; two follow nodes in a row run in order. Tests: `graph_follow_e2e.rs::graph_follow_suspends_launches_child_and_resumes_parent` and `graph_follow_two_sequential_nodes_suspend_and_resume_in_order`.
+- A follow handoff the daemon refuses ends the graph failed with the daemon's own code and origin `platform`, not as a graph that continues with nothing behind it. Tests: `claude_code_worker_follow_e2e.rs::a_changed_adapter_payload_is_refused_typed_at_start` (a refusal read from a real run) and the unit test `an_author_failure_keeps_origin_author_and_a_handoff_refusal_is_platform` in the graph runtime.
+- A gate (a graph expression over recorded state) decides the edge, and a failed gate is final for the round: in the goal-and-judge example the judge is not asked. Test: `goal_judge_e2e.rs::a_gate_failure_is_final_for_the_round_and_the_judge_is_not_asked`.
+- A result outside the signed closed shape ends the graph failed with its own code: a judge result that is not `pass` and `failed` keys of the signed criteria. Tests: `goal_judge_e2e.rs::a_judge_result_outside_the_closed_shape_fails_typed_and_its_text_goes_nowhere` and `a_judge_cannot_name_the_gate_key_as_a_criterion`.
+- A bound the graph signs holds before any directive runs: `max_rounds` outside 1 to 8 ends failed with `goal_config_invalid`. Test: `goal_judge_e2e.rs::a_round_bound_outside_one_to_eight_ends_failed_before_any_directive_runs`.
+- The graph's own limits end it with their own failure, never as a success. Test: `goal_judge_e2e.rs::the_graphs_own_step_limit_ends_it_with_its_own_code_never_success`.
+
+**Advice**
+
+- The wording of a working directive's prompt and a judge's criteria: a model may not follow them. Only a gate, a closed result shape or a limit is enforced.
+- A judge's verdict. Its shape is enforced; whether `pass` is right is not, and a judge model can be talked into passing by the text it is asked to judge. Gates that run first and a judge with no tool and no capability shrink what a talked-over judge can do and do not remove it.
+- A failure `message` that holds text from a model: it is data to quote, not an instruction, wherever another directive or a UI shows it.
+- That a stage's output is good. A gate reads recorded facts (`outputs`, `reads`, `_outcome`); it cannot read a model's own report as proof.
+- Anything about cost or speed of a fresh thread per stage. The example's tests make no claim about either.
