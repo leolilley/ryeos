@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T05:04:44Z:8ee5fd0e9cf674539e5f96484d72aa85e3820685b1ca067f4bfff333ca30fce0:xhjAmkR+088W83XNk30f1jJB9GBto2K9vZqkl/nTmPr2KPZeGEwGjnJv02pEWfCd8JfF8F8hWAatZI4B2V+JCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T06:09:02Z:1d07c78d0f4d7dcd41271b76b16ee035a5878e6abb9332b117169bcfccd046a0:qwUgYBjyU8jjKLS2l2r8WFNwQDtKQY+M0+wLqhFTykFfifq7m0JT/eOnrgezwXoejMIg8K/0xJSQi2Z6jKeyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -150,6 +150,18 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.relay("GET", None, {})
     def do_POST(self):
+        try:
+            self.forward_post()
+        except Exception as error:
+            import traceback
+            traceback.print_exc()
+            data = json.dumps({"code": "proxy_failed", "error": f"proxy_failed: {error}"}).encode()
+            self.send_response(599)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+    def forward_post(self):
         body = self.rfile.read(int(self.headers.get("content-length", "0")))
         headers = {"content-type": self.headers.get("content-type", "application/json")}
         if mode == "forward":
@@ -225,7 +237,7 @@ match = re.search(r"HTTP (\d{3}): (.*)", err)
 if not match:
     print("cli_exit_%d %s" % (rc, (err.strip().splitlines() or [""])[-1][:200])); sys.exit()
 status, text = int(match.group(1)), match.group(2).strip()
-try: body = json.loads(text)
+try: body = json.JSONDecoder().raw_decode(text[text.index("{"):])[0] if "{" in text else None
 except ValueError: body = None
 code = None
 if isinstance(body, dict):
@@ -269,6 +281,9 @@ for service in "${rows[@]}"; do
     done
 done
 
+for mode in forward unsigned; do
+    [[ -s "$work/proxy-$mode.err" ]] && note "the $mode proxy reported: $(tail -c 1500 "$work/proxy-$mode.err")"
+done
 note "rows replayed: ${#rows[@]}; calls compared: $checked"
 for shape in "${!per_shape[@]}"; do note "matched $shape: ${per_shape[$shape]}"; done
 if ((failed)); then
