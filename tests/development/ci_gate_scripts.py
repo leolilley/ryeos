@@ -2024,9 +2024,6 @@ class UnsignedItems(unittest.TestCase):
 
     # path -> owner (and the row that decides it).
     PINNED = {
-        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
-        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
-        ITEM_ROOT + "/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
         ITEM_ROOT + "/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/effective-non-executable-items.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/enduring-working-environment.md": "Cross-cutting (X-18)",
@@ -2257,10 +2254,10 @@ class UnsignedItems(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_a_stale_pin_is_refused(self):
-        tmp, tracked = self.plant({"@/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        tmp, tracked = self.plant({"@/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "<!-- ryeos:signed:2026:abc:sig:key -->\n# a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
+        self.assertTrue(any("automated-offline-solve-campaigns.md is pinned as unsigned (Cross-cutting (X-18))" in line for line in found), found)
 
 
 class FullCiSubjects(unittest.TestCase):

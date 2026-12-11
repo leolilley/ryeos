@@ -5,19 +5,6 @@ executor_id: '@subprocess'
 description: 'UNSIGNED INCOMPLETE DRAFT: exact GNU CUDA:PTX graph-free compatibility
   worker; no activation authority.'
 execution_protocol: protocol:local-inference/gnu_cuda_persistent_session
-external_product_slots:
-- id: python-gnu
-  relationship_ref: config:ryeos-runtime/gnu-cuda-products-draft
-  relationship: gnu_runtime_to_private_worker
-  kind: tree
-  mount_root: project
-  mount: python-gnu
-- id: driver
-  relationship_ref: config:ryeos-runtime/gnu-cuda-products-draft
-  relationship: driver_to_private_worker
-  kind: tree
-  mount_root: project
-  mount: driver
 supported_target:
   os: linux
   arch: x86_64
