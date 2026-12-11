@@ -351,6 +351,10 @@ covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/runner.rs"]
 
+[tests.staged_cache_prefix_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
+paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
+
 [tests.walkthrough_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]

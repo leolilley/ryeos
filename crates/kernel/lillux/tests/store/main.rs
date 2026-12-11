@@ -6,7 +6,6 @@
 //! `Cargo.toml`.
 
 mod atomic_fs;
-mod attachment_mapping_floor;
 mod cas_materialize_executable;
 mod cas_store;
 mod item_framed_content_refusal;
