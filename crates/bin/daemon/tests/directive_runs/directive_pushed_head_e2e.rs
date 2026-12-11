@@ -94,6 +94,45 @@ config:
     std::fs::write(dir.join("snap_graph.yaml"), signed).expect("plant graph");
 }
 
+/// `graph:children`: follows `graph:snap_graph`, then detaches `tool:snap/read`.
+fn plant_children_graph(project: &Path, signer: &lillux::crypto::SigningKey) {
+    let dir = project.join(".ryeos/graphs");
+    std::fs::create_dir_all(&dir).expect("graph dir");
+    let body = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.graph.snap_graph
+      - ryeos.execute.tool.snap/read
+config:
+  start: followed
+  nodes:
+    followed:
+      node_type: action
+      follow: true
+      action:
+        item_id: "graph:snap_graph"
+        ref_bindings: {}
+        params: {}
+      next: { type: unconditional, to: detached }
+    detached:
+      node_type: action
+      detach: true
+      action:
+        item_id: "tool:snap/read"
+        ref_bindings: {}
+        params: {}
+      next: { type: unconditional, to: done }
+    done:
+      node_type: return
+      output:
+        ok: "done"
+"#;
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(dir.join("children.yaml"), signed).expect("plant graph");
+}
+
 /// Declare the project, plant the reader and the head-only file, push the
 /// head through the ordinary snapshot tool, then change the live tree.
 async fn push_head(rig: &stub_rig::Rig) {
@@ -104,6 +143,7 @@ async fn push_head(rig: &stub_rig::Rig) {
         .expect("declare project");
     plant_reading_tool(project, &rig.publisher);
     plant_reading_graph(project, &rig.publisher);
+    plant_children_graph(project, &rig.publisher);
     std::fs::write(project.join(IN_HEAD), format!("{HEAD_TEXT}\n")).expect("head file");
 
     let (status, body) = tokio::time::timeout(
@@ -277,6 +317,9 @@ async fn a_project_the_caller_never_pushed_is_refused() {
         json!({"name": "probe"}),
     )
     .await;
+    if let Err(refused) = &outcome {
+        eprintln!("REFUSED_LAUNCH: {refused:#}");
+    }
     if let Ok(thread_id) = outcome {
         let (status, _) = wait_terminal(&rig.h, &thread_id, MAX_WAIT).await;
         assert_ne!(
@@ -290,4 +333,53 @@ async fn a_project_the_caller_never_pushed_is_refused() {
         rig.stub.requests().await.is_empty(),
         "no model request on a refused source"
     );
+}
+
+/// A pushed-head run's follow child and detached child keep the parent's
+/// snapshot: each reads the head's file and never the live tree's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_child_and_a_detached_child_keep_the_pushed_head() {
+    let rig = start_rig(
+        "steps:\n  - text: \"unused\"\n",
+        RigOptions {
+            graph_vault: true,
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    push_head(&rig).await;
+
+    let root = launch(&rig, "graph:children", json!({}), json!({})).await;
+    let give_up = std::time::Instant::now() + MAX_WAIT;
+    let (followed, detached) = loop {
+        let listed = rig.h.list_threads(2000).await.unwrap_or_default();
+        let done = |item: &str| {
+            listed
+                .iter()
+                .find(|t| t.item_ref == item && TERMINAL.contains(&t.status.as_str()))
+                .map(|t| t.thread_id.clone())
+        };
+        if let (Some(followed), Some(detached)) = (done("graph:snap_graph"), done("tool:snap/read"))
+        {
+            break (followed, detached);
+        }
+        assert!(
+            std::time::Instant::now() < give_up,
+            "the children never finished under {root}: {:?}",
+            listed
+                .iter()
+                .map(|t| (&t.item_ref, &t.status))
+                .collect::<Vec<_>>()
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    for (name, thread) in [("follow child", followed), ("detached child", detached)] {
+        let detail = thread_detail(&rig.h, &thread, 6000).await;
+        assert!(detail.contains(HEAD_TEXT), "{name} read the head: {detail}");
+        assert!(
+            detail.contains("LIVE_HIDDEN") && !detail.contains("LIVE_SEEN"),
+            "{name} never sees the live tree: {detail}"
+        );
+    }
 }
