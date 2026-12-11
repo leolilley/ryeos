@@ -377,6 +377,7 @@ authority = true
 [tests.handler_route_hmac_e2e]
 covers = ["ryeos-api", "ryeos-engine"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
+authority = true
 
 [tests.handler_route_http_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-handler-bins", "ryeos-handler-protocol", "ryeos-vault"]

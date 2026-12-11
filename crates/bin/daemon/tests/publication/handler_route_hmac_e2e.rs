@@ -175,7 +175,11 @@ async fn a_correctly_signed_webhook_runs_the_handlers_fixed_tool_and_a_wrong_sig
     assert_eq!(status, reqwest::StatusCode::OK, "{value:#}");
     assert_eq!(value["ran"], Value::Bool(true), "{value:#}");
     assert_eq!(value["event"], "good", "{value:#}");
-    let marker_written_when_allowed = value["wrote_marker"] == Value::Bool(true);
+    assert_eq!(
+        value["wrote_marker"],
+        Value::Bool(true),
+        "the tool must be able to leave its marker, or the refusals below prove nothing: {value:#}"
+    );
 
     // The same route, a body signed for a different payload: refused with the
     // route's own code, before the tool is reached.
@@ -187,16 +191,14 @@ async fn a_correctly_signed_webhook_runs_the_handlers_fixed_tool_and_a_wrong_sig
         value.get("ran").is_none(),
         "the tool must not have run: {value:#}"
     );
-    if marker_written_when_allowed {
-        assert!(
-            markers.path().join("ran-good").exists(),
-            "the accepted request's marker is on disk"
-        );
-        assert!(
-            !markers.path().join("ran-bad").exists(),
-            "the refused request must not have run the tool"
-        );
-    }
+    assert!(
+        markers.path().join("ran-good").exists(),
+        "the accepted request's marker is on disk"
+    );
+    assert!(
+        !markers.path().join("ran-bad").exists(),
+        "the refused request must not have run the tool"
+    );
 
     // A missing signature header is refused the same way.
     let response = reqwest::Client::new()
