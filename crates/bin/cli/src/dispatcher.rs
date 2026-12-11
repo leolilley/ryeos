@@ -185,6 +185,23 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         return Ok(());
     }
 
+    // With no node (no `<app_root>/.ryeos/node`), a command runs from the
+    // installed package's verified command items or is refused there; with a
+    // node, the node's own registry below is the only path.
+    if !cli.rest.is_empty()
+        && let Some(result) = crate::package_dispatch::dispatch_before_node(
+            &app_root,
+            &cli.rest,
+            &crate::help_source::load_installed_package_commands,
+            &crate::package_dispatch::FsReads,
+            crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        )?
+    {
+        let mut presenter = Presenter::for_console(console);
+        print_result(result, &mut presenter, &cli.rest, 0)?;
+        return Ok(());
+    }
+
     // Load the verified node-config snapshot once per invocation; help,
     // offline dispatch, and daemon resolution all reuse it instead of
     // re-reading and re-verifying node config from disk. Local commands

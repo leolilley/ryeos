@@ -4384,6 +4384,12 @@ async fn follow_failed_handoff_terminates_error() {
         "expected follow-handoff error, got: {:?}",
         result.error
     );
+    // The refusal is a typed platform failure carrying the daemon's own code,
+    // never an author's.
+    let failure = result.failure.as_ref().expect("a typed failure");
+    assert_eq!(failure.code, "test");
+    assert_eq!(failure.origin, ryeos_runtime::FailureOrigin::Platform);
+    assert!(!failure.retryable);
     // The thread is finalized, not left dangling `continued`.
     assert!(!inner.recorded_finalizations().is_empty());
 }
@@ -6365,4 +6371,20 @@ fn warning_buffer_bounds_oversized_diagnostics_and_resets_after_take() {
     assert_eq!(warnings.take(), vec![GRAPH_WARNINGS_TRUNCATED.to_string()]);
     warnings.push("next run".to_string());
     assert_eq!(warnings.take(), vec!["next run".to_string()]);
+}
+
+#[test]
+fn an_author_failure_keeps_origin_author_and_a_handoff_refusal_is_platform() {
+    let author =
+        ryeos_runtime::graph_result::GraphFailure::author("c".to_string(), "m".to_string());
+    assert_eq!(author.origin, ryeos_runtime::FailureOrigin::Author);
+    let refused = anyhow::Error::from(CallbackError::ActionFailed {
+        code: "Not Fit: x".to_string(),
+        message: "refused".to_string(),
+        retryable: true,
+    });
+    let failure = super::commit::follow::handoff_failure(&refused);
+    assert_eq!(failure.code, "follow_handoff_refused");
+    assert_eq!(failure.origin, ryeos_runtime::FailureOrigin::Platform);
+    assert!(failure.retryable);
 }

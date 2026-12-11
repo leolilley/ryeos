@@ -94,6 +94,27 @@ pub enum CliError {
     /// valid recovery choice.
     #[error("project resolution: {0}")]
     ProjectRequired(String),
+
+    /// With no node, the command named an item of the installed package that
+    /// did not verify against the install's publisher trust.
+    #[error("command item {item} in the installed package did not verify: {reason}")]
+    CommandItemUnverified { item: String, reason: String },
+
+    /// With no node, the command named an installed item that does not
+    /// declare it runs before a node exists.
+    #[error("command item {item} needs a node, and none exists here")]
+    CommandNeedsNode { item: String },
+}
+
+impl CliError {
+    /// The typed code of a refusal that has one.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::CommandItemUnverified { .. } => Some("command_item_unverified"),
+            Self::CommandNeedsNode { .. } => Some("command_needs_node"),
+            _ => None,
+        }
+    }
 }
 
 /// Fixes shared by many refusals. A refusal with a more particular remedy
@@ -157,6 +178,16 @@ impl CliError {
             Self::ProjectRequired(_) => (
                 "PROJECT RESOLUTION FAILED",
                 "run from the intended project or pass `--project <DIR>` explicitly".to_string(),
+            ),
+            Self::CommandItemUnverified { .. } => (
+                "COMMAND REFUSED",
+                "reinstall ryeos so its command items verify against the install's publisher \
+                 trust, then retry"
+                    .to_string(),
+            ),
+            Self::CommandNeedsNode { .. } => (
+                "COMMAND REFUSED",
+                "create a node with `ryeos init`, then retry".to_string(),
             ),
         };
         let mut diagnostic =
