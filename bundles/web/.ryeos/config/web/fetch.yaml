@@ -1,6 +1,8 @@
-# ryeos:signed:2026-12-06T21:48:19Z:27f99321c20c37cbc732e5228acb1c827d63f1d7805647a5477b2f94f53dba5f:0wQ9VFru6PQ3FsFvLz8ZTmePbq54mCysV6RQ14F8hPTIPgjfTyZuxPhinXrUqe6kC0xq0Bm4Plum1RCvoLM7BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T09:10:40Z:d81f5e69b011ea8e4b499df54add4882a7f8eb6ebdb8515f4e6ffb7663f24292:RfJJbTq1G8wG5g9gXMN3f6B/Ez9RpFz/vtFBWUQdvCoMmPWgolEJp+Qab/alllEtDZRTpoK7u6kimgBPjfK3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Web fetch config — system defaults for tool:rye/web/fetch.
-# Override per-project at .ryeos/config/web/fetch.yaml.
+# A node overrides it only with a node-space config/web/fetch.yaml signed by a
+# key the node trusts for node config; a project file is never read, and an
+# unsigned or untrusted node file refuses the fetch (config_untrusted).
 category: "web"
 version: "1.0.0"
 schema_version: "1.0.0"
@@ -10,7 +12,7 @@ schema_version: "1.0.0"
 # HTTPS_PROXY, ALL_PROXY, minus NO_PROXY) would carry is refused with
 # fetch_proxy_unchecked and nothing is sent, because a proxy resolves the name
 # itself and the address check could not bind the connection. A host that can
-# only reach the network through a proxy needs both steps: the operator sets
-# allow_private_networks: true in $RYEOS_APP_ROOT/.ryeos/config/web/fetch.yaml,
-# and the tool call passes block_private_networks: false.
+# only reach the network through a proxy needs both steps: the node's owner sets
+# allow_private_networks: true in that signed node-space file, and the tool
+# call passes block_private_networks: false.
 allow_private_networks: false
