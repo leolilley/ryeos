@@ -308,7 +308,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 fn ai_only_push_json(
     result: &crate::remote::push::PushResult,
     project_path_for_ref: &str,
-    project_name: &str,
+    project_name: &impl serde::Serialize,
     remote: &str,
 ) -> Value {
     serde_json::json!({
