@@ -39,6 +39,17 @@ pub struct PushResult {
     pub left_out: Vec<ryeos_project_capture::LeftOutPath>,
 }
 
+impl PushResult {
+    /// The left-out list as it appears in every handler's result: one object
+    /// per path with its path and the reason's stable name.
+    pub fn left_out_json(&self) -> Vec<serde_json::Value> {
+        self.left_out
+            .iter()
+            .map(|left| serde_json::json!({"path": left.path, "reason": left.reason.as_str()}))
+            .collect()
+    }
+}
+
 /// Upload one already-admitted project generation without reopening or
 /// recapturing a live project. The destination HEAD boundary must be an exact
 /// parent of the selected snapshot; otherwise forwarding fails rather than

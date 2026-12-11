@@ -235,25 +235,12 @@ pub async fn handle(
                 remote_owner.as_ref(),
             )
             .await?;
-            Ok(serde_json::json!({
-                "scope": "ai_only",
-                "remote_project_path": project_path_for_ref,
-                "project_name": project_name,
-                "snapshot_hash": result.snapshot_hash,
-                "tree_hash": result.tree_hash,
-                "tree_entries": result.tree_entries,
-                "blobs_uploaded": result.blobs_uploaded,
-                "blobs_skipped": result.blobs_skipped,
-                // `remote push` uploads CAS objects and records the snapshot; it
-                // does NOT apply the snapshot to the live project. Say so, so a
-                // successful push is not mistaken for a deploy.
-                "applied": false,
-                "note": "objects uploaded to the remote CAS and the snapshot recorded, but NOT applied to the live project. `remote push` uploads only — it does not deploy.",
-                "next_step": format!(
-                    "run `ryeos remote sync-project-ai --remote {}` to apply the pushed AI content (push + apply-snapshot)",
-                    req.remote
-                ),
-            }))
+            Ok(ai_only_push_json(
+                &result,
+                &project_path_for_ref,
+                &project_name,
+                &req.remote,
+            ))
         }
         ProjectSyncScope::FullProject => {
             // Full-project push requires the remote's ingest ignore rules.
@@ -316,9 +303,65 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+/// The result of an AI-only `remote push`. It carries the left-out list, so
+/// a person who pushes without a binding sees what the push did not ship.
+fn ai_only_push_json(
+    result: &crate::remote::push::PushResult,
+    project_path_for_ref: &str,
+    project_name: &str,
+    remote: &str,
+) -> Value {
+    serde_json::json!({
+        "scope": "ai_only",
+        "remote_project_path": project_path_for_ref,
+        "project_name": project_name,
+        "snapshot_hash": result.snapshot_hash,
+        "tree_hash": result.tree_hash,
+        "tree_entries": result.tree_entries,
+        "blobs_uploaded": result.blobs_uploaded,
+        "blobs_skipped": result.blobs_skipped,
+        "left_out": result.left_out_json(),
+        // `remote push` uploads CAS objects and records the snapshot; it
+        // does NOT apply the snapshot to the live project. Say so, so a
+        // successful push is not mistaken for a deploy.
+        "applied": false,
+        "note": "objects uploaded to the remote CAS and the snapshot recorded, but NOT applied to the live project. `remote push` uploads only — it does not deploy.",
+        "next_step": format!(
+            "run `ryeos remote sync-project-ai --remote {remote}` to apply the pushed AI content (push + apply-snapshot)"
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{OutboundPrincipal, Request};
+    use super::{OutboundPrincipal, Request, ai_only_push_json};
+
+    #[test]
+    fn an_ai_only_push_result_lists_what_was_left_out() {
+        use ryeos_project_capture::{LeftOutPath, LeftOutReason};
+        let result = crate::remote::push::PushResult {
+            snapshot_hash: "s".into(),
+            tree_hash: "t".into(),
+            tree: ryeos_state::objects::project_tree::ProjectTree {
+                files: Default::default(),
+            },
+            tree_entries: 0,
+            blobs_uploaded: 0,
+            blobs_skipped: 0,
+            left_out: vec![LeftOutPath {
+                path: ".ryeos/custom".into(),
+                reason: LeftOutReason::NotInSyncInclude,
+            }],
+        };
+        let json = ai_only_push_json(&result, "p", "n", "hosted");
+        let left_out = json["left_out"].as_array().expect("left_out is present");
+        assert_eq!(left_out.len(), 1);
+        assert_eq!(left_out[0]["path"], ".ryeos/custom");
+        assert_eq!(
+            left_out[0]["reason"],
+            LeftOutReason::NotInSyncInclude.as_str()
+        );
+    }
 
     #[test]
     fn outbound_principal_is_explicit_and_closed() {
