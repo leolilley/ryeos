@@ -432,7 +432,13 @@ pub fn admit_key_into_class(
                 .collect::<Vec<_>>(),
         ),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                "admission:{}",
+                &hash[..12]
+            )),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         state.identity.signing_key(),
     )
     .expect("member grant");

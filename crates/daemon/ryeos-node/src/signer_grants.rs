@@ -163,7 +163,7 @@ pub fn end_moved_enrolments(
     let enrolled: Vec<(String, String)> = inspect_authorized_keys(auth_dir, node)?
         .into_iter()
         .filter_map(|inspection| match inspection.state {
-            GrantFileState::Current(grant) => EnrolmentEvidence::parse(&grant.granted_by)
+            GrantFileState::Current(grant) => EnrolmentEvidence::parse(grant.evidence())
                 .map(|evidence| (grant.fingerprint.clone(), evidence.owner)),
             _ => None,
         })
@@ -246,6 +246,7 @@ mod tests {
             &GrantTerms {
                 expires_at: GrantExpiry::At(4_102_444_800),
                 authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
             },
             rig.node.signing_key(),
         )

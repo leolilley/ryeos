@@ -366,7 +366,10 @@ pub fn check_authenticated_grants(
     }
     for capability in &execution.capabilities {
         if authorizer
-            .authorize(&grant.scopes, &AuthorizationPolicy::require(capability))
+            .authorize(
+                &grant.gate_scopes(),
+                &AuthorizationPolicy::require(capability),
+            )
             .is_err()
         {
             return Err(refused(
@@ -438,7 +441,13 @@ mod tests {
                     &scopes,
                 ),
                 created_at,
-                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                &ryeos_node_runtime::identity::GrantTerms {
+                    issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                        "fp:{}",
+                        "99".repeat(32)
+                    )),
+                    ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+                },
                 self.node.signing_key(),
             )
             .unwrap();
@@ -587,6 +596,10 @@ mod tests {
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &format!("fp:{}", "99".repeat(32)),
                     None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &format!("fp:{}", "99".repeat(32)),
                 ),
             },
             fixture.node.signing_key(),

@@ -187,7 +187,8 @@ impl AuthorizeClientParams {
 
 /// The lifetime and provenance an authorize-client grant is issued with:
 /// `lifetime_secs` (or the class maximum) judged against the node's
-/// authorization `policy`, attributed to `authorized_by`. A lifetime above
+/// authorization `policy`, attributed to `authorized_by` and issued as
+/// `issued`. A lifetime above
 /// the class maximum fails with a typed
 /// [`ryeos_node_runtime::identity::GrantLifetimeError`].
 pub fn authorize_client_terms(
@@ -195,6 +196,7 @@ pub fn authorize_client_terms(
     lifetime_secs: Option<u64>,
     policy: &ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy,
     authorized_by: ryeos_node_runtime::identity::AuthorizedBy,
+    issued: ryeos_node_runtime::identity::Issuance,
 ) -> Result<
     ryeos_node_runtime::identity::GrantTerms,
     ryeos_node_runtime::identity::GrantLifetimeError,
@@ -202,6 +204,7 @@ pub fn authorize_client_terms(
     Ok(ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy.expiry_for(params.principal_class(), lifetime_secs, params.issued_at)?,
         authorized_by,
+        issued,
     })
 }
 
@@ -463,6 +466,14 @@ fn reconcile_client_grant(
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.as_bytes());
 
     let now = lillux::time::iso8601_from_unix_secs(params.issued_at);
+    // The grant is held by the identity the authorized key acts for.
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+        ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?,
+        params.label.as_str(),
+        &params.scopes,
+    );
 
     let wildcard = if params.allow_wildcard {
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap
@@ -489,9 +500,7 @@ fn reconcile_client_grant(
             auth_dir,
             &fp,
             &key_b64,
-            &params.scopes,
-            &params.label,
-            &terms.authorized_by.principal,
+            &content,
             &now,
             terms,
             node_identity,

@@ -308,6 +308,7 @@ mod tests {
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(4_000_000_000),
                 authorized_by: AuthorizedBy::principal_request(granted_by, None),
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
             },
             state.identity.signing_key(),
         )

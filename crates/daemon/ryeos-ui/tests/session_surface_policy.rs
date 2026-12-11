@@ -84,7 +84,10 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
             &["ryeos.fetch.item.read".to_owned()],
         ),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&operator.principal_id()),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         state.identity.signing_key(),
     )
     .unwrap();

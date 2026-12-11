@@ -113,7 +113,10 @@ pub fn register_member_key(state: &AppState, seed: u8, class: &str, scopes: &[St
         &base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("test-member", scopes),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&granted_by),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &state.identity,
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
         false,

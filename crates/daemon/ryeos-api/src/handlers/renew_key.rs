@@ -87,7 +87,7 @@ pub async fn handle(
         }
         // A granter whose own authority has narrowed since cannot renew what it
         // no longer covers.
-        for scope in &existing.scopes {
+        for scope in &existing.content.capability_names() {
             let covered = state
                 .authorizer
                 .authorize(
@@ -111,6 +111,7 @@ pub async fn handle(
         existing.principal_class,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
+        existing.issued.clone(),
     )?;
     let renewed = ryeos_node_runtime::identity::renew_authorized_key_toml(
         &auth_dir,
@@ -207,6 +208,10 @@ mod tests {
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
                 authorized_by: AuthorizedBy::principal_request(&granter(), None),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &granter(),
+                ),
             },
             state.identity.signing_key(),
         )
@@ -280,7 +285,7 @@ mod tests {
         )
         .unwrap()
         .expect("a renewed grant authenticates again");
-        assert_eq!(grant.granted_by, granter());
+        assert!(grant.was_granted_by(&granter()));
         assert_eq!(grant.authorized_by.principal, granter());
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),

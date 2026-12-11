@@ -970,7 +970,10 @@ fn write_grant_granted_by(fx: &Fixture, key: &SigningKey, granter: &str) -> Stri
             &[RESTART_SCOPE.to_owned()],
         ),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(granter),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &fx.node,
         WildcardPolicy::Reject,
         false,
@@ -2155,7 +2158,7 @@ fn authorize_client_operation_reconciles_one_grant() {
     )
     .unwrap()
     .expect("the grant was written");
-    assert_eq!(grant.scopes, scopes);
+    assert_eq!(grant.gate_scopes(), scopes);
     assert_eq!(
         grant.principal_class,
         ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
@@ -2185,7 +2188,7 @@ fn authorize_client_operation_merges_scopes() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(grant.scopes, [first, second]);
+    assert_eq!(grant.gate_scopes(), [first, second]);
     assert_eq!(fx.ledger().last_sequence, 2);
 }
 

@@ -133,6 +133,10 @@ fn the_added_keys_own_grant_expiry_ends_what_it_may_do_while_the_record_names_it
         &GrantTerms {
             expires_at: GrantExpiry::At(1_000),
             authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                ryeos_node_runtime::grant_body::test_identity(),
+                &"9".repeat(64),
+            ),
         },
         state.identity.signing_key(),
         WildcardPolicy::Reject,

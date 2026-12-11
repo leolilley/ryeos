@@ -79,6 +79,10 @@ pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
     GrantTerms {
         expires_at,
         authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+        issued: ryeos_node_runtime::identity::Issuance::passed_on(
+            ryeos_node_runtime::grant_body::test_identity(),
+            &"9".repeat(64),
+        ),
     }
 }
 
@@ -147,7 +151,7 @@ pub fn remote_grant(
 /// Write every planted grant for one service's capabilities.
 pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
     let far = || GrantExpiry::At(4_102_444_800);
-    local_grant(state, &keys.operator, &["*".to_owned()], GrantExpiry::Never);
+    local_grant(state, &keys.operator, &["*".to_owned()], GrantExpiry::None);
     local_grant(state, &keys.exact, caps, far());
     local_grant(state, &keys.none, &[], far());
     local_grant(state, &keys.other, caps, far());

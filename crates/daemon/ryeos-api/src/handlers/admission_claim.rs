@@ -232,6 +232,13 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             &fingerprint,
             Some(claim_digest),
         ),
+        ryeos_node_runtime::identity::Issuance::admission(
+            super::grant_terms::node_identity(&state)?,
+            format!(
+                "admission:{}",
+                token_hash.chars().take(12).collect::<String>()
+            ),
+        ),
     )?;
 
     consume_token_file(&token_path)?;
@@ -241,8 +248,8 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     // membership class. A failed write gives the token back.
     // The class is kept with the key's principal, so it outlives the key: a
     // key that cannot be attributed to a principal is not admitted.
-    let principal = match state.engine.trust_store.owner_for(&fingerprint) {
-        Ok(owner) => owner.principal.to_string(),
+    let holder = match state.engine.trust_store.owner_for(&fingerprint) {
+        Ok(owner) => owner.principal,
         Err(error) => {
             restore_token_file(&token_path);
             return Err(HandlerError::Internal(format!(
@@ -256,7 +263,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &state.identity,
         &fingerprint,
         &token.membership_class,
-        &principal,
+        &holder.to_string(),
     ) {
         restore_token_file(&token_path);
         return Err(HandlerError::Internal(format!("{error:#}")));
@@ -282,12 +289,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &auth_dir,
         &fingerprint,
         &key_b64,
-        &scopes,
-        &label,
-        &format!(
-            "admission:{}",
-            token_hash.chars().take(12).collect::<String>()
-        ),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(holder, label.as_str(), &scopes),
         &created_at,
         &terms,
         state.identity.signing_key(),

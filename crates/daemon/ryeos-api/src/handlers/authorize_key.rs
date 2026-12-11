@@ -159,7 +159,9 @@ pub async fn handle(
         ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
+        super::grant_terms::caller_passed_on(&state, &ctx)?,
     )?;
+    let holder = super::grant_terms::identity_of(&state, &fingerprint)?;
     // Grants live where the authenticator reads them.
     let auth_dir = state.config.authorized_keys_dir.clone();
 
@@ -167,9 +169,11 @@ pub async fn handle(
         &auth_dir,
         &fingerprint,
         &key_b64,
-        &normalized,
-        &req.label,
-        &ctx.fingerprint,
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            holder,
+            req.label.as_str(),
+            &normalized,
+        ),
         &now,
         &terms,
         state.identity.signing_key(),

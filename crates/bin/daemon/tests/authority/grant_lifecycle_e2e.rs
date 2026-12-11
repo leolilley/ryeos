@@ -99,6 +99,10 @@ fn plant_grant(
         &GrantTerms {
             expires_at,
             authorized_by: AuthorizedBy::principal_request(&granter, None),
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                ryeos_node_runtime::grant_body::test_identity(),
+                &granter,
+            ),
         },
         &fixture.node,
     )?;

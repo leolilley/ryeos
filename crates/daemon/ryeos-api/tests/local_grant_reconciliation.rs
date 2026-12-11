@@ -92,7 +92,7 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(grant.scopes.len(), 2);
+    assert_eq!(grant.gate_scopes().len(), 2);
     assert!(
         grant
             .scopes

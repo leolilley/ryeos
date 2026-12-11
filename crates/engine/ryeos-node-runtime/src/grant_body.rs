@@ -150,6 +150,19 @@ impl Issuance {
         Self::admission(node_identity, GENESIS_EVIDENCE)
     }
 
+    /// For fixtures written before grants recorded how they were issued: a
+    /// key fingerprint (bare or `fp:`) passed the grant on, any other text is
+    /// the evidence of an admission. The issuer is [`test_identity`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_tests(granted_by: &str) -> Self {
+        let bare = granted_by.strip_prefix("fp:").unwrap_or(granted_by);
+        if is_lower_sha256_hex(bare) {
+            Self::passed_on(test_identity(), bare)
+        } else {
+            Self::admission(test_identity(), granted_by)
+        }
+    }
+
     /// Whether the key `key` (bare hex or `fp:<hex>`) passed this grant on.
     pub fn was_passed_on_by(&self, key: &str) -> bool {
         let bare = key.strip_prefix("fp:").unwrap_or(key);

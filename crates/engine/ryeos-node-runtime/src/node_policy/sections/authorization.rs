@@ -110,7 +110,7 @@ impl NodeAuthorizationPolicy {
     /// The expiry of a grant of `class` issued at `now` (Unix seconds) for
     /// `requested_secs`, or for the class maximum when none is requested.
     /// Refuses a lifetime above the class maximum or of zero seconds. The
-    /// result is never [`GrantExpiry::Never`]: only the node's configured
+    /// result is never [`GrantExpiry::None`]: only the node's configured
     /// operator grant is issued without an end, and not through policy.
     pub fn expiry_for(
         &self,

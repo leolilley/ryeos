@@ -28,7 +28,6 @@ pub const REQUEST_PREDATES_NODE_START: &str = "request_predates_node_start";
 pub struct Principal {
     pub fingerprint: String,
     pub scopes: Vec<String>,
-    pub owner: String,
     pub principal_class: AuthorizedKeyPrincipalClass,
     pub authenticated_site_id: Option<String>,
     pub grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority,
@@ -110,7 +109,6 @@ static REPLAY_GUARD: LazyLock<Mutex<ReplayGuard>> =
 pub(crate) struct AuthorizedKey {
     public_key: VerifyingKey,
     scopes: Vec<String>,
-    owner: String,
     principal_class: AuthorizedKeyPrincipalClass,
     configured_origin_site_id: Option<String>,
     source_file_hash: String,
@@ -182,8 +180,7 @@ fn load_authorized_key_unjudged(
     .ok_or_else(|| anyhow::anyhow!("unknown principal"))?;
     Ok(AuthorizedKey {
         public_key: grant.public_key,
-        scopes: grant.scopes.clone(),
-        owner: grant.owner.clone(),
+        scopes: grant.gate_scopes(),
         principal_class: grant.principal_class,
         configured_origin_site_id: grant.configured_origin_site_id.clone(),
         source_file_hash: grant.source_file_hash.clone(),
@@ -638,7 +635,7 @@ pub(crate) fn verify_request(
         .grant
         .ensure_unexpired(lillux::time::unix_secs_now())
         .map_err(RequestAuthError::Grant)?;
-    if auth_key.grant.expires_at == GrantExpiry::Never {
+    if auth_key.grant.expires_at == GrantExpiry::None {
         let configured_operator = OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| format!("load configured operator identity: {error:#}"))?;
         if configured_operator.fingerprint() != fingerprint {
@@ -755,7 +752,6 @@ pub(crate) fn verify_request(
         fingerprint: fingerprint.to_string(),
         scopes,
         member_class,
-        owner: auth_key.owner,
         principal_class: auth_key.principal_class,
         authenticated_site_id,
         grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -893,7 +889,8 @@ fn verify_delegated(
         return Err(refuse(DelegationError::Revoked { digest }));
     }
 
-    let scopes = delegation_lib::intersect_scopes(&principal_grant.scopes, &signed.body.scopes);
+    let scopes =
+        delegation_lib::intersect_scopes(&principal_grant.gate_scopes(), &signed.body.scopes);
     let (member_class, scopes) =
         judge_membership(state, &principal_grant.grant, delegator_fingerprint, scopes)?;
 
@@ -916,7 +913,6 @@ fn verify_delegated(
         fingerprint: delegator_fingerprint.to_owned(),
         scopes,
         member_class,
-        owner: principal_grant.owner,
         principal_class: AuthorizedKeyPrincipalClass::RemotePrincipal,
         authenticated_site_id: Some(forwarding_site_id.to_owned()),
         grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -1109,7 +1105,7 @@ mod tests {
             "loaded public key fingerprint must match"
         );
         assert_eq!(loaded.scopes, scopes, "loaded scopes must match");
-        assert_eq!(loaded.owner, "test-round-trip");
+        assert_eq!(loaded.grant.label(), "test-round-trip");
 
         // Defense in depth: loaded scopes must actually satisfy a real
         // handler's required cap when fed to the authorizer.
@@ -2207,6 +2203,10 @@ mod tests {
                     &"a".repeat(64),
                     None,
                 ),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &"a".repeat(64),
+                ),
             },
             state.identity.signing_key(),
         )
@@ -2707,7 +2707,10 @@ mod tests {
                     .collect::<Vec<_>>(),
             ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             state.identity.signing_key(),
         )
         .unwrap();
@@ -3072,7 +3075,10 @@ mod tests {
                 &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
             ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(&granted_by),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             "site:peer",
             state.identity.signing_key(),
         )
@@ -3100,8 +3106,14 @@ mod tests {
             grant.principal_class,
             AuthorizedKeyPrincipalClass::RemotePrincipal
         );
-        grant.granted_by = retain_claimed_token(&state, "token-principal", 2, None, "");
-        let scopes = grant.scopes.clone();
+        grant.issued = ryeos_node_runtime::identity::Issuance::for_tests(&retain_claimed_token(
+            &state,
+            "token-principal",
+            2,
+            None,
+            "",
+        ));
+        let scopes = grant.gate_scopes();
         let error = judge_membership(&state, &grant, &fp, scopes)
             .expect_err("a classless remote_principal token grant is refused");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));

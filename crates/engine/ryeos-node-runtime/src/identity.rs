@@ -753,6 +753,21 @@ struct RetainedAuthorizedKeyGrantBody {
     authorized_by: AuthorizedBy,
 }
 
+/// The identity the key `key` (bare hex or `fp:<hex>`) acts for on this node,
+/// from the node's ownership resolver: the holder of a grant written for that
+/// key, or the issuer of a grant the key passes on.
+pub fn identity_of_key(trust: &ryeos_engine::trust::TrustStore, key: &str) -> Result<PrincipalId> {
+    trust
+        .owner_for(key)
+        .map(|owner| owner.principal)
+        .map_err(|refusal| {
+            anyhow::anyhow!(
+                "{}: the identity key {key} acts for cannot be resolved on this node",
+                refusal.code()
+            )
+        })
+}
+
 /// One node-signed authorized-key grant after exact descriptor-relative read,
 /// signature verification, subject binding, and canonical scope validation.
 #[derive(Debug, Clone)]
@@ -802,6 +817,12 @@ impl VerifiedAuthorizedKeyGrant {
     /// the gate admits less than the grant says and never more.
     pub fn gate_scopes(&self) -> Vec<String> {
         self.content.gate_scopes()
+    }
+
+    /// What an admission was made under (`admission:<token>`, the
+    /// self-enrolment evidence, `genesis`), or empty for a passed-on grant.
+    pub fn evidence(&self) -> &str {
+        self.issued.evidence.as_deref().unwrap_or("")
     }
 
     /// The grant's display label.
