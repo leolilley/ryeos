@@ -187,13 +187,13 @@ Detector: none: a reader of an existing record whose schema id is unchanged; a r
 
 ### version crates/engine/ryeos-engine/src/authority/trust/principal_record.rs::PRINCIPAL_EVENT_SCHEMA
 
-Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. An `add_key` event states where the added key is held, `custody`: `file`, `hardware_store`, `browser_non_extractable` or `node_volume_file`, covered by the event digest; one without it is refused with `principal_record_custody_missing` and an unknown value with `principal_record_custody_unknown`. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
+Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. An `add_key` event states where the added key is held, `custody`: `file`, `hardware_store`, `browser_non_extractable` or `node_volume_file`, covered by the event digest; one without it is refused with `principal_record_custody_missing` and an unknown value with `principal_record_custody_unknown`. Every record also carries the root key's signed inception, `inception` (`ryeos/principal-record-inception/v1`): it names the principal and the root key and states the root key's `custody` from the same values, signed by the root key. The first event's `previous`, and the head of a record with no events, is the inception's digest. A record without it is refused with `principal_record_inception_missing`; one naming another principal, another key or another schema with `principal_record_inception_malformed`; one not signed by the root key with `principal_record_inception_signature`; and a missing or unknown root custody with `principal_record_custody_missing` or `principal_record_custody_unknown` at event 0. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
 
 Detector: D8
 Operator steps:
 1. Stop the node: `ryeos stop --app-root <app>`.
 2. Move the pinned records aside: `<app>/.ryeos/node/trust/principals/`.
-3. Start the node, then have each person issue their principal record again with this release and pin it with `ryeos trust principal pin`.
+3. Start the node, then have each person issue their principal record again with this release, with its signed inception, and pin it with `ryeos trust principal pin`.
 
 ### version crates/engine/ryeos-engine/src/authority/trust/principal_pin.rs::PRINCIPAL_PIN_SCHEMA
 
