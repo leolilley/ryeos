@@ -309,26 +309,22 @@ async fn a_project_the_caller_never_pushed_is_refused() {
         .expect("start rig");
     push_head(&rig).await;
 
-    let outcome = launch_with(
+    let refused = launch_with(
         &rig,
         "never-pushed",
         DIRECTIVE_REF,
         json!({ "model": DIRECTIVE_REF }),
         json!({"name": "probe"}),
     )
-    .await;
-    if let Err(refused) = &outcome {
-        eprintln!("REFUSED_LAUNCH: {refused:#}");
-    }
-    if let Ok(thread_id) = outcome {
-        let (status, _) = wait_terminal(&rig.h, &thread_id, MAX_WAIT).await;
-        assert_ne!(
-            status,
-            "completed",
-            "{}",
-            thread_detail(&rig.h, &thread_id, 4000).await
-        );
-    }
+    .await
+    .expect_err("a project the caller never pushed has no head to run on");
+    let refused = format!("{refused:#}");
+    assert!(refused.contains("409"), "{refused}");
+    assert!(refused.contains("project_source_push_first"), "{refused}");
+    assert!(
+        refused.contains("no pushed HEAD for project 'never-pushed'"),
+        "{refused}"
+    );
     assert!(
         rig.stub.requests().await.is_empty(),
         "no model request on a refused source"
@@ -366,11 +362,12 @@ async fn a_follow_child_and_a_detached_child_keep_the_pushed_head() {
         }
         assert!(
             std::time::Instant::now() < give_up,
-            "the children never finished under {root}: {:?}",
+            "the children never finished under {root}: {:?} {}",
             listed
                 .iter()
                 .map(|t| (&t.item_ref, &t.status))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
+            thread_detail(&rig.h, &root, 3000).await
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
