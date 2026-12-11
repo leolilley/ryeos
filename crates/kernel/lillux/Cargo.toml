@@ -72,6 +72,11 @@ harness = false
 name = "attachment_custody_cap"
 path = "tests/attachment_custody_cap.rs"
 
+# maps child descriptors onto the lowest free descriptor numbers of its own process, and descriptor numbers are process-global: any other test opening a file in the same process takes a number it is about to map.
+[[test]]
+name = "attachment_mapping_floor"
+path = "tests/attachment_mapping_floor.rs"
+
 # spawns and kills attached child processes (parent-death signal, kill) and takes the process-wide fork lease.
 [[test]]
 name = "attachment_process"
