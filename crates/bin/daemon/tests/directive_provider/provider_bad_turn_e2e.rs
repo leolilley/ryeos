@@ -681,6 +681,18 @@ fn empty_policy(max_consecutive: u32) -> String {
     )
 }
 
+/// The provider entry's reasoning capture, so a reply's reasoning reaches the
+/// runtime as a reasoning part.
+const REASONING_CAPTURE: &str =
+    "reasoning:\n  capture:\n    - {id: text, kind: text_delta, fields: [reasoning_content]}\n";
+
+/// Reasoning-only replies that report no output tokens.
+fn zero_token_empty_step(repeat: u32) -> String {
+    format!(
+        "  - repeat: {repeat}\n    reasoning: \"EMPTY_REPLY_REASONING\"\n    usage: {{ prompt_tokens: 10, completion_tokens: 0 }}\n"
+    )
+}
+
 /// A reply holding only reasoning: no text, no call, a normal stop.
 fn empty_step(repeat: u32) -> String {
     format!("  - repeat: {repeat}\n    reasoning: \"EMPTY_REPLY_REASONING\"\n")
@@ -789,6 +801,7 @@ async fn a_reasoning_only_reply_gets_its_own_message_and_a_blank_one_gets_the_sh
         RigOptions {
             exec_yaml: Some(execution("")),
             provider_top_extra: policy,
+            provider_schemas_extra: REASONING_CAPTURE.to_string(),
             ..RigOptions::default()
         },
     )
@@ -812,7 +825,7 @@ async fn a_reasoning_only_reply_gets_its_own_message_and_a_blank_one_gets_the_sh
 
 #[tokio::test(flavor = "multi_thread")]
 async fn repeated_empties_with_no_output_end_the_run_at_the_declared_count() {
-    let script = format!("steps:\n{}", empty_step(5));
+    let script = format!("steps:\n{}", zero_token_empty_step(5));
     let policy = format!("{}  repeat_end_after: 2\n", empty_policy(3));
     let rig = start_rig(
         &script,
