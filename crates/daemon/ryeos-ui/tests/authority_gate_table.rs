@@ -458,7 +458,9 @@ fn header() -> String {
      # Probe cells, per grant shape of authority_answer_table.yaml: admit;\n\
      # refuse:<code> (the check's typed refusal; untyped when it carries no\n\
      # code; false when the check answers no); before:<code> (the node's\n\
-     # signed-request verifier refuses the request, so no check runs).\n\
+     # signed-request verifier refuses the request, so no check runs);\n\
+     # not_judged (membership does not judge the caller's grant, so the check\n\
+     # leaves it to the others).\n\
      # A callee that judges another credential has one cell per case.\n\
      #\n\
      # A family row that changes a check edits its rows in the same branch:\n\

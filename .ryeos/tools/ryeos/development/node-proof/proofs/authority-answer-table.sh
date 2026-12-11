@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T14:17:23Z:c02fd543fec59db37bd2f4827dbec03a5b162c972c18edd7b90ce3d6d20644c3:YTRkdBpAnl9WKacq3J+sediVNiH87kaUlark2QqvnL3Fg3LySh1JUVuICJEneGLWn8rG0VkYA/yhyGHxUJk4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T14:54:47Z:4a35733d3e394dc5e76fff989b99f6cbd5b3e61ed64331ee2a38d412e6f811dd:eQ90OL/nx0vxxSDSNCgHzk6HNqKu3l1wcLInefWN7rI47E/H6O7IxFr1ObU0IarudZcUdQXiAZ0ue3B5mXiCDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -134,13 +134,27 @@ grant forwarder "$attest_scope" --remote-node-origin-site-id "$site"
 # g05: the operator's principal record with the second key added, pinned.
 operator_pem="$app_root/.ryeos/node/operator/signing/private_key.pem"
 [[ -f "$operator_pem" ]] || { note "FAIL no operator key at $operator_pem"; exit 1; }
-python3 -I - "$operator_pem" "$work/second.pem" "$work" >"$work/record.head" <<'PY'
+python3 -I - "$operator_pem" "$work/second.pem" "$work" >"$work/record.head" 2>"$work/record.err" <<'PY' \
+    || { note "FAIL writing the operator's record: $(tail -c 600 "$work/record.err")"; exit 1; }
 import base64, hashlib, json, subprocess, sys, tempfile
-operator_pem, second_pem, work = sys.argv[1:4]
+node_pem, second_pem, work = sys.argv[1:4]
+# The node writes its key as PKCS#8 v2 (the public key included), which this
+# runner's OpenSSL does not read; the same seed is rewritten as PKCS#8 v1.
+text = open(node_pem).read()
+der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
+at = der.find(bytes.fromhex("04220420"))
+if at < 0:
+    sys.exit("the operator key is not an Ed25519 PKCS#8 key")
+seed = der[at + 4:at + 36]
+v1 = bytes.fromhex("302e020100300506032b657004220420") + seed
+operator_pem = f"{work}/operator.pem"
+with open(operator_pem, "w") as out:
+    out.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(v1).decode() + "\n-----END PRIVATE KEY-----\n")
 def raw_public(pem):
-    der = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
-                         capture_output=True, check=True).stdout
-    return der[-32:]
+    run = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"], capture_output=True)
+    if run.returncode:
+        sys.exit(f"openssl could not read {pem}: {run.stderr.decode(errors='replace')[-400:]}")
+    return run.stdout[-32:]
 def sign(pem, text):
     with tempfile.NamedTemporaryFile(dir=work) as message:
         message.write(text.encode())
