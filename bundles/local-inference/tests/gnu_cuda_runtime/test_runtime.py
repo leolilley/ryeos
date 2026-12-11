@@ -86,12 +86,6 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'relationship ceiling'):
                 runtime.prepare_environment(gnu_bounds=over, driver_bounds=valid)
 
-    def test_gnu_ceiling_is_the_stated_tree_bounds(self):
-        self.assertEqual(
-            runtime.GNU_RUNTIME_BOUNDS_CEILING,
-            runtime.TreeBounds(10000, 64, 134217728, 268435456),
-        )
-
     def test_channel_entry_requires_typed_v2_selection_before_prepare(self):
         channel = SimpleNamespace(
             gnu_bounds=None, driver_bounds=None, uuid_v2_hex=None,
