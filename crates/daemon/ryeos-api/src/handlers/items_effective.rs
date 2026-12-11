@@ -378,9 +378,6 @@ fn read_launch_digest(
     Ok(None)
 }
 
-/// Map typed engine errors to HTTP-appropriate handler errors with
-/// stable error codes. Renderers can branch on these instead of
-/// parsing error messages.
 /// The structured 422 for a contract violation. `code` is `contract_violation`
 /// for a composed value and `source_contract_violation` for a source value,
 /// which also names the layer the item was read from.
@@ -434,6 +431,9 @@ fn contract_violation_error(
     }
 }
 
+/// Map typed engine errors to HTTP-appropriate handler errors with
+/// stable error codes. Renderers can branch on these instead of
+/// parsing error messages.
 fn map_engine_error(e: EngineError) -> HandlerError {
     match &e {
         EngineError::EffectiveItemNotFound { canonical_ref: _ } => HandlerError::NotFound,

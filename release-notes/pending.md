@@ -116,6 +116,7 @@ Signing an item whose content starts with a signing-domain line (for example `ry
 A kind schema may declare `source_value_contract`, the shape an item's parsed source value must have before composition. An item that breaks it is refused with the new code `source_contract_violation`, which names the item, the layer it was read from (project, bundle or node) and the field. The composed check and its `contract_violation` code are unchanged, and a kind without a source contract is checked exactly as before.
 
 Detector: none: a new refusal for kinds that declare the new key; no shipped kind declares it yet, and a signed schema's content hash changes only when its own file does
+Operator steps: none
 
 ## Node requirement refusal codes
 
