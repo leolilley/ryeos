@@ -3026,7 +3026,14 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `currency`), so a stored capsule of schema 43 no longer decodes. Any
 // earlier-epoch store is a predecessor and is reset without decoding:
 // `--schema-cut-from <stored epoch> --schema-cut-to 156`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 156;
+//
+// Epoch 157: a thread's later inputs are recorded as `cognition_in` with
+// origin `input`, where earlier stores recorded origin `operator`. No reader
+// takes the old origin, so a store holding it would show old inputs as
+// unknown and count old follow-ups toward the chain depth; any earlier-epoch
+// store is a predecessor and is reset without decoding:
+// `--schema-cut-from <stored epoch> --schema-cut-to 157`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 157;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
