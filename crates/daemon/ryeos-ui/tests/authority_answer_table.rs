@@ -764,6 +764,9 @@ async fn live_rows(
     for service in services {
         let this_family = service.id.split('/').next().unwrap_or_default();
         if served >= SERVICES_PER_NODE && this_family != family {
+            // One native test state per thread at a time: the old node goes
+            // before the next opens.
+            drop(node);
             node = plant_node(services);
             served = 0;
         }
