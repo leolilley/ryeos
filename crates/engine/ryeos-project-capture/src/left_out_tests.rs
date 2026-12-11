@@ -152,3 +152,26 @@ fn the_report_is_sorted_by_path() {
     sorted.sort_unstable();
     assert_eq!(paths, sorted);
 }
+
+#[test]
+fn a_folder_the_sync_list_no_longer_names_is_reported_as_left_out() {
+    let run = capture(
+        &[".ryeos/knowledge/a.md", ".ryeos/config/agent/agent.yaml"],
+        &[],
+    );
+    assert!(
+        !run.shipped
+            .iter()
+            .any(|path| path.starts_with(".ryeos/config/agent")),
+        "{:?}",
+        run.shipped
+    );
+    assert!(
+        run.left_out
+            .iter()
+            .any(|left| left.path.starts_with(".ryeos/config/agent")
+                && left.reason == LeftOutReason::NotInSyncInclude),
+        "{:?}",
+        run.left_out
+    );
+}

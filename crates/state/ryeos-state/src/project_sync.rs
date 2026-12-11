@@ -423,7 +423,7 @@ impl SyncInclude {
         Self::new(entries)
     }
 
-    /// The 18 rows the core bundle's manifest composes to, for tests that need
+    /// The 17 rows the core bundle's manifest composes to, for tests that need
     /// a populated table without composing one from bundles.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests() -> Self {
@@ -443,7 +443,6 @@ impl SyncInclude {
                 ".ryeos/revisions",
                 ".ryeos/node/engine/kinds",
                 ".ryeos/node/commands",
-                ".ryeos/config/agent",
                 ".ryeos/config/execution",
                 ".ryeos/config/directive-runtime",
                 ".ryeos/config/ryeos-runtime",
@@ -469,7 +468,7 @@ impl SyncInclude {
     }
 
     /// True when `rel_dir` is a proper path-segment ancestor of some entry's
-    /// root, such as `.ryeos` or `.ryeos/config` above `.ryeos/config/agent`.
+    /// root, such as `.ryeos` or `.ryeos/config` above `.ryeos/config/execution`.
     /// A directory walk must descend through such a directory to reach the
     /// roots below it.
     pub fn is_ancestor_of_a_root(&self, rel_dir: &str) -> bool {
@@ -1433,7 +1432,6 @@ mod tests {
             (".ryeos/revisions", SyncIncludeShape::Directory),
             (".ryeos/node/engine/kinds", SyncIncludeShape::Directory),
             (".ryeos/node/commands", SyncIncludeShape::Directory),
-            (".ryeos/config/agent", SyncIncludeShape::Directory),
             (".ryeos/config/execution", SyncIncludeShape::Directory),
             (
                 ".ryeos/config/directive-runtime",
@@ -1452,7 +1450,7 @@ mod tests {
             .collect();
         assert_eq!(actual, expected, "the table is ordered by root");
         assert!(table.entries().iter().all(|e| e.materialize_to_project));
-        assert_eq!(table.materialized().count(), 18);
+        assert_eq!(table.materialized().count(), 17);
     }
 
     fn refusal(entries: Vec<SyncIncludeEntry>) -> String {
@@ -1607,7 +1605,7 @@ mod tests {
             &[(
                 "core".to_owned(),
                 decls(
-                    "- kind: tool\n- root: .ryeos/manifest.yaml\n  shape: file\n- root: .ryeos/config/agent\n  shape: directory\n  materialize_to_project: false\n",
+                    "- kind: tool\n- root: .ryeos/manifest.yaml\n  shape: file\n- root: .ryeos/config/execution\n  shape: directory\n  materialize_to_project: false\n",
                 ),
             )],
             &kinds,
@@ -1621,7 +1619,11 @@ mod tests {
         assert_eq!(
             roots,
             vec![
-                (".ryeos/config/agent", SyncIncludeShape::Directory, false),
+                (
+                    ".ryeos/config/execution",
+                    SyncIncludeShape::Directory,
+                    false
+                ),
                 (".ryeos/manifest.yaml", SyncIncludeShape::File, true),
                 (".ryeos/tools", SyncIncludeShape::Directory, true),
             ]
