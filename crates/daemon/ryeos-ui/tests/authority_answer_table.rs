@@ -763,7 +763,10 @@ async fn live_rows(
             let (cell, detail) = call(&api, signer, forwarder, sent).await;
             if *shape == "g01_full" {
                 details.insert(service.id.clone(), detail);
-            } else if cell.starts_with("refuse:status_") && bare_shown < BARE_SHOWN {
+            } else if cell.starts_with("refuse:status_")
+                && cell != "refuse:status_401"
+                && bare_shown < BARE_SHOWN
+            {
                 // A refusal with no code names no check: show its body.
                 bare_shown += 1;
                 println!("bare refusal {} {shape}: {cell}: {detail}", service.id);
