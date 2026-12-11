@@ -14,8 +14,9 @@ use crate::stub_rig;
 
 use std::time::Duration;
 
-use serde_json::Value;
-use stub_rig::{RigOptions, chain_event_list, launch_on, start_rig, wait_terminal};
+use ryeosd::test_support::build_signed_headers_for_bytes;
+use serde_json::{Value, json};
+use stub_rig::{DIRECTIVE_REF, RigOptions, chain_event_list, launch_on, start_rig, wait_terminal};
 
 const MAX_WAIT: Duration = Duration::from_secs(120);
 
@@ -47,15 +48,57 @@ fn nudge_inputs(events: &[(String, String, Value)]) -> Vec<&Value> {
         .collect()
 }
 
+/// Launch the probe directive and wait for its terminal answer, which carries
+/// the run's warnings and outputs.
+async fn launch_and_wait(rig: &stub_rig::Rig) -> Value {
+    let path = "/execute/launch";
+    let body = json!({
+        "item_ref": DIRECTIVE_REF,
+        "launch_id": format!("L-{}", uuid::Uuid::new_v4().simple()),
+        "ref_bindings": { "model": DIRECTIVE_REF },
+        "project_path": rig.project_str(),
+        "parameters": { "name": "probe" },
+        "execution_policy": json!(ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Wait
+        )),
+    });
+    let bytes = serde_json::to_vec(&body).expect("encode launch");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{path}", rig.h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in build_signed_headers_for_bytes(
+        rig.h.user_key.as_ref().expect("user key"),
+        rig.h.node_key.as_ref().expect("node key"),
+        "POST",
+        path,
+        &bytes,
+    ) {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send launch");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    response.json().await.expect("launch answer")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_nudge_is_one_extra_turn_then_the_run_settles_success_with_no_outputs() {
     let script = "steps:\n  - repeat: 4\n    text: done\n";
     let rig = start_rig(script, options(NUDGE_ON_WITH_OUTPUTS))
         .await
         .expect("start rig");
-    let id = launch_on(&rig).await.expect("launch");
-    let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
-    assert_eq!(status, "completed", "the nudge is never enforcement");
+    let body = launch_and_wait(&rig).await;
+    let result = body.get("result").unwrap_or(&body);
+    assert_eq!(
+        result["status"], "completed",
+        "the nudge is never enforcement: {body:#}"
+    );
+    assert_eq!(result["outputs"], json!({}), "{body:#}");
+    let warnings = result["warnings"].to_string();
+    assert!(
+        warnings.contains("were never emitted via directive_return"),
+        "{body:#}"
+    );
     let bodies = rig.stub.request_bodies().await;
     assert_eq!(
         bodies.len(),
@@ -69,26 +112,12 @@ async fn a_nudge_is_one_extra_turn_then_the_run_settles_success_with_no_outputs(
         "{}",
         bodies[1]["messages"]
     );
-    let events = chain_event_list(&rig.h, &id).await;
+    let id = result["thread_id"]
+        .as_str()
+        .or_else(|| body["thread_id"].as_str())
+        .expect("the answer names the thread");
+    let events = chain_event_list(&rig.h, id).await;
     assert_eq!(nudge_inputs(&events).len(), 1);
-    let record = rig
-        .h
-        .get_thread(&id)
-        .await
-        .ok()
-        .flatten()
-        .map(|record| record.to_string())
-        .unwrap_or_default();
-    assert!(record.contains("success"), "{record}");
-    let recorded = events
-        .iter()
-        .map(|(_, _, payload)| payload.to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        recorded.contains("were never emitted via directive_return"),
-        "{recorded}"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
