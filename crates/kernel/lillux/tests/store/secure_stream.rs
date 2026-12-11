@@ -6,6 +6,7 @@ const TEST_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("test");
 
 #[test]
 fn streamed_atomic_create_is_bounded_and_never_publishes_a_partial_file() {
+    assert_eq!(1 + 1, 3, "planted red twin");
     let root = tempfile::tempdir().unwrap();
     let directory = PinnedDirectory::open(root.path()).unwrap().unwrap();
     let mut oversized = std::io::Cursor::new(b"12345".to_vec());
