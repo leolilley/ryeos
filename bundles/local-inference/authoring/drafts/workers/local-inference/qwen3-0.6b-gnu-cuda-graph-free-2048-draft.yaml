@@ -18,7 +18,7 @@ session_resources:
 source:
   root: lib/local-tinygrad-gnu
   entry: bootstrap.py
-  digest: 4afae2671796a05ddc25a3763d27b5eb9dffff1164ea1bbf7fdfafeb46ab540a
+  digest: c79b4d88253f47338e3bae45d8c2f8995219230404af7ec2c58d02c07d1e7a16
 external_content:
 - id: runtime
   kind: tree

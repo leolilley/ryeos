@@ -16,7 +16,7 @@ The [Linux loader documentation](https://www.man7.org/linux/man-pages/man8/ld-li
 describes direct loader invocation and library-path precedence. Inference:
 this may avoid the interpreter's fixed PT_INTERP for that invocation. It does
 not establish transitive loading, Python startup identity, compiler-child
-execution, or compatibility with the actual Modal driver.
+execution, or compatibility with the actual cloud GPU host's driver.
 
 Each qualification attempt must bind the admitted verifier, selected GNU
 product and its destination-local witness, immutable realization descriptors,
