@@ -378,6 +378,11 @@ covers = ["ryeos-api", "ryeos-engine", "ryeos-handler-bins", "ryeos-handler-prot
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
+[tests.handler_route_hmac_e2e]
+covers = ["ryeos-api", "ryeos-engine"]
+paths = ["crates/daemon/ryeos-api/src/routes/**"]
+authority = true
+
 [tests.handler_route_http_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-handler-bins", "ryeos-handler-protocol", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-api/src/routes/**", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]

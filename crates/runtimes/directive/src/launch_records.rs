@@ -92,11 +92,11 @@ pub fn launch_inputs(
     inputs
 }
 
-/// An operator's follow-up stimulus on a continued chain. Pinned: it is the
+/// A follow-up input on a continued chain. Pinned: it is the
 /// new task of this chain, so a long chain's successors keep it as they keep
 /// the original task.
-pub fn operator_follow_up_input(text: &str) -> CognitionInput {
-    CognitionInput::text("operator", text).pinned()
+pub fn follow_up_input(text: &str) -> CognitionInput {
+    CognitionInput::text("input", text).pinned()
 }
 
 /// The messages a recorded input becomes: the user message, then the
@@ -160,9 +160,9 @@ mod tests {
     }
 
     #[test]
-    fn an_operator_follow_up_is_pinned() {
-        let input = operator_follow_up_input("next");
-        assert_eq!(input.origin, "operator");
+    fn a_follow_up_is_pinned() {
+        let input = follow_up_input("next");
+        assert_eq!(input.origin, "input");
         assert!(input.pinned);
     }
 
