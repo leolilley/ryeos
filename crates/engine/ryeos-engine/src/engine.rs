@@ -372,6 +372,16 @@ fn resolution_error_to_engine(
             canonical_ref: item_ref,
             report,
         },
+        ResolutionError::SourceValueContractViolation {
+            item_ref,
+            layer,
+            report,
+            ..
+        } => EngineError::SourceValueContractViolation {
+            canonical_ref: item_ref,
+            layer: layer.as_str().to_owned(),
+            report,
+        },
         other => EngineError::EffectiveItemCompositionFailed {
             canonical_ref: requested_root.to_string(),
             reason: other.to_string(),

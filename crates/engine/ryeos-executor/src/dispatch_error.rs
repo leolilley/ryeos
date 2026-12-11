@@ -396,6 +396,19 @@ pub enum DispatchError {
         warning_count: usize,
         details: ContractViolationDetails,
     },
+    /// The item's parsed source value breaks its kind's source contract,
+    /// before composition. Names the item and the layer it was read from;
+    /// `details` carries the per-field violations.
+    #[error(
+        "source contract violation: `{canonical_ref}` in the {layer} layer ({error_count} errors, {warning_count} warnings)"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        error_count: usize,
+        warning_count: usize,
+        details: ContractViolationDetails,
+    },
     /// The daemon cannot prove that a previously reserved hook action is safe
     /// to issue again, or the durable identity/response record drifted. This is
     /// always fatal and non-retryable: retrying could duplicate an external
@@ -638,6 +651,7 @@ impl DispatchError {
             | Self::ProjectionInvariant { .. }
             | Self::InvalidLaunchMode { .. }
             | Self::ComposedValueContractViolation { .. }
+            | Self::SourceValueContractViolation { .. }
             | Self::UnknownTargetSite { .. }
             | Self::TargetSiteUnsupported { .. }
             | Self::TargetSiteResolutionFailed { .. } => StatusCode::BAD_REQUEST,
@@ -762,6 +776,7 @@ impl DispatchError {
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
+            Self::SourceValueContractViolation { .. } => "source_contract_violation",
             Self::UnknownTargetSite { .. } => "unknown_target_site",
             Self::TargetSiteUnsupported { .. } => "target_site_unsupported",
             Self::TargetSiteResolutionFailed { .. } => "target_site_resolution_failed",
@@ -1289,6 +1304,24 @@ mod tests {
             details: sample_details(),
         };
         assert_eq!(e.code(), "contract_violation");
+    }
+
+    #[test]
+    fn source_contract_violation_has_its_own_code_and_a_bad_request_status() {
+        let e = DispatchError::SourceValueContractViolation {
+            canonical_ref: "work:foo/bar".to_string(),
+            layer: "project".to_string(),
+            error_count: 1,
+            warning_count: 0,
+            details: sample_details(),
+        };
+        assert_eq!(e.code(), "source_contract_violation");
+        assert_eq!(e.http_status(), StatusCode::BAD_REQUEST);
+        let text = e.to_string();
+        assert!(
+            text.contains("work:foo/bar") && text.contains("project layer"),
+            "{text}"
+        );
     }
 
     #[test]

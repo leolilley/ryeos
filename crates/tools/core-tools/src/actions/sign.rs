@@ -2016,6 +2016,7 @@ printf '%s\n' fixture
             execution: None,
             thread_profile: None,
             composed_value_contract: ryeos_engine::contracts::ValueShape::any_mapping(),
+            source_value_contract: None,
             composer: "handler:ryeos/core/identity".to_owned(),
             composer_config: serde_json::Value::Null,
             runtime: None,

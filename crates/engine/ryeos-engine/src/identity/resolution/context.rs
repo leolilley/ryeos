@@ -434,6 +434,20 @@ pub(crate) fn load_item_at(
         source: Box::new(source),
     })?;
 
+    // Source contract: the parsed value, before composition. A kind
+    // without one has no source check.
+    if let Some(contract) = &kind_schema.source_value_contract {
+        let report = contract.validate_instance(&parsed);
+        if !report.is_ok() {
+            return Err(ResolutionError::SourceValueContractViolation {
+                kind: ref_.kind.to_string(),
+                item_ref: ref_.to_string(),
+                layer: raw.source_space,
+                report,
+            });
+        }
+    }
+
     Ok(LoadedItem {
         source_path: raw.source_path,
         source_space: raw.source_space,
