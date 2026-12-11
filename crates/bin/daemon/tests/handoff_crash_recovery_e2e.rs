@@ -177,12 +177,13 @@ fn authorize_remote_node(
             .join("node/auth/authorized_keys"),
         &remote.node_fp(),
         &public_key,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "portable-handoff-peer",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "portable-handoff-peer",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         remote_site_id,
@@ -208,12 +209,13 @@ fn authorize_remote_principal(
             .join("node/auth/authorized_keys"),
         &fingerprint,
         &public_key,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "portable-handoff-operator",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "portable-handoff-operator",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &identity,
@@ -3293,9 +3295,10 @@ fn plant_target_abort_state(
         &auth_dir,
         &source_fingerprint,
         &source_public_key,
-        &["ryeos.execute.service.worker-placements/abort".to_owned()],
-        "handoff-source-fixture",
-        &target_fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "handoff-source-fixture",
+            &["ryeos.execute.service.worker-placements/abort".to_owned()],
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         REMOTE_SOURCE_SITE_ID,

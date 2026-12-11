@@ -175,9 +175,10 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             .join("authorized_keys"),
         &lillux::signature::compute_fingerprint(&subject),
         &base64::engine::general_purpose::STANDARD.encode(subject.as_bytes()),
-        &[LIST_CAP.to_owned()],
-        LABEL_SECRET,
-        &node,
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            LABEL_SECRET,
+            &[LIST_CAP.to_owned()],
+        ),
         common::fast_fixture::FAST_FIXTURE_TIME,
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),

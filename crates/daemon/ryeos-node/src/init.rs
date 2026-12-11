@@ -5358,9 +5358,7 @@ mod tests {
             &grants,
             &old_fp,
             &base64::engine::general_purpose::STANDARD.encode(old_key.verifying_key().as_bytes()),
-            &["*".to_string()],
-            "operator",
-            &old_fp,
+            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
             &lillux::time::iso8601_now(),
             &ryeos_node_runtime::identity::GrantTerms::operator(
                 ryeos_node_runtime::identity::AuthorizedBy::principal_request(&old_fp, None),

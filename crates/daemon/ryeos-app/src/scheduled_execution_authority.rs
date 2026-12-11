@@ -433,9 +433,10 @@ mod tests {
                 &self.auth_dir,
                 &self.principal_fp,
                 &self.principal_key_b64,
-                &scopes,
-                "scheduled principal",
-                &format!("fp:{}", "99".repeat(32)),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "scheduled principal",
+                    &scopes,
+                ),
                 created_at,
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 self.node.signing_key(),
@@ -576,9 +577,10 @@ mod tests {
             &fixture.auth_dir,
             &fixture.principal_fp,
             &fixture.principal_key_b64,
-            &[CAPABILITY.to_owned()],
-            "scheduled principal",
-            &format!("fp:{}", "99".repeat(32)),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "scheduled principal",
+                &[CAPABILITY.to_owned()],
+            ),
             "2026-11-13T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: ryeos_node_runtime::identity::GrantExpiry::At(1_000),

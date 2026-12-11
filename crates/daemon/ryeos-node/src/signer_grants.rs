@@ -238,9 +238,10 @@ mod tests {
             &rig.auth_dir,
             &fp(subject),
             &base64::engine::general_purpose::STANDARD.encode(subject.verifying_key().as_bytes()),
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "fixture",
-            granted_by,
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "fixture",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms {
                 expires_at: GrantExpiry::At(4_102_444_800),

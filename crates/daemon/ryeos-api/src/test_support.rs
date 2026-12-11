@@ -424,12 +424,13 @@ pub fn admit_key_into_class(
         &state.config.authorized_keys_dir,
         &fp,
         &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "member-test",
-        &format!("admission:{}", &hash[..12]),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "member-test",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),

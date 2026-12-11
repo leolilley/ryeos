@@ -76,9 +76,10 @@ fn plant_grant(
         &state_path.join(".ryeos/node/auth/authorized_keys"),
         &fingerprint(subject),
         &public_key_text(subject)["ed25519:".len()..],
-        &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
-        "mcp-key-fixture",
-        &granter,
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "mcp-key-fixture",
+            &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms {
             expires_at: GrantExpiry::At(4_102_444_800),

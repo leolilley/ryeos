@@ -79,9 +79,10 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
             &base64::engine::general_purpose::STANDARD,
             key.verifying_key().as_bytes(),
         ),
-        &["ryeos.fetch.item.read".to_owned()],
-        "classless",
-        &operator.principal_id(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "classless",
+            &["ryeos.fetch.item.read".to_owned()],
+        ),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
