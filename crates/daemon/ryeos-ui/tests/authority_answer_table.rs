@@ -785,8 +785,8 @@ async fn live_rows(
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
-        let body = execute_body(service, params.as_ref(), &operator_id, None);
-        let forwarded = execute_body(service, params.as_ref(), &operator_id, Some(ORIGIN_SITE));
+        let body = execute_body(service, params.as_ref(), operator_id, None);
+        let forwarded = execute_body(service, params.as_ref(), operator_id, Some(ORIGIN_SITE));
         let signers: [Option<&SigningKey>; 10] = [
             Some(&keys.operator),
             Some(&keys.exact),
@@ -807,7 +807,7 @@ async fn live_rows(
             } else {
                 &body
             };
-            let (cell, detail) = call(&api, signer, forwarder, sent).await;
+            let (cell, detail) = call(api, signer, forwarder, sent).await;
             if *shape == "g01_full" {
                 details.insert(service.id.clone(), detail);
             } else if cell.starts_with("refuse:status_")
