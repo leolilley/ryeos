@@ -61,7 +61,7 @@ config:
     done:
       node_type: return
       output:
-        outcome: "${state._outcome.outcome_kind}"
+        outcome: "staged"
 "#;
 
 fn messages(body: &Value) -> Vec<Value> {
