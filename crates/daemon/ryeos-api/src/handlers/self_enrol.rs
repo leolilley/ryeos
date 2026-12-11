@@ -1576,4 +1576,70 @@ mod tests {
             ryeos_node_runtime::node_policy::sections::self_enrolment::SELF_ENROLMENT_SCOPE_UNKNOWN
         );
     }
+
+    /// The authority gate table's probe of the membership ceiling scope test:
+    /// each case is an owner and the policy scopes judged against it; the
+    /// answers must equal the check's `today` cells in the gate table. The
+    /// caller refuses every failed case with [`NOT_ELIGIBLE`].
+    #[tokio::test]
+    async fn the_member_ceiling_scope_test_answers_as_the_gate_table_records() {
+        const GATE_TABLE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.yaml";
+        const CALLEE: &str = "self_enrol::member_ceilings_hold";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(GATE_TABLE);
+        let table: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let recorded: std::collections::BTreeMap<String, String> = table["probes"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .find(|probe| probe["callee"].as_str() == Some(CALLEE))
+            .map(|probe| serde_yaml::from_value(probe["today"].clone()).unwrap())
+            .unwrap_or_default();
+        let cell = |result: Result<(), &'static str>| match result {
+            Ok(()) => "admit".to_owned(),
+            Err(_) => format!("refuse:{NOT_ELIGIBLE}"),
+        };
+        let scopes = [SCOPE.to_owned()];
+        let mut live = std::collections::BTreeMap::new();
+        let fixture = node();
+        live.insert(
+            "owner_in_no_class".to_owned(),
+            cell(member_ceilings_hold(
+                &fixture.state,
+                &fixture.owner,
+                &scopes,
+            )),
+        );
+        drop(fixture);
+        let mut fixture = node();
+        make_member_owner(&mut fixture, &[SCOPE]);
+        live.insert(
+            "owner_class_ceiling_holds_the_scopes".to_owned(),
+            cell(member_ceilings_hold(
+                &fixture.state,
+                &fixture.owner,
+                &scopes,
+            )),
+        );
+        drop(fixture);
+        let mut fixture = node();
+        make_member_owner(&mut fixture, &["ryeos.fetch.item.*"]);
+        live.insert(
+            "owner_class_ceiling_below_the_scopes".to_owned(),
+            cell(member_ceilings_hold(
+                &fixture.state,
+                &fixture.owner,
+                &scopes,
+            )),
+        );
+        drop(fixture);
+        assert_eq!(
+            recorded,
+            live,
+            "the gate table's cells for {CALLEE} differ; live cells:\n{}",
+            serde_yaml::to_string(&live).unwrap()
+        );
+    }
 }

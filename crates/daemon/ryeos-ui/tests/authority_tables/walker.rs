@@ -9,13 +9,17 @@
 //! function that holds the closure, and a function that ends before the call
 //! is never its name. Code under `#[cfg(test)]`, files under a `tests` folder,
 //! `tests.rs`, `*_tests.rs` and `test_support` are not product code.
+//!
+//! A refusal code is searched as a string literal ([`LITERAL_TERMS`]), with
+//! only comments blanked. A route item whose `auth` is `none` is a site too,
+//! named by its route id ([`route_sites`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The checks searched for, as call text. A term that starts with a name is
 /// matched only at a name boundary, and never at its own definition.
-pub const TERMS: [&str; 13] = [
+pub const TERMS: [&str; 23] = [
     "require_admitted_operator(",
     "require_admitted_operator_or_this_node(",
     "require_local_configured_operator(",
@@ -29,7 +33,24 @@ pub const TERMS: [&str; 13] = [
     "require_operator_key_for_node_files(",
     "admit_signer(",
     ".authorize(",
+    "AuthorizationPolicy::Public",
+    "running_class_enforces_member_tools(",
+    "refuse_member_launch_capability(",
+    "member_class_and_ceiling(",
+    "judge_membership(",
+    "admit_member_launch(",
+    "delegated_capabilities(",
+    "admit_member_launch_inputs(",
+    "admit_member_callback_start(",
+    "member_ceilings_hold(",
 ];
+
+/// Refusal codes that name a kind of caller, searched as string literals: a
+/// function that refuses with one is a check whatever it calls.
+pub const LITERAL_TERMS: [&str; 1] = ["\"local_operator_required\""];
+
+/// The term of a route item that takes no credential.
+pub const ROUTE_TERM: &str = "auth: none";
 
 /// A site's key: the file (repo-relative), the enclosing function and the
 /// term. The value is how many calls that function makes.
@@ -54,7 +75,57 @@ pub fn gate_sites(root: &Path) -> Sites {
                 .or_default() += 1;
         }
     }
+    sites.extend(route_sites(root));
     sites
+}
+
+/// Every route item under `root/bundles/*/.ryeos/node/routes` whose `auth`
+/// is `none`, keyed by its file and route id.
+pub fn route_sites(root: &Path) -> Sites {
+    let mut sites = Sites::new();
+    let Ok(bundles) = std::fs::read_dir(root.join("bundles")) else {
+        return sites;
+    };
+    let mut files = Vec::new();
+    for bundle in bundles.flatten() {
+        collect_yaml(&bundle.path().join(".ryeos/node/routes"), &mut files);
+    }
+    files.sort();
+    for path in files {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let top = |key: &str| {
+            source.lines().find_map(|line| {
+                line.strip_prefix(key)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .map(|value| value.trim().to_owned())
+            })
+        };
+        if top("auth").as_deref() != Some("none") {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let id = top("id").unwrap_or_else(|| "<no id>".to_owned());
+        sites.insert((relative, id, ROUTE_TERM.to_owned()), 1);
+    }
+    sites
+}
+
+fn collect_yaml(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_yaml(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "yaml") {
+            out.push(path);
+        }
+    }
 }
 
 fn collect_rust(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -83,7 +154,7 @@ fn collect_rust(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// The sites in one file's source: each call's enclosing function and term.
 pub fn sites_in(source: &str) -> Vec<(String, &'static str)> {
-    let text = blank_literals(source.as_bytes());
+    let text = blank_literals(source.as_bytes(), true);
     let mut hits: Vec<(usize, &'static str)> = Vec::new();
     for term in TERMS {
         let needle = term.as_bytes();
@@ -94,10 +165,22 @@ pub fn sites_in(source: &str) -> Vec<(String, &'static str)> {
             if !term.starts_with('.') && at > 0 && is_ident(text[at - 1]) {
                 continue;
             }
+            let end = at + needle.len();
+            if is_ident(needle[needle.len() - 1]) && end < text.len() && is_ident(text[end]) {
+                continue;
+            }
             if preceded_by_fn(&text[..at]) {
                 continue;
             }
             hits.push((at, term));
+        }
+    }
+    let commented = blank_literals(source.as_bytes(), false);
+    for term in LITERAL_TERMS {
+        let mut from = 0;
+        while let Some(found) = find(&commented[from..], term.as_bytes()) {
+            hits.push((from + found, term));
+            from += found + 1;
         }
     }
     if hits.is_empty() {
@@ -296,9 +379,10 @@ fn tokens_are(text: &[u8], tokens: &[(usize, usize)], words: &[&str]) -> bool {
             .all(|(&(at, len), word)| &text[at..at + len] == word.as_bytes())
 }
 
-/// The source with every byte inside a comment, string or character literal
-/// (newlines kept) replaced by a space, so offsets are unchanged.
-fn blank_literals(source: &[u8]) -> Vec<u8> {
+/// The source with every byte inside a comment, and when `strings` holds
+/// every byte inside a string or character literal too (newlines kept),
+/// replaced by a space, so offsets are unchanged.
+fn blank_literals(source: &[u8], strings: bool) -> Vec<u8> {
     let mut out = source.to_vec();
     let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
         for byte in &mut out[from..to.min(source.len())] {
@@ -340,19 +424,25 @@ fn blank_literals(source: &[u8]) -> Vec<u8> {
             close.extend(std::iter::repeat_n(b'#', hashes));
             let body = at + open;
             let end = find(&source[body..], &close).map_or(len, |p| body + p + close.len());
-            blank(&mut out, at + 1, end.saturating_sub(1));
+            if strings {
+                blank(&mut out, at + 1, end.saturating_sub(1));
+            }
             at = end;
         } else if rest[0] == b'"' || (!after_ident && rest.starts_with(b"b\"")) {
             let mut end = at + if rest[0] == b'b' { 2 } else { 1 };
             while end < len && source[end] != b'"' {
                 end += if source[end] == b'\\' { 2 } else { 1 };
             }
-            blank(&mut out, at + 1, end);
+            if strings {
+                blank(&mut out, at + 1, end);
+            }
             at = end + 1;
         } else if rest[0] == b'\'' {
             match char_literal_len(rest) {
                 Some(width) => {
-                    blank(&mut out, at + 1, at + width - 1);
+                    if strings {
+                        blank(&mut out, at + 1, at + width - 1);
+                    }
                     at += width;
                 }
                 None => at += 1,

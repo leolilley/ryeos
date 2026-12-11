@@ -335,6 +335,141 @@ probes:
   differs: true
   why: 'no check names a kind of caller (decision 202): a signer whose grant holds the operation''s capability is admitted whatever its class (AR-8b), so the remote-node and local-client signers holding the exact scope are admitted'
   changes_with: AR-8b
+- callee: membership_judgement::running_class_enforces_member_tools
+  probe: none
+  none: reads the isolation the node booted under (its running host class), not a caller or a credential; the callers that refuse on its answer are probed as membership_judgement::refuse_member_launch_capability
+  differs: false
+  why: ''
+  changes_with: ''
+- callee: membership_judgement::delegated_capabilities
+  probe: none
+  none: filters a launch's capability list to the part a caller can lend; it reads no caller and no credential, and the launch gate that judges the result is probed as membership_judgement::admit_member_launch_inputs
+  differs: false
+  why: ''
+  changes_with: ''
+- callee: self_enrol::member_ceilings_hold
+  probe: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
+  setup: 'cases: the owner of a key asking to enrol, and the policy scopes judged against that owner''s membership class ceiling'
+  today:
+    owner_class_ceiling_below_the_scopes: refuse:self_enrolment_not_eligible
+    owner_class_ceiling_holds_the_scopes: admit
+    owner_in_no_class: admit
+  after:
+    owner_class_ceiling_below_the_scopes: deleted
+    owner_class_ceiling_holds_the_scopes: deleted
+    owner_in_no_class: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: 'route auth: none'
+  probe: none
+  none: a route whose auth is none runs no verifier, so no caller is read and every caller, an unsigned one included, reaches what the route serves; the answers of the service it serves are that service's row in authority_answer_table.yaml
+  differs: false
+  why: 'a caller with no key acts under the role node policy names for it (decision 185), so a keyless route''s service is judged by the one capability check against that role'
+  changes_with: AR-5
+- callee: membership_judgement::judge_membership
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    g01_full: deleted
+    g02_exact: deleted
+    g03_none: deleted
+    g04_other: deleted
+    g05_second_key: deleted
+    g06_remote_principal: deleted
+    g07_remote_node: deleted
+    g08_class: deleted
+    g09_lapsed: deleted
+    g10_no_key: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: membership_judgement::member_class_and_ceiling
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    g01_full: deleted
+    g02_exact: deleted
+    g03_none: deleted
+    g04_other: deleted
+    g05_second_key: deleted
+    g06_remote_principal: deleted
+    g07_remote_node: deleted
+    g08_class: deleted
+    g09_lapsed: deleted
+    g10_no_key: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: membership_judgement::admit_member_launch
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    g01_full: deleted
+    g02_exact: deleted
+    g03_none: deleted
+    g04_other: deleted
+    g05_second_key: deleted
+    g06_remote_principal: deleted
+    g07_remote_node: deleted
+    g08_class: deleted
+    g09_lapsed: deleted
+    g10_no_key: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: membership_judgement::admit_member_launch_inputs
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    g01_full: deleted
+    g02_exact: deleted
+    g03_none: deleted
+    g04_other: deleted
+    g05_second_key: deleted
+    g06_remote_principal: deleted
+    g07_remote_node: deleted
+    g08_class: deleted
+    g09_lapsed: deleted
+    g10_no_key: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: membership_judgement::refuse_member_launch_capability
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    enforcing_class_launch_scope: deleted
+    other_class_launch_scope: deleted
+    other_class_no_launch_scope: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: membership_judgement::admit_member_callback_start
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    thread_not_recorded: deleted
+  differs: true
+  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
+  changes_with: AR-4c
+- callee: seat_auth::require_local_operator_seat
+  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
+  today: {}
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:untyped
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: before:grant_expired
+    g10_no_key: before:status_401
+  differs: true
+  why: 'no check names a kind of caller (decisions 202, 215, 231): registering a host folder needs a capability the caller holds, so every shape takes the one capability check''s answer for it'
+  changes_with: AR-19
 sites:
 - file: crates/bin/cli/src/lifecycle_commands.rs
   function: try_dispatch

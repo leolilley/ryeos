@@ -32,6 +32,8 @@ use ryeos_app::state::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+#[path = "authority_tables/more_probes.rs"]
+mod more_probes;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
 #[path = "authority_tables/walker.rs"]
@@ -87,6 +89,22 @@ struct Table {
     sites: Vec<SiteRow>,
 }
 
+/// The callee of a site. A refusal code's literal names the function that
+/// refuses with it, by its file's module; a keyless route names no check.
+fn callee_for(file: &str, function: &str, term: &str) -> Option<String> {
+    if walker::LITERAL_TERMS.contains(&term) {
+        let module = Path::new(file).file_stem()?.to_string_lossy().into_owned();
+        return Some(format!("{module}::{function}"));
+    }
+    if term == walker::ROUTE_TERM {
+        return Some(ROUTE_CALLEE.to_owned());
+    }
+    callee_of(term).map(str::to_owned)
+}
+
+/// The probe row of the keyless routes.
+const ROUTE_CALLEE: &str = "route auth: none";
+
 /// The callee a term names when the call text alone says which it is.
 fn callee_of(term: &str) -> Option<&'static str> {
     Some(match term {
@@ -106,6 +124,20 @@ fn callee_of(term: &str) -> Option<&'static str> {
             "lifecycle_commands::require_operator_key_for_node_files"
         }
         "admit_signer(" => "offline_operation::envelope::admit_signer",
+        "AuthorizationPolicy::Public" => "AuthorizationPolicy::Public",
+        "running_class_enforces_member_tools(" => {
+            "membership_judgement::running_class_enforces_member_tools"
+        }
+        "refuse_member_launch_capability(" => {
+            "membership_judgement::refuse_member_launch_capability"
+        }
+        "member_class_and_ceiling(" => "membership_judgement::member_class_and_ceiling",
+        "judge_membership(" => "membership_judgement::judge_membership",
+        "admit_member_launch(" => "membership_judgement::admit_member_launch",
+        "delegated_capabilities(" => "membership_judgement::delegated_capabilities",
+        "admit_member_launch_inputs(" => "membership_judgement::admit_member_launch_inputs",
+        "admit_member_callback_start(" => "membership_judgement::admit_member_callback_start",
+        "member_ceilings_hold(" => "self_enrol::member_ceilings_hold",
         _ => return None,
     })
 }
@@ -123,6 +155,17 @@ const PROBED_HERE: [&str; 9] = [
     "CallbackRuntimeMethodSurface::authorize",
 ];
 const HERE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.rs";
+
+/// Every callee probed here: [`PROBED_HERE`], then the per-shape and
+/// per-case probes of `more_probes`.
+fn probed_here() -> Vec<&'static str> {
+    PROBED_HERE
+        .iter()
+        .chain(&more_probes::PER_SHAPE)
+        .chain(&more_probes::PER_CASE)
+        .copied()
+        .collect()
+}
 
 fn refusal_code(error: &anyhow::Error) -> String {
     let handler = error
@@ -320,6 +363,9 @@ fn callback_cases() -> BTreeMap<String, String> {
 }
 
 fn setup_of(callee: &str) -> &'static str {
+    if let Some(setup) = more_probes::setup_of(callee) {
+        return setup;
+    }
     match callee {
         "HandlerContext::require_owner" | "HandlerContext::is_owner" => {
             "owner: the operator's key as the verifier names it (fp:<fingerprint>)"
@@ -356,9 +402,14 @@ async fn live_probes() -> Vec<Probe> {
     for ((shape, _), signer) in SHAPES.iter().zip(shapes::signers(&keys)) {
         let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
         let answers = match shape_context(&state, signer, forwarder).await {
-            Ok(context) => probe_shape(&state, &context, &operator_key),
+            Ok(context) => {
+                let mut answers = probe_shape(&state, &context, &operator_key);
+                answers.extend(more_probes::per_shape(&state, &context, PROBE_CAP));
+                answers
+            }
             Err(before) => PROBED_HERE[..8]
                 .iter()
+                .chain(&more_probes::PER_SHAPE)
                 .map(|callee| (*callee, before.clone()))
                 .collect(),
         };
@@ -370,12 +421,15 @@ async fn live_probes() -> Vec<Probe> {
         }
     }
     cells.insert(PROBED_HERE[8], callback_cases());
-    PROBED_HERE
-        .iter()
+    for (callee, cases) in more_probes::per_case(&state) {
+        cells.insert(callee, cases);
+    }
+    probed_here()
+        .into_iter()
         .map(|callee| {
             let today = cells.remove(callee).unwrap_or_default();
             Probe {
-                callee: (*callee).to_owned(),
+                callee: callee.to_owned(),
                 probe: HERE.to_owned(),
                 setup: setup_of(callee).to_owned(),
                 none: String::new(),
@@ -442,8 +496,7 @@ fn expected(
     let mut rows = Vec::new();
     for ((file, function, term), calls) in sites {
         let old = old_sites.get(&(file.as_str(), function.as_str(), term.as_str()));
-        let callee = callee_of(term)
-            .map(str::to_owned)
+        let callee = callee_for(file, function, term)
             .or_else(|| old.map(|row| row.callee.clone()))
             .unwrap_or_default();
         if checked_in.is_some() && old.is_none() {
@@ -494,8 +547,9 @@ fn expected(
         probes.push(probe);
     }
     let named: BTreeSet<&str> = rows.iter().map(|row| row.callee.as_str()).collect();
+    let here = probed_here();
     for callee in named {
-        if callee.is_empty() || PROBED_HERE.contains(&callee) {
+        if callee.is_empty() || here.contains(&callee) {
             continue;
         }
         match old_probe(callee) {
