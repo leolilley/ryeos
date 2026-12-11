@@ -9,6 +9,8 @@ mod dumpable_writes_guard;
 mod key_role_writers_guard;
 mod key_transition_callers_guard;
 mod no_hardcoded_root_pid_namespace;
+#[path = "../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
 mod signing_domains_guard;
 mod strict_signature_sweep;
 mod strict_verify_allowance_guard;
