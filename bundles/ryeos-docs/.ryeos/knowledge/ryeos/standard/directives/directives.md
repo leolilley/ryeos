@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T18:30:52Z:641d24b1f4a682fe1b09b436166ca76314abc00c7574da720ca7048ab3e2fe21:/GeVDZXLeob4KMok8kaqJCyzFN+QtCd+PlAnsX7U8plq7LJXTZJiLDwQuWq4lWKIQdtVnOSNj04uA1MZ4xeJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T01:59:42Z:018d779c92013b64a1f9df8778a80d1ac72937b81a4a3a90c74f7eeb7d662e0a:MoPJPzarQcqsk2OIcW18U+alQAL04HOcvsl2pSp1KFgrxHuKtdrbbd21VUgLbccsqrGooJk4Xsdfde4oaAx4BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"
@@ -600,4 +600,5 @@ corrections run out.
 
 A reply with no tool call and no text is retried silently unless the provider entry
 declares `empty_replies`: the runtime then takes a corrected turn, and fails with
-`empty_reply_retries_exhausted` when the corrections run out.
+`empty_reply_retries_exhausted` when the corrections run out. An answered correction leaves later requests; the policy's
+optional `repeat_end_after` ends the run early with `empty_reply_repeated`.

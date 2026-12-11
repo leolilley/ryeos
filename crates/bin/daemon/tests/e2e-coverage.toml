@@ -273,6 +273,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/**"]
 covers = ["ryeos-effect-contract", "ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]
 
+[tests.empty_reply_resume_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-runtime"]
+paths = ["crates/runtimes/directive/src/resume.rs"]
+
 [tests.endorsement_e2e]
 covers = ["ryeos-engine", "ryeos-knowledge-runtime", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/engine/ryeos-engine/src/authority/**"]
@@ -343,6 +347,10 @@ paths = ["crates/daemon/ryeos-app/src/offline_native.rs", "crates/daemon/ryeos-a
 [tests.goal_judge_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 
+[tests.return_nudge_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/runtimes/directive/src/runner.rs"]
+
 [tests.walkthrough_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]
@@ -371,6 +379,11 @@ covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "rye
 
 [tests.handler_route_authority_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-handler-bins", "ryeos-handler-protocol", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-api/src/routes/**"]
+authority = true
+
+[tests.handler_route_hmac_e2e]
+covers = ["ryeos-api", "ryeos-engine"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
@@ -843,6 +856,7 @@ paths = [
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
+    "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
     "crates/engine/ryeos-node-runtime/src/node_policy/sections/isolation.rs",
     "crates/engine/ryeos-runtime/src/scoped_relay_handoff.rs",
@@ -852,6 +866,7 @@ paths = [
     "crates/kernel/lillux/src/root_enclosure.rs",
     "crates/kernel/lillux/tests/private_source_owner.rs",
     "crates/kernel/lillux/tests/root_overlay_native.rs",
+    "crates/tools/guest-wire-verifier/tests/native.rs",
     "crates/tools/lillux-isolation-adapter/**",
 ]
 

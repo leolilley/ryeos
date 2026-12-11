@@ -18,6 +18,12 @@ path = "src/main.rs"
 name = "native"
 path = "tests/native.rs"
 harness = false
+required-features = ["native-probe"]
+
+[features]
+# Builds the native probe, which never skips: a missing variable, supervisor, launcher or installed owner
+# product is a failure. Without the feature the probe is not built, so no run can pass by skipping it.
+native-probe = []
 
 [dependencies]
 anyhow = { workspace = true }

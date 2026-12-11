@@ -43,25 +43,69 @@ tokio = { workspace = true, features = ["rt", "net", "time", "sync", "io-util"] 
 [dev-dependencies]
 tempfile = { workspace = true }
 
+# harness = false: the child must have no libtest thread before unsafe startup adoption.
 [[test]]
 name = "invocation_startup"
 path = "tests/invocation_startup.rs"
 harness = false
 
+# harness = false: the child must have no libtest thread when it scrubs its own environment.
 [[test]]
 name = "environment_capture"
 path = "tests/environment_capture.rs"
 harness = false
 
+# harness = false: a single-threaded native isolation probe.
 [[test]]
 name = "private_source_owner"
 path = "tests/private_source_owner.rs"
 harness = false
 
+# harness = false: it re-executes itself so namespace entry happens in a fresh single-threaded process.
 [[test]]
 name = "root_overlay_native"
 path = "tests/root_overlay_native.rs"
 harness = false
+
+# holds the process-wide fork lease for about five seconds, which fails concurrent spawns in any binary that shares the process.
+[[test]]
+name = "attachment_custody_cap"
+path = "tests/attachment_custody_cap.rs"
+
+# spawns and kills attached child processes (parent-death signal, kill) and takes the process-wide fork lease.
+[[test]]
+name = "attachment_process"
+path = "tests/attachment_process.rs"
+
+# closes file descriptors of its own process, and the descriptor table is process-global.
+[[test]]
+name = "command_piped_stdio"
+path = "tests/command_piped_stdio.rs"
+
+# sets secret-named variables in its own environment and opens decoy descriptors to prove an exec'd child inherits none.
+[[test]]
+name = "exec_inherits_no_secrets"
+path = "tests/exec_inherits_no_secrets.rs"
+
+# asserts launch and teardown latency of spawned and signalled children, which concurrent spawns in the same process would disturb.
+[[test]]
+name = "poll_wakeups"
+path = "tests/poll_wakeups.rs"
+
+# re-runs its own binary as a child and clears the process dumpable flag, which is process-global.
+[[test]]
+name = "process_non_dumpable"
+path = "tests/process_non_dumpable.rs"
+
+# spawns, signals and reaps child processes and sets descriptor flags, all on the process-wide fork lease.
+[[test]]
+name = "process_primitives"
+path = "tests/process_primitives.rs"
+
+# spawns and signals child processes and reads their stdout through the process-wide fork lease.
+[[test]]
+name = "process_stdout"
+path = "tests/process_stdout.rs"
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

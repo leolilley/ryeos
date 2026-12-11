@@ -34,6 +34,20 @@ pub struct PushResult {
     pub tree_entries: usize,
     pub blobs_uploaded: usize,
     pub blobs_skipped: usize,
+    /// `.ryeos` paths an AI-only capture did not ship, by path and reason;
+    /// empty for pushes that capture no sync table.
+    pub left_out: Vec<ryeos_project_capture::LeftOutPath>,
+}
+
+impl PushResult {
+    /// The left-out list as it appears in every handler's result: one object
+    /// per path with its path and the reason's stable name.
+    pub fn left_out_json(&self) -> Vec<serde_json::Value> {
+        self.left_out
+            .iter()
+            .map(|left| serde_json::json!({"path": left.path, "reason": left.reason.as_str()}))
+            .collect()
+    }
 }
 
 /// Upload one already-admitted project generation without reopening or
@@ -95,6 +109,7 @@ pub async fn push_snapshot_generation(
                 tree,
                 blobs_uploaded: 0,
                 blobs_skipped: 0,
+                left_out: Vec::new(),
             });
         }
         let upload_session = client
@@ -140,6 +155,7 @@ pub async fn push_snapshot_generation(
             tree,
             blobs_uploaded: upload.uploaded,
             blobs_skipped: upload.skipped,
+            left_out: Vec::new(),
         })
     }
     .await;
@@ -254,6 +270,7 @@ pub async fn push_descendant_snapshot_with_session(
             tree,
             blobs_uploaded: upload.uploaded,
             blobs_skipped: upload.skipped,
+            left_out: Vec::new(),
         })
     }
     .await;
@@ -311,9 +328,12 @@ pub async fn push_project_ai_only(
             &transfer_ignore,
             ProjectSyncScope::AiOnly,
         )?;
-        let tree = {
+        let ryeos_project_capture::AiOnlyCapture {
+            tree,
+            left_out: capture_left_out,
+        } = {
             let guard = authority.acquire_shared_guard()?;
-            ryeos_project_capture::ingest_project_tree_ai_only(
+            ryeos_project_capture::ingest_project_tree_ai_only_reporting(
                 authority,
                 &guard,
                 &project_root,
@@ -401,6 +421,7 @@ pub async fn push_project_ai_only(
             tree_entries,
             blobs_uploaded: upload.uploaded,
             blobs_skipped: upload.skipped,
+            left_out: capture_left_out,
         })
     }
     .await;
@@ -550,6 +571,7 @@ pub async fn push_project(
             tree_entries,
             blobs_uploaded: upload.uploaded,
             blobs_skipped: upload.skipped,
+            left_out: Vec::new(),
         })
     }
     .await;

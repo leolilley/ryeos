@@ -160,7 +160,7 @@ fn ask(seq: &mut i64, ts: &str, text: &str) -> Value {
         *seq - 1,
         ts,
         "cognition_in",
-        json!({"origin": "operator", "parts": [{"type": "text", "text": text}]}),
+        json!({"origin": "input", "parts": [{"type": "text", "text": text}]}),
     )
 }
 
@@ -757,7 +757,7 @@ fn a_push_out_of_order_is_refused_and_appends_nothing() {
 
 /// A lookup's `when` filters the earlier events it considers, and `find` may
 /// match an element against a literal: the text of the first text part of the
-/// latest earlier operator or launch input.
+/// latest earlier input or launch input.
 #[test]
 fn a_lookup_filters_by_when_and_finds_an_element_by_literal() {
     let def = Definition::from_yaml(
@@ -771,7 +771,7 @@ events:
             retry_input:
               lookup:
                 event: cognition_in
-                when: {one_of: [payload.origin, [operator, launch]]}
+                when: {one_of: [payload.origin, [input, launch]]}
                 array: payload.parts
                 find: {field: type, equals: text}
                 get: text
@@ -798,7 +798,7 @@ events:
         input(
             2,
             "T-1",
-            "operator",
+            "input",
             json!([image, {"type": "text", "text": "second"}, {"type": "text", "text": "tail"}]),
         ),
         input(
@@ -816,7 +816,7 @@ events:
         input(
             5,
             "T-2",
-            "operator",
+            "input",
             json!([{"type": "text", "text": "other thread"}]),
         ),
         ev(6, "2026-11-16T00:00:01Z", "T-1", "thread_failed", json!({})),
@@ -936,17 +936,17 @@ fn chunks_image_first_inputs_and_retry_read_only_the_latest_input() {
             "2026-11-17T00:00:00Z",
             "T-1",
             "cognition_in",
-            json!({"origin": "operator", "parts": [{"type": "text", "text": "first"}]}),
+            json!({"origin": "input", "parts": [{"type": "text", "text": "first"}]}),
         ),
-        chunk(2, "operator", 0, "hello "),
-        chunk(3, "operator", 1, "world"),
+        chunk(2, "input", 0, "hello "),
+        chunk(3, "input", 1, "world"),
         chunk(4, "context", 0, "ctx"),
         ev(
             5,
             "2026-11-17T00:00:01Z",
             "T-1",
             "cognition_in",
-            json!({"origin": "operator", "parts": [{"type": "image",
+            json!({"origin": "input", "parts": [{"type": "image",
                    "media_type": "image/png", "attachment": "a", "byte_length": 10}]}),
         ),
         ev(6, "2026-11-17T00:00:02Z", "T-1", "thread_failed", json!({})),
@@ -993,7 +993,7 @@ fn entries_whose_text_the_live_stream_carries_are_marked() {
             1,
             "2026-11-17T00:00:00Z",
             "cognition_in",
-            json!({"origin": "operator", "parts": [
+            json!({"origin": "input", "parts": [
                 {"type": "text", "text": "one"},
                 {"type": "text", "text": "two"},
                 {"type": "image", "media_type": "image/png", "attachment": "a", "byte_length": 10}

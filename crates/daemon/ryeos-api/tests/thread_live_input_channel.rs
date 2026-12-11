@@ -78,9 +78,9 @@ fn cognition_in_batch(content: &str) -> Vec<NewEventRecord> {
         event_type: "cognition_in".to_string(),
         storage_class: "indexed".to_string(),
         payload: ryeos_runtime::cognition::to_payload(&ryeos_runtime::CognitionInput::text(
-            "operator", content,
+            "input", content,
         ))
-        .expect("operator input payload"),
+        .expect("input payload"),
     }]
 }
 

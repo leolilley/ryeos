@@ -1067,6 +1067,7 @@ async fn push_no_project(
             tree_entries: 0,
             blobs_uploaded: upload.uploaded,
             blobs_skipped: upload.skipped,
+            left_out: Vec::new(),
         })
     }
     .await;
