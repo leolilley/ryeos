@@ -1,0 +1,45 @@
+# Wall-time-dependent tests
+
+The sweep record for row X-24: every test whose outcome depends on wall time, with its class and its `file:line`
+(lines as of the commit that adds this record; a later sweep diffs against them).
+Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
+margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
+**owned** (another row owns it). Swept so far: `crates/kernel/lillux/tests` (`attachment_process.rs`,
+`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
+sleep or a sub-second deadline.
+
+| File:line | What | Class | Reason |
+| --- | --- | --- | --- |
+| attachment_process.rs:35 | 100 ms sleep, then the target must not have run | safe | negative check; a stall only gives the target less time to run |
+| attachment_process.rs:92-94 | wait for a dropped target to die, 10 s | fixed | observation wait (was 2 s) |
+| attachment_process.rs:177-180 | timeout 0.5 s, sleep 550 ms, expiry asserted | safe | the sleep is a lower bound on a deadline already set |
+| attachment_process.rs:219 | 100 ms sleep, supervised target must not have crossed its hold | safe | negative check |
+| attachment_process.rs:274 | request timeout 0.2 s (no report) or 5 s (a report) | safe | both cases expect the setup to be refused; the timeout only decides how soon, and 0.2 s is a lower bound |
+| attachment_process.rs:377 | 100 ms sleep, no marker may exist | safe | negative check |
+| attachment_process.rs:405 | `recv_timeout(100 ms).is_err()` | safe | asserts nothing arrives; a stall cannot make it arrive |
+| attachment_process.rs:411 | `recv_timeout` after the lease drops, 30 s | fixed | was 2 s; now 30 s, returns on arrival |
+| attachment_process.rs:492 | request timeout 0.2 s, group must time out | safe | lower bound |
+| attachment_process.rs:515-523 | `MEMBER_END_DEADLINE` 10 s and its 10 ms poll | fixed | was 2 s |
+| attachment_process.rs:534 | `has_ended_within(300 ms)` on a process that sleeps 30 s | safe | the survivor outlives any stall of the check |
+| attachment_process.rs:571-577 | 5 s bounded poll for launcher output | safe | observation wait bounded at 5 s; leaves on first sighting |
+| attachment_process.rs:624-626 | wait for the held target to die, 10 s | fixed | was 2 s |
+| process_primitives.rs:137 | request timeout 5 s on a `cat` child | fixed | now 30 s |
+| process_primitives.rs:141 | 2 s write deadline | fixed | now 10 s |
+| process_primitives.rs:210 | request timeout 5 s, held interactive child | fixed | now 30 s |
+| process_primitives.rs:229 | 2 s write deadline | fixed | now 10 s |
+| process_primitives.rs:248 | natural-exit wait 5 s | fixed | now 30 s |
+| process_primitives.rs:290-298 | `for _ in 0..500` of 20 ms, wait for the stderr tail | fixed | 10 s (was 1 s) |
+| process_primitives.rs:313 | natural-exit wait 2 s on an immediate exit | fixed | now 10 s |
+| process_primitives.rs:327 | a `sleep 60` child must still run after a 20 ms wait | fixed | was `sleep 2`; the child now outlives any stall |
+| process_primitives.rs:494-501 | timeout 0.5 s on `sleep 60`; elapsed < 30 s | fixed | was `sleep 10` and < 5 s; margin now 29 s |
+| process_primitives.rs:520-524 | `for _ in 0..1000` of 10 ms, background pid dies | fixed | 10 s (was 0.5 s) |
+| process_primitives.rs:559-575 | timeout 60 s, output overflow ends it; elapsed < 30 s | fixed | was timeout 10 s and < 5 s |
+| process_primitives.rs:706-728 | launcher reports at 6 s; request deadline 20 s; elapsed >= 6 s | fixed | deadline was 8 s (2 s margin); now 20 s; the 6 s is a lower bound the test is about |
+| process_primitives.rs:734-746 | silent launcher fails at its request deadline; elapsed < 30 s | fixed | was < 5 s |
+| process_primitives.rs:776-780, 802-806, 845-849 | `for _ in 0..1000` of 10 ms, pid dies | fixed | 10 s (was 0.5 s) |
+| process_primitives.rs:1036-1038 | after reap, wait for the pid entry to clear, 10 s | fixed | was a fixed 100 ms sleep |
+| process_primitives.rs:1066-1070, 1133-1137 | `for _ in 0..500` of 20 ms, log appears | fixed | 10 s (was 1 s) |
+| process_primitives.rs:1229-1233 | 75 ms sleep inside the grace; `elapsed >= 200 ms` | safe | lower bounds only |
+| exec.rs:12925, 13258, 14068, 14087, 14140, 14202, 14221, 16395, 16445 | sleep `remaining() + 1..5 ms` | safe | waits for a deadline already set to pass; lower bounds |
+| exec.rs:13739 | 10 ms retry under a 5 s deadline | safe | observation wait bounded in seconds |
+| exec.rs:4479, 4487, 4535, 6753, 15536, 15595, 15697 | poll intervals and timers | owned (production) | production code, not test waits |
