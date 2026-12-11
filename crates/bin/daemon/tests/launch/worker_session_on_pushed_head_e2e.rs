@@ -577,28 +577,93 @@ async fn another_principals_snapshot_hash_is_refused_before_materialisation() ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_dispatch_of_a_worker_item_on_a_pinned_source_is_refused_typed() -> Result<()> {
+    let node_started = std::time::Instant::now();
     let (mut daemon, _fixture) = start_node().await?;
     let project = plant_project()?;
     push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
 
+    let refused = direct_pinned_dispatch(&daemon, project.path()).await?;
+    assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
+    wait_for_workspaces(&daemon, &before, "a refused pinned dispatch", node_started).await
+}
+
+/// `/execute` of the worker item on the caller's pushed head, which the root
+/// preflight refuses after the pinned source has been resolved.
+async fn direct_pinned_dispatch(
+    h: &DaemonHarness,
+    project: &Path,
+) -> Result<(reqwest::StatusCode, Value)> {
     let policy = pinned_policy(current_head_source(), ExecutionResponse::Wait)?;
-    let refused = daemon
-        .post_json(
-            "/execute",
-            json!({
-                "item_ref": WORKER_ITEM,
-                "ref_bindings": {},
-                "project_path": project.path().display().to_string(),
-                "parameters": {},
-                "execution_policy": policy,
-            }),
+    h.post_json(
+        "/execute",
+        json!({
+            "item_ref": WORKER_ITEM,
+            "ref_bindings": {},
+            "project_path": project.display().to_string(),
+            "parameters": {},
+            "execution_policy": policy,
+        }),
+    )
+    .await
+}
+
+/// The node's periodic recovery pass also retires orphaned workspaces, and
+/// its first pass runs 120 s after the node starts. A refused request's own
+/// guard must have retired its workspace long before that, so every wait in
+/// a test ends by `RELEASE_BUDGET` after the node started: a count restored
+/// inside it was restored by the request's release, not by that pass.
+const RELEASE_BUDGET: Duration = Duration::from_secs(60);
+
+/// A refused request's guard retires its workspace on its own thread, after
+/// the answer is sent, so the executions directory is read until it equals
+/// `expected` or `RELEASE_BUDGET` after `node_started` has passed; the
+/// failure prints what it last held.
+async fn wait_for_workspaces(
+    h: &DaemonHarness,
+    expected: &[String],
+    what: &str,
+    node_started: std::time::Instant,
+) -> Result<()> {
+    loop {
+        let now = materialised_workspaces(h)?;
+        if now == expected {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            node_started.elapsed() < RELEASE_BUDGET,
+            "{what} left the executions directory at {now:?}, expected {expected:?}, \
+             {RELEASE_BUDGET:?} after the node started"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn n_refused_pinned_requests_leave_no_workspace() -> Result<()> {
+    let node_started = std::time::Instant::now();
+    let (mut daemon, _fixture) = start_node().await?;
+    let project = plant_project()?;
+    let head = push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
+
+    for round in 0..4 {
+        // A refusal after the pinned source is resolved.
+        let refused = direct_pinned_dispatch(&daemon, project.path()).await?;
+        assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
+
+        // A refusal of a named snapshot another principal cannot reach.
+        let policy = other_key_policy(PinnedSource::Snapshot { hash: head.clone() })?;
+        let refused = post_json_as(
+            &daemon,
+            &other_key(),
+            "/execute/launch",
+            &turn_launch_body(project.path(), &policy),
         )
         .await?;
-    assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
-    // Nothing is asserted about the executions directory here. `/execute`
-    // resolves a pinned project source, materialising its workspace, before
-    // the root preflight refuses, and that workspace is left behind. That is
-    // an open defect of every refused pinned launch, not of this rule: this
-    // case neither pins it nor claims it away.
+        assert_refused_with(&mut daemon, &refused, WORKER_SESSION_SNAPSHOT_NOT_REACHABLE).await;
+
+        wait_for_workspaces(&daemon, &before, &format!("round {round}"), node_started).await?;
+    }
     Ok(())
 }

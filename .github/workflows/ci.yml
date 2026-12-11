@@ -119,7 +119,7 @@ env:
 jobs:
   # A push to next or main finds a successful workflow_dispatch full-suite run on the
   # same head sha and then skips its jobs, so the same commit is not tested twice
-  # (decision 53). This job decides, and every other job depends on it and is
+  # (a push never re-runs a commit a dispatch already proved). This job decides, and every other job depends on it and is
   # skipped when `skip` is true. A run counts as a full suite when its "Workspace
   # tests" and "Crash recovery qualification" jobs both succeeded and no job failed
   # or was cancelled, the same test merge-one.sh promote applies. Any doubt (not a
@@ -2353,7 +2353,7 @@ jobs:
           echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
           exit 1
 
-  # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
+  # The 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
   # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
   # fails unless exactly that one test passed and nothing skipped.
@@ -2428,7 +2428,7 @@ jobs:
           expected="$(seq -s ' ' 1 21) "
           [[ "$markers" == "$expected" ]] || { echo "FAIL: expected the rollover markers 1 to 21, saw: ${markers:-none}" >&2; exit 1; }
 
-  # R-56 (rulings 1.114, 1.116): a node initialised from the bundle tree
+  # A node initialised from the bundle tree
   # survives one real orderly service-window rollover. The shipped profiles'
   # window is two hours and nothing shortens it, so this runs only on request.
   # The release workflow runs the same helper on its staged archive and
@@ -2987,7 +2987,7 @@ jobs:
   # an unqualified host fails the test, and every suite must pass an exact
   # nonzero number of tests with none skipped.
 
-      # G-11: three native probes pass as "skipped" on a host that cannot run
+      # Three native probes pass as "skipped" on a host that cannot run
       # them and are never enabled by anything else. Here the host qualifies
       # (unprivileged namespaces above, root for the overlay probe), their
       # variable is set, and a skip line or a non-zero exit fails the step.
@@ -3177,7 +3177,7 @@ jobs:
         with:
           # The cache key carries no source hash and a saved key is immutable, so a
           # restored workspace crate can be older than the checkout and still be
-          # taken as fresh (candidate 8: lillux, without the X-35 items). Workspace
+          # taken as fresh (a restored lillux build missing items the checkout already had). Workspace
           # crates are therefore not cached here; the dependencies still are.
           key: process-scope-e2e-v2
           cache-workspace-crates: false
@@ -3847,7 +3847,7 @@ jobs:
     concurrency:
       group: browser-smoke-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    # A push to next ignores reuse's skip (decision 53 a): the reused full-suite
+    # A push to next ignores reuse's skip (the reuse rule): the reused full-suite
     # dispatch did not run this job. On a push, the job's first step decides
     # whether the range touched a UI path and every later step follows it.
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.browser_smoke && needs.reuse.outputs.skip != 'true') || (github.event_name == 'push' && github.ref == 'refs/heads/next') }}

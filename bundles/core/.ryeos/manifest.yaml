@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T15:05:19Z:ecfa98b066214fd3017b2792a0276627220a622de1c07bc75baccf95b1b1b7a5:XtrhcIcuTTF2TrLD7VzK3sQ0IpDtU5djwb6ZASj+WTNylIzBxFz4HEXITTRf6iY44kdjiogk60ET1xxD86HLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T08:38:05Z:f276834f1ef61357d33d56df28c25a91ef064b5d0d440f667cebb4af454ae0ab:4F7yumBK7tm80QyKIxutzomCFNQ0Qq5aF7zryhE9v+WvfvUd013+mZeCSp1m9hdBroxCVHw7zy0auehEkAMgBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: core
 version: 0.5.0
 description: 'Engine foundation: kind schemas, handlers, parsers, services, tools'
@@ -43,8 +43,6 @@ sync_include:
 - root: .ryeos/node/engine/kinds
   shape: directory
 - root: .ryeos/node/commands
-  shape: directory
-- root: .ryeos/config/agent
   shape: directory
 - root: .ryeos/config/execution
   shape: directory
