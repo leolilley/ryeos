@@ -70,7 +70,7 @@ now been compared through the consequence-free authoring utility
 exact request, model manifest, reference environment, candidate source,
 compiler closure, and observed device. All three cases matched their greedy
 tokens and complete top-16 sets within the predeclared error bounds. The
-candidate ran in Modal's Python 3.12 image process; the admitted runtime's musl
+candidate ran in a cloud GPU host's Python 3.12 image process; the admitted runtime's musl
 loader/libraries served the exact compiler closure but its Python interpreter
 did not run the model. This establishes numeric conformance only. It is not
 runtime ABI, target, hardware, isolation, worker/provider, publication, or ARC
@@ -78,7 +78,7 @@ acceptance qualification.
 
 A follow-up operator calibration ran the same candidate under the admitted
 musl Python 3.14 runtime. Binding tinygrad's POSIX support to that runtime's
-exact `libc.so` was valid, but Modal's observed NVIDIA driver library then
+exact `libc.so` was valid, but the host's observed NVIDIA driver library then
 failed to load because it requires the glibc symbol `gnu_get_libc_version`.
 The CPU workers keep their musl runtime. A GPU worker must instead compose a
 separately admitted GNU runtime and qualify its complete driver ABI; it must
@@ -162,5 +162,4 @@ in process identity v6 and distinguishes local scope allocation from trusted
 reserved/spawn-intent states in the existing reservation table. Trusted intents
 and driver-unknown owners retain capacity. Pooled trusted protocols are parsed
 explicitly, but executable admission refuses the missing node/product and
-actual driver-retirement joins. This cut is uncommitted and pending coordinated
-schema integration and full-crate checks; it supplies no enabled GPU worker.
+actual driver-retirement joins. It supplies no enabled GPU worker.
