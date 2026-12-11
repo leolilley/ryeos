@@ -104,6 +104,7 @@ fn signer_case(case: &str) -> String {
         "local_operator_naming_a_grant" => {
             let mut body = fx.restart_body();
             body.signer_grant_digest = Some("a".repeat(64));
+            body.signer_origin_site_id = Some(SITE.to_owned());
             fx.sign(body)
         }
         "remote_principal_exact_scope"
@@ -125,9 +126,7 @@ fn signer_case(case: &str) -> String {
         "local_client" => {
             let key = lillux::crypto::generate_signing_key();
             let grant = local_client_grant(&fx, &key);
-            let mut body = fx.remote_body(&key, &grant, SITE, operation);
-            body.signer_origin_site_id = None;
-            SignedRequest::sign(body, &key).unwrap()
+            SignedRequest::sign(fx.remote_body(&key, &grant, SITE, operation), &key).unwrap()
         }
         "unknown_key" => {
             let key = lillux::crypto::generate_signing_key();
