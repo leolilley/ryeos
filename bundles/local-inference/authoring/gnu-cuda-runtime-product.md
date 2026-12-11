@@ -1,9 +1,8 @@
 # GNU CUDA graph-free compatibility product — unsigned source
 
 Its descriptors live under `authoring/drafts/` (outside the signed `.ryeos/` tree, see
-`authoring/drafts/README.md`). So does the unqualified Modal user-driver chain
-(the driver products recipe, driver qualification policy, production graph,
-normalizer and closure verifier tools).
+`authoring/drafts/README.md`). So does the unqualified GNU driver chain (the
+driver qualification policy and closure verifier tool).
 
 The distinct `qwen3-0.6b-gnu-cuda-graph-free-2048-draft` worker runs the
 existing persistent-session/Qwen implementation under selected GNU Python.
