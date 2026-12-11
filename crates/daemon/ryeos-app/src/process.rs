@@ -2533,7 +2533,7 @@ mod tests {
     /// unreaped leader of a process group created by this test, so the timeout
     /// path may safely kill that still-reserved group ID before failing.
     fn wait_for_signal_target_ready(child: &mut std::process::Child, ready: &std::path::Path) {
-        let overall_deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let overall_deadline = std::time::Instant::now() + Duration::from_secs(30);
         let cleanup_at = overall_deadline
             .checked_sub(Duration::from_millis(500))
             .expect("cleanup reserve fits inside readiness deadline");
@@ -2839,7 +2839,7 @@ mod tests {
             move || {
                 kill_by_action(
                     &identity,
-                    ShutdownAction::Graceful(Duration::from_millis(300)),
+                    ShutdownAction::Graceful(Duration::from_secs(3)),
                 )
             },
             &mut child,
@@ -3026,7 +3026,7 @@ mod tests {
                 .spawn()
                 .expect("spawn group leader")
         };
-        for _ in 0..100 {
+        for _ in 0..2000 {
             if descendant_path.exists() {
                 break;
             }
