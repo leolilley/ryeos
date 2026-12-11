@@ -1,5 +1,6 @@
 //! End to end: `service:threads/tree` on the shared read envelope, judged all
-//! or nothing by the caller's thread reader.
+//! or nothing by the caller's thread reader. The file is a module of the
+//! `node_misc` family binary, so a change here runs this module's tests alone.
 //!
 //! The node runs three keys: P1 (the operator), P2 (a second key that P1's pinned
 //! principal record adds, so it speaks for the same principal) and Q (a key of another
