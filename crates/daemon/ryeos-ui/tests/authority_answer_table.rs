@@ -572,6 +572,20 @@ fn header() -> String {
     for (shape, about) in SHAPES {
         text.push_str(&format!("#   {shape}: {about}\n"));
     }
+    text.push_str(
+        "#\n\
+         # The `after` column judges each capability with its scope: g01_full,\n\
+         # g02_exact, g05_second_key, g06_remote_principal and g08_class at scope\n\
+         # own of the first identity, the owner of every object the table plants;\n\
+         # g04_other at scope own of the second identity; g07_remote_node as its\n\
+         # grant states, scope own of the remote node's own identity. The table\n\
+         # plants no object of another identity, so a wider g01_full scope would\n\
+         # change no cell. A shape whose scope does not reach an object's owner\n\
+         # gets the answer a missing object gets. Each differing row's `why` names\n\
+         # its rule: a node object with no owner, an object of the first identity,\n\
+         # an owned object the row names none of, a list, an object made for the\n\
+         # caller, or input refused before the owner is read.\n",
+    );
     text
 }
 

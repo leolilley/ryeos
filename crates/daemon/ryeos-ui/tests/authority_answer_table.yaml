@@ -33,6 +33,18 @@
 #   g08_class: a grant admitted into a planted membership class whose ceiling lists every capability under test a class may hold (no launch capability), shape g02
 #   g09_lapsed: a local-client grant of shape g02 whose expiry has passed
 #   g10_no_key: an unsigned request
+#
+# The `after` column judges each capability with its scope: g01_full,
+# g02_exact, g05_second_key, g06_remote_principal and g08_class at scope
+# own of the first identity, the owner of every object the table plants;
+# g04_other at scope own of the second identity; g07_remote_node as its
+# grant states, scope own of the remote node's own identity. The table
+# plants no object of another identity, so a wider g01_full scope would
+# change no cell. A shape whose scope does not reach an object's owner
+# gets the answer a missing object gets. Each differing row's `why` names
+# its rule: a node object with no owner, an object of the first identity,
+# an owned object the row names none of, a list, an object made for the
+# caller, or input refused before the owner is read.
 rows:
 - kind: service
   id: admission/attestations-for-subject
@@ -391,7 +403,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/authority-measure
@@ -419,7 +431,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/bootstrap
@@ -447,7 +459,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/catalog-remote-publish
@@ -475,7 +487,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/catalog-request-publication
@@ -503,7 +515,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/core-seed-build
@@ -531,7 +543,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/core-seed-capture
@@ -559,7 +571,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/core-seed-inspect
@@ -587,7 +599,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/core-seed-qualify
@@ -615,7 +627,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/generation-build
@@ -643,7 +655,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/generation-capture
@@ -671,7 +683,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/generation-finalize
@@ -699,7 +711,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/generation-qualify
@@ -727,7 +739,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/genesis-set-compose
@@ -755,7 +767,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/input-inspect
@@ -783,7 +795,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/request-authorization
@@ -811,7 +823,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/request-tree-signing
@@ -839,7 +851,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/set-compose
@@ -867,7 +879,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/status
@@ -895,7 +907,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/submit
@@ -923,7 +935,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/substrate-build
@@ -951,7 +963,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/substrate-qualify
@@ -979,7 +991,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/substrate-release-authorization
@@ -1007,7 +1019,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle-release/substrate-release-finalize
@@ -1035,7 +1047,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle/export
@@ -1235,7 +1247,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle/remove
@@ -1282,18 +1294,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: bundle/stage-clear
   gap: none
@@ -1320,7 +1332,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: bundle/verify
@@ -1348,7 +1360,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: commands/dispatch
@@ -1459,18 +1471,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:not_found
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
+  changes_with: AR-9
   not_reached: HandlerContext::require_owner on the command's thread (commands_submit.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread is in status created, where the command is not allowed, so the call stops, an answer an owner could act on, typed `internal` (a product defect); the gate probe of ctx.require_owner carries the check
 - kind: service
   id: commands/wait
@@ -1527,7 +1539,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a credential profile belongs to an identity: the row names no existing credential profile, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/confirm
@@ -1555,7 +1567,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a credential profile belongs to an identity: the row names no existing credential profile, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/create
@@ -1587,7 +1599,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a credential profile made or written for the caller: scope own makes the caller its owner, so every shape holding the capability takes the full grant''s answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)'
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/delete
@@ -1615,7 +1627,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a credential profile belongs to an identity: the row names no existing credential profile, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/get
@@ -1643,7 +1655,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a credential profile belongs to an identity: the row names no existing credential profile, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/list
@@ -1671,7 +1683,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a list of credential profiles: each shape lists only those its scope reaches, so every shape holding the capability is admitted; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/revoke
@@ -1699,7 +1711,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a credential profile belongs to an identity: the row names no existing credential profile, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-11a
 - kind: service
   id: endorsements/list
@@ -1727,7 +1739,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: endorsements/record
@@ -1755,7 +1767,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: endorsements/revoke
@@ -1785,7 +1797,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: events/chain_replay
@@ -1869,7 +1881,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/activate
@@ -1900,7 +1912,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/activation
@@ -1928,7 +1940,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/bind
@@ -1962,7 +1974,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/bindings
@@ -1993,7 +2005,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/bootstrap-runtime-source
@@ -2029,7 +2041,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/bootstrap-runtime-source-operation
@@ -2057,7 +2069,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/bootstrap-runtime-source-termination
@@ -2085,7 +2097,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/capture-product
@@ -2113,7 +2125,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/compose-product
@@ -2175,7 +2187,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/create-runtime-snapshot-qualification
@@ -2203,7 +2215,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/derive-consumer-qualification-context
@@ -2260,7 +2272,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/import
@@ -2384,7 +2396,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/observe-runtime-snapshot-qualification
@@ -2412,7 +2424,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/observe-runtime-snapshot-readiness
@@ -2440,7 +2452,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/produce-runtime-snapshot
@@ -2476,7 +2488,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/product
@@ -2504,7 +2516,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/product-accept
@@ -2532,7 +2544,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/product-offer
@@ -2560,7 +2572,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/push-product
@@ -2588,7 +2600,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/qualify-content
@@ -2706,7 +2718,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/release
@@ -2734,7 +2746,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/run-product-qualification-worker
@@ -2791,7 +2803,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/runtime-snapshot-qualification
@@ -2819,7 +2831,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/runtime-snapshot-qualification-termination
@@ -2847,7 +2859,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/scrub
@@ -2875,7 +2887,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/stranded
@@ -2903,7 +2915,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/terminate-bootstrap-runtime-source
@@ -2931,7 +2943,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/terminate-runtime-snapshot-qualification
@@ -2959,7 +2971,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/unregister
@@ -2987,7 +2999,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-content/verify-runtime-snapshot-qualification
@@ -3015,7 +3027,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-execution/admit-candidate-program
@@ -3072,7 +3084,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-execution/channel-attach
@@ -3158,7 +3170,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-execution/settle-unknown-allocation
@@ -3186,7 +3198,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: external-execution/status
@@ -3214,7 +3226,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
 - kind: service
   id: federation/capabilities
@@ -3311,7 +3323,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: fetch
@@ -3395,7 +3407,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: identity/authorize-key
@@ -3428,7 +3440,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: identity/grants/list
@@ -3488,7 +3500,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: identity/public_key
@@ -3577,7 +3589,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: identity/revoke-key
@@ -3741,17 +3753,17 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: refuse:live_project_not_registered_to_caller
+    g07_remote_node: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g06_remote_principal, g07_remote_node take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: launch/cancel
@@ -3838,7 +3850,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-13
 - kind: service
   id: model-providers/validate
@@ -3886,18 +3898,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:thread_has_no_model_binding
-    g02_exact: stopped:not_found
+    g02_exact: stopped:thread_has_no_model_binding
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
+    g05_second_key: stopped:thread_has_no_model_binding
+    g06_remote_principal: stopped:thread_has_no_model_binding
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: stopped:thread_has_no_model_binding
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
+  changes_with: AR-16b
   not_reached: HandlerContext::require_owner on the thread (models_options.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect); the gate probe of ctx.require_owner carries the check
 - kind: service
   id: node/doctor
@@ -4065,7 +4077,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-13
 - kind: service
   id: node/machine/list
@@ -4121,7 +4133,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-13
 - kind: service
   id: node/status
@@ -4172,18 +4184,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:object_closure_roots_required
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: stopped:object_closure_roots_required
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
-    g06_remote_principal: refuse:object_not_in_scope
+    g05_second_key: stopped:object_closure_roots_required
+    g06_remote_principal: stopped:object_closure_roots_required
     g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g08_class: stopped:object_closure_roots_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: objects/closure/get
   gap: none
@@ -4205,18 +4217,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:object_closure_roots_required
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: stopped:object_closure_roots_required
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
-    g06_remote_principal: refuse:object_not_in_scope
+    g05_second_key: stopped:object_closure_roots_required
+    g06_remote_principal: stopped:object_closure_roots_required
     g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g08_class: stopped:object_closure_roots_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: objects/get
   gap: none
@@ -4237,18 +4249,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:objects_get_request_empty
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: stopped:objects_get_request_empty
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
-    g06_remote_principal: refuse:object_not_in_scope
+    g05_second_key: stopped:objects_get_request_empty
+    g06_remote_principal: stopped:objects_get_request_empty
     g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g08_class: stopped:objects_get_request_empty
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: objects/get-any
   gap: gap-list
@@ -4275,7 +4287,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-10
 - kind: service
   id: objects/has
@@ -4299,18 +4311,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
-    g06_remote_principal: refuse:object_not_in_scope
+    g05_second_key: admit
+    g06_remote_principal: admit
     g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: objects/put
   gap: none
@@ -4376,7 +4388,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-10
 - kind: service
   id: offline-operations/facts
@@ -4512,18 +4524,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: project/owner
   gap: none
@@ -4578,7 +4590,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-10
 - kind: service
   id: project/status
@@ -4596,18 +4608,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: projection/rebuild
   gap: none
@@ -4692,7 +4704,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-10
 - kind: service
   id: projects/forget
@@ -4776,7 +4788,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-10
 - kind: service
   id: projects/resolve
@@ -4832,7 +4844,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: publication/list
@@ -4860,7 +4872,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: publication/publish
@@ -4917,7 +4929,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
 - kind: service
   id: records/get
@@ -5204,7 +5216,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-12a
 - kind: service
   id: remote/bundle-install
@@ -5260,7 +5272,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: remote/delegate
@@ -5374,7 +5386,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: remote/doctor
@@ -5402,7 +5414,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: remote/execute
@@ -5630,7 +5642,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: remote/project-status
@@ -5658,7 +5670,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-12a
 - kind: service
   id: remote/pull
@@ -5686,7 +5698,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: remote/pull-worker-result
@@ -5736,18 +5748,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-12a
 - kind: service
   id: remote/reconcile-project-head
   gap: none
@@ -5779,7 +5791,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-12a
 - kind: service
   id: remote/revoke
@@ -5921,7 +5933,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-12a
 - kind: service
   id: remote/thread-status
@@ -6079,18 +6091,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: revisions/list
   gap: none
@@ -6107,21 +6119,23 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: scheduler/deregister
   gap: none
+  params:
+    schedule_id: answer-table
   today:
     g01_full: refuse:service_descriptor_missing
     g02_exact: refuse:service_descriptor_missing
@@ -6234,6 +6248,8 @@ rows:
 - kind: service
   id: scheduler/pause
   gap: none
+  params:
+    schedule_id: answer-table
   today:
     g01_full: refuse:service_descriptor_missing
     g02_exact: refuse:service_descriptor_missing
@@ -6262,6 +6278,8 @@ rows:
 - kind: service
   id: scheduler/reauthorize
   gap: none
+  params:
+    schedule_id: answer-table
   today:
     g01_full: refuse:service_descriptor_missing
     g02_exact: refuse:service_descriptor_missing
@@ -6318,6 +6336,8 @@ rows:
 - kind: service
   id: scheduler/resume
   gap: none
+  params:
+    schedule_id: answer-table
   today:
     g01_full: refuse:service_descriptor_missing
     g02_exact: refuse:service_descriptor_missing
@@ -6397,7 +6417,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: sync/jobs/list
@@ -6425,7 +6445,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-12a
 - kind: service
   id: system/ingest-ignore
@@ -6593,18 +6613,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: stopped:not_found
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
+    g05_second_key: admit
+    g06_remote_principal: admit
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
+  changes_with: AR-9
 - kind: service
   id: threads/chain
   gap: empty-caps
@@ -6687,7 +6707,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a thread belongs to an identity: the row names no existing thread, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: AR-9
 - kind: service
   id: threads/get
@@ -6738,18 +6758,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: stopped:not_found
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
+    g05_second_key: admit
+    g06_remote_principal: admit
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
+  changes_with: AR-9
 - kind: service
   id: threads/list
   gap: empty-caps
@@ -6882,18 +6902,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:not_found
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
+  changes_with: AR-9
   not_reached: HandlerContext::require_owner on the thread (threads_set_facet.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread accepts no more events, so the call stops `event append refused`, an answer an owner could act on, typed `internal` (a product defect); the gate probe of ctx.require_owner carries the check
 - kind: service
   id: threads/tail
@@ -7054,18 +7074,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
+  changes_with: AR-10
 - kind: service
   id: trace/branch
   gap: none
@@ -7177,7 +7197,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check
+  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
   id: ui/invocations/dispatch
@@ -7264,7 +7284,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
 - kind: service
   id: ui/projects/add
@@ -7432,7 +7452,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a UI config of the caller made or written for the caller: scope own makes the caller its owner, so every shape holding the capability takes the full grant''s answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: ui/ryeos-ui/coverage/wording
@@ -8188,7 +8208,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: a UI surface belongs to an identity, but the full grant stops at its answer before any UI surface is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
 - kind: service
   id: ui/ryeos-ui/thread/inspect
@@ -8300,7 +8320,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: a UI surface belongs to an identity, but the full grant stops at its answer before any UI surface is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
 - kind: service
   id: ui/ryeos-ui/work/acknowledge
@@ -8328,7 +8348,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: a work item belongs to an identity, but the full grant stops at its answer before any work item is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
 - kind: service
   id: ui/ryeos-ui/work/approval-history
@@ -8777,7 +8797,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a list of UI sessions: each shape lists only those its scope reaches, so every shape holding the capability is admitted; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: ui/sessions/revoke
@@ -8807,7 +8827,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a UI session belongs to an identity: the row names no existing UI session, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: vault/delete
@@ -8947,7 +8967,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/candidate-result
@@ -9006,7 +9026,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/command
@@ -9034,7 +9054,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/command-observation
@@ -9062,7 +9082,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/discard
@@ -9090,7 +9110,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/handoff
@@ -9118,7 +9138,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/handoff-preflight
@@ -9146,7 +9166,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/publish
@@ -9174,7 +9194,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/qualify-candidate
@@ -9202,7 +9222,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/resolve-approval
@@ -9230,7 +9250,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/resume
@@ -9258,7 +9278,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/start-candidate-evaluation
@@ -9320,7 +9340,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/status
@@ -9348,7 +9368,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/terminate
@@ -9379,7 +9399,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-executions/validate-candidate-closure-and-base
@@ -9407,7 +9427,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: the one check admits a grant that holds the capability; no check names a kind of caller (decisions 202, 215, 231); shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant's answer, whose handler outcome is the same past the check; no family row names this service yet
+  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
   changes_with: unassigned
 - kind: service
   id: worker-placements/abort
