@@ -889,8 +889,7 @@ fn verify_delegated(
         return Err(refuse(DelegationError::Revoked { digest }));
     }
 
-    let scopes =
-        delegation_lib::intersect_scopes(&principal_grant.gate_scopes(), &signed.body.scopes);
+    let scopes = delegation_lib::intersect_scopes(&principal_grant.scopes, &signed.body.scopes);
     let (member_class, scopes) =
         judge_membership(state, &principal_grant.grant, delegator_fingerprint, scopes)?;
 

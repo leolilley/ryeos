@@ -1531,7 +1531,7 @@ fn the_authorization_reset_lists_every_discarded_grant_in_its_receipt() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(kept.scopes, ["*"]);
+    assert_eq!(kept.gate_scopes(), ["*"]);
     assert!(
         !directory
             .parent()
