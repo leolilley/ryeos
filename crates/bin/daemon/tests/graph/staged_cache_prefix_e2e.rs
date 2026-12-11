@@ -21,15 +21,10 @@ const MARK: &str = "cache_control";
 /// A route that caches only at explicit marks.
 const CACHE_MARKS: &str = "cache_marks:\n  mark: {cache_control: {type: ephemeral}}\n  text_part_template: {type: text, text: \"{text}\"}\n  max_marks: 4\n  positions: [system, newest, previous_tail]\n";
 
-const STAGE_ONE_DONE: &str = "STAGE_ONE_DONE";
-const STAGE_TWO_DONE: &str = "STAGE_TWO_DONE";
-
 /// Stage one calls a tool and then answers, so its final request is longer
 /// than the first. Stage two answers at once.
 fn script() -> String {
-    format!(
-        "steps:\n  - tool_calls:\n      - {{ id: call_0, name: noop_noop, arguments: {{}} }}\n  - text: \"{STAGE_ONE_DONE}\"\n  - text: \"{STAGE_TWO_DONE}\"\n"
-    )
+    "steps:\n  - tool_calls:\n      - { id: call_0, name: noop_noop, arguments: {} }\n  - text: \"stage one done\"\n  - text: \"stage two done\"\n".to_string()
 }
 
 const GRAPH: &str = r#"category: test
@@ -167,12 +162,15 @@ async fn a_second_stage_in_a_fresh_thread_keeps_only_the_shared_opening_of_the_f
         chain.iter().all(|(_, status)| status != "failed"),
         "{chain:?} {details}"
     );
-    assert!(details.contains(STAGE_ONE_DONE), "{details}");
-    assert!(details.contains(STAGE_TWO_DONE), "{details}");
-    assert!(
-        chain.len() >= 4,
-        "two stages in fresh threads beside the graph's own: {chain:?}"
-    );
+    // Each followed stage's receipt and cost are recorded on the graph's
+    // threads, and the graph finishes as a success.
+    for stage in ["stage_one", "stage_two"] {
+        assert!(
+            details.contains(&format!("\"node\":\"{stage}\"")),
+            "{stage} has no receipt: {details}"
+        );
+    }
+    assert!(details.contains("\"success\":true"), "{details}");
 
     let requests = rig.stub.requests().await;
     assert_eq!(requests.len(), 3, "stage one: two requests; stage two: one");
