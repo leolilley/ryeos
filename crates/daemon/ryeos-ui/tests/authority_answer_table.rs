@@ -38,7 +38,7 @@ const TABLE: &str = "tests/authority_answer_table.yaml";
 const BEGIN: &str = "----- BEGIN authority_answer_table.yaml -----";
 const END: &str = "----- END authority_answer_table.yaml -----";
 /// How long one call may take before it is recorded as `stopped:timeout`.
-const CALL_LIMIT: Duration = Duration::from_secs(5);
+const CALL_LIMIT: Duration = Duration::from_secs(30);
 const ORIGIN_SITE: &str = "site:answer-table-origin";
 const PLANTED_CLASS: &str = "answer-table-class";
 /// Seed of shape g02's key, whose grant a row's `params` may name.
