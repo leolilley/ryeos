@@ -353,7 +353,7 @@ mod tests {
                 reason: LeftOutReason::NotInSyncInclude,
             }],
         };
-        let json = ai_only_push_json(&result, "p", "n", "hosted");
+        let json = ai_only_push_json(&result, "p", &"n".to_owned(), "hosted");
         let left_out = json["left_out"].as_array().expect("left_out is present");
         assert_eq!(left_out.len(), 1);
         assert_eq!(left_out[0]["path"], ".ryeos/custom");
