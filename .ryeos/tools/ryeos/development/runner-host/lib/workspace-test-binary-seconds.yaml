@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T03:27:52Z:aa431dfdc9e36b47fbb662958d5efc272296f774cb59491b85be79bf72c955ba:fX3b1DTY30SIJatTBcXeY+BwqnAVn4+v9me0FyX4PIx5ij+cYTgp93/BOv3G000d09HJF8IYGnPN8ZQx8R58BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T15:52:20Z:b9358432e45b0a58c8acd0e23a62ab2f71a7b86a98257d1cc441a5708eb0d8a6:1ZtmKtPlRXBgqgaGfw14XGvE6bf7X9lTmkD9WAq1wzuYT2Pr1fIkOZZFdY+UewGfP7Rx+kHOhMYD2WEB1UkHCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -165,14 +165,10 @@ seconds:
   ryeos-scheduler::cron_characterisation: 0.1
   ryeos-session-exec::bin/ryeos-session-exec: 0.0
   ryeos-state: 269.9
-  ryeos-state::bundled_qualification_policies: 0.2
-  ryeos-state::development_capture_policy: 0.0
-  ryeos-state::golden: 0.0
-  ryeos-state::local_worker_capture: 0.0
+  ryeos-state::guards: 12.3
+  ryeos-state::policies: 0.2
   ryeos-state::principal_owner_guard: 13.7
-  ryeos-state::product_names_guard: 6.4
   ryeos-state::project_head_key_guard: 0.8
-  ryeos-state::thread_created_sites_guard: 5.9
   ryeos-structured-session::bin/ryeos-structured-session-bridge: 3.7
   ryeos-structured-session::bin/ryeos-worker-execution-launch-preparer: 0.4
   ryeos-structured-session::bin/ryeos-worker-execution-runtime: 0.1
