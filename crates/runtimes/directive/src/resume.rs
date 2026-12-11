@@ -59,6 +59,12 @@ pub struct ResumeState {
     /// Empty replies in a row, ending at the newest recorded one that the run
     /// has not yet moved past: the position its correction names.
     pub trailing_empty_replies: u32,
+    /// How many of the newest replies in a row are empty normal stops that
+    /// produced no output tokens, derived from the record.
+    pub trailing_zero_token_empties: u32,
+    /// Whether an empty-reply correction no later reply has answered is still
+    /// in the rebuilt conversation.
+    pub carries_empty_correction: bool,
     /// Finishes a signed finish check rejected so far in this thread: the
     /// number of finish-check inputs the thread recorded. A total for the
     /// run, never reset.
@@ -376,6 +382,8 @@ pub async fn load_resume_state(
     let trailing_length_turns = trailing_length_turns(&events[own_start..])?;
     let trailing_malformed_replies = trailing_malformed_replies(&events[own_start..])?;
     let trailing_empty_replies = trailing_empty_replies(&events[own_start..])?;
+    let trailing_zero_token_empties = trailing_zero_token_empties(&events[own_start..])?;
+    let carries_empty_correction = carries_empty_correction(&events[own_start..])?;
     let finish_check_rejections = count_inputs(&events[own_start..], |kind| {
         ryeos_runtime::cognition::finish_check_of_kind(kind).is_some()
     });
@@ -505,6 +513,8 @@ pub async fn load_resume_state(
         trailing_length_turns,
         trailing_malformed_replies,
         trailing_empty_replies,
+        trailing_zero_token_empties,
+        carries_empty_correction,
         finish_check_rejections,
         tool_required_after_rejection,
         notices_given,
@@ -1275,6 +1285,73 @@ fn corrected_replies(events: &[ReplayedEventRecord]) -> Result<std::collections:
         }
     }
     Ok(corrected)
+}
+
+/// Whether the window holds an empty-reply correction no later reply answered.
+fn carries_empty_correction(events: &[ReplayedEventRecord]) -> Result<bool> {
+    let corrected = corrected_replies(events)?;
+    let answered = answered_empty_corrections(events, &corrected)?;
+    Ok(events.iter().enumerate().any(|(index, event)| {
+        matches!(
+            reply_correction_input(event),
+            Some((ryeos_runtime::cognition::ReplyCorrection::Empty, _, _))
+        ) && !answered.contains(&index)
+    }))
+}
+
+/// How many of the newest replies in a row were empty normal stops with zero
+/// output tokens. A reply with any output tokens, or none recorded, or one that
+/// is not an empty normal stop, ends the count. A compaction's summary call and
+/// a recorded refusal are not replies the run judged.
+fn trailing_zero_token_empties(events: &[ReplayedEventRecord]) -> Result<u32> {
+    let mut count = 0u32;
+    for event in events.iter().rev() {
+        if final_cognition_turn(event)?.is_none()
+            || is_compaction_summary_turn(event)
+            || is_refusal_final(event)
+        {
+            continue;
+        }
+        let zero = replayed_cognition_out(event)?
+            .usage
+            .is_some_and(|usage| usage.output_tokens == 0);
+        if final_is_correctable_empty(event)? && zero {
+            count = count.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    Ok(count)
+}
+
+/// The positions of the empty-reply correction inputs a later reply answered.
+/// A correction is answered once a later final turn is not itself an empty
+/// normal stop (a reply with a tool call, with text, or one that ended on any
+/// other finish counts), so the fold leaves it out: the model saw it once and
+/// the conversation no longer carries it. A reply a malformed-reply correction
+/// removed, a compaction's summary call and a recorded refusal never answer.
+/// The rule reads recorded kinds and finishes, never the correction's text, and
+/// the live run rebuilds its conversation through the same fold.
+fn answered_empty_corrections(
+    events: &[ReplayedEventRecord],
+    corrected: &std::collections::HashSet<usize>,
+) -> Result<std::collections::HashSet<usize>> {
+    use ryeos_runtime::cognition::ReplyCorrection;
+    let mut answered = std::collections::HashSet::new();
+    let mut waiting: Vec<usize> = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        if let Some((ReplyCorrection::Empty, _, _)) = reply_correction_input(event) {
+            waiting.push(index);
+        } else if final_cognition_turn(event)?.is_some()
+            && !is_compaction_summary_turn(event)
+            && !is_refusal_final(event)
+            && !corrected.contains(&index)
+            && !final_is_correctable_empty(event)?
+        {
+            answered.extend(waiting.drain(..));
+        }
+    }
+    Ok(answered)
 }
 
 /// Parse a replayed `tool_call_result` into its typed payload. A payload in
@@ -2436,6 +2513,7 @@ pub(crate) fn fold_messages_anchored(
     let mut messages = Vec::new();
     let mut cognition_in = ryeos_runtime::CognitionInAssembler::default();
     let corrected = corrected_replies(events)?;
+    let answered = answered_empty_corrections(events, &corrected)?;
     let unpinned = |message: ProviderMessage| FoldedMessage {
         message,
         pinned: false,
@@ -2458,6 +2536,7 @@ pub(crate) fn fold_messages_anchored(
             "cognition_in" => {
                 if let ryeos_runtime::CognitionInAssembly::Complete(input) =
                     cognition_in.push(&event.payload)?
+                    && !answered.contains(&index)
                 {
                     messages.extend(
                         crate::launch_records::input_messages(&input)
@@ -5266,6 +5345,64 @@ mod tests {
     }
 
     #[test]
+    fn an_answered_empty_correction_is_not_rebuilt_and_an_unanswered_one_is_sent_once() {
+        let event = |event_type: &str, payload: Value| ReplayedEventRecord {
+            event_type: event_type.to_string(),
+            payload,
+            chain_seq: 0,
+        };
+        let task = || event("cognition_in", input("Do task"));
+        // Unanswered: the correction is the last thing, and it is sent once.
+        let unanswered = vec![task(), reasoning_only(1, "stop"), empty_correction(1, 1)];
+        let texts = texts_of(&unanswered);
+        assert_eq!(texts, vec!["Do task", "answer or call"]);
+        // A streak answered by one reply drops both corrections.
+        let streak = vec![
+            task(),
+            reasoning_only(1, "stop"),
+            empty_correction(1, 1),
+            reasoning_only(2, "stop"),
+            empty_correction(2, 2),
+            event("cognition_out", out(3, "the answer")),
+        ];
+        assert_eq!(texts_of(&streak), vec!["Do task", "the answer"]);
+        // A later empty reply does not answer: the streak is still open.
+        let open = vec![
+            task(),
+            reasoning_only(1, "stop"),
+            empty_correction(1, 1),
+            reasoning_only(2, "stop"),
+        ];
+        assert_eq!(texts_of(&open), vec!["Do task", "answer or call"]);
+    }
+
+    #[test]
+    fn a_reply_that_ends_on_any_other_finish_answers_an_empty_correction() {
+        let event = |event_type: &str, payload: Value| ReplayedEventRecord {
+            event_type: event_type.to_string(),
+            payload,
+            chain_seq: 0,
+        };
+        for finish in ["length", "content_filter", "other"] {
+            let events = vec![
+                event("cognition_in", input("Do task")),
+                reasoning_only(1, "stop"),
+                empty_correction(1, 1),
+                // A non-empty reply that did not end on a normal stop.
+                event(
+                    "cognition_out",
+                    json!({"turn": 2, "parts": text_parts("cut off"), "finish": finish}),
+                ),
+            ];
+            let texts = texts_of(&events);
+            assert!(
+                !texts.contains(&"answer or call".to_string()),
+                "{finish}: {texts:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_fold_drops_an_empty_reply_a_later_correction_names() {
         let event = |event_type: &str, payload: Value| ReplayedEventRecord {
             event_type: event_type.to_string(),
@@ -5278,15 +5415,15 @@ mod tests {
             empty_correction(1, 1),
             event("cognition_out", out(2, "the answer")),
         ];
-        assert_eq!(
-            texts_of(&events),
-            vec!["Do task", "answer or call", "the answer"]
-        );
+        // The reply is answered, so the correction leaves the fold too.
+        assert_eq!(texts_of(&events), vec!["Do task", "the answer"]);
+        // Until it is answered the correction is carried, once.
+        assert_eq!(texts_of(&events[..3]), vec!["Do task", "answer or call"]);
 
         // A whitespace-only text reply is empty too.
         let mut spaced = events.clone();
         spaced[1] = event("cognition_out", out(1, "  \n "));
-        assert_eq!(texts_of(&spaced).len(), 3);
+        assert_eq!(texts_of(&spaced).len(), 2);
 
         // A correction naming another turn removes nothing.
         let other = vec![
@@ -5393,10 +5530,7 @@ mod tests {
             event("cognition_out", out(3, "the answer")),
         ];
         // Each named reply is dropped; the other kind's reply is not touched.
-        assert_eq!(
-            texts_of(&events),
-            vec!["Do task", "fix it", "answer or call", "the answer"]
-        );
+        assert_eq!(texts_of(&events), vec!["Do task", "fix it", "the answer"]);
         // Streaks are derived per kind: the empty correction ends the
         // malformed run, and the malformed reply never counted for the empty.
         assert_eq!(trailing_malformed_replies(&events[..3]).unwrap(), 1);
