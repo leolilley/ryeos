@@ -45,17 +45,21 @@ impl GraphRunStatus {
 pub struct GraphFailure {
     pub code: String,
     pub message: String,
+    /// Who chose `code`: an author's `fail` node, or the platform (a refusal
+    /// the daemon gave the graph, carried with the daemon's own code).
+    pub origin: crate::FailureOrigin,
+    pub retryable: bool,
 }
 
 impl GraphFailure {
-    /// The runtime failure this graph failure settles as: the author's code and
-    /// message, marked as the author's, naming the graph's own thread.
+    /// The runtime failure this graph failure settles as: its code and message,
+    /// marked with its origin, naming the graph's own thread.
     pub fn runtime_failure(&self, thread_id: &str) -> crate::RuntimeFailure {
         crate::RuntimeFailure {
             kind: crate::RUNTIME_FAILURE_KIND.to_string(),
             version: crate::RUNTIME_FAILURE_VERSION,
             code: self.code.clone(),
-            origin: crate::FailureOrigin::Author,
+            origin: self.origin,
             summary: self.message.clone(),
             diagnostic_locator: crate::RuntimeFailureDiagnosticLocator {
                 thread_id: thread_id.to_string(),
@@ -63,7 +67,28 @@ impl GraphFailure {
                 attempt_id: None,
                 event_type: "thread_failed".to_string(),
             },
+            retryable: self.retryable,
+        }
+    }
+
+    /// A failure an author's `fail` node chose.
+    pub fn author(code: String, message: String) -> Self {
+        Self {
+            code,
+            message,
+            origin: crate::FailureOrigin::Author,
             retryable: false,
+        }
+    }
+
+    /// A failure the platform gave the graph (a refused handoff): the
+    /// daemon's own code and message, never an author's.
+    pub fn platform(code: String, message: String, retryable: bool) -> Self {
+        Self {
+            code,
+            message,
+            origin: crate::FailureOrigin::Platform,
+            retryable,
         }
     }
 }

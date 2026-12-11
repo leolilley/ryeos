@@ -1,22 +1,18 @@
-# ryeos:signed:2026-12-11T01:26:26Z:603bef3efd72d4a3a432909495a6089c84adf70c8910eb13a5cc38c34355b8fc:V+WTCtJ+jyZbzSi5wC3CA1jvzmND8yGPwK2p+8OiXpowJcPAceF+MCRIoNEwWBW6hJ9NW4st1zZRIxYnWPXmBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T10:44:15Z:c9d634fdd8fe173eaa978a6e3c5de944de01117d07c55331162e9157d9b3a3b5:hmuXYFMoYbDcSX4mkLc6N0/eSE0IaP90fRKdL+y+PflIafW6P9NSSu41l4WETNU1wLZTiNxO87Vun6dFmdMYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
 seconds:
   lillux: 62.0
   lillux-sqlite: 7.7
-  lillux::atomic_fs: 0.6
   lillux::attachment_custody_cap: 5.0
-  lillux::attachment_mapping_floor: 0.0
   lillux::attachment_process: 2.0
-  lillux::cas_materialize_executable: 0.0
-  lillux::cas_store: 0.5
   lillux::command_piped_stdio: 0.8
-  lillux::no_hardcoded_root_pid_namespace: 0.9
   lillux::poll_wakeups: 1.9
   lillux::process_primitives: 4.7
   lillux::process_stdout: 0.6
-  lillux::secure_stream: 0.0
+  lillux::source_guards: 0.9
+  lillux::store: 1.1
   modal-guest-launcher::bin/ryeos-modal-guest-launcher: 0.2
   ryeos-accounting: 0.3
   ryeos-api: 446.1
