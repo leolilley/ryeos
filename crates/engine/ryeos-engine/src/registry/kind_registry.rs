@@ -2211,6 +2211,10 @@ pub struct KindSchema {
     /// required-field enforcement happens against concrete descriptor
     /// values in preflight and post-composition validation.
     pub composed_value_contract: ValueShape,
+    /// Optional contract the parsed source value of an item must satisfy
+    /// before composition. `None` means the kind has no source check. It
+    /// uses the same shape grammar as `composed_value_contract`.
+    pub source_value_contract: Option<ValueShape>,
     /// Native composer handler ID this kind binds to (e.g.
     /// `"handler:ryeos/core/extends-chain"`,
     /// `"handler:ryeos/core/identity"`). REQUIRED
@@ -3072,6 +3076,14 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
             });
         }
     };
+    let source_value_contract = match data.get("source_value_contract") {
+        Some(v) if !v.is_null() => Some(serde_yaml::from_value::<ValueShape>(v.clone()).map_err(
+            |e| EngineError::SchemaLoaderError {
+                reason: format!("{display}: invalid `source_value_contract`: {e}"),
+            },
+        )?),
+        _ => None,
+    };
     validate_history_policy_value_contract(execution.as_ref(), &composed_value_contract, display)?;
     validate_result_policy_value_contract(execution.as_ref(), &composed_value_contract, display)?;
 
@@ -3235,7 +3247,8 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         execution,
         thread_profile,
         composed_value_contract,
-        composer,
+        composed_value_contract,
+        source_value_contract,
         composer_config,
         runtime,
         inventory_kinds,
@@ -3308,6 +3321,7 @@ const KIND_SCHEMA_KEYS: &[&str] = &[
     "content",
     "execution",
     "composed_value_contract",
+    "source_value_contract",
     "composer",
     "composer_config",
     "runtime",
@@ -5290,6 +5304,55 @@ metadata:
 
         // Service has no execution aliases (no resolve_extends_chain)
         assert!(svc.execution.is_none());
+    }
+
+    #[test]
+    fn a_kind_without_a_source_contract_has_none_and_one_with_it_loads() {
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+
+        let plain = tempdir();
+        write_service_schema(&plain, &sk);
+        let reg = KindRegistry::load_base(std::slice::from_ref(&plain), &ts).unwrap();
+        assert!(reg.get("service").unwrap().source_value_contract.is_none());
+
+        let declared = tempdir();
+        let yaml = format!(
+            "{SERVICE_SCHEMA}source_value_contract:\n  root_type: mapping\n  required:\n    endpoint:\n      type: single\n      prim: string\n"
+        );
+        sign_and_write_schema(&declared, "service", &yaml, &sk);
+        let reg = KindRegistry::load_base(std::slice::from_ref(&declared), &ts).unwrap();
+        let contract = reg
+            .get("service")
+            .unwrap()
+            .source_value_contract
+            .as_ref()
+            .expect("the declared source contract is kept");
+        assert!(
+            contract
+                .validate_instance(&serde_json::json!({}))
+                .has_errors()
+        );
+        assert!(
+            contract
+                .validate_instance(&serde_json::json!({"endpoint": "x"}))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_malformed_source_contract_is_refused_at_schema_load() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        let yaml = format!("{SERVICE_SCHEMA}source_value_contract:\n  root_type: not_a_type\n");
+        sign_and_write_schema(&tmp, "service", &yaml, &sk);
+        let err = KindRegistry::load_base(std::slice::from_ref(&tmp), &ts).unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(
+            msg.contains("invalid `source_value_contract`"),
+            "expected the schema loader to name the key, got: {msg}"
+        );
     }
 
     #[test]

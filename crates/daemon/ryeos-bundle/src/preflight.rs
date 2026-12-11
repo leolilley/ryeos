@@ -3217,6 +3217,7 @@ strict_fields: warn
             execution: None,
             thread_profile: None,
             composed_value_contract: shape_from_yaml(contract_yaml),
+            source_value_contract: None,
             composer: IDENTITY_COMPOSER.to_string(),
             composer_config: serde_json::Value::Null,
             runtime: None,
