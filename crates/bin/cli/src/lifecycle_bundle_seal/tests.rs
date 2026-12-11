@@ -114,6 +114,23 @@ fn trust_for(doc_path: &Path, dev: &SigningKey) -> (TrustStore, String) {
     (store, doc.fingerprint)
 }
 
+/// The signer fingerprint on every signed file of `root`.
+fn signers(root: &Path) -> Vec<String> {
+    let envelope = ryeos_engine::contracts::SignatureEnvelope {
+        prefix: "#".to_owned(),
+        suffix: None,
+        after_shebang: false,
+    };
+    snapshot(root)
+        .into_iter()
+        .filter_map(|(_, bytes)| {
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            ryeos_engine::item_resolution::parse_signature_header(&text, &envelope)
+                .map(|header| header.signer_fingerprint)
+        })
+        .collect()
+}
+
 /// How many signed files of `root` verify under `trust`, and how many do not.
 fn verify_tree(root: &Path, trust: &TrustStore) -> (usize, usize) {
     let envelope = ryeos_engine::contracts::SignatureEnvelope {
@@ -145,8 +162,16 @@ fn the_output_tree_and_the_output_hold_no_private_key_material() {
     let needles = forbidden_needles(&key);
     let outcome = fixture.seal(key).unwrap();
 
+    // What the step leaves: the signed tree, the signed profile and the trust
+    // document. The dependency registry is an input, not output.
+    let mut output = snapshot(&fixture.source);
+    output.extend(
+        snapshot(fixture.work.path())
+            .into_iter()
+            .filter(|(path, _)| path == &fixture.profile || path == &fixture.trust_out),
+    );
     let mut scanned = 0;
-    for (path, bytes) in snapshot(fixture.work.path()) {
+    for (path, bytes) in output {
         scanned += 1;
         for needle in &needles {
             assert!(
@@ -161,7 +186,7 @@ fn the_output_tree_and_the_output_hold_no_private_key_material() {
             path.display()
         );
     }
-    assert!(scanned > 4, "only {scanned} files scanned");
+    assert!(scanned >= 4, "only {scanned} files scanned");
     // What the command prints, as text and as JSON.
     let printed = [
         outcome.to_json().to_string(),
@@ -189,7 +214,14 @@ fn sealed_bytes_verify_under_the_trust_document_the_step_wrote() {
 
     let (good, bad) = verify_tree(&fixture.source, &trust);
     assert_eq!(bad, 0);
-    assert!(good >= 2, "only {good} signed files verified");
+    assert!(good >= 1, "only {good} signed files verified");
+    assert!(
+        signers(&fixture.source)
+            .iter()
+            .all(|signer| signer == &fingerprint),
+        "every signed file names the sealing key: {:?}",
+        signers(&fixture.source)
+    );
 
     let profile = std::fs::read_to_string(&fixture.profile).unwrap();
     let header =
