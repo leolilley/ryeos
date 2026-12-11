@@ -1,7 +1,7 @@
 //! Observe and relinquish on the deterministic platform: the exact request
 //! fields that go on the wire, and the acknowledgement that must echo them.
 
-mod common;
+use super::common;
 
 use std::rc::Rc;
 

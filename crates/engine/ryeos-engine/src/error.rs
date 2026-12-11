@@ -419,6 +419,15 @@ pub enum EngineError {
         report: crate::contracts::InstanceValidationReport,
     },
 
+    #[error(
+        "source value of `{canonical_ref}` in the {layer} layer violates its kind's source contract: {report}"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        report: crate::contracts::InstanceValidationReport,
+    },
+
     // ── Execution ────────────────────────────────────────────────────
     #[error("execution failed: {reason}")]
     ExecutionFailed { reason: String },

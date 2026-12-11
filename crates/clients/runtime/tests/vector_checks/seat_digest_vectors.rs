@@ -1,6 +1,6 @@
 //! Replays `seat-digest.json` against the shared payload digest.
 
-mod common;
+use super::common;
 
 use common::{Untyped, load, name_of, typed};
 use ryeos_client_runtime::codec::{normalize_negative_zero, seat_payload_digest};
