@@ -406,8 +406,9 @@ pub fn result_kind_for(effect: &RyeosEffect) -> RyeosEffectResultKind {
 }
 
 /// The result reported for an effect whose future failed: not ok, no data,
-/// code `platform_effect_failed`, never retryable, outcome `unknown` only for
-/// an unknown delivery and `refused` otherwise.
+/// the error's effect code (`platform_effect_failed`, or
+/// `external_url_refused` for a refused external address), never retryable,
+/// outcome `unknown` only for an unknown delivery and `refused` otherwise.
 pub fn failed_effect_result(effect: &RyeosEffect, error: &RuntimeError) -> RyeosEffectResult {
     RyeosEffectResult {
         id: effect.id,

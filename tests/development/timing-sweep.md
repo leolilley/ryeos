@@ -4,7 +4,7 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 (lines as of the commit that adds this record; a later sweep diffs against them).
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
-**owned** (another row owns it). Swept so far: `crates/kernel/lillux/tests` (`attachment_process.rs`,
+**owned** (another row owns it). Swept so far: `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
 `process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
@@ -43,3 +43,14 @@ sleep or a sub-second deadline.
 | exec.rs:12925, 13258, 14068, 14087, 14140, 14202, 14221, 16395, 16445 | sleep `remaining() + 1..5 ms` | safe | waits for a deadline already set to pass; lower bounds |
 | exec.rs:13739 | 10 ms retry under a 5 s deadline | safe | observation wait bounded in seconds |
 | exec.rs:4479, 4487, 4535, 6753, 15536, 15595, 15697 | poll intervals and timers | owned (production) | production code, not test waits |
+| ryeos-app/src/process.rs:2536-2540 | signal target readiness, 3 s with a 0.5 s cleanup reserve | fixed | now 30 s |
+| ryeos-app/src/process.rs:2548-2569, 2693-2718 | 10 ms polls under `run_kill_with_reaper`'s 10 s budget | safe | observation waits bounded at 10 s |
+| ryeos-app/src/process.rs:2842 | `Graceful(300 ms)` on a target that ignores SIGTERM; the trap marker must exist | fixed | grace now 3 s; the trap runs within 50 ms of SIGTERM and the grace always expires, so the test takes 3 s |
+| ryeos-app/src/process.rs:2938-2944 | 20 ms polls for a descendant to die, 5 s | safe | observation wait bounded at 5 s |
+| ryeos-app/src/process.rs:2994, 3130, 3160 | 50 ms sleeps after `child.wait()` reaped a killed group | safe | the group is gone when `wait()` returns; the sleep is only a margin |
+| ryeos-app/src/process.rs:2998, 3053 | `Graceful(50 ms)` against an absent group | safe | nothing to wait for; the result is `group_absent` |
+| ryeos-app/src/process.rs:3028-3033 | descendant pid file, 100 x 5 ms (0.5 s) | fixed | now 2000 x 5 ms (10 s) |
+| ryeos-app/src/process.rs:1983, 1988 | quiesce and recover bounds on a PID-namespace containment | fixed | the refusal "cannot quiesce" is immediate and independent of the bound; raised from 1 s to 10 s so a stall can never turn it into a timeout |
+| ryeos-app/src/process.rs:2055 | stand-in launcher `sleep 0.2` then publishes; a hard kill must wait for the record (production settle `WRAPPER_PUBLISH_SETTLE` is 3 s) | fixed | was `sleep 1` (2 s margin to the 3 s settle); now 0.2 s (2.8 s margin) |
+| ryeos-app/src/process.rs:2745 | `Graceful(2 s)` on a target that exits on SIGTERM | fixed | now 30 s; a clean exit returns at once |
+| ryeos-app/src/process.rs:2910 | `Graceful(1 s)` on a target that ignores SIGTERM; expiry and SIGKILL are the point | fixed | now 3 s so the trap marker is written before the grace expires; expiry is still certain, the test takes 3 s |

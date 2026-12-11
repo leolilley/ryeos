@@ -795,6 +795,14 @@ pub enum ResolutionError {
         item_ref: String,
         report: crate::contracts::InstanceValidationReport,
     },
+    /// The parsed source value breaks the kind's `source_value_contract`,
+    /// before composition. `layer` is the space the item was read from.
+    SourceValueContractViolation {
+        kind: String,
+        item_ref: String,
+        layer: crate::contracts::ItemSpace,
+        report: crate::contracts::InstanceValidationReport,
+    },
 }
 
 impl std::fmt::Display for ResolutionError {
@@ -864,6 +872,21 @@ impl std::fmt::Display for ResolutionError {
                     f,
                     "composed value for {} violates contract ({} errors, {} warnings)",
                     item_ref,
+                    report.errors.len(),
+                    report.warnings.len(),
+                )
+            }
+            ResolutionError::SourceValueContractViolation {
+                kind: _,
+                item_ref,
+                layer,
+                report,
+            } => {
+                write!(
+                    f,
+                    "source value for {} in the {} layer violates its kind's source contract ({} errors, {} warnings)",
+                    item_ref,
+                    layer.as_str(),
                     report.errors.len(),
                     report.warnings.len(),
                 )

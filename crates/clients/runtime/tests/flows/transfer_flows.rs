@@ -3,7 +3,7 @@
 //! producer each one insists on. Request size bounds are covered separately in
 //! `transfer_bounds.rs`.
 
-mod common;
+use super::common;
 
 use std::cell::Cell;
 use std::rc::Rc;
