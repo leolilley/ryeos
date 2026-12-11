@@ -437,7 +437,15 @@ fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
         .unwrap();
 }
 
-fn execute_body(service: &Service, params: Option<&Value>, operator: &str) -> Vec<u8> {
+/// The `/execute` body for `service`. A forwarded request (`origin`) also
+/// carries the origin site it was forwarded from, as a forwarding node signs
+/// it into the request.
+fn execute_body(
+    service: &Service,
+    params: Option<&Value>,
+    operator: &str,
+    origin: Option<&str>,
+) -> Vec<u8> {
     let parameters = match params {
         Some(params) => {
             let mut params = params.clone();
@@ -446,15 +454,18 @@ fn execute_body(service: &Service, params: Option<&Value>, operator: &str) -> Ve
         }
         None => placeholder_params(&service.schema),
     };
-    serde_json::to_vec(&json!({
+    let mut body = json!({
         "item_ref": format!("service:{}", service.id),
         "ref_bindings": {},
         "parameters": parameters,
         "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
             ryeos_app::execution_policy::ExecutionResponse::Wait,
         ),
-    }))
-    .unwrap()
+    });
+    if let Some(origin) = origin {
+        body["required_origin_site_id"] = json!(origin);
+    }
+    serde_json::to_vec(&body).unwrap()
 }
 
 /// One call through the real route, as the cell text: `admit` for a 2xx
@@ -537,6 +548,9 @@ async fn call(
     };
     (cell, detail)
 }
+
+/// How many refusals with no code the run shows the body of.
+const BARE_SHOWN: usize = 12;
 
 /// How much of a stopped answer's body the failure output shows.
 const DETAIL_CHARS: usize = 400;
@@ -639,6 +653,31 @@ fn install_every_service_bundle(engine: &mut ryeos_engine::engine::Engine) {
     }
 }
 
+/// The standard profile's node policy for a local host, compiled as a node
+/// compiles its generation, so every service meets the sections a fresh
+/// standard node has rather than the test state's partial set.
+fn standard_profile_policy(
+    state: &AppState,
+) -> ryeos_node_runtime::node_policy::NodePolicySnapshot {
+    use ryeos_node_runtime::node_policy::generation::NodeInitProfile;
+    use ryeos_node_runtime::node_policy::{NodePolicyTable, compile_generation};
+    let path = repo().join("bundles/.ryeos/node/init/profiles/standard.yaml");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let profile: NodeInitProfile =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
+    let profile = profile.for_host_class("local").unwrap();
+    let table = NodePolicyTable::new();
+    let generation = profile.validated_generation(&table, &path).unwrap();
+    compile_generation(
+        &state.config.app_root,
+        &table,
+        &generation,
+        state.identity.fingerprint(),
+    )
+    .unwrap()
+    .with_authorized_keys_dir(state.config.authorized_keys_dir.clone())
+}
+
 /// The live answers for every shipped service, one row each.
 async fn live_rows(
     services: &[Service],
@@ -648,6 +687,7 @@ async fn live_rows(
     let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles_and(
         install_every_service_bundle,
     );
+    state.node_policy = Arc::new(standard_profile_policy(&state));
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .expect("the fixture operator");
@@ -691,13 +731,15 @@ async fn live_rows(
     let listed = gap_list();
 
     let mut rows = Vec::new();
+    let mut bare_shown = 0;
     for service in services {
         let caps = service.required_caps.clone().unwrap_or_default();
         plant_grants(&api.app, &keys, &caps);
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
-        let body = execute_body(service, params.as_ref(), &operator_id);
+        let body = execute_body(service, params.as_ref(), &operator_id, None);
+        let forwarded = execute_body(service, params.as_ref(), &operator_id, Some(ORIGIN_SITE));
         let signers: [Option<&SigningKey>; 10] = [
             Some(&keys.operator),
             Some(&keys.exact),
@@ -713,9 +755,18 @@ async fn live_rows(
         let mut today = BTreeMap::new();
         for ((shape, _), signer) in SHAPES.iter().zip(signers) {
             let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
-            let (cell, detail) = call(&api, signer, forwarder, &body).await;
+            let sent = if forwarder.is_some() {
+                &forwarded
+            } else {
+                &body
+            };
+            let (cell, detail) = call(&api, signer, forwarder, sent).await;
             if *shape == "g01_full" {
                 details.insert(service.id.clone(), detail);
+            } else if cell.starts_with("refuse:status_") && bare_shown < BARE_SHOWN {
+                // A refusal with no code names no check: show its body.
+                bare_shown += 1;
+                println!("bare refusal {} {shape}: {cell}: {detail}", service.id);
             }
             today.insert((*shape).to_owned(), cell);
         }
