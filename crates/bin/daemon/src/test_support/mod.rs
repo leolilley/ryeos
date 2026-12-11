@@ -286,11 +286,11 @@ async fn wait_for_daemon_ready(
                          {body}\ndaemon stderr:\n{stderr}"
                     );
                 }
-                if let Some(sequence) = startup_sequence(&body) {
-                    if last_sequence != Some(sequence) {
-                        last_sequence = Some(sequence);
-                        deadline = deadline.max((Instant::now() + window).min(hard_cap));
-                    }
+                if let Some(sequence) = startup_sequence(&body)
+                    && last_sequence != Some(sequence)
+                {
+                    last_sequence = Some(sequence);
+                    deadline = deadline.max((Instant::now() + window).min(hard_cap));
                 }
                 format!("HTTP {status}: {body}")
             }
