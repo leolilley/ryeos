@@ -16,3 +16,6 @@ observation with a bound of seconds), **owned** (another row owns it). Swept so 
 | lillux/tests/process_primitives.rs | after `wait()`: `is_alive(pid)` false (was a fixed 100 ms) | fixed | now polls up to 10 s |
 | lillux/tests/process_primitives.rs | cooperative grace (75 ms sleep, `elapsed >= 200 ms`) | safe | lower bounds only |
 | lillux/tests/process_primitives.rs | polls at lines 298, 524, 780, 806, 849, 1066, 1133 (`for _ in 0..50` of 10-20 ms: 0.5 to 1 s) | fixed | loops now run to 5-10 s (500 or 1000 passes), and leave on the first observation |
+| lillux/src/exec.rs | sleeps at 12925, 13258, 14068-14221, 16395, 16445 (`remaining() + 1..5 ms`) | safe | waits for a deadline already set to pass; lower bounds |
+| lillux/src/exec.rs | 13739 (10 ms retry, 5 s deadline) | safe | observation wait with a bound of seconds |
+| lillux/src/exec.rs | 4479, 4487, 4535, 6753, 15536, 15595, 15697 | owned (production) | poll intervals and timers in production code, not test waits |
