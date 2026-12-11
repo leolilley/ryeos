@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-11T22:09:01Z:b9c3d310c0251e0cfc9c8277909523110bf4cc68a7ef81aa6c2fac203787420b:bwotsw+HJAfETd/0sLzHbHT/XPa0WBC/m2ez14AQu9Fd53aN/dt1E1mx7VGlNqbEYXDImvdwE3AUuyRx9FJ4BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, replay, provider, directive, evidence, certification]
 version: "0.4.0"
@@ -19,7 +20,7 @@ For a signed directive that admits a durable provider effect, RyeOS now:
 - prepares the exact request and authoritative transport coordinate before
   contact;
 - binds remote route/config/accounting authority or the exact admitted local
-  worker capsule and execution realization;
+  worker admitted launch capsule and execution realization;
 - reserves/issues/settles through daemon accounting;
 - normalizes the canonical terminal answer and first-observation evidence;
 - stores a strict provider-call record in CAS;
@@ -46,7 +47,7 @@ not change effect identity or grant a stronger class.
 The provider coordinate commits to every behavior- or authority-selecting
 input available at the boundary: effective program, request projection/body
 digest, model/route/config, provider authority and accounting contract, and for
-local execution the exact worker capsule/realization. Credential values never
+local execution the exact worker admitted launch capsule/realization. Credential values never
 enter durable identity.
 
 There is no semantic cache and no cross-coordinate reuse. Equal-looking text
@@ -116,7 +117,7 @@ implicit dataset.
 ### 3. Certification retention
 
 Ordinary replay retention is an operational cache policy. Certification needs
-an explicit evidence lane that guarantees the capsule, provider record, first
+an explicit evidence lane that guarantees the admitted launch capsule, provider record, first
 observation, accounting/publication proof, realization closure, and relevant
 chain events remain reachable through a named certification root. Eviction from
 the ordinary cache stays honest loss; certification is an operator/project
@@ -127,7 +128,7 @@ decision with a bounded quota, not an implicit forever-store.
 Portable evidence must include the provider record and its transitive closure
 inside the execution export format. A verifier recomputes the coordinate and
 record hash, checks observation/accounting/publication provenance, validates
-the containing capsule/effective program and chain, and reports what is absent.
+the containing admitted launch capsule/effective program and chain, and reports what is absent.
 Verification-only import comes before any cross-node continuation. The final
 offline profile includes the exact project, model, tokenizer/template,
 tinygrad/runtime, provider record, traces required by the declared proof, and

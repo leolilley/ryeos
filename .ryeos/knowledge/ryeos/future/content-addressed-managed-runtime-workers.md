@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-27T04:21:37Z:5171ba55f5f7274f3128ecf829989f25475c771122c590973a9978728db47a41:i4Gz/YfpDPwaPbhhK164iFMl3gx/6UnD3HKCvL8z9t1psYJNOW+nYfBWoOBou/WFg36gI9aPrx1V+y1Iqt0ECA==:8faa64a253fbe14970a4ef4f65ed9725c5163ba4defd74591599424c412efb96 -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:635d2fa6e7196b8867d237c1621f3f3efefdf41021aae61f82f4910391bda880:0zCTFxPP/yuKdNrqPvmukwK694RSVDcplCcgOwo8ONn2tviXYVyh9/dK+2QXrcbFgMlHaLa/yBO/aVRfJNbaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: content-addressed-managed-runtime-workers
@@ -483,10 +483,10 @@ operational projections; they do not authorize execution.
 
 The ordering fence is:
 
-1. the admitted capsule and thread birth already exist durably;
+1. the admitted launch capsule and thread birth already exist durably;
 2. RyeOS writes/signs the exact lease object;
 3. one durable binding transition commits its lease hash, worker
-   instance/epoch, sequence, thread, capsule hash, and attempt coordinate;
+   instance/epoch, sequence, thread, admitted launch capsule hash, and attempt coordinate;
 4. only then may the envelope be sent;
 5. worker acceptance is a later idempotent durable transition;
 6. running is a later idempotent durable transition after acceptance.
@@ -498,7 +498,7 @@ Crash reconciliation distinguishes:
   worker's exact active lease hash/sequence. Resend the identical lease only
   after positive proof that the worker is idle at the immediately prior
   sequence; otherwise record the matching acceptance, or revoke/kill and apply
-  exact-capsule/accounting recovery;
+  exact-admitted-launch-capsule/accounting recovery;
 - **accepted, running transition missing**: reconcile the same lease
   idempotently; never mint a replacement attempt;
 - **projection present without authoritative binding**: discard the projection
@@ -506,7 +506,7 @@ Crash reconciliation distinguishes:
 
 The worker persists only its current accepted lease hash/sequence strongly
 enough to answer reconciliation. That record does not replace RyeOS thread,
-capsule, lease, or accounting authority.
+admitted launch capsule, lease, or accounting authority.
 
 ### Settlement and reset
 
@@ -550,15 +550,15 @@ If the process or control channel dies:
 
 1. reconcile/terminate through the Lillux-owned worker process record, mark the
    instance dead, and revoke its active lease;
-2. preserve the thread's admitted capsule and provider-attempt transitions;
+2. preserve the thread's admitted launch capsule and provider-attempt transitions;
 3. determine whether the runtime kind is restart-recoverable;
-4. if recoverable, lease the exact capsule/continuation to another worker with
+4. if recoverable, lease the exact admitted launch capsule/continuation to another worker with
    the same pool key or a newly started instance;
 5. if provider issue state is ambiguous, apply the existing accounting/retry
    contract rather than replaying blindly;
 6. otherwise settle an honest terminal failure.
 
-Recovery consumes the admitted capsule described by
+Recovery consumes the admitted launch capsule described by
 `knowledge:ryeos/development/admitted-execution-recovery`. It never asks a
 surviving worker what the invocation used to mean.
 
@@ -587,7 +587,7 @@ unchanged.
 
 - new launches select the new class;
 - old ready workers enter `Draining`;
-- leased old workers finish only under their already admitted capsules;
+- leased old workers finish only under their already admitted launch capsules;
 - old workers are removed after settlement or a bounded drain deadline.
 
 There is no cache invalidation race: changed content is a different class.
@@ -686,7 +686,7 @@ Worker ids and thread ids belong in traces/audit, not unbounded metric labels.
 
 1. A worker executes only a durable lease whose pool key equals its boot class
    and isolation domain.
-2. Every invocation has its own admitted capsule; worker identity never
+2. Every invocation has its own admitted launch capsule; worker identity never
    substitutes for invocation admission.
 3. Secret values are neither content-addressed nor durable in worker records.
 4. Principal, project, credential, and transport partitions cannot be crossed
@@ -695,7 +695,7 @@ Worker ids and thread ids belong in traces/audit, not unbounded metric labels.
 6. One worker runs at most one lease at a time.
 7. A worker returns to `Ready` only after terminal settlement, authority
    revocation, and reset acknowledgement.
-8. Recovery uses the admitted capsule, not worker memory or mutable registries.
+8. Recovery uses the admitted launch capsule, not worker memory or mutable registries.
 9. Lillux owns OS process/isolation operations.
 10. Pool capacity configuration cannot widen runtime execution authority.
 11. Changed content produces a different worker class, and changed authority
@@ -714,7 +714,7 @@ The following parts of the earlier implementation ladder now exist and are no
 longer owned by this future note:
 
 - the signed `worker` kind and `persistent_session` protocol;
-- exact source/realization admission and path-free retained capsules;
+- exact source/realization admission and path-free retained admitted launch capsules;
 - a bounded daemon-owned pool keyed by admitted session identity;
 - one active request per fixed local-provider session;
 - enforced-isolation target-channel plumbing, cancellation, teardown, restart,
@@ -755,7 +755,7 @@ an invocation lease or authorize a worker to execute arbitrary admitted items.
 ### Increment 4 — Cancellation, death, and recovery
 
 - Cover cancel before lease, cancel after lease, hard kill, daemon shutdown,
-  provider-issued ambiguity, reset failure, and exact-capsule recovery.
+  provider-issued ambiguity, reset failure, and exact-admitted-launch-capsule recovery.
 
 ### Increment 5 — Measured consumer acceptance
 

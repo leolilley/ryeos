@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T14:13:43Z:6618af2e01af4cf4d66051049a2771c74106acb2de57233f9daa2759beda3109:1qsi8vAgmL/FP9UTVvS8EAVbgVPfTaocSQD07sjg9xlwj+zQxly01HEUW8SGzIW9rQ8fA8/qKHBYQiJCf8dFBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:d3c6ef1b92db7b6e04e5219848d3dc3731261e245f490ef28028858f55e913b6:oZkW7yWDg1T3hOlBFJV6Cdrv6iUErDLhXqheQE5xKUQNdezx8KborvCvuRfwVaroIsFPhU2mZjzsDK3AvItrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-qualification-testimony"
@@ -123,11 +123,11 @@ compare `portable()`, which drops only that field. Local paths keep
 whole-struct equality. The generation identity is an operational cache key,
 not signed content, so nothing of proof value leaves the comparison.
 
-### Verifier identity without the origin's capsule
+### Verifier identity without the origin's admitted launch capsule
 
 The receiver uses `resolve_current_bundle_verifier_identity_against_admitted`,
 which resolves the verifier Tool from the installed signed bundle by ref and
-parameters. The capsule-based resolver would load the origin's sealed launch
+parameters. The admitted-launch-capsule-based resolver would load the origin's sealed launch
 capsule, which the receiver never holds. The origin verifier's realization is
 not in the receiver's CAS either, so the product lane records
 `verifier_realization` as an assertion.
@@ -260,7 +260,7 @@ the policy schema from v2 to v3. A record's meaning must match its version.
 There is no predecessor reader: a v1 to v4 acceptance is classified from its outer schema
 and refused wherever it is read with `remote_qualification_acceptance_superseded`
 (`remote_content_acceptance_superseded` on the content use path). That
-includes a session capsule or product selection that retains one; a capsule
+includes a persistent-session capsule or product selection that retains one; an admitted launch capsule
 24 is in any case refused by the persistent-session schema check.
 
 v5 heads live in `remote-qualification-acceptances-v5`. The earlier

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-11T09:41:52Z:9667cc19f7a979c2e1c4543d54ec41be370479d5036d6690cdbecaf97b0d87af:NU6pXbu6wI2I2MRtBzdqK+Q9YCjRGJhuNgCoM4Mq+Np96kvgepDdaM47CWMVgGA23ubsxaNkmrQC9v7k3j9EDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:4359293ebd007b95b26a61a1eaadf3650240c54f2e8f52ed0eea34f382584a64:gulsjZyJ0Eb1iTDmXFNbB5IvJSCBql8fng4jiwnTL8cfDkwOwNy+xV8BD5iC5poUNv12XY+KRecRhalcfPydAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/development
 tags: [development, authoring, external-content, production]
@@ -274,7 +274,7 @@ no operator vault or network access. Exact completed-thread result imports
 matched all four selected manifests: prepared inputs, runtime environment,
 complete production output and shell file. Project HEAD remained unchanged.
 `tests/e2e/authoring-environment/selection.json` retains the exact thread,
-capsule, result and import coordinates, separately from the expected pins.
+admitted launch capsule, result and import coordinates, separately from the expected pins.
 
 The shell and runtime now have exact installed Worker/Config bindings on the
 disposable target. The complete output has a separate project Config binding,
@@ -284,7 +284,7 @@ not a second worker environment or an input to independent reproduction.
 
 Independent admitted verification passed in the retained assemble/verify graph
 on 2026-09-07. `selection.json` records both leaves, their common retained
-workspace, the exact root capsule and matching inventory. The installed
+workspace, the exact root admitted launch capsule and matching inventory. The installed
 integration uses one original retained view with exact transitive borrower
 freeze/cleanup fencing; it does not remount the same overlay separately for
 each inline child. No project HEAD or binding was published by the graph.

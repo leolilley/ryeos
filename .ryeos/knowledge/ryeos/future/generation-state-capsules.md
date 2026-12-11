@@ -1,5 +1,6 @@
+<!-- ryeos:signed:2026-12-11T22:09:01Z:e93373f68bf4e73227ac3fc86116d1f100b3d267e4f546ea232f40f05919b4e0:KJvT/4bCkfSXV7gVCJIXKINs3c96WLxTo6zsTMfoWMAF7pxuAu/QzgBuSO9xyoXOAunamXWCWCrkvrKRVP8ADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
-tags: [future, inference, checkpoint, capsule, tinygrad, search, sealed]
+tags: [future, inference, checkpoint, generation-state-capsule, tinygrad, search, sealed]
 version: "0.4.0"
 status: scheduled
 description: >
@@ -17,7 +18,7 @@ sessions, execution realizations, durable staging, immutable effect indexes,
 thread continuations, and generic retention. It does not yet publish a
 generation-state capsule.
 
-The earlier design blocked all capsules on sealed qualification. That
+The earlier design blocked all generation-state capsules on sealed qualification. That
 conflated useful integrity-checked continuation with the stronger claim that a
 resumed generation equals an uninterrupted one. The corrected design supports
 two explicit classes:
@@ -29,7 +30,7 @@ two explicit classes:
 
 ## Ownership split
 
-The generic capsule substrate is meaning-blind. It owns only:
+The generic generation-state capsule substrate is meaning-blind. It owns only:
 
 - owning contract/profile and admitted execution-realization refs;
 - opaque canonical coordinate and payload-schema digests;
@@ -60,7 +61,7 @@ profile, execution realization, canonical prefix tokens, state schema, and
 privacy domain.
 
 Recorded prefix reuse may skip prefill for a new recorded request. The provider
-validates compatibility and RyeOS records the capsule hit; it does not claim
+validates compatibility and RyeOS records the generation-state capsule hit; it does not claim
 the resulting output would match a full fresh prefill unless that exact path is
 qualified.
 
@@ -71,7 +72,7 @@ oracle.
 ## Park and resume
 
 At a declared token boundary the worker stages the complete opaque payload.
-The daemon verifies its closure, publishes the capsule/index atomically, and
+The daemon verifies its closure, publishes the generation-state capsule/index atomically, and
 roots it through the owning execution.
 
 - A recorded resume explicitly continues from that state and produces a new
@@ -84,7 +85,7 @@ roots it through the owning execution.
 
 ## Fork
 
-A fork commits to the parent capsule and a new provider-owned continuation
+A fork commits to the parent generation-state capsule and a new provider-owned continuation
 coordinate. Fanout, depth, storage, compute, and retention budgets are admitted
 before publication. Recorded forks remain useful for broad search and outcome-
 based selection; qualified forks add reproducible branch derivation.
@@ -96,7 +97,7 @@ evidence, parked user work, or corpus-rooted traces.
 
 Retained computational state may contain sensitive context, stale assumptions
 or adversarial influence. Integrity and compatibility do not make that state
-safe to restore. A capsule is computational input, never a grant: restoration
+safe to restore. A generation-state capsule is computational input, never a grant: restoration
 must use current applicable authority checks and must not revive expired
 credentials or capabilities.
 
@@ -104,7 +105,7 @@ Before claiming safe restoration after a policy change or incident, qualify
 how the provider identifies affected state and chooses refusal, explicitly
 reduced-authority continuation, or separately admitted fresh reconstruction.
 Do not silently replace an exact resume with reconstruction. Updating a
-knowledge ref does not remove information already encoded in a capsule.
+knowledge ref does not remove information already encoded in a generation-state capsule.
 
 The provider owns semantic dependencies and compatibility; generic storage
 owns declared closure, scope and retention. This is a qualification obligation,
@@ -117,7 +118,7 @@ Discussion owner: [governed adaptation and memory evidence](governed-adaptation-
 ## Atomicity and recovery
 
 Publication extends the existing durable stage across CAS objects, blobs, and
-large objects. A capsule/index entry becomes visible only after the complete
+large objects. A generation-state capsule/index entry becomes visible only after the complete
 closure is retained. Active process/thread leases and parked/corpus evidence
 roots block retirement.
 
@@ -140,11 +141,11 @@ After the local route earns sealed qualification, compare:
 
 All use the same exact program, execution identity, input, sampler, and closed
 artifact set. Only byte-identical results permit the qualification to grant
-exact capsule semantics. Other capsules remain recorded, not invalid.
+exact generation-state capsule semantics. Other generation-state capsules remain recorded, not invalid.
 
 ## Implementation increments
 
-1. Generic opaque capsule object, closure edges, lineage, scope, and bounds.
+1. Generic opaque generation-state capsule object, closure edges, lineage, scope, and bounds.
 2. Staging, immutable index, leases, recovery, retention, and GC integration.
 3. Tinygrad provider coordinate/payload validation.
 4. Recorded prompt-prefix reuse with measured prefill savings.
