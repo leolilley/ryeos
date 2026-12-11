@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T06:45:36Z:e27f488da84fd4b0616fcb3b1829522b4e2021e44ce210f8767158cf1e77c1af:uC7AQzumiJKBlMoNJW+eo/FRY3lc3uwusHYVEgN7Wf6Q5Ies8OL9At+pdhIfxKrMGgPxRqrYTlAnOWmYNDYNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T14:17:23Z:c02fd543fec59db37bd2f4827dbec03a5b162c972c18edd7b90ce3d6d20644c3:YTRkdBpAnl9WKacq3J+sediVNiH87kaUlark2QqvnL3Fg3LySh1JUVuICJEneGLWn8rG0VkYA/yhyGHxUJk4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -17,7 +17,14 @@
 #   g02_exact, g04_other  two keys, each with `authorize-client` holding exactly
 #                         the row's capabilities
 #   g03_none              a key holding one capability no service requires
-#                         (a grant needs at least one scope)
+#                         (a grant needs at least one scope, so a row that
+#                         requires none grants every shape this one instead)
+#   g05_second_key        a second key of the operator's identity: the
+#                         operator's principal record (its inception and one
+#                         add_key event, signed by the operator's key and the
+#                         added key) is pinned with `ryeos trust principal
+#                         pin` while the node is stopped, and the key holds
+#                         the row's capabilities
 #   g06_remote_principal  a remote-principal key of origin site S, its request
 #                         forwarded with the source-node proof of a remote node
 #                         of S that holds the forwarded-operator attestation
@@ -27,8 +34,14 @@
 #                         `member`, whose ceiling is every replayed capability
 #   g09_lapsed            a key whose grant of the row's capabilities lapsed
 #   g10_no_key            an unsigned request
-# g05 (a second key of the operator's identity) has no shipped writer on a
-# running node; its cells are carried by the table's own test.
+# No shipped command writes record events yet, so this proof writes the
+# record itself, as the node's verifier reads it.
+#
+# Gate rows: remote/doctor and sync/jobs/list reach the gate table's
+# require_admitted_operator sites (remote_doctor.rs <item>, sync_jobs_list.rs
+# handle_for_operator), and external-content/stranded its
+# require_local_configured_operator site (stranded.rs active_project_bindings).
+# Gap rows: the rows below whose `gap` is not none.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS. Writes its transcript to
@@ -67,7 +80,11 @@ none_scope="ryeos.execute.service.answer-table/none"
 # The replayed rows: each answers every shape here past authentication, and
 # together they reach every shape at least twice.
 rows=(node/locality identity/grants/list vault/list threads/usage/summary remote/doctor
-    sync/jobs/list external-content/stranded remote/delegation-list endorsements/list)
+    sync/jobs/list external-content/stranded remote/delegation-list endorsements/list
+    sync/jobs/inspect node/machine/list offline-operations/facts ui/sessions/list
+    external-execution/status health/status identity/public_key items/list threads/list
+    projects/list trust/list)
+gate_rows=(remote/doctor sync/jobs/list external-content/stranded)
 
 note "authority answer table: rows replayed on a real node"
 note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
@@ -87,10 +104,11 @@ for service in wanted:
     if len(items) != 1:
         sys.exit(f"service {service}: {len(items)} items")
     caps = yaml.safe_load(items[0].read_text()).get("required_caps") or []
-    out[service] = {"today": rows[service]["today"], "caps": caps, "params": rows[service].get("params") or {}}
+    out[service] = {"today": rows[service]["today"], "caps": caps, "gap": rows[service]["gap"],
+                    "params": rows[service].get("params") or {}}
 print(json.dumps(out, sort_keys=True))
 PY
-every_cap="$(python3 -I -c 'import json,sys; print(",".join(sorted({c for r in json.load(open(sys.argv[1])).values() for c in r["caps"]})))' "$work/rows.json")"
+every_cap="$(python3 -I -c 'import json,sys; print(",".join(sorted({c for r in json.load(open(sys.argv[1])).values() for c in r["caps"]} | {sys.argv[2]})))' "$work/rows.json" "$none_scope")"
 note "capabilities replayed: $every_cap"
 
 # The class for g08.
@@ -109,9 +127,62 @@ grant() { # NAME SCOPES_CSV [extra authorize-client flags...]
         || { note "FAIL grant for $name: $(tail -c 400 "$work/$name.grant.err")"; return 1; }
 }
 
-for name in exact other none principal remote forwarder lapsed; do make_key "$name"; done
+for name in exact other none principal remote forwarder lapsed second; do make_key "$name"; done
 grant none "$none_scope"
 grant forwarder "$attest_scope" --remote-node-origin-site-id "$site"
+
+# g05: the operator's principal record with the second key added, pinned.
+operator_pem="$app_root/.ryeos/node/operator/signing/private_key.pem"
+[[ -f "$operator_pem" ]] || { note "FAIL no operator key at $operator_pem"; exit 1; }
+python3 -I - "$operator_pem" "$work/second.pem" "$work" >"$work/record.head" <<'PY'
+import base64, hashlib, json, subprocess, sys, tempfile
+operator_pem, second_pem, work = sys.argv[1:4]
+def raw_public(pem):
+    der = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
+                         capture_output=True, check=True).stdout
+    return der[-32:]
+def sign(pem, text):
+    with tempfile.NamedTemporaryFile(dir=work) as message:
+        message.write(text.encode())
+        message.flush()
+        out = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
+                             capture_output=True, check=True).stdout
+    return base64.b64encode(out).decode()
+def compact(value): return json.dumps(value, separators=(",", ":"))
+def digest_hex(domain, body): return hashlib.sha256(f"{domain}\n{compact(body)}".encode()).hexdigest()
+root, added = raw_public(operator_pem), raw_public(second_pem)
+root_fp, added_fp = hashlib.sha256(root).hexdigest(), hashlib.sha256(added).hexdigest()
+root_public = "ed25519:" + base64.b64encode(root).decode()
+added_public = "ed25519:" + base64.b64encode(added).decode()
+solo = compact({"key_fingerprint": root_fp, "kind": "key", "schema": "ryeos/principal-inception/v1"})
+principal = "pid:v1:" + hashlib.sha256(solo.encode()).hexdigest()
+inception = {"schema": "ryeos/principal-record-inception/v1", "principal": principal,
+             "subject_public": root_public, "custody": "file"}
+inception_hex = digest_hex("ryeos-principal-record-inception-v1", inception)
+event = {"schema": "ryeos/principal-event/v2", "principal": principal, "seq": 1,
+         "previous": "sha256:" + inception_hex, "kind": "add_key", "subject": "fp:" + added_fp,
+         "subject_public": added_public, "custody": "file", "signer": "fp:" + root_fp,
+         "signer_public": root_public}
+event_hex = digest_hex("ryeos-principal-event-v1", event)
+record = {"principal": principal, "root_public": root_public,
+          "inception": {"body": inception, "signature": sign(operator_pem, inception_hex)},
+          "events": [{"body": event, "signature": sign(operator_pem, event_hex),
+                      "subject_signature": sign(second_pem, event_hex)}]}
+with open(f"{work}/record.json", "w") as out:
+    out.write(compact(record))
+print("sha256:" + event_hex)
+PY
+pin_record() {
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal pin --record "$work/record.json" \
+        --expect-head "$(cat "$work/record.head")" --app-root "$app_root" --json \
+        >"$work/pin.json" 2>"$work/pin.err" </dev/null
+}
+if stopped pin_record; then
+    note "g05 record pinned: $(tr -d '\n' <"$work/pin.json" | cut -c1-300)"
+else
+    note "FAIL pinning the operator's record with the second key: $(tail -c 600 "$work/pin.err")"
+    exit 1
+fi
 
 # Two local proxies the CLI is pointed at with RYEOSD_URL: `forward` re-signs
 # each request as the g06 principal, names the origin in the body and adds the
@@ -212,6 +283,7 @@ call() { # SHAPE SERVICE PARAMS_JSON
         g02_exact) key=exact ;;
         g03_none) key=none ;;
         g04_other) key=other ;;
+        g05_second_key) key=second ;;
         g06_remote_principal) key=principal; url="http://127.0.0.1:47391" ;;
         g07_remote_node) key=remote ;;
         g08_class) key="member-$service_slug" ;;
@@ -260,19 +332,25 @@ PY
 
 checked=0
 declare -A per_shape=()
+gate_matched=()
+gap_matched=()
 for service in "${rows[@]}"; do
     service_slug="${service//\//-}"
     caps="$(python3 -I -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))[sys.argv[2]]["caps"]))' "$work/rows.json" "$service")"
+    gap="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["gap"])' "$work/rows.json" "$service")"
+    [[ -n "$caps" ]] || caps="$none_scope"
+    row_failed=0
     params="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]]["params"]))' "$work/rows.json" "$service")"
     grant exact "$caps"
     grant other "$caps"
+    grant second "$caps"
     grant principal "$caps" --origin-site-id "$site"
     grant remote "$caps" --remote-node-origin-site-id "$site"
     grant lapsed "$caps" --lifetime-secs 1
     make_key "member-$service_slug"
     admit_member "member-$service_slug" "$caps" >/dev/null
     sleep 2
-    for shape in g01_full g02_exact g03_none g04_other g06_remote_principal g07_remote_node g08_class g09_lapsed g10_no_key; do
+    for shape in g01_full g02_exact g03_none g04_other g05_second_key g06_remote_principal g07_remote_node g08_class g09_lapsed g10_no_key; do
         want="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["today"][sys.argv[3]])' "$work/rows.json" "$service" "$shape")"
         got="$(call "$shape" "$service" "$params")"
         checked=$((checked + 1))
@@ -282,8 +360,13 @@ for service in "${rows[@]}"; do
         else
             note "FAIL $service $shape: recorded $want, live $got ($(tail -c 300 "$work/call.err" | tr '\n' ' '))"
             failed=1
+            row_failed=1
         fi
     done
+    if ((!row_failed)); then
+        [[ "$gap" != none ]] && gap_matched+=("$service ($gap)")
+        for gate in "${gate_rows[@]}"; do [[ "$gate" == "$service" ]] && gate_matched+=("$service"); done
+    fi
 done
 
 for mode in forward unsigned; do
@@ -291,6 +374,15 @@ for mode in forward unsigned; do
 done
 note "rows replayed: ${#rows[@]}; calls compared: $checked"
 for shape in "${!per_shape[@]}"; do note "matched $shape: ${per_shape[$shape]}"; done
+note "gate rows matched in every shape: ${#gate_matched[@]} (${gate_matched[*]})"
+note "gap rows matched in every shape: ${#gap_matched[@]} (${gap_matched[*]})"
+if ((${#rows[@]} < 20 || ${#gate_matched[@]} < 3 || ${#gap_matched[@]} < 3)); then
+    note "FAIL fewer than 20 rows, 3 gate rows or 3 gap rows replayed"
+    failed=1
+fi
+for shape in g01_full g02_exact g03_none g04_other g05_second_key g06_remote_principal g07_remote_node g08_class g09_lapsed g10_no_key; do
+    ((${per_shape[$shape]:-0} >= 2)) || { note "FAIL shape $shape matched fewer than 2 rows"; failed=1; }
+done
 if ((failed)); then
     note "authority answer table proof FAILED"
     exit 1
