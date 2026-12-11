@@ -644,6 +644,25 @@ async fn n_refused_pinned_requests_leave_no_workspace() -> Result<()> {
     Ok(())
 }
 
+/// The chain root a launch answer names.
+fn launch_root(launch: &Value) -> Option<String> {
+    [
+        "/thread_id",
+        "/chain_root_id",
+        "/result/thread_id",
+        "/result/chain_root_id",
+        "/thread/chain_root_id",
+    ]
+    .iter()
+    .find_map(|pointer| launch.pointer(pointer).and_then(Value::as_str))
+    .map(str::to_owned)
+}
+
+/// Two requests carry one launch at the same instant. Each holds the launch's
+/// pinned workspace while it runs, and the request that loses drops its hold
+/// on the way out. That drop must release nothing the admitted launch still
+/// binds: the admitted launch finishes on its workspace, the workspace still
+/// has its record and its directory, and the candidate is retained.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_requests_for_one_launch_leave_the_admitted_workspace_bound() -> Result<()> {
     let (mut daemon, _fixture) = start_node().await?;
