@@ -51,14 +51,14 @@ fn every_listed_ryeos_path_ships_through_its_ancestor_directories() {
     let shipped = shipped(&[
         ".ryeos/knowledge/a.md",
         ".ryeos/tools/t/tool.py",
-        ".ryeos/config/agent/agent.yaml",
+        ".ryeos/config/execution/x.yaml",
         ".ryeos/node/engine/kinds/k/k.kind-schema.yaml",
         ".ryeos/manifest.yaml",
     ]);
     assert_eq!(
         shipped,
         vec![
-            ".ryeos/config/agent/agent.yaml",
+            ".ryeos/config/execution/x.yaml",
             ".ryeos/knowledge/a.md",
             ".ryeos/manifest.yaml",
             ".ryeos/node/engine/kinds/k/k.kind-schema.yaml",
@@ -89,7 +89,7 @@ fn a_directory_that_is_not_above_a_root_is_still_skipped_whole() {
     assert!(include.is_ancestor_of_a_root(".ryeos/config"));
     assert!(include.is_ancestor_of_a_root(".ryeos/node"));
     assert!(!include.is_ancestor_of_a_root(".ryeos/custom"));
-    assert!(!include.is_ancestor_of_a_root(".ryeos/config/agent"));
+    assert!(!include.is_ancestor_of_a_root(".ryeos/config/other"));
     assert!(!include.is_ancestor_of_a_root(".rye"));
     assert!(!include.is_ancestor_of_a_root("src"));
 }
