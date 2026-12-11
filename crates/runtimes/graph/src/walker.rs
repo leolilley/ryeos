@@ -1246,10 +1246,10 @@ impl Walker {
                         error: Some(message.clone()),
                         origin: TerminalOrigin::Node,
                         output: None,
-                        failure: Some(ryeos_runtime::graph_result::GraphFailure {
-                            code: fail.code.clone(),
+                        failure: Some(ryeos_runtime::graph_result::GraphFailure::author(
+                            fail.code.clone(),
                             message,
-                        }),
+                        )),
                     });
                 }
                 let output = match &compiled.output {

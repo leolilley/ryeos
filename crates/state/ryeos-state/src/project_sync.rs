@@ -468,6 +468,19 @@ impl SyncInclude {
             .find(|entry| entry.matches_path(rel_path))
     }
 
+    /// True when `rel_dir` is a proper path-segment ancestor of some entry's
+    /// root, such as `.ryeos` or `.ryeos/config` above `.ryeos/config/agent`.
+    /// A directory walk must descend through such a directory to reach the
+    /// roots below it.
+    pub fn is_ancestor_of_a_root(&self, rel_dir: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .root
+                .strip_prefix(rel_dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+
     /// Entries atomically materialized to the live project during apply.
     /// Callers must respect each entry's exact file/directory shape.
     pub fn materialized(&self) -> impl Iterator<Item = &SyncIncludeEntry> {

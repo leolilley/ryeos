@@ -44,6 +44,7 @@ pub mod node_descriptors;
 mod node_upgrade;
 pub mod offline_apply;
 pub mod offline_dispatch;
+pub mod package_dispatch;
 pub mod presenter;
 mod product_publish;
 pub mod project_resolve;
