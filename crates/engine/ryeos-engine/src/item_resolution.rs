@@ -1200,6 +1200,7 @@ mod tests {
                 .collect(),
             thread_profile: None,
             composed_value_contract: crate::contracts::ValueShape::any_mapping(),
+            source_value_contract: None,
             composer: "handler:ryeos/core/identity".to_owned(),
             composer_config: serde_json::Value::Null,
             runtime: None,

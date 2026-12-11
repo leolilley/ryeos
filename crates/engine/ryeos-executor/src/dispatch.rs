@@ -5906,6 +5906,17 @@ fn map_engine_root_resolution_error(
             warning_count: report.warnings.len(),
             details: crate::dispatch_error::ContractViolationDetails::from_report(report),
         }),
+        EngineError::SourceValueContractViolation {
+            canonical_ref,
+            layer,
+            report,
+        } => Some(DispatchError::SourceValueContractViolation {
+            canonical_ref: canonical_ref.clone(),
+            layer: layer.clone(),
+            error_count: report.errors.len(),
+            warning_count: report.warnings.len(),
+            details: crate::dispatch_error::ContractViolationDetails::from_report(report),
+        }),
         EngineError::UnsupportedKind { kind } => Some(DispatchError::SchemaMisconfigured {
             kind: kind.clone(),
             detail: error.to_string(),

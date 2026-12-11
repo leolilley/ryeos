@@ -2,7 +2,7 @@
 //! browser host follows, replayed against `LayoutPersistence` with a virtual
 //! clock and a scripted store.
 
-mod common;
+use super::common;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

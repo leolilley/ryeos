@@ -2,7 +2,7 @@
 //! it: the answer describes exactly the asked seat and root binding, and its
 //! control predecessor agrees with its producer state.
 
-mod common;
+use super::common;
 
 use common::sim::{FakePlatform, Reply};
 use ryeos_client_base::ui::UiBindingAttachmentCoordinate;

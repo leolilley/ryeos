@@ -5,7 +5,7 @@
 //! `BigInt`) the case is skipped by name: a JSON document has only one
 //! integer type and the runtime's domain is `u64`.
 
-mod common;
+use super::common;
 
 use common::sim::{FakePlatform, Reply};
 use common::{group, load, name_of, typed};

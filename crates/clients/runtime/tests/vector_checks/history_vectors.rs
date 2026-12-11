@@ -6,7 +6,7 @@
 //! handler) has no counterpart in Rust, where the consumer owns its state and
 //! cancellation is dropping the future; those are skipped by name.
 
-mod common;
+use super::common;
 
 use common::sim::{Chunk, FakePlatform, chunk_queue, poll_once};
 use common::{load, name_of};

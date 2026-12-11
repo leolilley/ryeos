@@ -1,7 +1,7 @@
 //! Replays the retention groups of `pending-append.json`. The protocol groups
 //! (acknowledgement, retry, batch planning, wire events) are in `seat_vectors`.
 
-mod common;
+use super::common;
 
 use common::{group, name_of, typed};
 use ryeos_client_runtime::api::{

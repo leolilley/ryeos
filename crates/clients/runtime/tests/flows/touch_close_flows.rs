@@ -5,7 +5,7 @@
 //! need the runtime's private state (overlapping ticks, folding a late
 //! refusal) live beside it in `src/runtime/tests.rs`.
 
-mod common;
+use super::common;
 
 use std::pin::pin;
 use std::rc::Rc;
