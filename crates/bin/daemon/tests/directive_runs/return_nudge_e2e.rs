@@ -54,7 +54,6 @@ async fn launch_and_wait(rig: &stub_rig::Rig) -> Value {
     let path = "/execute";
     let body = json!({
         "item_ref": DIRECTIVE_REF,
-        "launch_id": format!("L-{}", uuid::Uuid::new_v4().simple()),
         "ref_bindings": {},
         "project_path": rig.project_str(),
         "parameters": { "name": "probe" },
