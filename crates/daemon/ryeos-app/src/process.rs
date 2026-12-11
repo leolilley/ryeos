@@ -1980,12 +1980,12 @@ mod tests {
         let error = quiesce_exact_process_group(
             &identity,
             &qualified,
-            lillux::time::Duration::from_secs(1),
+            lillux::time::Duration::from_secs(10),
         )
         .err()
         .expect("PID-namespace containment cannot be frozen");
         assert!(error.to_string().contains("cannot quiesce"), "{error:#}");
-        let error = recover_quiesced_execution(&identity, lillux::time::Duration::from_secs(1))
+        let error = recover_quiesced_execution(&identity, lillux::time::Duration::from_secs(10))
             .err()
             .expect("a lost freeze cannot be recovered on a containment that never froze");
         assert!(error.to_string().contains("cannot quiesce"), "{error:#}");
@@ -2052,7 +2052,7 @@ mod tests {
         let record = tmp.path().join("terminal_record");
         // Stand-in for the launcher: it outlives the init for a moment, then
         // publishes the record and exits on its own.
-        let script = format!(r#"sleep 1; echo published > "{}""#, record.display());
+        let script = format!(r#"sleep 0.2; echo published > "{}""#, record.display());
         let mut child = unsafe {
             Command::new("sh")
                 .arg("-c")
@@ -2742,7 +2742,7 @@ mod tests {
         let (mut child, identity, marker) = spawn_signal_target(&tmp);
 
         let (_result, status) = run_kill_with_reaper(
-            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(2))),
+            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(30))),
             &mut child,
         );
 
@@ -2907,7 +2907,7 @@ mod tests {
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture identity");
 
         let (result, status) = run_kill_with_reaper(
-            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(1))),
+            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(3))),
             &mut child,
         );
 

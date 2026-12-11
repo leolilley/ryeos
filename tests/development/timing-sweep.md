@@ -50,3 +50,7 @@ sleep or a sub-second deadline.
 | ryeos-app/src/process.rs:2994, 3130, 3160 | 50 ms sleeps after `child.wait()` reaped a killed group | safe | the group is gone when `wait()` returns; the sleep is only a margin |
 | ryeos-app/src/process.rs:2998, 3053 | `Graceful(50 ms)` against an absent group | safe | nothing to wait for; the result is `group_absent` |
 | ryeos-app/src/process.rs:3028-3033 | descendant pid file, 100 x 5 ms (0.5 s) | fixed | now 2000 x 5 ms (10 s) |
+| ryeos-app/src/process.rs:1983, 1988 | quiesce and recover bounds on a PID-namespace containment | fixed | the refusal "cannot quiesce" is immediate and independent of the bound; raised from 1 s to 10 s so a stall can never turn it into a timeout |
+| ryeos-app/src/process.rs:2055 | stand-in launcher `sleep 0.2` then publishes; a hard kill must wait for the record (production settle `WRAPPER_PUBLISH_SETTLE` is 3 s) | fixed | was `sleep 1` (2 s margin to the 3 s settle); now 0.2 s (2.8 s margin) |
+| ryeos-app/src/process.rs:2745 | `Graceful(2 s)` on a target that exits on SIGTERM | fixed | now 30 s; a clean exit returns at once |
+| ryeos-app/src/process.rs:2910 | `Graceful(1 s)` on a target that ignores SIGTERM; expiry and SIGKILL are the point | fixed | now 3 s so the trap marker is written before the grace expires; expiry is still certain, the test takes 3 s |
