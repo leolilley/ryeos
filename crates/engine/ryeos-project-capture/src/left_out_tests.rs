@@ -92,7 +92,7 @@ fn a_secret_and_an_ignored_ryeos_path_carry_their_own_reasons() {
     let run = capture(
         &[
             ".ryeos/knowledge/a.md",
-            ".ryeos/config/keys/signing/k.pem",
+            ".ryeos/node/identity/k.pem",
             ".ryeos/knowledge/skip.tmp",
         ],
         &["*.tmp"],
@@ -104,7 +104,7 @@ fn a_secret_and_an_ignored_ryeos_path_carry_their_own_reasons() {
             .map(|left| left.reason)
     };
     assert_eq!(
-        reason(".ryeos/config/keys/signing"),
+        reason(".ryeos/node/identity"),
         Some(LeftOutReason::NeverDeploySecret),
         "{:?}",
         run.left_out
@@ -123,7 +123,7 @@ fn reporting_ships_exactly_what_the_plain_capture_ships() {
         &[
             ".ryeos/knowledge/a.md",
             ".ryeos/custom/unlisted.txt",
-            ".ryeos/config/keys/signing/k.pem",
+            ".ryeos/node/identity/k.pem",
             "src/main.rs",
         ],
         &[],
