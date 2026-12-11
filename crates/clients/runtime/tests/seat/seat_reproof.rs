@@ -5,8 +5,8 @@
 //! refusals that depend on the shared delivery state and on the session
 //! re-read, and for the claim witness it proves against.
 
-mod common;
-mod seat_support;
+use super::common;
+use super::seat_support;
 
 use common::sim::Reply;
 use ryeos_client_base::ui::{BrowserViewport, SeatEvent, SeatEventKind};

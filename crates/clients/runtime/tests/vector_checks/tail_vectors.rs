@@ -1,6 +1,6 @@
 //! Replays `thread-tail.json` against the focused-tail predicate.
 
-mod common;
+use super::common;
 
 use common::{load, name_of};
 use ryeos_client_runtime::streams::focused_tail_payload;

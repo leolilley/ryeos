@@ -5,8 +5,8 @@
 //! exact wire shapes; the runtime's requests are compared byte for byte or
 //! field for field.
 
-mod common;
-mod seat_support;
+use super::common;
+use super::seat_support;
 
 use common::sim::{FakePlatform, Reply};
 use ryeos_client_base::ui::{

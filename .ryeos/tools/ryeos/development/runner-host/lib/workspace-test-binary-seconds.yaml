@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T03:27:52Z:aa431dfdc9e36b47fbb662958d5efc272296f774cb59491b85be79bf72c955ba:fX3b1DTY30SIJatTBcXeY+BwqnAVn4+v9me0FyX4PIx5ij+cYTgp93/BOv3G000d09HJF8IYGnPN8ZQx8R58BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T13:48:45Z:4636adf79d8a708e8414019dcac4f893cf3d555c9b417348ea3362732063daec:DIvbCXmQPPCO3ZF4t1tjNU0JwKC7e3YR7fiSO+UBa0pNH+hkIRTorMgHf6DEWyvbLCEmtD73/zfVfR36yRG6Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -80,26 +80,9 @@ seconds:
   ryeos-client-base::field_contract_fixtures: 0.9
   ryeos-client-base::view_binding_cutover: 0.2
   ryeos-client-runtime: 1.5
-  ryeos-client-runtime::admission_vectors: 0.0
-  ryeos-client-runtime::append_flows: 0.1
-  ryeos-client-runtime::codec_vectors: 0.0
-  ryeos-client-runtime::deferred_vectors: 0.0
-  ryeos-client-runtime::history_vectors: 0.4
-  ryeos-client-runtime::recovery_flows: 0.2
-  ryeos-client-runtime::retention_vectors: 0.1
-  ryeos-client-runtime::runtime_flows: 0.0
-  ryeos-client-runtime::seat_bootstrap: 0.5
-  ryeos-client-runtime::seat_control: 0.0
-  ryeos-client-runtime::seat_digest_vectors: 0.0
-  ryeos-client-runtime::seat_handoff: 0.0
-  ryeos-client-runtime::seat_observe: 0.0
-  ryeos-client-runtime::seat_reproof: 0.4
-  ryeos-client-runtime::seat_vectors: 0.2
-  ryeos-client-runtime::streams_timing: 0.0
-  ryeos-client-runtime::tail_vectors: 0.0
-  ryeos-client-runtime::touch_close_flows: 0.1
-  ryeos-client-runtime::transfer_bounds: 0.1
-  ryeos-client-runtime::transfer_flows: 0.1
+  ryeos-client-runtime::flows: 0.6
+  ryeos-client-runtime::seat: 0.9
+  ryeos-client-runtime::vector_checks: 0.7
   ryeos-client-terminal::bin/ryeos-tui: 1.3
   ryeos-client-transport: 0.2
   ryeos-client-transport::loopback_no_proxy: 0.0
