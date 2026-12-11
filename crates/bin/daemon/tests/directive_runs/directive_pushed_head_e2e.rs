@@ -346,7 +346,24 @@ async fn a_follow_child_and_a_detached_child_keep_the_pushed_head() {
     .expect("start rig");
     push_head(&rig).await;
 
-    let root = launch(&rig, "graph:children", json!({}), json!({})).await;
+    // A follow suspends the run and resumes it as a successor, which a
+    // read-only head cannot do, so the run takes its head copy-on-write.
+    let policy = ExecutionPolicy::local_pinned_current_head(
+        ExecutionResponse::Accepted,
+        ryeos_state::project_identity::PushedProject::test_named(PROJECT_NAME),
+    );
+    let root = launch_item_with_policy(
+        rig.h.bind,
+        rig.h.user_key.as_ref().expect("user key"),
+        rig.h.node_key.as_ref().expect("node key"),
+        &rig.project_str(),
+        "graph:children",
+        json!({}),
+        json!({}),
+        json!(policy),
+    )
+    .await
+    .expect("launch on the current head");
     let give_up = std::time::Instant::now() + MAX_WAIT;
     let (followed, detached) = loop {
         let listed = rig.h.list_threads(2000).await.unwrap_or_default();
