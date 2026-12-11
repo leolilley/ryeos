@@ -41,6 +41,8 @@ const END: &str = "----- END authority_answer_table.yaml -----";
 const CALL_LIMIT: Duration = Duration::from_secs(5);
 const ORIGIN_SITE: &str = "site:answer-table-origin";
 const PLANTED_CLASS: &str = "answer-table-class";
+/// Seed of shape g02's key, whose grant a row's `params` may name.
+const EXACT_SEED: u8 = 0xa2;
 /// Threads of the node's operator that a row's `params` may name; the second
 /// is for the row that cancels a thread.
 const PLANTED_THREADS: [&str; 2] = [
@@ -359,11 +361,13 @@ fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
     local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
 }
 
-/// A `params` string naming a value the node decides: `$operator` (the
-/// operator's principal id) or `$ui_binding_contract_revision`.
+/// A `params` string naming a value the run decides: `$operator` (the
+/// operator's principal id), `$exact_grant` (the fingerprint of shape g02's
+/// planted key) or `$ui_binding_contract_revision`.
 fn substitute(value: &mut Value, operator: &str) {
     match value {
         Value::String(text) if text == "$operator" => *text = operator.to_owned(),
+        Value::String(text) if text == "$exact_grant" => *text = fingerprint(&key(EXACT_SEED)),
         Value::String(text) if text == "$ui_binding_contract_revision" => {
             *text = ryeos_ui::UI_BINDING_CONTRACT_REVISION.to_owned()
         }
@@ -517,6 +521,8 @@ const DETAIL_CHARS: usize = 400;
 
 /// The shapes whose grant holds the service's capabilities and passes
 /// authentication: a service none of them gets past input is not reached.
+/// Shapes stopped with different codes are reached: a hand check told them
+/// apart (an owner check answers `not_found` to a caller it refuses).
 const REACHING: [&str; 6] = [
     "g01_full",
     "g02_exact",
@@ -527,11 +533,12 @@ const REACHING: [&str; 6] = [
 ];
 
 fn not_reached(row: &Row) -> bool {
-    REACHING.iter().all(|shape| {
-        row.today
-            .get(*shape)
-            .is_some_and(|cell| cell.starts_with("stopped:"))
-    })
+    let cells: BTreeSet<Option<&String>> =
+        REACHING.iter().map(|shape| row.today.get(*shape)).collect();
+    cells.len() == 1
+        && cells
+            .iter()
+            .all(|cell| cell.is_some_and(|cell| cell.starts_with("stopped:")))
 }
 
 /// The code a refusal's text leads with (`unauthorized: ...` gives
@@ -583,7 +590,7 @@ async fn live_rows(
             .expect("the fixture operator");
     let keys = Keys {
         operator: operator.signing_key().clone(),
-        exact: key(0xa2),
+        exact: key(EXACT_SEED),
         none: key(0xa3),
         other: key(0xa4),
         second: key(0xa5),

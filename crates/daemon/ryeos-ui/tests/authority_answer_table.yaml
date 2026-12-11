@@ -117,7 +117,7 @@ rows:
   gap: gap-list
   params:
     subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    policy: answer-table
+    policy: local-node-v2
   today:
     g01_full: stopped:invalid_admission_subject_hash
     g02_exact: stopped:invalid_admission_subject_hash
@@ -1069,6 +1069,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'none on this path: the item runs only with the node stopped (`ryeosd run-service`), and the live route stops every call before the handler'
 - kind: service
   id: bundle/list
   gap: empty-caps
@@ -1237,6 +1238,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'none on this path: the item runs only with the node stopped (`ryeosd run-service`), and the live route stops every call before the handler'
 - kind: service
   id: bundle/smoke
   gap: gap-list
@@ -1902,7 +1904,7 @@ rows:
     staging_id: answer-table
     request_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     manifest_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    consumer_ref: answer-table
+    consumer_ref: directive:answer-table/item
     consumer_kind: installed_bundle
   today:
     g01_full: stopped:method_invalid_arg
@@ -1933,7 +1935,7 @@ rows:
   id: external-content/bindings
   gap: none
   params:
-    consumer_ref: answer-table
+    consumer_ref: directive:answer-table/item
     consumer_kind: installed_bundle
   today:
     g01_full: stopped:method_invalid_arg
@@ -2232,6 +2234,7 @@ rows:
     source: filesystem
     maximum_bytes: 1
     path: answer-table
+    root: answer-table
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2262,7 +2265,7 @@ rows:
   gap: none
   params:
     launch_id: L-00000000000000000000000000000000
-    activation_ref: answer-table
+    activation_ref: directive:answer-table/item
     declaration_id: answer-table
   today:
     g01_full: stopped:method_invalid_arg
@@ -3356,7 +3359,8 @@ rows:
   params:
     public_key: ed25519:ERERERERERERERERERERERERERERERERERERERERERE=
     label: answer-table
-    scopes: []
+    scopes:
+    - ryeos.execute.service.threads/list
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3474,7 +3478,7 @@ rows:
   id: identity/renew-key
   gap: none
   params:
-    fingerprint: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    fingerprint: $exact_grant
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -4576,6 +4580,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'none on this path: the item runs only with the node stopped (`ryeosd run-service`), and the live route stops every call before the handler'
 - kind: service
   id: projection/verify
   gap: none
@@ -4604,6 +4609,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'none on this path: the item runs only with the node stopped (`ryeosd run-service`), and the live route stops every call before the handler'
 - kind: service
   id: projects/add
   gap: none
@@ -4859,6 +4865,9 @@ rows:
 - kind: service
   id: records/get
   gap: gap-list
+  params:
+    record_kind: capability_report
+    include_unverified: true
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -4915,6 +4924,8 @@ rows:
 - kind: service
   id: records/list
   gap: gap-list
+  params:
+    record_kind: capability_report
   today:
     g01_full: stopped:not_found
     g02_exact: stopped:not_found
@@ -5052,6 +5063,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/admit-principal
   gap: none
@@ -5388,6 +5400,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/import-admitted-root-advanced
   gap: gap-list
@@ -5472,6 +5485,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/offline-operations-status
   gap: none
@@ -5500,6 +5514,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/offline-operations-submit
   gap: none
@@ -5528,6 +5543,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/pin
   gap: none
@@ -5788,6 +5804,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/sync-admitted-heads
   gap: gap-list
@@ -5816,6 +5833,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/sync-project-ai
   gap: gap-list
