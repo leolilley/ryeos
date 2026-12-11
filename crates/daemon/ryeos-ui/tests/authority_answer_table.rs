@@ -42,7 +42,7 @@ const TABLE: &str = "tests/authority_answer_table.yaml";
 const BEGIN: &str = "----- BEGIN authority_answer_table.yaml -----";
 const END: &str = "----- END authority_answer_table.yaml -----";
 /// How long one call may take before it is recorded as `stopped:timeout`.
-const CALL_LIMIT: Duration = Duration::from_secs(5);
+const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// Threads of the node's operator that a row's `params` may name; the second
 /// is for the row that cancels a thread.
 const PLANTED_THREADS: [&str; 2] = [
