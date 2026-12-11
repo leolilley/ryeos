@@ -386,16 +386,15 @@ fn read_launch_digest(
 /// which also names the layer the item was read from.
 fn contract_violation_error(
     code: &str,
-    canonical_ref: String,
-    layer: Option<String>,
-    report: ryeos_engine::contracts::InstanceValidationReport,
+    canonical_ref: &str,
+    layer: Option<&str>,
+    report: &ryeos_engine::contracts::InstanceValidationReport,
 ) -> HandlerError {
     let error_count = report.errors.len();
     let warn_count = report.warnings.len();
     let error_suffix = if error_count == 1 { "" } else { "s" };
     let warning_suffix = if warn_count == 1 { "" } else { "s" };
     let layer_text = layer
-        .as_deref()
         .map(|layer| format!(" in the {layer} layer"))
         .unwrap_or_default();
     let summary = format!(
@@ -425,7 +424,7 @@ fn contract_violation_error(
         }
     });
     if let Some(layer) = layer {
-        body["layer"] = Value::String(layer);
+        body["layer"] = Value::String(layer.to_owned());
     }
 
     HandlerError::Structured {
@@ -468,7 +467,7 @@ fn map_engine_error(e: EngineError) -> HandlerError {
         } => contract_violation_error(
             "source_contract_violation",
             canonical_ref,
-            Some(layer),
+            Some(layer.as_str()),
             report,
         ),
         _ => HandlerError::Internal(e.to_string()),

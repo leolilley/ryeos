@@ -756,6 +756,9 @@ composed_value_contract:
     layout:
       type: single
       prim: mapping
+    region:
+      type: single
+      prim: string
   optional:
     owner:
       type: single
@@ -887,7 +890,7 @@ fn a_source_valid_item_that_breaks_the_composed_contract_keeps_the_composed_code
         "layer",
         LAYERED_SCHEMA_WITH_SOURCE_CONTRACT,
         "layer:top",
-        &[("layers", "top", "owner: me\n")],
+        &[("layers", "top", "owner: me\nlayout: {}\n")],
     );
     assert!(
         matches!(err, ResolutionError::ComposedValueContractViolation { .. }),
