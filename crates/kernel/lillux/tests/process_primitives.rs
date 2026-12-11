@@ -1031,8 +1031,12 @@ fn spawned_process_is_alive_then_reaped() {
     let r = running.wait();
     assert!(r.success);
 
-    // wait() reaps the child; give the kernel a beat to clear the entry.
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    // wait() reaps the child; wait by observation for the kernel to clear
+    // the entry, bounded in seconds so a stalled runner does not fail it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while is_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert!(
         !is_alive(pid),
         "process must be gone once wait has reaped it"
