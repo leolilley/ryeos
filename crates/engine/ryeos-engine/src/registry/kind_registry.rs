@@ -3247,7 +3247,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         execution,
         thread_profile,
         composed_value_contract,
-        composed_value_contract,
+        composer,
         source_value_contract,
         composer_config,
         runtime,
@@ -5328,11 +5328,7 @@ metadata:
             .source_value_contract
             .as_ref()
             .expect("the declared source contract is kept");
-        assert!(
-            contract
-                .validate_instance(&serde_json::json!({}))
-                .has_errors()
-        );
+        assert!(!contract.validate_instance(&serde_json::json!({})).is_ok());
         assert!(
             contract
                 .validate_instance(&serde_json::json!({"endpoint": "x"}))
