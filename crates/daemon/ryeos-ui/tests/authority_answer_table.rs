@@ -685,13 +685,15 @@ fn standard_profile_policy(
 /// never depends on how fast the run is.
 const SERVICES_PER_NODE: usize = 80;
 
-/// A planted node: the test state, its API and the shapes' keys.
+/// A planted node: the test state, its API and the shapes' keys. Fields
+/// drop in order, so the API goes before the store and the store before its
+/// directory.
 struct Node {
-    _tmp: tempfile::TempDir,
-    _owner: ryeos_app::test_support::TestStateStore,
     api: ApiState,
     keys: Keys,
     operator_id: String,
+    _owner: ryeos_app::test_support::TestStateStore,
+    _tmp: tempfile::TempDir,
 }
 
 /// A fresh node with every shape planted but the per-service grants.
@@ -740,11 +742,11 @@ fn plant_node(services: &[Service]) -> Node {
         },
     );
     Node {
-        _tmp,
-        _owner,
         api: api_state(state),
         keys,
         operator_id,
+        _owner,
+        _tmp,
     }
 }
 
