@@ -148,6 +148,14 @@ Detector: none: this is read when a bundle is staged, installed or published, no
 Operator steps:
 - If you author a bundle, replace each symlinked manifest, item or configuration file with a regular copy of the file (and sign it again if the copy is signed content), and keep each manifest under 1 MiB and every other file under 8 MiB, then stage the bundle again.
 
+## Project pushes carry the `.ryeos` paths the sync table lists
+
+A project push or snapshot in AI-only scope now ships the `.ryeos` paths the node's composed sync table lists (each installed bundle's `sync_include`). Before, the capture skipped the `.ryeos` directory itself, so no file under it was shipped. Nothing outside the table ships: an unlisted `.ryeos` path, the never-deploy secrets and the node-owned state stay out.
+
+Detector: none: this changes what a push captures, not anything a node stores.
+Operator steps:
+- None: after upgrading, the next push of a project carries its listed `.ryeos` items; read the pushed tree to check.
+
 ## Cuts
 
 ### clean-cut
