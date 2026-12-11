@@ -179,7 +179,7 @@ Detector: none: a reader of an existing record whose schema id is unchanged; a r
 
 ### version crates/engine/ryeos-engine/src/authority/trust/principal_record.rs::PRINCIPAL_EVENT_SCHEMA
 
-Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
+Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. An `add_key` event states where the added key is held, `custody`: `file`, `hardware_store`, `browser_non_extractable` or `node_volume_file`, covered by the event digest; one without it is refused with `principal_record_custody_missing` and an unknown value with `principal_record_custody_unknown`. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
 
 Detector: D8
 Operator steps:

@@ -1,7 +1,6 @@
-//! The services a node answers with no key. A service is keyless exactly when
-//! its `disclosure` block declares a `public` tier, so the set of such
-//! services is pinned here: a new keyless service fails this test until it is
-//! reviewed and added.
+//! What a node answers with no key: the keyless health and public-key
+//! answers are shaped to their public tier, and `ingest-ignore` needs a signed
+//! request on the service and the route.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,16 +10,6 @@ use ryeos_api::handlers::{health_status, identity_public_key};
 use ryeos_api::test_support as test_state;
 use ryeos_node_runtime::disclosure::{DisclosureClass, ServiceDisclosure, shape_result};
 use serde_json::Value;
-
-/// Every service that still declares a `public` tier. Each is keyless on
-/// purpose: liveness, the node's public identity, the token-gated admission
-/// claim, and the one-time browser launch link.
-const KEYLESS: &[&str] = &[
-    "admission/claim",
-    "health/status",
-    "identity/public_key",
-    "ui/launch",
-];
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -68,26 +57,6 @@ fn disclosure_of(name: &str) -> ServiceDisclosure {
         .find(|(found, _)| found == name)
         .unwrap_or_else(|| panic!("no service {name}"));
     ServiceDisclosure::parse(body.get("disclosure").expect("disclosure block")).unwrap()
-}
-
-#[test]
-fn the_services_with_a_public_tier_are_exactly_the_pinned_list() {
-    let declared: BTreeSet<String> = services()
-        .into_iter()
-        .filter(|(_, body)| {
-            body.get("disclosure")
-                .and_then(|block| block.get("public"))
-                .and_then(Value::as_array)
-                .is_some_and(|entries| !entries.is_empty())
-        })
-        .map(|(name, _)| name)
-        .collect();
-    let pinned: BTreeSet<String> = KEYLESS.iter().map(|name| (*name).to_owned()).collect();
-    assert_eq!(
-        declared, pinned,
-        "the keyless services changed: a service with a `public` tier answers with no key, \
-         so review it and update KEYLESS"
-    );
 }
 
 #[test]

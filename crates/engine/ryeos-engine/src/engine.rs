@@ -1687,27 +1687,8 @@ impl Engine {
             trust_store: &self.trust_store,
             project_authority: None,
         };
-        let mut merged: Option<Value> = None;
-        for root in roots.ordered.iter().rev().filter(|root| {
-            matches!(
-                root.space,
-                crate::contracts::ItemSpace::Bundle | crate::contracts::ItemSpace::Node
-            )
-        }) {
-            let candidate = root.ai_root.join("config").join(relative_path);
-            if !candidate.exists() {
-                continue;
-            }
-            let layer = crate::config_loading::load_and_verify_trusted_config_file(
-                &candidate,
-                &load_context,
-            )?;
-            merged = Some(match merged {
-                Some(base) => crate::config_loading::deep_merge(base, layer),
-                None => layer,
-            });
-        }
-        Ok(merged)
+        crate::config_loading::load_trusted_node_over_bundle_layers(relative_path, &load_context)
+            .map_err(|failed| failed.error)
     }
 
     /// The ids of the Configs that installed bundles ship under `prefix`

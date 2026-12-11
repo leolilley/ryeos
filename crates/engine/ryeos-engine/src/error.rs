@@ -258,6 +258,11 @@ pub enum EngineError {
     )]
     ConfigRootAmbiguous { path: String, spaces: String },
 
+    /// A config layer the node must verify is unsigned, tampered or signed by a
+    /// key the node does not trust for it.
+    #[error("config_untrusted: {path}: {reason}")]
+    ConfigUntrusted { path: String, reason: String },
+
     #[error("invalid runtime config in {path}: {reason}")]
     InvalidRuntimeConfig { path: String, reason: String },
 
