@@ -10,7 +10,8 @@
 //! directory is not the one the reservation was sealed against. It keeps the
 //! reservation and stores `resume_project_not_admitted` on it, and the
 //! offline report `ryeos node doctor` reads lists the reservation with that
-//! code.
+//! code. A later restart with the original root back keeps that refusal and
+//! never births the child.
 //!
 //! Needs a daemon built with `crash-qualification-test-support` and populated
 //! bundles.
@@ -270,4 +271,26 @@ async fn a_sealed_unborn_detached_child_whose_root_was_replaced_is_refused_and_r
     std::fs::remove_dir(project.path()).expect("remove the replacement directory");
     std::fs::rename(aside.path().join("original"), project.path())
         .expect("restore the project directory");
+
+    // With the original root back the reservation could now be born, but the
+    // refusal stored on it stands: a restart keeps the reservation and never
+    // births its child, which would have no lineage event.
+    let child = reservation.child_thread_id.clone();
+    harness
+        .respawn_with(|command| {
+            command.env_remove(ryeos_app::env_contract::DETACHED_BIRTH_TEST_CUT_ENV);
+        })
+        .await
+        .expect("respawn daemon with the root restored");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        harness.get_thread(&child).await.ok().flatten().is_none(),
+        "a reservation with a stored refusal was born after restart"
+    );
+    let report = ryeos_app::detached_birth_refusal_report::read_report(&state_dir)
+        .expect("read the report")
+        .expect("the report stays");
+    assert_eq!(report.reservations.len(), 1, "{report:#?}");
+    assert_eq!(report.reservations[0].code, REFUSAL, "{report:#?}");
+    harness.kill_daemon().await.expect("stop daemon");
 }
