@@ -2836,12 +2836,7 @@ mod tests {
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture identity");
 
         let (_result, status) = run_kill_with_reaper(
-            move || {
-                kill_by_action(
-                    &identity,
-                    ShutdownAction::Graceful(Duration::from_secs(3)),
-                )
-            },
+            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(3))),
             &mut child,
         );
 
