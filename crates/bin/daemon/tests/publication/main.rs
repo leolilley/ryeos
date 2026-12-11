@@ -18,3 +18,4 @@ mod service_data_standalone_e2e;
 mod service_dispatch_gates;
 mod service_not_installed_e2e;
 mod service_window_status_e2e;
+mod source_contract_install_e2e;
