@@ -59,13 +59,15 @@ fn refusal(error: &anyhow::Error) -> (&str, u16) {
     }
 }
 
+/// Fields drop in order: the application, then the Store owner that closes the
+/// Store, then the directory.
 struct Seeded {
     state: Arc<AppState>,
+    _store_owner: ryeos_app::test_support::TestStateStore,
+    _tmp: tempfile::TempDir,
     owner: String,
     root: &'static str,
     pending: PendingTurnFixture,
-    _tmp: tempfile::TempDir,
-    _store_owner: ryeos_app::test_support::TestStateStore,
 }
 
 fn seeded(root: &'static str) -> Seeded {
