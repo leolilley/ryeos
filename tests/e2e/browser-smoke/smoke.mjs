@@ -122,6 +122,8 @@ const IDLE_WINDOW_MS = 10000;
 const IDLE_BOUND_MS = 90000;
 // The wait before the reload also drains the launcher's frames and is the
 // longer one: 40 to 60 s over five hosted runs.
+// The rule for this bound: at least about twice the slowest pre-reload wait
+// observed, raised with the figures if a hosted run exceeds half of it.
 const RELOAD_IDLE_BOUND_MS = 150000;
 // Twice the drain after boot first measured on a hosted runner (about 30 s and
 // 95 CPU-seconds): a client whose frames get costlier fails here.
