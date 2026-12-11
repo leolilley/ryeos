@@ -273,6 +273,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/**"]
 covers = ["ryeos-effect-contract", "ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]
 
+[tests.empty_reply_resume_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-runtime"]
+paths = ["crates/runtimes/directive/src/resume.rs"]
+
 [tests.endorsement_e2e]
 covers = ["ryeos-engine", "ryeos-knowledge-runtime", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/engine/ryeos-engine/src/authority/**"]
@@ -342,6 +346,10 @@ paths = ["crates/daemon/ryeos-app/src/offline_native.rs", "crates/daemon/ryeos-a
 
 [tests.goal_judge_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
+
+[tests.return_nudge_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/runtimes/directive/src/runner.rs"]
 
 [tests.walkthrough_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
