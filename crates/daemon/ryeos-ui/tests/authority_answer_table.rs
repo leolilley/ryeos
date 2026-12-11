@@ -470,12 +470,26 @@ fn api_state(state: AppState) -> ApiState {
     }
 }
 
-/// The live answers for every shipped service, one row each.
-async fn live_rows(
-    services: &[Service],
-    checked_in: Option<&Table>,
-    details: &mut BTreeMap<String, String>,
-) -> Vec<Row> {
+/// Services one planted node answers before the next family starts on a
+/// fresh one: the native test state under a node serves no SQL ten minutes
+/// after it opens, and a loaded test shard can take longer than that for
+/// every service. Nodes change only between families, so a row's answer
+/// never depends on how fast the run is.
+const SERVICES_PER_NODE: usize = 80;
+
+/// A planted node: the test state, its API and the shapes' keys. Fields
+/// drop in order, so the API goes before the store and the store before its
+/// directory.
+struct Node {
+    api: ApiState,
+    keys: Keys,
+    operator_id: String,
+    _owner: ryeos_app::test_support::TestStateStore,
+    _tmp: tempfile::TempDir,
+}
+
+/// A fresh node with every shape planted but the per-service grants.
+fn plant_node(services: &[Service]) -> Node {
     let every_cap: Vec<&str> = services
         .iter()
         .flat_map(|service| service.required_caps.iter().flatten())
@@ -491,14 +505,47 @@ async fn live_rows(
     for thread in PLANTED_THREADS {
         plant_thread(&state, thread, &operator_id);
     }
-    let api = api_state(state);
+    Node {
+        api: api_state(state),
+        keys,
+        operator_id,
+        _owner,
+        _tmp,
+    }
+}
+
+/// The live answers for every shipped service, one row each.
+async fn live_rows(
+    services: &[Service],
+    checked_in: Option<&Table>,
+    details: &mut BTreeMap<String, String>,
+) -> Vec<Row> {
+    let mut node = plant_node(services);
+    let mut served = 0;
+    let mut family = String::new();
     let listed = gap_list();
 
     let mut rows = Vec::new();
     let mut bare_shown = 0;
     for service in services {
+        let this_family = service.id.split('/').next().unwrap_or_default();
+        if served >= SERVICES_PER_NODE && this_family != family {
+            // One native test state per thread at a time: the old node goes
+            // before the next opens.
+            drop(node);
+            node = plant_node(services);
+            served = 0;
+        }
+        served += 1;
+        this_family.clone_into(&mut family);
+        let Node {
+            api,
+            keys,
+            operator_id,
+            ..
+        } = &node;
         let caps = service.required_caps.clone().unwrap_or_default();
-        plant_grants(&api.app, &keys, &caps);
+        plant_grants(&api.app, keys, &caps);
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
