@@ -17,7 +17,7 @@ const HISTORY_READERS: &[&str] = &[
     "crates/state/ryeos-state/src/object_closure/contracts.rs",
     "crates/state/ryeos-state/src/objects/mod.rs",
     "crates/state/ryeos-state/src/objects/project_snapshot.rs",
-    "crates/state/ryeos-state/tests/project_snapshot_history_callers_guard.rs",
+    "crates/state/ryeos-state/tests/guards/project_snapshot_history_callers_guard.rs",
 ];
 
 fn workspace_root() -> PathBuf {
