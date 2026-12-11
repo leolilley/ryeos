@@ -677,72 +677,73 @@ pub(crate) async fn spawn_detached_child(
     // exactly the unborn child that startup reconcile must birth or refuse.
     #[cfg(feature = "crash-qualification-test-support")]
     reach_detached_birth_crash_cut().await;
-    state
-        .threads
-        .create_root_thread_with_events_and_launch_metadata(
-            &child_thread_id,
-            prepared.resolved_request(),
-            child_project_authority.clone(),
+    // The child's birth, its link (with the cancel-on-parent-end flag a
+    // grant-bearing parent sets) and the parent's lineage event are admitted
+    // in one store critical section, under the operation's first caller,
+    // after one check that it can still admit a child. One that cannot gets
+    // nothing written, and the same hold stores the refusal on the
+    // reservation, so neither a replay nor startup reconcile births it.
+    let admitted = match state.threads.admit_dispatch_child(
+        &child_thread_id,
+        ryeos_app::thread_lifecycle::ManagedChildBirth {
+            request: prepared.resolved_request(),
+            project_authority: child_project_authority.clone(),
             initial_events,
-            Some(prepared.launch_metadata()),
-        )?;
-    let prepared = prepared.with_persisted_birth_audit();
-    // The cancel-on-parent-end flag is recorded in the link's own transaction,
-    // and `require_dispatch_child_lineage` below puts it in the session chain
-    // before the child is launched. Only a grant-bearing parent sets it.
-    let inherited_stop = match state
-        .state_store
-        .record_child_link_with_cancel_flag(
-            &parent_thread_id,
-            &child_thread_id,
-            "dispatch",
-            workload.is_some(),
-        )
-        .and_then(|inherited_stop| {
-            // A parent stopped during admission cannot author the
-            // lineage event; the child is stopped below instead.
-            if inherited_stop.is_none() {
-                state
-                    .threads
-                    .require_dispatch_child_lineage(&child_thread_id)?;
-            }
-            Ok(inherited_stop)
-        }) {
-        Ok(inherited_stop) => inherited_stop,
+            launch_metadata: Some(prepared.launch_metadata()),
+        },
+        workload.is_some(),
+    ) {
+        Ok(admitted) => admitted,
         Err(error) => {
-            let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
-                state,
-                &child_thread_id,
-                json!({
-                    "code": "child_link_failed",
-                    "reason": format!("{error:#}"),
-                }),
-            );
-            match cleanup {
-                Ok(outcome) if outcome.is_settled() => {
-                    crate::execution::launch::kick_launch_window_for_terminal(
-                        state,
-                        &child_thread_id,
-                    );
-                    crate::execution::launch::kick_follow_resume_if_ready(state, &child_thread_id);
-                }
-                Ok(outcome) => tracing::warn!(
-                    child_thread_id,
-                    ?outcome,
-                    "preserved concurrently advanced detached child after lineage failure"
-                ),
-                Err(cleanup_error) => {
-                    return Err(anyhow::anyhow!(
-                        "detach: record child lineage under parent {parent_thread_id}: \
+            // A failure after the birth committed leaves a created,
+            // unattached child; settle it only while it is still exactly that.
+            if state.threads.get_thread(&child_thread_id)?.is_some() {
+                let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
+                    state,
+                    &child_thread_id,
+                    json!({
+                        "code": "child_link_failed",
+                        "reason": format!("{error:#}"),
+                    }),
+                );
+                match cleanup {
+                    Ok(outcome) if outcome.is_settled() => {
+                        crate::execution::launch::kick_launch_window_for_terminal(
+                            state,
+                            &child_thread_id,
+                        );
+                        crate::execution::launch::kick_follow_resume_if_ready(
+                            state,
+                            &child_thread_id,
+                        );
+                    }
+                    Ok(outcome) => tracing::warn!(
+                        child_thread_id,
+                        ?outcome,
+                        "preserved concurrently advanced detached child after lineage failure"
+                    ),
+                    Err(cleanup_error) => {
+                        return Err(anyhow::anyhow!(
+                            "detach: admit child under parent {parent_thread_id}: \
                              {error:#}; conditional child cleanup also failed: {cleanup_error}"
-                    ));
+                        ));
+                    }
                 }
             }
             return Err(error).context(format!(
-                "detach: record child lineage under parent {parent_thread_id}"
+                "detach: admit child with lineage under parent {parent_thread_id}"
             ));
         }
     };
+    let Some(admitted) = admitted else {
+        // The admission recorded the refusal on the reservation.
+        return Err(detached_birth_refused(
+            PARENT_CANNOT_ADMIT_CHILD,
+            &child_thread_id,
+        ));
+    };
+    let prepared = prepared.with_persisted_birth_audit();
+    let inherited_stop = admitted.inherited_stop;
     if inherited_stop.is_some() {
         crate::execution::process_attachment::finalize_requested_stop_if_present(
             state,
@@ -953,12 +954,17 @@ async fn reach_detached_birth_crash_cut() {
     std::future::pending::<()>().await;
 }
 
-/// The answer a detached operation gives when startup reconcile stored why its
-/// reserved child cannot be born. It leads with the stored code.
+use ryeos_app::thread_lifecycle::PARENT_CANNOT_ADMIT_CHILD;
+
+/// The answer a detached operation gives when its reservation stored why its
+/// child cannot be born. It leads with the stored code.
 fn detached_birth_refused(code: &str, child_thread_id: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{code}: detached child {child_thread_id} was not born; its project root is no longer admitted to the key that launched it"
-    )
+    let why = if code == PARENT_CANNOT_ADMIT_CHILD {
+        "its parent could no longer admit a child"
+    } else {
+        "its project root is no longer admitted to the key that launched it"
+    };
+    anyhow::anyhow!("{code}: detached child {child_thread_id} was not born; {why}")
 }
 
 #[cfg(test)]

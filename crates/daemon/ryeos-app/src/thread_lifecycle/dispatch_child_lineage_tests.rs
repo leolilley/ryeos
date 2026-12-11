@@ -639,3 +639,246 @@ fn same_chain_child_with_a_derived_edge_still_gets_its_lineage_event() {
     );
     assert_eq!(spawned_events(&state, "T-parent").len(), 1);
 }
+
+/// Admit `child` under `parent` with a fresh birth, as a follow spawn does.
+fn admit_fresh(
+    state: &crate::state::AppState,
+    parent: &str,
+    child: &str,
+) -> crate::state_store::ChildAdmission {
+    let record = thread_record(child);
+    state
+        .state_store
+        .admit_child_with_lineage(
+            parent,
+            parent,
+            child,
+            Some(crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: Vec::new(),
+                launch_metadata: None,
+            }),
+            "follow",
+            false,
+            json!({"child_thread_id": child, "spawn_reason": "follow"}),
+            None,
+        )
+        .expect("admission runs")
+}
+
+/// No child row and no link: the refused admission wrote nothing.
+fn assert_nothing_written(state: &crate::state::AppState, child: &str) {
+    assert!(
+        state.state_store.get_thread(child).unwrap().is_none(),
+        "no child row"
+    );
+    assert_eq!(
+        state.state_store.child_link_relation(child).unwrap(),
+        None,
+        "no link"
+    );
+}
+
+fn running_parent(state: &crate::state::AppState, parent: &str) {
+    state
+        .state_store
+        .create_thread_for_test(&thread_record(parent))
+        .expect("parent thread");
+    state
+        .state_store
+        .mark_thread_running(parent, None)
+        .expect("start parent");
+}
+
+#[test]
+fn an_admitted_child_has_its_row_link_and_lineage_event_and_a_redrive_adds_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+
+    match admit_fresh(&state, "T-parent", "T-child") {
+        crate::state_store::ChildAdmission::Admitted {
+            birth,
+            inherited_stop,
+            lineage,
+            ..
+        } => {
+            assert!(birth.is_some());
+            assert_eq!(inherited_stop, None);
+            assert_eq!(lineage, ChildLineageAppendOutcome::Appended);
+        }
+        other => panic!("expected an admitted child, got {other:?}"),
+    }
+    assert!(state.state_store.get_thread("T-child").unwrap().is_some());
+    assert_eq!(
+        state
+            .state_store
+            .child_link_relation("T-child")
+            .unwrap()
+            .as_deref(),
+        Some("follow")
+    );
+    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+
+    // A re-drive of the same slot: the row exists, so no birth is given.
+    let again = state
+        .state_store
+        .admit_child_with_lineage(
+            "T-parent",
+            "T-parent",
+            "T-child",
+            None,
+            "follow",
+            false,
+            json!({"child_thread_id": "T-child", "spawn_reason": "follow"}),
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            again,
+            crate::state_store::ChildAdmission::Admitted {
+                lineage: ChildLineageAppendOutcome::AlreadyPresent,
+                ..
+            }
+        ),
+        "{again:?}"
+    );
+    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+}
+
+#[test]
+fn a_missing_parent_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    assert!(matches!(
+        admit_fresh(&state, "T-gone", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+}
+
+#[test]
+fn a_parent_that_is_not_running_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    state
+        .state_store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn a_settled_parent_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    settle(&state, "T-parent");
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn a_stop_requested_parent_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    state
+        .state_store
+        .request_thread_stop(
+            "T-parent",
+            crate::runtime_db::StopIntent::Cancel,
+            crate::runtime_db::StopOrigin::Explicit,
+        )
+        .expect("request stop");
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn closed_admission_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    state
+        .state_store
+        .close_process_attachment_admission()
+        .expect("close admission");
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+/// A dispatch replayed from a later thread of the chain: the operation's first
+/// caller has continued, so it cannot admit the child. Nothing is written and
+/// the same hold records the refusal on the reservation; there is no edge for
+/// a tree read or the verifier to prove.
+#[test]
+fn a_later_thread_replay_is_refused_and_the_reservation_records_it() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    let operation = "e".repeat(64);
+    state
+        .state_store
+        .reserve_runtime_action_intent(
+            &operation,
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+    settle(&state, "T-parent");
+    let record = thread_record("T-child");
+    let refused = state
+        .state_store
+        .admit_child_with_lineage(
+            "T-parent",
+            "T-parent",
+            "T-child",
+            Some(crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: Vec::new(),
+                launch_metadata: None,
+            }),
+            "dispatch",
+            false,
+            json!({"child_thread_id": "T-child", "spawn_reason": "dispatch"}),
+            Some((operation.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
+        )
+        .unwrap();
+    assert!(matches!(
+        refused,
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert_eq!(
+        state
+            .state_store
+            .get_runtime_action_intent(&operation)
+            .unwrap()
+            .expect("the reservation is kept")
+            .birth_refusal
+            .as_deref(),
+        Some(PARENT_CANNOT_ADMIT_CHILD)
+    );
+}
