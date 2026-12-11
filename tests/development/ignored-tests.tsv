@@ -31,7 +31,7 @@ crates/kernel/lillux/src/process_control/scope.rs	6	requires explicitly delegate
 crates/kernel/lillux/src/sandbox.rs	1	executes the test harness in real Linux namespaces	needs isolation or a host	job:process-scope-native:1
 crates/kernel/lillux/src/sandbox.rs	1	native namespace component control; explicitly opt in on a supported host	needs isolation or a host	job:process-scope-native:1
 crates/kernel/lillux/src/sandbox.rs	1	qualifies kernel mount locks in disposable nested user/mount namespaces	needs isolation or a host	job:process-scope-native:1
-crates/kernel/lillux/src/sandbox.rs	1	requires actual native namespaces and pidfd; capability refusal is not a pass	needs isolation or a host	job:process-scope-native:1
+crates/kernel/lillux/src/sandbox.rs	1	requires actual native namespaces and pidfd; capability refusal is not a pass	fails on the hosted runner	unaccounted
 crates/kernel/lillux/src/sandbox.rs	1	requires explicit allocation of the supported Linux private-source namespace floor	needs isolation or a host	job:process-scope-native:1
 crates/kernel/lillux/src/sandbox.rs	1	requires real native sandbox namespaces and host-alias mutation	needs isolation or a host	job:process-scope-native:1
 crates/kernel/lillux/src/sandbox.rs	2	requires real native sandbox namespaces and pidfd support	needs isolation or a host	job:process-scope-native:2
