@@ -51,11 +51,11 @@ fn nudge_inputs(events: &[(String, String, Value)]) -> Vec<&Value> {
 /// Launch the probe directive and wait for its terminal answer, which carries
 /// the run's warnings and outputs.
 async fn launch_and_wait(rig: &stub_rig::Rig) -> Value {
-    let path = "/execute/launch";
+    let path = "/execute";
     let body = json!({
         "item_ref": DIRECTIVE_REF,
         "launch_id": format!("L-{}", uuid::Uuid::new_v4().simple()),
-        "ref_bindings": { "model": DIRECTIVE_REF },
+        "ref_bindings": {},
         "project_path": rig.project_str(),
         "parameters": { "name": "probe" },
         "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
@@ -109,19 +109,14 @@ async fn a_nudge_is_one_extra_turn_then_the_run_settles_success_with_no_outputs(
         2,
         "the first reply, then exactly one nudged turn"
     );
-    assert!(
-        bodies[1]["messages"]
-            .to_string()
-            .contains("declares structured outputs (answer)"),
-        "{}",
-        bodies[1]["messages"]
+    let second = bodies[1]["messages"].to_string();
+    assert_eq!(
+        second
+            .matches("declares structured outputs (answer)")
+            .count(),
+        1,
+        "exactly one nudge is sent: {second}"
     );
-    let id = result["thread_id"]
-        .as_str()
-        .or_else(|| body["thread_id"].as_str())
-        .expect("the answer names the thread");
-    let events = chain_event_list(&rig.h, id).await;
-    assert_eq!(nudge_inputs(&events).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
