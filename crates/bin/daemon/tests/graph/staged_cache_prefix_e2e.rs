@@ -1,0 +1,215 @@
+//! A graph of two followed directives on the scripted chat stub, run to
+//! measure what a fresh thread per stage costs: each stage's start time from
+//! the graph's launch to its first provider request, and how much of the
+//! previous stage's marked prefix the next stage's first request still
+//! carries.
+//!
+//! The stub shows the mechanism, not a real cache hit rate.
+//!
+//! These need the bundle bins, so run them with a bundle state that matches
+//! the branch.
+
+use crate::stub_rig;
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use stub_rig::{Rig, RigOptions, TERMINAL, launch_graph_on, plant_graph, start_rig, thread_detail};
+
+const MARK: &str = "cache_control";
+
+/// A route that caches only at explicit marks.
+const CACHE_MARKS: &str = "cache_marks:\n  mark: {cache_control: {type: ephemeral}}\n  text_part_template: {type: text, text: \"{text}\"}\n  max_marks: 4\n  positions: [system, newest, previous_tail]\n";
+
+const STAGE_ONE_DONE: &str = "STAGE_ONE_DONE";
+const STAGE_TWO_DONE: &str = "STAGE_TWO_DONE";
+
+/// Stage one calls a tool and then answers, so its final request is longer
+/// than the first. Stage two answers at once.
+fn script() -> String {
+    format!(
+        "steps:\n  - tool_calls:\n      - {{ id: call_0, name: noop_noop, arguments: {{}} }}\n  - text: \"{STAGE_ONE_DONE}\"\n  - text: \"{STAGE_TWO_DONE}\"\n"
+    )
+}
+
+const GRAPH: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.directive.probe/run
+      - "ryeos.execute.tool.*"
+config:
+  start: stage_one
+  nodes:
+    stage_one:
+      node_type: action
+      follow: true
+      action:
+        item_id: "directive:probe/run"
+        ref_bindings: { model: "directive:probe/run" }
+        params: { name: one }
+      next: { type: unconditional, to: stage_two }
+    stage_two:
+      node_type: action
+      follow: true
+      action:
+        item_id: "directive:probe/run"
+        ref_bindings: { model: "directive:probe/run" }
+        params: { name: two }
+      next: { type: unconditional, to: done }
+    done:
+      node_type: return
+      output:
+        outcome: "${state._outcome.outcome_kind}"
+"#;
+
+fn messages(body: &Value) -> Vec<Value> {
+    body["messages"].as_array().cloned().unwrap_or_default()
+}
+
+fn without_marks(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(key, _)| key.as_str() != MARK)
+                .map(|(key, value)| (key.clone(), without_marks(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_marks).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The index of the last message holding a mark: the end of the prefix the
+/// route would have cached after this request.
+fn marked_prefix_len(body: &Value) -> usize {
+    messages(body)
+        .iter()
+        .rposition(|message| message.to_string().contains(MARK))
+        .map_or(0, |index| index + 1)
+}
+
+/// How many leading messages two requests share, marks aside.
+fn shared_messages(earlier: &Value, later: &Value) -> usize {
+    messages(earlier)
+        .iter()
+        .zip(messages(later).iter())
+        .take_while(|(a, b)| without_marks(a) == without_marks(b))
+        .count()
+}
+
+async fn chain_threads(rig: &Rig, root: &str) -> Vec<(String, String)> {
+    rig.h
+        .list_threads(2000)
+        .await
+        .map(|listed| {
+            listed
+                .into_iter()
+                .filter(|t| t.chain_root_id == root || t.thread_id == root)
+                .map(|t| (t.thread_id, t.status))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Wait until every thread of the chain is terminal and the count has held
+/// across several polls.
+async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    let (mut stable, mut last_count) = (0u32, 0usize);
+    loop {
+        let chain = chain_threads(rig, root).await;
+        let terminal =
+            !chain.is_empty() && chain.iter().all(|(_, s)| TERMINAL.contains(&s.as_str()));
+        stable = if terminal && chain.len() == last_count {
+            stable + 1
+        } else {
+            0
+        };
+        last_count = chain.len();
+        if stable >= 6 || std::time::Instant::now() >= deadline {
+            return chain;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_stage_in_a_fresh_thread_keeps_only_the_shared_opening_of_the_first_stages_prefix()
+{
+    let rig = start_rig(
+        &script(),
+        RigOptions {
+            provider_top_extra: CACHE_MARKS.to_string(),
+            graph_vault: true,
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    plant_graph(&rig, "staged", GRAPH).expect("plant graph");
+    let launched_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_millis();
+    let id = launch_graph_on(&rig, "graph:staged", json!({}))
+        .await
+        .expect("launch graph");
+    let chain = wait_chain_settled(&rig, &id).await;
+    assert!(
+        chain.iter().all(|(_, status)| status == "completed"),
+        "{chain:?}"
+    );
+
+    // Each stage's typed result is recorded on its own thread.
+    let mut details = String::new();
+    for (thread, _) in &chain {
+        details.push_str(&thread_detail(&rig.h, thread, 6000).await);
+    }
+    assert!(details.contains(STAGE_ONE_DONE), "{details}");
+    assert!(details.contains(STAGE_TWO_DONE), "{details}");
+    assert!(
+        chain.len() >= 4,
+        "two stages in fresh threads beside the graph's own: {chain:?}"
+    );
+
+    let requests = rig.stub.requests().await;
+    assert_eq!(requests.len(), 3, "stage one: two requests; stage two: one");
+    let (one_first, one_final, two_first) =
+        (&requests[0].body, &requests[1].body, &requests[2].body);
+
+    // Stage two starts from the same opening as stage one.
+    assert_eq!(
+        messages(one_first)
+            .iter()
+            .map(without_marks)
+            .collect::<Vec<_>>(),
+        messages(two_first)
+            .iter()
+            .map(without_marks)
+            .collect::<Vec<_>>(),
+        "a fresh thread of the same directive opens with the same messages"
+    );
+    // Stage one's final request is longer, and its marks sit past the opening.
+    let cached = marked_prefix_len(one_final);
+    let shared = shared_messages(one_final, two_first);
+    assert!(messages(one_final).len() > messages(two_first).len());
+    assert!(
+        cached > shared,
+        "stage one's marked prefix ({cached} messages) reaches past what stage two shares ({shared})"
+    );
+    assert_eq!(
+        shared,
+        messages(two_first).len(),
+        "stage two's whole opening is a prefix of stage one's final request"
+    );
+
+    let start_ms = |index: usize| requests[index].received_ms.saturating_sub(launched_ms);
+    println!(
+        "STAGED_CACHE_MEASURE stage_one_start_ms={} stage_two_start_ms={} stage_one_final_marked_prefix_messages={cached} stage_two_first_messages={} shared_messages={shared} first_differing_message_index={shared}",
+        start_ms(0),
+        start_ms(2),
+        messages(two_first).len(),
+    );
+}

@@ -4,6 +4,9 @@
 //! tests are named `<module>::<test>`. A new test file here must be declared
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
+#[path = "../common/stub_rig.rs"]
+mod stub_rig;
+
 mod goal_judge_e2e;
 mod graph_action_completes_with_permitted_cap_e2e;
 mod graph_fail_node_e2e;
@@ -11,4 +14,5 @@ mod graph_follow_e2e;
 mod graph_native_resume_after_restart_e2e;
 mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
+mod staged_cache_prefix_e2e;
 mod walkthrough_e2e;
