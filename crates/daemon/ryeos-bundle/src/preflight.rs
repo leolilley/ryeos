@@ -42,6 +42,9 @@ pub enum PreflightIssueSeverity {
 pub enum PreflightIssueCode {
     /// An item value breaks its kind's composed-value contract.
     Contract(InstanceViolationCode),
+    /// An item's parsed source value breaks its kind's source-value
+    /// contract, before any composition.
+    SourceContract(InstanceViolationCode),
     /// The manifest or an item is signed by a retired signer. A retired
     /// signer verifies what the node already holds but admits nothing new:
     /// install entry points refuse it, report entry points surface it as a
@@ -56,7 +59,7 @@ pub enum PreflightIssueCode {
 impl std::fmt::Display for PreflightIssueCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Contract(code) => std::fmt::Display::fmt(code, f),
+            Self::Contract(code) | Self::SourceContract(code) => std::fmt::Display::fmt(code, f),
             Self::SignerRetired => f.write_str("trust_signer_retired"),
             Self::SignerRetiredUnheld => f.write_str("trust_signer_retired_unheld"),
         }
@@ -137,11 +140,51 @@ fn collect_identity_contract_issues(
     issues
 }
 
+/// Collect source-contract issues for any kind that declares a
+/// `source_value_contract`, whatever its composer: the parsed value is checked
+/// before composition, so an extends-chain kind is covered too.
+fn collect_source_contract_issues(
+    item_rel: &Path,
+    kind_schema: &ryeos_engine::kind_registry::KindSchema,
+    parsed: &serde_json::Value,
+) -> Vec<PreflightIssue> {
+    let Some(contract) = &kind_schema.source_value_contract else {
+        return Vec::new();
+    };
+    let item_path = item_rel.to_string_lossy().to_string();
+    let report = contract.validate_instance(parsed);
+    let issue = |severity, v: &ryeos_engine::contracts::InstanceViolation| PreflightIssue {
+        item_path: item_path.clone(),
+        severity,
+        code: PreflightIssueCode::SourceContract(v.code.clone()),
+        path: v.path.clone(),
+        expected: v.expected.clone(),
+        found: v.found.clone(),
+    };
+    report
+        .errors
+        .iter()
+        .map(|v| issue(PreflightIssueSeverity::Error, v))
+        .chain(
+            report
+                .warnings
+                .iter()
+                .map(|v| issue(PreflightIssueSeverity::Warning, v)),
+        )
+        .collect()
+}
+
 /// Format a preflight issue as a human-readable string.
 fn format_preflight_issue(issue: &PreflightIssue) -> String {
-    let label = match issue.severity {
-        PreflightIssueSeverity::Error => "contract violation",
-        PreflightIssueSeverity::Warning => "contract warning",
+    let label = match (&issue.code, &issue.severity) {
+        (PreflightIssueCode::SourceContract(_), PreflightIssueSeverity::Error) => {
+            "source contract violation"
+        }
+        (PreflightIssueCode::SourceContract(_), PreflightIssueSeverity::Warning) => {
+            "source contract warning"
+        }
+        (_, PreflightIssueSeverity::Error) => "contract violation",
+        (_, PreflightIssueSeverity::Warning) => "contract warning",
     };
     format!(
         "{}: {} [{}] {}: expected {}, found {}",
@@ -847,7 +890,12 @@ fn preflight_verify_bundle_in_context_inner(
             // the kind's `composed_value_contract`. Extends-based kinds
             // are validated post-composition in the resolution pipeline
             // (Slice 2), so we skip them here.
-            for issue in collect_identity_contract_issues(rel, kind_schema, &parsed) {
+            // The source contract is checked first, on the parsed value, for
+            // every composer.
+            for issue in collect_source_contract_issues(rel, kind_schema, &parsed)
+                .into_iter()
+                .chain(collect_identity_contract_issues(rel, kind_schema, &parsed))
+            {
                 match issue.severity {
                     PreflightIssueSeverity::Error => {
                         failures.push(format_preflight_issue(&issue));
@@ -3310,6 +3358,43 @@ optional: {}
             PreflightIssueCode::Contract(InstanceViolationCode::MissingRequiredField)
         );
         assert_eq!(issues[0].path, "launch.mode");
+    }
+
+    #[test]
+    fn a_source_contract_is_checked_for_an_extends_chain_kind_and_reported_under_its_own_code() {
+        let mut kind_schema = extends_kind_schema("root_type: mapping\nrequired: {}\n");
+        kind_schema.source_value_contract = Some(shape_from_yaml(
+            "root_type: mapping\nrequired:\n  owner:\n    type: single\n    prim: string\n",
+        ));
+        let path = PathBuf::from("items/child.yaml");
+
+        let issues = collect_source_contract_issues(&path, &kind_schema, &serde_json::json!({}));
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].severity, PreflightIssueSeverity::Error);
+        assert_eq!(
+            issues[0].code,
+            PreflightIssueCode::SourceContract(InstanceViolationCode::MissingRequiredField)
+        );
+        assert_eq!(issues[0].path, "owner");
+        assert!(
+            format_preflight_issue(&issues[0])
+                .starts_with("items/child.yaml: source contract violation"),
+            "{}",
+            format_preflight_issue(&issues[0])
+        );
+
+        let clean = collect_source_contract_issues(
+            &path,
+            &kind_schema,
+            &serde_json::json!({"owner": "me"}),
+        );
+        assert!(clean.is_empty());
+
+        kind_schema.source_value_contract = None;
+        assert!(
+            collect_source_contract_issues(&path, &kind_schema, &serde_json::json!({})).is_empty(),
+            "a kind without a source contract has no source check"
+        );
     }
 
     #[test]
