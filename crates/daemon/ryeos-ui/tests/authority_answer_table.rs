@@ -541,26 +541,17 @@ async fn call(
 /// How much of a stopped answer's body the failure output shows.
 const DETAIL_CHARS: usize = 400;
 
-/// The shapes whose grant holds the service's capabilities and passes
-/// authentication: a service none of them gets past input is not reached.
-/// Shapes stopped with different codes are reached: a hand check told them
-/// apart (an owner check answers `not_found` to a caller it refuses).
-const REACHING: [&str; 6] = [
-    "g01_full",
-    "g02_exact",
-    "g04_other",
-    "g05_second_key",
-    "g07_remote_node",
-    "g08_class",
-];
-
+/// A row is not reached when both the full grant (g01) and the grant holding
+/// exactly the service's capabilities (g02) stop past authentication: no
+/// answer of an authority check shows for a caller that should pass, so the
+/// row's `not_reached` note must say which check holds there and which gate
+/// probe carries it, and what stopped the call.
 fn not_reached(row: &Row) -> bool {
-    let cells: BTreeSet<Option<&String>> =
-        REACHING.iter().map(|shape| row.today.get(*shape)).collect();
-    cells.len() == 1
-        && cells
-            .iter()
-            .all(|cell| cell.is_some_and(|cell| cell.starts_with("stopped:")))
+    ["g01_full", "g02_exact"].iter().all(|shape| {
+        row.today
+            .get(*shape)
+            .is_some_and(|cell| cell.starts_with("stopped:"))
+    })
 }
 
 /// A refusal's words as a cell: lowercase letters and digits joined by `_`,
@@ -915,6 +906,20 @@ async fn check_every_shipped_service() {
         unreached.len(),
         unreached.join(", ")
     );
+    for row in &expected.rows {
+        if row
+            .today
+            .get("g01_full")
+            .is_some_and(|cell| cell.starts_with("stopped:"))
+        {
+            println!(
+                "g01 stopped {} {}: {}",
+                row.id,
+                row.today["g01_full"],
+                details.get(&row.id).map(String::as_str).unwrap_or("")
+            );
+        }
+    }
 
     let rendered = render(&expected);
     let differs_from_file = checked_in.as_ref() != Some(&expected);
