@@ -4,7 +4,6 @@
 //! must equal the check's `today` cells in the gate table.
 
 use super::*;
-use base64::Engine as _;
 
 const GATE_TABLE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.yaml";
 const ADMIT_SIGNER: &str = "offline_operation::envelope::admit_signer";
