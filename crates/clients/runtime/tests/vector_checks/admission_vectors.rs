@@ -3,7 +3,7 @@
 //! The seat bound given as a JavaScript `Number` rather than a `BigInt` is
 //! skipped by name: a JSON document has only one integer type.
 
-mod common;
+use super::common;
 
 use common::{load, name_of, typed};
 use ryeos_client_runtime::admission::{

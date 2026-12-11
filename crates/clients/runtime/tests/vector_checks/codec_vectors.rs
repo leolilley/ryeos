@@ -1,6 +1,6 @@
 //! Replays `json-exactness.json` against the runtime codec.
 
-mod common;
+use super::common;
 
 use common::{Untyped, load, name_of, same, typed};
 use ryeos_client_runtime::RuntimeError;
