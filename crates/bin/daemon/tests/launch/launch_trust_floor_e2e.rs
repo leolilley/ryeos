@@ -529,3 +529,13 @@ async fn project_copy_of_core_python_runtime_is_refused() {
         "the project copy must never run: {body:#}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_consecutive_fast_starts_each_reach_readiness() {
+    for round in 0..20 {
+        let (h, _fixture) = DaemonHarness::start_fast()
+            .await
+            .unwrap_or_else(|error| panic!("start {round}: {error}"));
+        drop(h);
+    }
+}
