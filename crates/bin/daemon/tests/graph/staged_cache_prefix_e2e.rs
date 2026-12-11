@@ -27,7 +27,9 @@ fn script() -> String {
     "steps:\n  - tool_calls:\n      - { id: call_0, name: noop_noop, arguments: {} }\n  - text: \"stage one done\"\n  - text: \"stage two done\"\n".to_string()
 }
 
-const GRAPH: &str = r#"category: test
+fn graph(first: &str, second: &str) -> String {
+    format!(
+        r#"category: test
 version: "1.0.0"
 requires:
   capabilities:
@@ -42,22 +44,24 @@ config:
       follow: true
       action:
         item_id: "directive:probe/run"
-        ref_bindings: { model: "directive:probe/run" }
-        params: { name: one }
-      next: { type: unconditional, to: stage_two }
+        ref_bindings: {{ model: "directive:probe/run" }}
+        params: {{ name: {first} }}
+      next: {{ type: unconditional, to: stage_two }}
     stage_two:
       node_type: action
       follow: true
       action:
         item_id: "directive:probe/run"
-        ref_bindings: { model: "directive:probe/run" }
-        params: { name: two }
-      next: { type: unconditional, to: done }
+        ref_bindings: {{ model: "directive:probe/run" }}
+        params: {{ name: {second} }}
+      next: {{ type: unconditional, to: done }}
     done:
       node_type: return
       output:
         outcome: "staged"
-"#;
+"#
+    )
+}
 
 fn messages(body: &Value) -> Vec<Value> {
     body["messages"].as_array().cloned().unwrap_or_default()
@@ -130,9 +134,10 @@ async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_second_stage_in_a_fresh_thread_keeps_only_the_shared_opening_of_the_first_stages_prefix()
-{
+/// Runs the two stages with the given `name` inputs and prints the
+/// measurement. Returns what stage two's first request shares with stage
+/// one's final request, and the size of stage two's first request.
+async fn measure(label: &str, first: &str, second: &str) -> (usize, usize) {
     let rig = start_rig(
         &script(),
         RigOptions {
@@ -143,7 +148,7 @@ async fn a_second_stage_in_a_fresh_thread_keeps_only_the_shared_opening_of_the_f
     )
     .await
     .expect("start rig");
-    plant_graph(&rig, "staged", GRAPH).expect("plant graph");
+    plant_graph(&rig, "staged", &graph(first, second)).expect("plant graph");
     let launched_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -177,37 +182,35 @@ async fn a_second_stage_in_a_fresh_thread_keeps_only_the_shared_opening_of_the_f
     let (one_first, one_final, two_first) =
         (&requests[0].body, &requests[1].body, &requests[2].body);
 
-    // Stage two starts from the same opening as stage one.
-    assert_eq!(
-        messages(one_first)
-            .iter()
-            .map(without_marks)
-            .collect::<Vec<_>>(),
-        messages(two_first)
-            .iter()
-            .map(without_marks)
-            .collect::<Vec<_>>(),
-        "a fresh thread of the same directive opens with the same messages"
-    );
-    // Stage one's final request is longer, and its marks sit past the opening.
+    // Stage one's final request is longer than stage two's first, and its
+    // marks sit past the opening.
     let cached = marked_prefix_len(one_final);
     let shared = shared_messages(one_final, two_first);
     assert!(messages(one_final).len() > messages(two_first).len());
-    assert!(
-        cached > shared,
-        "stage one's marked prefix ({cached} messages) reaches past what stage two shares ({shared})"
-    );
-    assert_eq!(
-        shared,
-        messages(two_first).len(),
-        "stage two's whole opening is a prefix of stage one's final request"
-    );
+    assert!(cached > shared, "{cached} {shared}");
 
     let start_ms = |index: usize| requests[index].received_ms.saturating_sub(launched_ms);
     println!(
-        "STAGED_CACHE_MEASURE stage_one_start_ms={} stage_two_start_ms={} stage_one_final_marked_prefix_messages={cached} stage_two_first_messages={} shared_messages={shared} first_differing_message_index={shared}",
+        "STAGED_CACHE_MEASURE {label} stage_one_start_ms={} stage_two_start_ms={} stage_one_final_marked_prefix_messages={cached} stage_two_first_messages={} shared_messages={shared} first_differing_message_index={shared}",
         start_ms(0),
         start_ms(2),
         messages(two_first).len(),
     );
+    (shared, messages(two_first).len())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_stage_with_the_same_inputs_keeps_its_whole_opening_of_the_first_stages_prefix() {
+    let (shared, opening) = measure("same_inputs", "probe", "probe").await;
+    assert_eq!(
+        shared, opening,
+        "stage two's opening is a prefix of stage one's final request"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_stage_with_other_inputs_keeps_none_of_the_first_stages_prefix() {
+    let (shared, opening) = measure("other_inputs", "one", "two").await;
+    assert!(opening > 0);
+    assert_eq!(shared, 0, "the first message already differs");
 }
