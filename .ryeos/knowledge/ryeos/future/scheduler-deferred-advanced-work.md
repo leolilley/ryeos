@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:c329f870dce2b9852427a605da3fe896fe4728ff13b3b6e7d68f4995a0c14371:YNLSqOVrowtsDmBdG9mck5ZUhbNppDzn9pBOBW2QfUDP97kzB1qYzU8qJUjpEk76yg1Sx/HPJHci24DglIH6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T06:32:51Z:87558633ca45c10d2c4f5e5e1c6631f66d3e07d6cc5e23130723701f61b21f9b:P17yXnW8VmirzG4fnF3TsI7r2K4jK2iTCvMnF4fOSyQYSnQkaoBHrnE7yuvIariRHEQek9s7Nc3/unxKJG5sCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: scheduler-deferred-advanced-work
@@ -207,7 +207,7 @@ Keep observability read-only unless a repair action is explicitly requested.
 
 ## Guardrails for future implementation
 
-- JSONL fire history remains canonical rebuild/audit state for ordinary rebuilds and project reconciliation. An execution-history reset (`ryeos node reset execution-history`) retires it: the reset's completion step unlinks every fire file and schedule directory under a signed intent, before the operation completes (`ryeos-scheduler-service` `reset.rs`, `retirement_journal.rs` `retire_fire_history`). Nothing exports it first today; the per-person signed export (roadmap X-1) is the planned way to keep it.
+- JSONL fire history remains canonical rebuild/audit state for ordinary rebuilds and project reconciliation. An execution-history reset (`ryeos node reset execution-history`) retires it: the reset's completion step unlinks every fire file and schedule directory under a signed intent, before the operation completes (`ryeos-scheduler-service` `reset.rs`, `retirement_journal.rs` `retire_fire_history`). Nothing exports it first today; a per-person signed export is the planned way to keep it.
 - SQLite projections remain rebuildable.
 - Fire claims remain the idempotency mechanism while the DB is retained.
 - Advisory cursors must never suppress or create dispatch by themselves.
