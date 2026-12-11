@@ -5812,16 +5812,28 @@ mod tests {
             .finalize_thread("T-late", &finalize_record("failed"))
             .unwrap();
         // No launcher at all: the graceful stop proves nothing is running and
-        // the row is settled on its behalf once the grace runs out. The grace
-        // must outlast the graceful stop's own store work, or the stop is
-        // forced and the child ends `killed`; 200 ms did not on a loaded
-        // runner, so it is two seconds here (production's default is 30).
-        let report = ryeos_app::cascade::stop_flagged_children_on_parent_end(
-            &state,
-            "T-late",
-            std::time::Duration::from_secs(2),
-        )
-        .unwrap();
+        // the row is settled on its behalf once the settle wait runs out. The
+        // grace is only the budget the graceful stop is given before it is
+        // forced, so it is production's own default, which the stop's store
+        // work cannot outrun however loaded the runner is; what is waited on
+        // is the stop's completion, under a deadline that reports where it
+        // stood.
+        let grace = ryeos_app::cascade::PARENT_END_GRACE_DEFAULT;
+        let started = std::time::Instant::now();
+        let report =
+            ryeos_app::cascade::stop_flagged_children_on_parent_end(&state, "T-late", grace)
+                .unwrap();
+        let elapsed = started.elapsed();
+        let status = state
+            .state_store
+            .get_thread("T-late-flagged")
+            .unwrap()
+            .map(|thread| thread.status);
+        assert!(
+            elapsed < grace,
+            "the stop outlasted its {grace:?} grace and was forced: took {elapsed:?}, \
+             T-late-flagged is {status:?}, report {report:?}"
+        );
         assert_eq!(report.stopped, vec!["T-late-flagged".to_string()]);
         assert_stopped_by_parent_end(&state, "T-late-flagged", "cancelled");
     }

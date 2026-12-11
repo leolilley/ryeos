@@ -198,7 +198,7 @@ fn named_fingerprint(named: &str) -> Result<String, ResignError> {
 /// files, each once: the checked documents are returned and are the only trust
 /// the signing step is built from, so a file swapped after the check is never
 /// read.
-fn bind_registry_publishers(
+pub(crate) fn bind_registry_publishers(
     registry_roots: &[PathBuf],
     publishers: &[String],
     official: &str,
@@ -274,7 +274,7 @@ fn bind_registry_publishers(
 /// A registry root whose `PUBLISHER_TRUST.toml` passed the publisher binding,
 /// with the document exactly as it was checked.
 #[derive(Debug)]
-struct BoundRegistryRoot {
+pub(crate) struct BoundRegistryRoot {
     root: PathBuf,
     doc: ryeos_engine::trust::PublisherTrustDoc,
 }
@@ -313,7 +313,7 @@ fn is_node_root(dir: &Path) -> bool {
 /// own `.ryeos`. A source under a node's `.ryeos/node` or `.ryeos/bundles`
 /// would put those files and signatures there; a source that is an app root
 /// (or a node's `.ryeos` directory) would re-sign the node's own items.
-fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
+pub(crate) fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
     let Ok(real) = std::fs::canonicalize(source) else {
         return Ok(());
     };
@@ -335,7 +335,7 @@ fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
 /// Dependency trust from the registry roots alone: the `PUBLISHER_TRUST.toml`
 /// each root carries at its bundle root, as the publisher binding checked it.
 /// Nothing is read again here. No node registry, ledger or pin is read.
-fn registry_trust(bound: &[BoundRegistryRoot]) -> Result<TrustStore, ResignError> {
+pub(crate) fn registry_trust(bound: &[BoundRegistryRoot]) -> Result<TrustStore, ResignError> {
     let Some(first) = bound.first() else {
         return Err(ResignError::RegistryRootRequired);
     };
@@ -409,7 +409,7 @@ pub(crate) fn resign(
 
 /// A bundle with binaries carries a signed executor manifest ref; after a
 /// re-sign it must verify with the new key as its signer.
-fn verify_manifest_signer(
+pub(crate) fn verify_manifest_signer(
     source: &Path,
     key: &lillux::crypto::SigningKey,
     fingerprint: &str,
@@ -473,17 +473,17 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A throwaway key file under `dir`, mode 0600, and its key.
-    fn throwaway_key(dir: &Path, name: &str) -> (PathBuf, lillux::crypto::SigningKey) {
+    pub(crate) fn throwaway_key(dir: &Path, name: &str) -> (PathBuf, lillux::crypto::SigningKey) {
         let path = dir.join(name);
         let key = lillux::crypto::create_signing_key(&path).unwrap();
         (path, key)
     }
 
-    fn fingerprint_of(key: &lillux::crypto::SigningKey) -> String {
+    pub(crate) fn fingerprint_of(key: &lillux::crypto::SigningKey) -> String {
         lillux::signature::compute_fingerprint(&key.verifying_key())
     }
 
@@ -507,7 +507,7 @@ mod tests {
     }
 
     /// Every file under `root` with its bytes, for before/after comparison.
-    fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    pub(crate) fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
@@ -525,7 +525,7 @@ mod tests {
         found
     }
 
-    fn source_tree(dir: &Path) -> PathBuf {
+    pub(crate) fn source_tree(dir: &Path) -> PathBuf {
         let source = dir.join("source");
         let ai = source.join(ryeos_engine::AI_DIR);
         std::fs::create_dir_all(ai.join("node/schedules")).unwrap();
@@ -701,7 +701,7 @@ mod tests {
         );
     }
 
-    fn host_triple() -> String {
+    pub(crate) fn host_triple() -> String {
         let output = std::process::Command::new("rustc")
             .args(["-vV"])
             .output()
@@ -746,7 +746,10 @@ printf '%s\n' "$response"
     /// A publish-shaped dependency root: a copy of the core bundle whose
     /// manifest is signed by `publisher`, with the publisher's
     /// `PUBLISHER_TRUST.toml` at its root as the publish pipeline writes it.
-    fn publish_shaped_registry(dir: &Path, publisher: &lillux::crypto::SigningKey) -> PathBuf {
+    pub(crate) fn publish_shaped_registry(
+        dir: &Path,
+        publisher: &lillux::crypto::SigningKey,
+    ) -> PathBuf {
         let registry = dir.join("core");
         copy_dir_recursive(
             &ryeos_engine::test_support::workspace_root().join("bundles/core"),
@@ -788,7 +791,10 @@ printf '%s\n' "$response"
         registry
     }
 
-    fn trusted_entry(key: &lillux::crypto::SigningKey, label: &str) -> TrustedSignerEntry {
+    pub(crate) fn trusted_entry(
+        key: &lillux::crypto::SigningKey,
+        label: &str,
+    ) -> TrustedSignerEntry {
         TrustedSignerEntry {
             fingerprint: fingerprint_of(key),
             public_key: format!(

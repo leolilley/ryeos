@@ -23,6 +23,7 @@ pub mod exit;
 pub mod help;
 pub mod help_source;
 mod lifecycle_bundle_resign;
+mod lifecycle_bundle_seal;
 mod lifecycle_bundle_staging;
 mod lifecycle_bundle_state;
 pub mod lifecycle_commands;
