@@ -714,9 +714,31 @@ fn carry_hand_cells(live: &mut [Row], checked_in: Option<&Table>) {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn every_shipped_service_answers_as_the_table_records() {
+/// Stack for the test's threads. Real input takes some handlers deep enough
+/// that a debug build's futures overflow the default two megabytes.
+const STACK_BYTES: usize = 64 << 20;
+
+#[test]
+fn every_shipped_service_answers_as_the_table_records() {
     ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_every_shipped_service())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+async fn check_every_shipped_service() {
     let services = services();
     let checked_in = read_table();
     let mut details = BTreeMap::new();
