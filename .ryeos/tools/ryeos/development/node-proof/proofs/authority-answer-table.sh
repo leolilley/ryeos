@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T06:09:02Z:1d07c78d0f4d7dcd41271b76b16ee035a5878e6abb9332b117169bcfccd046a0:qwUgYBjyU8jjKLS2l2r8WFNwQDtKQY+M0+wLqhFTykFfifq7m0JT/eOnrgezwXoejMIg8K/0xJSQi2Z6jKeyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T06:45:36Z:e27f488da84fd4b0616fcb3b1829522b4e2021e44ce210f8767158cf1e77c1af:uC7AQzumiJKBlMoNJW+eo/FRY3lc3uwusHYVEgN7Wf6Q5Ies8OL9At+pdhIfxKrMGgPxRqrYTlAnOWmYNDYNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -124,8 +124,13 @@ mode, port, bind, work, site = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.a
 def sha(data): return hashlib.sha256(data).hexdigest()
 
 def sign(name, text):
-    out = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", f"{work}/{name}.pem"],
-                         input=text.encode(), capture_output=True, check=True).stdout
+    # OpenSSL signs Ed25519 in one shot and so reads its input from a file.
+    import tempfile
+    with tempfile.NamedTemporaryFile(dir=work) as message:
+        message.write(text.encode())
+        message.flush()
+        out = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", f"{work}/{name}.pem",
+                              "-in", message.name], capture_output=True, check=True).stdout
     return base64.b64encode(out).decode()
 
 def key_id(name):
