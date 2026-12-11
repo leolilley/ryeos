@@ -34,8 +34,8 @@ use serde_json::{Value, json};
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
 use shapes::{
-    EXACT_SEED, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node, repo,
-    signers,
+    EXACT_SEED, Keys, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node,
+    repo, signers,
 };
 
 const TABLE: &str = "tests/authority_answer_table.yaml";
