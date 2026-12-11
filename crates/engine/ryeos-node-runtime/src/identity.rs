@@ -2274,7 +2274,8 @@ mod tests {
         assert!(body.contains(&format!("fingerprint = \"{fp}\"")));
         assert!(body.contains("ryeos.execute.service.remote/admin"));
         assert!(body.contains("test-label"));
-        assert!(body.contains("test-granter"));
+        assert!(body.contains("[issued]"));
+        assert!(body.contains("kind = \"passed_on\""));
     }
 
     #[test]
