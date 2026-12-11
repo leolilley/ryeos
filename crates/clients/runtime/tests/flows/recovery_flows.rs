@@ -3,7 +3,7 @@
 //! outcome is unknown prevents any observation, and a runtime with no
 //! installed core can still inspect the seat when it holds no producer.
 
-mod common;
+use super::common;
 
 use std::rc::Rc;
 

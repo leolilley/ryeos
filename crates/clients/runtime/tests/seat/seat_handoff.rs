@@ -1,7 +1,7 @@
 //! The single handoff slot of a seat: a claimed live stream waits there for
 //! the reducer to adopt it, and only one can wait at a time.
 
-mod common;
+use super::common;
 
 use common::sim::{FakePlatform, open_history};
 use ryeos_client_base::ui::binding::UiPresentationProducer;

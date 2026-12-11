@@ -1,6 +1,6 @@
 //! Hint batching, freshness reporting and reconnects, on a virtual clock.
 
-mod common;
+use super::common;
 
 use std::rc::Rc;
 

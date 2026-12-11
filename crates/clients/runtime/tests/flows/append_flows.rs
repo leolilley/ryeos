@@ -3,7 +3,7 @@
 //! retained request, the frontier), and how an authentication response is
 //! reconciled before the identical request is resent.
 
-mod common;
+use super::common;
 
 use std::rc::Rc;
 

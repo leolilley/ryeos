@@ -4,7 +4,7 @@
 //! presence, queued hint and tail messages at close) live beside it in
 //! `src/runtime/tests.rs`.
 
-mod common;
+use super::common;
 
 use std::cell::Cell;
 use std::rc::Rc;
